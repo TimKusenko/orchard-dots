@@ -120,6 +120,33 @@ case "$out" in
 esac
 assert_eq "--dry-run: Liste enthält shell.qml" "ja" "$ok"
 
+# --- --dry-run mit abweichendem Ziel: keine Sicherung, keine Marke ---------
+DD="$TMP/trocken-eigen"
+mkdir -p "$DD/.config/caelestia"
+echo '{"meins":1}' >"$DD/.config/caelestia/shell.json"
+run_sync "$DD" --dry-run >/dev/null
+assert_not_file "$DD/.config/caelestia/shell.json.vor-orchard"
+assert_not_file "$DD/.config/caelestia/.orchard-erstlauf"
+assert_eq "--dry-run lässt shell.json unverändert" '{"meins":1}' "$(cat "$DD/.config/caelestia/shell.json")"
+
+# --- Leeres shell/ → Abbruch, Ziel unverändert --------------------------------
+EMPTY="$TMP/repo-leer"
+mkdir -p "$EMPTY/shell" "$EMPTY/overlay/caelestia"
+echo '{}' >"$EMPTY/overlay/caelestia/shell.json"
+G="$TMP/ziel-guard"
+mkdir -p "$G/.config/quickshell/caelestia"
+echo behalten >"$G/.config/quickshell/caelestia/shell.qml"
+out="$(ORCHARD_REPO="$EMPTY" ORCHARD_TARGET="$G" bash "$SYNC" 2>&1)"
+rc=$?
+assert_eq "leeres shell/: Exit 1" "1" "$rc"
+case "$out" in
+  *"shell/ ist unvollständig (shell.qml fehlt)"*) ok=ja ;;
+  *) ok=nein ;;
+esac
+assert_eq "leeres shell/: Meldung" "ja" "$ok"
+assert_eq "leeres shell/: Ziel unverändert" "behalten" "$(cat "$G/.config/quickshell/caelestia/shell.qml")"
+assert_not_file "$G/.config/caelestia"
+
 # --- Reload nur bei geänderter hypr-*.lua -----------------------------------
 R="$TMP/ziel-reload"
 mkdir -p "$R"

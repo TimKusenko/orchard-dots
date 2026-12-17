@@ -11,6 +11,7 @@
 # Umgebung:
 #   ORCHARD_TARGET  Ziel, Standard „acer:“ (SSH-Alias). Beginnt der Wert mit „/“,
 #                   gilt er als lokales Verzeichnis (für Tests).
+#                   Das Präfix darf keine Leerzeichen enthalten.
 #   ORCHARD_REPO    Repo-Wurzel, Standard: das Verzeichnis über dev/ (für Tests).
 set -euo pipefail
 
@@ -37,6 +38,12 @@ done
 if [ "$WATCH" -eq 1 ] && ! command -v fswatch >/dev/null 2>&1; then
   echo "fswatch fehlt. Installieren mit: brew install fswatch" >&2
   exit 3
+fi
+
+# Schutz: ein leeres/unvollständiges shell/ würde per --delete das Ziel leeren.
+if [ -d "$REPO/shell" ] && [ ! -f "$REPO/shell/shell.qml" ]; then
+  echo "shell/ ist unvollständig (shell.qml fehlt) – Abbruch, damit nichts gelöscht wird." >&2
+  exit 1
 fi
 
 # Ziel zerlegen: lokal (/pfad) oder SSH (host:pfad).
@@ -115,9 +122,9 @@ run_rsync() {
 sync_dir() {
   local src="$1" rel="$2" del="$3"
   [ -d "$src" ] || return 0
-  local -a opts=(-a)
+  local -a opts=(-a --exclude '.DS_Store')
   if [ "$del" -eq 1 ]; then
-    opts+=(--delete --exclude 'build/' --exclude '.git*' --exclude '.DS_Store')
+    opts+=(--delete --exclude 'build/' --exclude '.git*')
   fi
   [ "$DRY" -eq 1 ] && opts+=(--dry-run)
   [ "$DRY" -eq 1 ] || run_target "mkdir -p '$rel'"
@@ -135,7 +142,7 @@ backup_first_sync() {
   while IFS= read -r f; do
     rel="${f#"$base"/}"
     sum="$(cksum <"$f" | cut -d' ' -f1,2)"
-    script="$script t='.config/caelestia/$rel'; if [ -f \"\$t\" ] && [ ! -L \"\$t\" ] && [ ! -e \"\$t.vor-orchard\" ] && [ \"\$(cksum <\"\$t\" | cut -d' ' -f1,2)\" != '$sum' ]; then cp -p \"\$t\" \"\$t.vor-orchard\"; fi;"
+    script="$script t='.config/caelestia/$rel'; if [ -f \"\$t\" ] && [ ! -L \"\$t\" ] && [ ! -e \"\$t.vor-orchard\" ] && [ \"\$(cksum <\"\$t\" | cut -d' ' -f1,2)\" != '$sum' ]; then cp -p \"\$t\" \"\$t.vor-orchard\" || exit 1; fi;"
   done < <(find "$base" -type f ! -name '.DS_Store' | sort)
   script="$script touch '.config/caelestia/.orchard-erstlauf'; fi"
   run_script "$script"
@@ -148,7 +155,7 @@ sync_once() {
 
   local ov="$REPO/overlay/caelestia"
   if [ -d "$ov" ]; then
-    [ "$DRY" -eq 1 ] || backup_first_sync "$ov"
+    [ "$DRY" -eq 1 ] || backup_first_sync "$ov" || return 1
     sync_dir "$ov" ".config/caelestia" 0
     if grep -Eq 'hypr-[^/ ]*\.lua$' <<<"$OUT"; then HYPR_CHANGED=1; fi
   fi
@@ -186,6 +193,10 @@ if [ "$WATCH" -eq 1 ]; then
   for d in shell overlay home; do
     [ -d "$REPO/$d" ] && WATCH_DIRS+=("$REPO/$d")
   done
+  if [ "${#WATCH_DIRS[@]}" -eq 0 ]; then
+    echo "Nichts zu beobachten (shell/, overlay/, home/ fehlen)." >&2
+    exit 1
+  fi
   fswatch -o "${WATCH_DIRS[@]}" | while read -r _; do
     sync_once && echo "Synchronisiert → $TARGET ($(date +%H:%M:%S))"
   done
