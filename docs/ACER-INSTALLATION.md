@@ -16,13 +16,13 @@ Diese Checkliste führt dich Schritt für Schritt durch die Neuinstallation des 
 - [ ] Aktuelles Arch-ISO von <https://archlinux.org/download/> geladen.
 - [ ] ISO auf einen USB-Stick geschrieben (Achtung: der Stick wird gelöscht). Zwei Wege:
   - **Ventoy:** Ventoy auf den Stick installieren und die ISO-Datei einfach auf den Stick kopieren.
-  - **`dd`:** Die ISO liegt meist im Ordner Downloads, der Dateiname enthält das Datum (`archlinux-YYYY.MM.DD-x86_64.iso`). Mit `diskutil list` den Stick finden (steht als `external, physical`, z. B. `/dev/disk4`), dann:
+  - **`dd`:** Die ISO liegt meist im Ordner Downloads, der Dateiname enthält das Datum (`archlinux-YYYY.MM.DD-x86_64.iso`). Den Stick findest du so sicher: Stick **abziehen**, `diskutil list` tippen, Stick **einstecken**, `diskutil list` nochmal tippen. Der Eintrag, der neu dazukommt (z. B. `/dev/disk4`), ist der Stick. Prüfe zusätzlich **Größe und Name** (z. B. „16 GB, Name deines Sticks"). `external, physical` allein reicht nicht, denn auch externe SSDs und Backup-Platten sehen so aus. **Achtung:** `dd` überschreibt die gewählte Platte ohne Rückfrage, alles darauf ist danach unwiederbringlich weg. Dann:
     ```
     $ cd ~/Downloads
     $ diskutil unmountDisk /dev/disk4
     $ sudo dd if=archlinux-YYYY.MM.DD-x86_64.iso of=/dev/rdisk4 bs=4m status=progress
     ```
-    Ersetze `YYYY.MM.DD` durch das echte Datum aus dem Dateinamen und `disk4` durch die Nummer deines Sticks (mit `r` davor bei `dd`). Prüfe die Nummer dreimal. Die falsche Nummer löscht die falsche Platte. Nach dem Schreiben meldet macOS „Datenträger nicht lesbar": auf **Auswerfen** klicken. Der Stick ist trotzdem korrekt.
+    Ersetze `YYYY.MM.DD` durch das echte Datum aus dem Dateinamen und `disk4` durch die Nummer deines Sticks (mit `r` davor bei `dd`). Prüfe die Nummer dreimal. Die falsche Nummer löscht die falsche Platte. Nach dem Schreiben meldet macOS „Datenträger nicht lesbar": auf **„Ignorieren"** oder **„Auswerfen"** klicken, **niemals** auf „Initialisieren…" (das löscht den Stick). Der Stick ist trotzdem korrekt.
 - [ ] Am Acer ins BIOS (je nach Gerät beim Einschalten `F2`, `Entf` oder `F12` drücken): **UEFI-Modus** an, **Secure Boot aus**. Das Arch-ISO startet nicht mit Secure Boot.
   - Bei vielen Acer-Geräten lässt sich Secure Boot erst ausschalten, wenn im BIOS unter „Security" ein **Supervisor-Passwort** gesetzt ist. Setze es, schalte Secure Boot aus (Merke dir das Passwort).
   - Funktioniert `F12` nicht, schalte im BIOS unter „Main" das **F12 Boot Menu** auf „Enabled".
@@ -200,7 +200,7 @@ Caelestia bringt keinen Anmeldebildschirm mit. Die Caelestia-Anleitung empfiehlt
   ```
   $ start-hyprland
   ```
-  Du solltest den Caelestia-Desktop sehen. Mit `Super + Q` schließt du ein Fenster. Zurück zur TTY geht es über Abmelden. Klappt es nicht, probiere `$ Hyprland` und melde Claude die Fehlermeldung. Gehe erst weiter, wenn der Desktop erscheint.
+  Du solltest den Caelestia-Desktop sehen. Zurück zur TTY kommst du mit `Strg+Alt+Entf` (öffnet das Sitzungsmenü, dort Abmelden/Logout wählen). `Strg+Alt+F3` wechselt außerdem jederzeit in eine Text-Konsole. Klappt es nicht, probiere `$ Hyprland` und melde Claude die Fehlermeldung. Gehe erst weiter, wenn der Desktop erscheint.
 - [ ] Installieren:
   ```
   $ sudo pacman -S greetd greetd-tuigreet
@@ -268,7 +268,7 @@ Damit dein Mac Dateien direkt auf den Acer schicken kann (`dev/sync.sh`).
 $ ssh acer true && echo OK
 ```
 
-Es erscheint `OK` ohne Passwort-Abfrage. ()
+Es erscheint `OK` ohne Passwort-Abfrage.
 
 ---
 
