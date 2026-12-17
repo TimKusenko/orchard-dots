@@ -1,4 +1,4 @@
--- Leistungsstufe „sparsam“: kein Blur, keine Schatten, kurze Animationen (Faktor ≈ 0,6).
+-- Leistungsstufe „sparsam“: kein Blur, keine Schatten, kurze Animationen (halb so schnell wie „ausgewogen“, Faktor 0,5).
 hl.config({
     decoration = {
         blur   = { enabled = false },

@@ -86,6 +86,17 @@ left=""
 for f in "$H5/.config/orchard"/.config.json.*; do [ -e "$f" ] && left="$f"; done
 assert_eq "keine tmp-Reste" "" "$left"
 
+# 5b) als root: Abbruch, nichts geschrieben (id per Fake auf dem PATH)
+H6="$TMP/h6"
+mkdir -p "$H6" "$TMP/fakeroot"
+printf '#!/bin/sh\necho 0\n' >"$TMP/fakeroot/id"
+chmod +x "$TMP/fakeroot/id"
+out="$(run_profile "$H6" "$TMP/fakeroot:$BASEPATH" voll 2>&1)"
+rc=$?
+assert_eq "root: Exit 1" "1" "$rc"
+assert_eq "root: Meldung" "Bitte nicht als root ausführen – die Leistungsstufe gehört deinem Benutzer." "$out"
+assert_not_file "$H6/.config/orchard/config.json"
+
 # 6) Repo-Dateien
 for s in sparsam ausgewogen voll; do
   assert_file "$HYPR/orchard/animations-$s.lua"
@@ -104,7 +115,7 @@ if [ -f "$HYPR/hyprland.lua" ]; then
   while IFS= read -r path; do
     n=$((n + 1))
     case "$path" in
-      "./orchard-animations.lua") continue ;;
+      "./orchard-animations.lua" | "./eigene.lua") continue ;;
       "./"*) rel="${path#./}" ;;
       *) rel="__ungültig__:$path" ;;
     esac
@@ -115,10 +126,20 @@ if [ -f "$HYPR/hyprland.lua" ]; then
     fi
   done < <(grep -oE 'require\(?[[:space:]]*"[^"]+"' "$HYPR/hyprland.lua" | sed -E 's/.*"([^"]+)"/\1/' | grep -v '^$')
   if [ "$n" -ge 4 ]; then assert_eq "mind. 4 require-Zeilen" "ja" "ja"; else assert_eq "mind. 4 require-Zeilen" "ja" "nein"; fi
-  if grep -qF 'pcall(require, "./orchard-animations.lua")' "$HYPR/hyprland.lua"; then
-    assert_eq "Laufzeit-Profil mit pcall + Fallback" "ja" "ja"
+  if grep -q 'pcall' "$HYPR/hyprland.lua"; then
+    assert_eq "hyprland.lua ohne pcall (Fehler bleiben sichtbar)" "ja" "nein"
   else
-    assert_eq "Laufzeit-Profil mit pcall + Fallback" "ja" "nein"
+    assert_eq "hyprland.lua ohne pcall (Fehler bleiben sichtbar)" "ja" "ja"
+  fi
+  if grep -qF 'io.open' "$HYPR/hyprland.lua" && grep -qF 'eigene.lua' "$HYPR/hyprland.lua"; then
+    assert_eq "eigene.lua per Existenzprüfung geladen" "ja" "ja"
+  else
+    assert_eq "eigene.lua per Existenzprüfung geladen" "ja" "nein"
+  fi
+  if grep -q 'allow_session_lock_restore *= *true' "$HYPR/orchard/general.lua"; then
+    assert_eq "allow_session_lock_restore gesetzt" "ja" "ja"
+  else
+    assert_eq "allow_session_lock_restore gesetzt" "ja" "nein"
   fi
 fi
 
@@ -131,6 +152,8 @@ else
   echo "Hinweis: luac nicht installiert – Lua-Syntaxprüfung übersprungen"
 fi
 if command -v lua >/dev/null 2>&1; then
+  out="$(lua "$ROOT/tests/lua/loader_check.lua" "$HYPR/hyprland.lua" "$TMP/loader" 2>&1)"
+  assert_eq "hyprland.lua lädt eigene.lua/Profil korrekt" "ok" "$out"
   out="$(lua "$ROOT/tests/lua/binds_check.lua" "$HYPR/orchard/keybinds.lua" 2>&1)"
   assert_eq "keine doppelten Tastenkombinationen" "ok" "${out%% *}"
 else

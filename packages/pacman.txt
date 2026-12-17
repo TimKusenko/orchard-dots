@@ -34,4 +34,5 @@ inter-font
 ttf-jetbrains-mono-nerd
 
 # Sparsamkeit (komprimierter Arbeitsspeicher)
+# braucht /etc/systemd/zram-generator.conf (kommt mit der Installationsstufe)
 zram-generator

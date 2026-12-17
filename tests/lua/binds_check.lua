@@ -2,9 +2,8 @@
 -- Aufruf: lua tests/lua/binds_check.lua <pfad/zu/keybinds.lua>
 local seen, dups = {}, {}
 local function noop() return {} end
-local dsp = setmetatable({}, { __index = function() return setmetatable({}, { __index = function() return noop end, __call = noop }) end })
 -- hl.dsp.x(...) und hl.dsp.x.y(...) liefern beide irgendeinen Wert
-dsp = setmetatable({}, { __index = function()
+local dsp = setmetatable({}, { __index = function()
   return setmetatable({}, { __call = function() return {} end, __index = function() return function() return {} end end })
 end })
 _G.hl = {

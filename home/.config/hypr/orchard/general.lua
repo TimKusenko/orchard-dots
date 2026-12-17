@@ -42,6 +42,8 @@ hl.config({
     misc = {
         force_default_wallpaper = 0,
         disable_hyprland_logo   = true,
+        -- Stürzt hyprlock ab, darf es neu gestartet werden (siehe README „Notfall“).
+        allow_session_lock_restore = true,
     },
 })
 
