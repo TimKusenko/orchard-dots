@@ -10,26 +10,32 @@ for t in "$ROOT"/tests/*_test.sh; do
   bash "$t" || rc=1
 done
 
-# JS-Tests nur, wenn es welche gibt.
-if ls "$ROOT"/tests/js/*.test.mjs >/dev/null 2>&1; then
-  echo "== node --test tests/js/"
+# JS-Tests nur, wenn es welche gibt (explizite Dateiliste statt Verzeichnis).
+JS_FILES=()
+for f in "$ROOT"/tests/js/*.test.mjs; do
+  [ -e "$f" ] && JS_FILES+=("$f")
+done
+if [ "${#JS_FILES[@]}" -gt 0 ]; then
+  echo "== node --test tests/js/*.test.mjs"
   if command -v node >/dev/null 2>&1; then
-    node --test "$ROOT/tests/js/" || rc=1
+    node --test "${JS_FILES[@]}" || rc=1
   else
     echo "FEHLER: node fehlt, JS-Tests können nicht laufen"
     rc=1
   fi
 fi
 
-# shellcheck, falls installiert.
+# Statische Prüfung mit shellcheck (falls installiert).
 if command -v shellcheck >/dev/null 2>&1; then
   echo "== shellcheck"
-  files=""
-  for f in $(find "$ROOT" -name '*.sh' -not -path '*/.git/*' -not -path '*/node_modules/*') "$ROOT"/home/.local/bin/*; do
-    [ -f "$f" ] && files="$files $f"
-  done
-  # shellcheck disable=SC2086
-  [ -z "$files" ] || shellcheck -x $files || rc=1
+  SC_FILES=()
+  while IFS= read -r -d '' f; do
+    SC_FILES+=("$f")
+  done < <(find "$ROOT" \( -name .git -o -name node_modules -o -name .superpowers \) -prune -o \
+    \( -name '*.sh' -o -path "$ROOT/home/.local/bin/*" \) -type f -print0)
+  if [ "${#SC_FILES[@]}" -gt 0 ]; then
+    shellcheck -x "${SC_FILES[@]}" || rc=1
+  fi
 else
   echo "Hinweis: shellcheck nicht installiert – übersprungen"
 fi
