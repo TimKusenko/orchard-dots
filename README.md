@@ -37,7 +37,7 @@ Entwickelt wird auf dem Mac, getestet wird auf dem Acer. Der Live-Sync (`dev/syn
 3. Anderes Ziel: `ORCHARD_TARGET` setzen, z. B. `ORCHARD_TARGET=meinhost: dev/sync.sh`.
    Ein Wert mit `/` am Anfang gilt als lokales Verzeichnis.
 
-Hinweise: Nur `quickshell/orchard/` und `hypr/orchard/` werden mit `--delete` gespiegelt; eigene Dateien daneben bleiben unberührt. Das gewählte Animationsprofil (`~/.config/hypr/orchard-animations.conf`) wird nur beim ersten Mal angelegt und danach nie überschrieben.
+Hinweise: Nur `quickshell/orchard/` und `hypr/orchard/` werden mit `--delete` gespiegelt; eigene Dateien daneben bleiben unberührt. Das gewählte Animationsprofil (`~/.config/hypr/orchard-animations.lua`) wird nur beim ersten Mal angelegt und danach nie überschrieben.
 
 ## Tests
 

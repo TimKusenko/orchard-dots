@@ -37,7 +37,7 @@ BASEPATH="$FAKEBIN:$PATH"
 H1="$TMP/h1"
 mkdir -p "$H1"
 run_profile "$H1" "$BASEPATH" voll >/dev/null 2>&1
-assert_eq "Symlink-Ziel voll" "orchard/animations-voll.conf" "$(readlink "$H1/.config/hypr/orchard-animations.conf")"
+assert_eq "Symlink-Ziel voll" "orchard/animations-voll.lua" "$(readlink "$H1/.config/hypr/orchard-animations.lua")"
 assert_eq "performance voll" "voll" "$(jq -r .performance "$H1/.config/orchard/config.json")"
 assert_eq "hyprctl reload aufgerufen" "reload" "$(cat "$H1/hyprctl.log" 2>/dev/null)"
 
@@ -49,19 +49,19 @@ run_profile "$H2" "$BASEPATH" voll >/dev/null 2>&1
 run_profile "$H2" "$BASEPATH" sparsam >/dev/null 2>&1
 assert_eq "radius bleibt" "20" "$(jq -r .appearance.radius "$H2/.config/orchard/config.json")"
 assert_eq "performance sparsam" "sparsam" "$(jq -r .performance "$H2/.config/orchard/config.json")"
-assert_eq "Symlink ersetzt" "orchard/animations-sparsam.conf" "$(readlink "$H2/.config/hypr/orchard-animations.conf")"
+assert_eq "Symlink ersetzt" "orchard/animations-sparsam.lua" "$(readlink "$H2/.config/hypr/orchard-animations.lua")"
 
 # 3) unbekannte Stufe und fehlendes Argument ändern nichts
 H3="$TMP/h3"
 mkdir -p "$H3/.config/orchard" "$H3/.config/hypr"
 echo '{"performance":"ausgewogen"}' >"$H3/.config/orchard/config.json"
-ln -s orchard/animations-ausgewogen.conf "$H3/.config/hypr/orchard-animations.conf"
+ln -s orchard/animations-ausgewogen.lua "$H3/.config/hypr/orchard-animations.lua"
 out="$(run_profile "$H3" "$BASEPATH" turbo 2>&1)"
 rc=$?
 assert_eq "turbo: Exit 1" "1" "$rc"
 assert_eq "turbo: Meldung" "Stufe muss sparsam, ausgewogen oder voll sein." "$out"
 assert_eq "turbo: Config unverändert" "ausgewogen" "$(jq -r .performance "$H3/.config/orchard/config.json")"
-assert_eq "turbo: Symlink unverändert" "orchard/animations-ausgewogen.conf" "$(readlink "$H3/.config/hypr/orchard-animations.conf")"
+assert_eq "turbo: Symlink unverändert" "orchard/animations-ausgewogen.lua" "$(readlink "$H3/.config/hypr/orchard-animations.lua")"
 assert_not_file "$H3/hyprctl.log"
 run_profile "$H3" "$BASEPATH" >/dev/null 2>&1
 assert_eq "ohne Argument: Exit 1" "1" "$?"
@@ -78,43 +78,63 @@ H5="$TMP/h5"
 mkdir -p "$H5/.config/orchard"
 echo '{kaputt' >"$H5/.config/orchard/config.json"
 run_profile "$H5" "$BASEPATH" voll >/dev/null 2>&1
-assert_eq "kaputte Config: Exit 0 + voll" "voll" "$(jq -r .performance "$H5/.config/orchard/config.json" 2>/dev/null)"
+rc=$?
+assert_eq "kaputte Config: Exit 0" "0" "$rc"
+assert_eq "kaputte Config: voll" "voll" "$(jq -r .performance "$H5/.config/orchard/config.json" 2>/dev/null)"
+assert_file "$H5/.config/orchard/config.json.bak"
+left=""
+for f in "$H5/.config/orchard"/.config.json.*; do [ -e "$f" ] && left="$f"; done
+assert_eq "keine tmp-Reste" "" "$left"
 
 # 6) Repo-Dateien
 for s in sparsam ausgewogen voll; do
-  assert_file "$HYPR/orchard/animations-$s.conf"
+  assert_file "$HYPR/orchard/animations-$s.lua"
 done
 for f in general keybinds autostart; do
-  assert_file "$HYPR/orchard/$f.conf"
+  assert_file "$HYPR/orchard/$f.lua"
 done
 assert_file "$HYPR/hyprlock.conf"
 assert_file "$HYPR/hypridle.conf"
-assert_file "$HYPR/hyprland.conf"
+assert_file "$HYPR/hyprland.lua"
 if [ -x "$SCRIPT" ]; then assert_eq "orchard-profile ausführbar" "ja" "ja"; else assert_eq "orchard-profile ausführbar" "ja" "nein"; fi
 
-# Jede source-Zeile zeigt auf eine Repo-Datei; nur das Laufzeit-Profil ist ausgenommen.
-# shellcheck disable=SC2088
-TPFX="~/.config/hypr/" # wörtliche Tilde, steht so in hyprland.conf
-if [ -f "$HYPR/hyprland.conf" ]; then
-  while IFS= read -r line; do
-    path="${line#*=}"
-    path="$(printf '%s' "$path" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+# Jede require-Zeile in hyprland.lua zeigt auf eine Repo-Datei; nur das Laufzeit-Profil ist ausgenommen.
+if [ -f "$HYPR/hyprland.lua" ]; then
+  n=0
+  while IFS= read -r path; do
+    n=$((n + 1))
     case "$path" in
-      "${TPFX}orchard-animations.conf") continue ;;
-      "$TPFX"*) rel="${path#"$TPFX"}" ;;
+      "./orchard-animations.lua") continue ;;
+      "./"*) rel="${path#./}" ;;
       *) rel="__ungültig__:$path" ;;
     esac
     if [ -f "$HYPR/$rel" ]; then
-      assert_eq "source $path existiert" "ja" "ja"
+      assert_eq "require $path existiert" "ja" "ja"
     else
-      assert_eq "source $path existiert" "ja" "nein"
+      assert_eq "require $path existiert" "ja" "nein"
     fi
-  done < <(grep -E '^[[:space:]]*source[[:space:]]*=' "$HYPR/hyprland.conf")
-  if grep -qE '^[[:space:]]*source[[:space:]]*=[[:space:]]*~/.config/hypr/orchard-animations\.conf' "$HYPR/hyprland.conf"; then
-    assert_eq "hyprland.conf bindet Laufzeit-Profil ein" "ja" "ja"
+  done < <(grep -oE 'require\(?[[:space:]]*"[^"]+"' "$HYPR/hyprland.lua" | sed -E 's/.*"([^"]+)"/\1/' | grep -v '^$')
+  if [ "$n" -ge 4 ]; then assert_eq "mind. 4 require-Zeilen" "ja" "ja"; else assert_eq "mind. 4 require-Zeilen" "ja" "nein"; fi
+  if grep -qF 'pcall(require, "./orchard-animations.lua")' "$HYPR/hyprland.lua"; then
+    assert_eq "Laufzeit-Profil mit pcall + Fallback" "ja" "ja"
   else
-    assert_eq "hyprland.conf bindet Laufzeit-Profil ein" "ja" "nein"
+    assert_eq "Laufzeit-Profil mit pcall + Fallback" "ja" "nein"
   fi
+fi
+
+# Lua-Syntax und doppelte Tastenkombinationen (nur mit lua/luac)
+if command -v luac >/dev/null 2>&1; then
+  for f in "$HYPR"/*.lua "$HYPR"/orchard/*.lua; do
+    if luac -p "$f" 2>/dev/null; then assert_eq "luac -p $(basename "$f")" "ja" "ja"; else assert_eq "luac -p $(basename "$f")" "ja" "nein"; fi
+  done
+else
+  echo "Hinweis: luac nicht installiert – Lua-Syntaxprüfung übersprungen"
+fi
+if command -v lua >/dev/null 2>&1; then
+  out="$(lua "$ROOT/tests/lua/binds_check.lua" "$HYPR/orchard/keybinds.lua" 2>&1)"
+  assert_eq "keine doppelten Tastenkombinationen" "ok" "${out%% *}"
+else
+  echo "Hinweis: lua nicht installiert – Doppelbelegungs-Test übersprungen"
 fi
 
 finish

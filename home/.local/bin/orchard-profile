@@ -19,11 +19,12 @@ cfg="$cfg_dir/config.json"
 # 1) Animations-Profil: relativer Symlink, liegt bewusst außerhalb von orchard/
 #    (dev/sync.sh löscht dort mit --delete).
 mkdir -p "$hypr_dir"
-ln -sfn "orchard/animations-$stufe.conf" "$hypr_dir/orchard-animations.conf"
+ln -sfn "orchard/animations-$stufe.lua" "$hypr_dir/orchard-animations.lua"
 
 # 2) config.json atomar schreiben, andere Schlüssel bleiben erhalten.
 mkdir -p "$cfg_dir"
 tmp="$(mktemp "$cfg_dir/.config.json.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
 if [ -s "$cfg" ] && jq --arg s "$stufe" '.performance = $s' "$cfg" >"$tmp" 2>/dev/null; then
   :
 else

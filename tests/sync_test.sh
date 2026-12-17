@@ -43,27 +43,27 @@ assert_eq "unerreichbar: Meldung auf stderr" "ja" "$ok"
 # --- Animations-Symlink (Repo per ORCHARD_REPO überschrieben) ------------
 R="$TMP/repo"
 mkdir -p "$R/home/.config/hypr/orchard"
-echo "# profil" > "$R/home/.config/hypr/orchard/animations-ausgewogen.conf"
-echo "# profil" > "$R/home/.config/hypr/orchard/animations-sparsam.conf"
+echo "# profil" > "$R/home/.config/hypr/orchard/animations-ausgewogen.lua"
+echo "# profil" > "$R/home/.config/hypr/orchard/animations-sparsam.lua"
 S="$TMP/ziel2"
 mkdir -p "$S"
 ORCHARD_REPO="$R" ORCHARD_TARGET="$S" bash "$SYNC" >/dev/null 2>&1
-assert_file "$S/.config/hypr/orchard/animations-ausgewogen.conf"
-assert_eq "Symlink zeigt relativ aufs Profil" "orchard/animations-ausgewogen.conf" \
-  "$(readlink "$S/.config/hypr/orchard-animations.conf")"
+assert_file "$S/.config/hypr/orchard/animations-ausgewogen.lua"
+assert_eq "Symlink zeigt relativ aufs Profil" "orchard/animations-ausgewogen.lua" \
+  "$(readlink "$S/.config/hypr/orchard-animations.lua")"
 
 # Vorhandener Symlink (gewähltes Profil) bleibt erhalten
-ln -sfn orchard/animations-sparsam.conf "$S/.config/hypr/orchard-animations.conf"
+ln -sfn orchard/animations-sparsam.lua "$S/.config/hypr/orchard-animations.lua"
 ORCHARD_REPO="$R" ORCHARD_TARGET="$S" bash "$SYNC" >/dev/null 2>&1
-assert_eq "bestehender Symlink wird nicht überschrieben" "orchard/animations-sparsam.conf" \
-  "$(readlink "$S/.config/hypr/orchard-animations.conf")"
+assert_eq "bestehender Symlink wird nicht überschrieben" "orchard/animations-sparsam.lua" \
+  "$(readlink "$S/.config/hypr/orchard-animations.lua")"
 
 # Ohne Profil im Repo kein Symlink
 S2="$TMP/ziel3"
 mkdir -p "$S2" "$TMP/leer/home/.config/quickshell/orchard"
 echo q > "$TMP/leer/home/.config/quickshell/orchard/shell.qml"
 ORCHARD_REPO="$TMP/leer" ORCHARD_TARGET="$S2" bash "$SYNC" >/dev/null 2>&1
-assert_not_file "$S2/.config/hypr/orchard-animations.conf"
+assert_not_file "$S2/.config/hypr/orchard-animations.lua"
 
 # --- --watch ohne fswatch (PATH nur mit den nötigen Werkzeugen) ----------
 BIN="$TMP/bin"

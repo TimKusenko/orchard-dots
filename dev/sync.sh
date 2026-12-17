@@ -106,7 +106,7 @@ sync_once() {
   # Einzelne Hyprland-Dateien (ohne --delete, Eigenes auf dem Acer bleibt).
   local -a confs=()
   local f
-  for f in "$REPO"/home/.config/hypr/*.conf; do
+  for f in "$REPO"/home/.config/hypr/*.conf "$REPO"/home/.config/hypr/*.lua; do
     [ -f "$f" ] && confs+=("$f")
   done
   if [ "${#confs[@]}" -gt 0 ]; then
@@ -125,8 +125,8 @@ sync_once() {
   run_target "mkdir -p '.config/orchard'"
 
   # Laufzeit-Profil für Animationen: nur anlegen, nie überschreiben.
-  if [ -f "$REPO/home/.config/hypr/orchard/animations-ausgewogen.conf" ]; then
-    run_target "[ -e '.config/hypr/orchard-animations.conf' ] || [ -L '.config/hypr/orchard-animations.conf' ] || ln -s 'orchard/animations-ausgewogen.conf' '.config/hypr/orchard-animations.conf'"
+  if [ -f "$REPO/home/.config/hypr/orchard/animations-ausgewogen.lua" ]; then
+    run_target "[ -e '.config/hypr/orchard-animations.lua' ] || [ -L '.config/hypr/orchard-animations.lua' ] || ln -s 'orchard/animations-ausgewogen.lua' '.config/hypr/orchard-animations.lua'"
   fi
 
   # Hyprland neu laden (nur per SSH; läuft Hyprland nicht, wird der Fehler ignoriert).
