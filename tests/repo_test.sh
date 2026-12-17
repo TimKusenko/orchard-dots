@@ -56,7 +56,7 @@ fi
 
 ACER="$ROOT/docs/ACER-INSTALLATION.md"
 assert_file "$ACER"
-for needle in "linux-lts" "caelestia install" "sshd" "zram" "ping -c 3 archlinux.org" "pacman -Q caelestia-shell" "ssh acer true"; do
+for needle in "linux-lts" "caelestia install" "sshd" "zram" "ping -c 3 archlinux.org" "pacman -Q caelestia-shell" "ssh acer true" "quickshell-git" "hyprctl -i 0 configerrors" "nmcli device wifi connect"; do
   if grep -qF -- "$needle" "$ACER" 2>/dev/null; then
     assert_eq "ACER-INSTALLATION enthält '$needle'" "ja" "ja"
   else

@@ -16,13 +16,17 @@ Diese Checkliste führt dich Schritt für Schritt durch die Neuinstallation des 
 - [ ] Aktuelles Arch-ISO von <https://archlinux.org/download/> geladen.
 - [ ] ISO auf einen USB-Stick geschrieben (Achtung: der Stick wird gelöscht). Zwei Wege:
   - **Ventoy:** Ventoy auf den Stick installieren und die ISO-Datei einfach auf den Stick kopieren.
-  - **`dd`:** Mit `diskutil list` den Stick finden (z. B. `/dev/disk4`), dann:
+  - **`dd`:** Die ISO liegt meist im Ordner Downloads, der Dateiname enthält das Datum (`archlinux-YYYY.MM.DD-x86_64.iso`). Mit `diskutil list` den Stick finden (steht als `external, physical`, z. B. `/dev/disk4`), dann:
     ```
+    $ cd ~/Downloads
     $ diskutil unmountDisk /dev/disk4
-    $ sudo dd if=archlinux-x86_64.iso of=/dev/rdisk4 bs=4m status=progress
+    $ sudo dd if=archlinux-YYYY.MM.DD-x86_64.iso of=/dev/rdisk4 bs=4m status=progress
     ```
-    Prüfe die Nummer des Sticks dreimal. Die falsche Nummer löscht die falsche Platte.
+    Ersetze `YYYY.MM.DD` durch das echte Datum aus dem Dateinamen und `disk4` durch die Nummer deines Sticks (mit `r` davor bei `dd`). Prüfe die Nummer dreimal. Die falsche Nummer löscht die falsche Platte. Nach dem Schreiben meldet macOS „Datenträger nicht lesbar": auf **Auswerfen** klicken. Der Stick ist trotzdem korrekt.
 - [ ] Am Acer ins BIOS (je nach Gerät beim Einschalten `F2`, `Entf` oder `F12` drücken): **UEFI-Modus** an, **Secure Boot aus**. Das Arch-ISO startet nicht mit Secure Boot.
+  - Bei vielen Acer-Geräten lässt sich Secure Boot erst ausschalten, wenn im BIOS unter „Security" ein **Supervisor-Passwort** gesetzt ist. Setze es, schalte Secure Boot aus (Merke dir das Passwort).
+  - Funktioniert `F12` nicht, schalte im BIOS unter „Main" das **F12 Boot Menu** auf „Enabled".
+  - Findet der Installer später keine Festplatte/SSD, stelle im BIOS den **SATA-Modus auf AHCI** (statt RST/Optane).
 - [ ] Vom USB-Stick booten (Bootmenü meist `F12`), im Menü „Arch Linux install medium" wählen.
 
 **So prüfst du, ob es geklappt hat:** Du siehst eine Eingabezeile mit `root@archiso ~ #`. Dann tippst du:
@@ -77,7 +81,7 @@ Du siehst drei Antwortzeilen mit `time=…` und `0% packet loss`. Bei `Name or s
   ```
   Du bedienst ihn mit Pfeiltasten, Enter und Leertaste (auswählen). Die Menünamen können sich je nach Version leicht unterscheiden. Die Empfehlungen unten sagen dir, was du wählst.
 - [ ] **Sprache/Tastatur:** Tastaturlayout deutsch, Region Deutschland, Spiegelserver (Mirrors) aus Deutschland.
-- [ ] **Laufwerk:** das interne Laufwerk des Acer wählen, bei der Aufteilung die **automatische Partitionierung** („best-effort"). Als Dateisystem `ext4` (einfach) oder `btrfs`. Die Root-Partition (`/`) muss **mindestens 40 GB** haben. Das ist bei einem normal großen Laufwerk automatisch der Fall. Falls der Installer weniger vorschlägt, lege die Aufteilung selbst fest.
+- [ ] **Laufwerk:** das interne Laufwerk des Acer wählen, bei der Aufteilung die **automatische Partitionierung** („best-effort"). Als Dateisystem `ext4` (einfach) oder `btrfs`. Die Root-Partition (`/`) muss **mindestens 40 GB** haben. Das ist bei einem normal großen Laufwerk automatisch der Fall. Falls der Installer weniger vorschlägt, lege die Aufteilung selbst fest. Auf die Frage nach einer **separaten /home-Partition** antworte **Nein** (so bleibt alles einfach).
 - [ ] **Swap:** die Option **zram** einschalten (komprimierter Arbeitsspeicher statt Swap-Datei, gut für 8 GB RAM).
 - [ ] **Bootloader:** `systemd-boot`.
 - [ ] **Kernel:** **beide** auswählen: `linux` **und** `linux-lts`. Beide erscheinen später im Startmenü. Der LTS-Kernel ist dein Notausgang, falls ein Update den normalen Kernel kaputt macht.
@@ -99,14 +103,15 @@ Du siehst drei Antwortzeilen mit `time=…` und `0% packet loss`. Bei `Name or s
 
 **So prüfst du, ob es geklappt hat:** Nach dem Neustart erscheint das systemd-boot-Menü (zwei Einträge: `Arch Linux (linux)` und `Arch Linux (linux-lts)`), dann eine Anmeldezeile `acer login:`. Mit deinem Nutzernamen und Passwort kommst du hinein.
 
-**WLAN auf dem installierten System:** Hast du im Installer WLAN per `iwctl` eingerichtet, wird die Verbindung mitkopiert. Sonst jetzt verbinden:
+**WLAN auf dem installierten System (immer erledigen):** Die WLAN-Verbindung aus dem Installer wird mit „NetworkManager" **nicht** übernommen. Verbinde dich nach dem ersten Start neu (bei LAN-Kabel entfällt das):
 
 ```
-$ nmcli device wifi list
-$ nmcli device wifi connect "NAME-DEINES-WLANS" --ask
+$ nmcli device wifi connect "NAME-DEINES-WLANS" password "DEIN-PASSWORT"
 ```
 
-Prüfe mit `$ ping -c 3 archlinux.org`. Ohne Netz geht es nicht weiter. Gleicher Fallback wie in Schritt 2 (USB-Tethering oder LAN).
+Statt `password …` kannst du auch `--ask` schreiben, dann wird das Passwort abgefragt. Zeigt `nmcli device wifi list` nichts an, ist das WLAN aus: `$ nmcli radio wifi on`.
+
+**So prüfst du das:** `$ ping -c 3 archlinux.org` antwortet. Ohne Netz geht es nicht weiter. Gleicher Fallback wie in Schritt 2 (USB-Tethering oder LAN).
 
 ---
 
@@ -114,7 +119,7 @@ Prüfe mit `$ ping -c 3 archlinux.org`. Ohne Netz geht es nicht weiter. Gleicher
 
 Der LTS-Kernel muss einmal nachweislich laufen, **bevor** du darauf angewiesen bist.
 
-- [ ] Neu starten (`$ reboot`). Im systemd-boot-Menü den Eintrag mit `linux-lts` wählen.
+- [ ] Neu starten (`$ reboot`). Im systemd-boot-Menü den Eintrag mit `linux-lts` wählen. Erscheint das Menü nicht, beim Start mehrmals die **Leertaste** drücken.
 - [ ] Anmelden und prüfen:
   ```
   $ uname -r
@@ -147,7 +152,7 @@ Das AUR ist die Nutzer-Paketsammlung von Arch. `yay` holt Pakete von dort. Es wi
 $ yay --version
 ```
 
-Es erscheint eine Zeile wie `yay v12.x.x - libalpm v…`.
+Es erscheint eine Zeile wie `yay v…` (mit deiner Versionsnummer).
 
 ---
 
@@ -155,7 +160,7 @@ Es erscheint eine Zeile wie `yay v12.x.x - libalpm v…`.
 
 Caelestia ist die Desktop-Umgebung (Hyprland + Quickshell). Die Anleitung von Caelestia: erst die CLI aus dem AUR installieren, dann `caelestia install`.
 
-**Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`. Der Schritt lädt viele Pakete und braucht sicher Netz. Plane eine Weile ein (ein bis zwei Stunden sind bei dem Gerät möglich, weil Teile gebaut werden).
+**Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`. Der Schritt lädt viele Pakete und braucht sicher Netz. Plane viel Zeit ein und **sei geduldig**: `quickshell-git` wird gebaut und das dauert auf dem i3 lange (ein bis zwei Stunden sind möglich). Das ist normal, der Bildschirm sieht dabei oft lange gleich aus.
 
 - [ ] CLI installieren:
   ```
@@ -165,7 +170,7 @@ Caelestia ist die Desktop-Umgebung (Hyprland + Quickshell). Die Anleitung von Ca
   ```
   $ caelestia install
   ```
-  Die Installation bringt **Hyprland**, **Quickshell** und `caelestia-shell` mit. Du musst sie nicht einzeln installieren. Bei Rückfragen folge den Bildschirmtexten. Im Zweifel die Standardantwort.
+  Die Installation bringt **Hyprland**, **Quickshell** und `caelestia-shell` mit. Du musst sie nicht einzeln installieren. Bei Rückfragen („Back up the config directory?", optionale Komponenten) ist die **Standardantwort** richtig (Enter). Warnungen zu `hyprctl reload` oder `caelestia shell`, weil du in der TTY und nicht im Desktop bist, sind **harmlos**.
 
 **So prüfst du, ob es geklappt hat:**
 
@@ -191,6 +196,11 @@ Caelestia bringt keinen Anmeldebildschirm mit. Die Caelestia-Anleitung empfiehlt
 
 **Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`.
 
+- [ ] **Erst testen, dann aktivieren.** Starte den Desktop einmal ohne Anmeldebildschirm aus der TTY (Textanmeldung):
+  ```
+  $ start-hyprland
+  ```
+  Du solltest den Caelestia-Desktop sehen. Mit `Super + Q` schließt du ein Fenster. Zurück zur TTY geht es über Abmelden. Klappt es nicht, probiere `$ Hyprland` und melde Claude die Fehlermeldung. Gehe erst weiter, wenn der Desktop erscheint.
 - [ ] Installieren:
   ```
   $ sudo pacman -S greetd greetd-tuigreet
@@ -199,7 +209,7 @@ Caelestia bringt keinen Anmeldebildschirm mit. Die Caelestia-Anleitung empfiehlt
   ```
   $ sudo nano /etc/greetd/config.toml
   ```
-  Im Abschnitt `[default_session]` ersetzt du die Zeile `command = …` durch die folgende. Die Zeile `user = "greeter"` bleibt stehen. Der Abschnitt sieht dann so aus:
+  Im Abschnitt `[default_session]` ersetzt du die Zeile `command = …` durch die folgende. Die Zeile `user = "greeter"` bleibt stehen. Der Abschnitt sieht dann so aus (nimm `Hyprland` statt `start-hyprland`, falls nur das im Test klappte):
   ```
   [default_session]
   command = "tuigreet --time --remember --cmd start-hyprland"
@@ -212,13 +222,12 @@ Caelestia bringt keinen Anmeldebildschirm mit. Die Caelestia-Anleitung empfiehlt
   ```
 - [ ] Neu starten: `$ reboot`.
 
-**So prüfst du, ob es geklappt hat:** Nach dem Boot erscheint der blaue `tuigreet`-Bildschirm mit Nutzernamen-Abfrage. Nach der Anmeldung startet der Caelestia-Desktop mit Leiste und Hintergrundbild.
+**So prüfst du, ob es geklappt hat:** Nach dem Boot erscheint der `tuigreet`-Bildschirm mit Nutzernamen-Abfrage. Nach der Anmeldung startet der Caelestia-Desktop mit Leiste und Hintergrundbild.
 
-Falls `start-hyprland` nicht gefunden wird (der Anmeldebildschirm kommt sofort wieder), ändere `start-hyprland` in der Zeile zu `Hyprland` und starte neu. Falls nur ein schwarzer Bildschirm kommt: Notfall, Schritt 10.
-
-Du kannst auch **ohne** Anmeldebildschirm testen: In der TTY (Textanmeldung) einloggen und `$ start-hyprland` tippen.
+Kommt nur ein schwarzer Bildschirm oder der Anmeldebildschirm sofort wieder: Notfall, Schritt 10 (Weg zurück zur Textanmeldung).
 
 ---
+
 
 ## 8. SSH für den Live-Sync einrichten
 
@@ -244,6 +253,7 @@ Damit dein Mac Dateien direkt auf den Acer schicken kann (`dev/sync.sh`).
   ```
   $ ssh-copy-id DEIN-NUTZER@192.168.x.x
   ```
+  Beim allerersten Mal fragt SSH hier, ob du dem Rechner traust: `yes` tippen. Dann das Passwort des Acer-Nutzers.
 - [ ] In `~/.ssh/config` (Datei anlegen, falls sie fehlt) diesen Block ergänzen:
   ```
   Host acer
@@ -258,7 +268,7 @@ Damit dein Mac Dateien direkt auf den Acer schicken kann (`dev/sync.sh`).
 $ ssh acer true && echo OK
 ```
 
-Es erscheint `OK` ohne Passwort-Abfrage. (Beim allerersten Mal fragt SSH, ob du dem Rechner traust: `yes` tippen.)
+Es erscheint `OK` ohne Passwort-Abfrage. ()
 
 ---
 
@@ -266,14 +276,14 @@ Es erscheint `OK` ohne Passwort-Abfrage. (Beim allerersten Mal fragt SSH, ob du 
 
 - [ ] Auf dem Acer in einem Terminal (in Caelestia öffnest du es mit der Terminal-Taste, Standard `Super + T`; sonst über den Launcher mit `Super`) diese Ausgaben holen:
   ```
-  $ pacman -Q hyprland quickshell caelestia-shell caelestia-cli
+  $ pacman -Q hyprland quickshell-git caelestia-shell caelestia-cli
   $ uname -r
   $ free -h
   ```
 - [ ] Ein **Foto oder Screenshot** des Desktops dazu.
 - [ ] Alles an Claude schicken.
 
-**So prüfst du, ob es geklappt hat:** Die erste Zeile zeigt vier Pakete mit Versionen. Erwartet sind `hyprland 0.57.x` und `caelestia-shell 2.6.0`. `caelestia-cli` steht aktuell bei `1.1.4`. Weicht etwas ab, meldest du es einfach mit, Claude kümmert sich darum.
+**So prüfst du, ob es geklappt hat:** Die Ausgabe zeigt vier Pakete (`quickshell-git` ist das Quickshell, das Caelestia braucht) mit Versionen. Erwartet sind `hyprland 0.57.x` und `caelestia-shell 2.6.0`. `caelestia-cli` steht aktuell bei `1.1.4`. Weicht etwas ab, meldest du es einfach mit, Claude kümmert sich darum.
 
 ---
 
@@ -281,10 +291,11 @@ Es erscheint `OK` ohne Passwort-Abfrage. (Beim allerersten Mal fragt SSH, ob du 
 
 - **Der normale Kernel startet nicht:** Im Boot-Menü den Eintrag mit `linux-lts` wählen (beim Start Leertaste oder Pfeiltasten drücken, falls das Menü nicht erscheint).
 - **Schwarzer Bildschirm oder Desktop startet nicht:** Mit `Strg+Alt+F3` in eine Text-Konsole (TTY) wechseln, dort anmelden. Zurück zum Desktop mit `Strg+Alt+F1` (oder `F2`).
-- **Hyprland zeigt einen Fehler an:** Lies die **Fehlerleiste oben** im Bild. Sie nennt die Datei und Zeile. Schick Claude einen Screenshot oder ein Foto. (Einen Befehl wie `hyprctl configerrors` gibt es in der Hyprland-Dokumentation für 0.57.2 nicht. Benutze ihn nicht.)
+- **Hyprland zeigt einen Fehler an:** Öffne in Caelestia ein Terminal (`Super + T`) und tippe `$ hyprctl configerrors`. Aus der TTY (`Strg+Alt+F3`) geht es mit `$ hyprctl -i 0 configerrors`. Alternativ: Lies die **Fehlerleiste oben** im Bild und schick Claude einen Screenshot oder ein Foto.
 - **Du hast an `~/.config/caelestia/` etwas geändert und nichts geht mehr:** In der TTY die Datei umbenennen, z. B. `$ mv ~/.config/caelestia/hypr-user.lua ~/.config/caelestia/hypr-user.lua.kaputt`, dann `$ reboot`.
 - **Kein Netz mehr:** Siehe Schritt 2 (LAN-Kabel oder USB-Tethering), für das installierte System `nmcli` aus Schritt 3.
-- **Gar nichts geht:** Vom Arch-Stick booten, Netz wie in Schritt 2, Platte mounten und Claude die Fehlerausgabe schicken.
+- **Der Anmeldebildschirm (`greetd`) macht Probleme:** In die TTY wechseln (`Strg+Alt+F3`), anmelden und `$ sudo systemctl disable greetd`, dann `$ reboot`. Danach landest du wieder in der Textanmeldung.
+- **Gar nichts geht:** Mach ein Foto der Fehlermeldung und schick es Claude.
 
 ---
 
@@ -295,10 +306,11 @@ Alle Befehle stammen aus diesen offiziellen Quellen (abgerufen am 2026-12-17):
 - ArchWiki, Installationsanleitung: <https://wiki.archlinux.org/title/Installation_guide> (Boot-Modus-Prüfung, `loadkeys`, `rfkill`, `ping`, Secure Boot)
 - ArchWiki, archinstall: <https://wiki.archlinux.org/title/Archinstall> (zusätzliche Pakete, Profile, Root-Passwort)
 - ArchWiki, iwd (`iwctl`): <https://wiki.archlinux.org/title/Iwd#iwctl>
+- ArchWiki, USB-Stick (macOS `dd`): <https://wiki.archlinux.org/title/USB_flash_installation_medium>
 - ArchWiki, zram: <https://wiki.archlinux.org/title/Zram> (Standardgröße: halber RAM, höchstens 4 GiB)
 - ArchWiki, greetd: <https://wiki.archlinux.org/title/Greetd> (`command = "tuigreet --cmd …"`)
 - Caelestia dots, README: <https://raw.githubusercontent.com/caelestia-dots/caelestia/main/README.md> (`caelestia install`, `greetd` mit `tuigreet`, `~/.config/hypr/` nie ändern)
 - Caelestia CLI, README: <https://raw.githubusercontent.com/caelestia-dots/cli/main/README.md> (`caelestia-cli` im AUR)
 - yay: <https://github.com/Jguer/yay> (Installation per `makepkg -si`)
-- tuigreet: <https://github.com/apognu/tuigreet> (Optionen `--time`, `--remember`, `--cmd`, Paket `greetd-tuigreet`)
-- Hyprland 0.57.2, hyprctl-Handbuch: <https://raw.githubusercontent.com/hyprwm/Hyprland/v0.57.2/docs/hyprctl.1.rst> (kein Befehl `configerrors`)
+- tuigreet: <https://github.com/tuigreet/tuigreet> (Optionen `--time`, `--remember`, `--cmd`, Paket `greetd-tuigreet`)
+- Hyprland 0.57.2, hyprctl-Handbuch: <https://raw.githubusercontent.com/hyprwm/Hyprland/v0.57.2/docs/hyprctl.1.rst> (unvollständig; `hyprctl configerrors` existiert trotzdem in 0.57.2, belegt durch `hyprctl/src/Strings.hpp` und `src/ipc/s1/Commands.cpp`)
