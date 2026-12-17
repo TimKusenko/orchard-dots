@@ -1,0 +1,37 @@
+# Orchard – Pakete aus den offiziellen Arch-Repos (ein Paket pro Zeile)
+
+# Compositor und Sitzung
+hyprland
+hyprlock
+hypridle
+hyprpolkitagent
+xdg-desktop-portal-hyprland
+
+# Oberfläche
+quickshell
+qt6-svg
+qt6-imageformats
+qt6-multimedia
+
+# Audio, Netzwerk, Helligkeit
+pipewire
+wireplumber
+networkmanager
+brightnessctl
+
+# Werkzeuge
+foot
+grim
+slurp
+wl-clipboard
+jq
+rsync
+openssh
+stow
+
+# Schriften
+inter-font
+ttf-jetbrains-mono-nerd
+
+# Sparsamkeit (komprimierter Arbeitsspeicher)
+zram-generator
