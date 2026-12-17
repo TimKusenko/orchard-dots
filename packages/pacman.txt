@@ -1,38 +1,5 @@
-# Orchard – Pakete aus den offiziellen Arch-Repos (ein Paket pro Zeile)
-
-# Compositor und Sitzung
-hyprland
-hyprlock
-hypridle
-hyprpolkitagent
-xdg-desktop-portal-hyprland
-
-# Oberfläche
-quickshell
-qt6-svg
-qt6-imageformats
-qt6-multimedia
-
-# Audio, Netzwerk, Helligkeit
-pipewire
-wireplumber
-networkmanager
-brightnessctl
-
-# Werkzeuge
-foot
-grim
-slurp
-wl-clipboard
-jq
-rsync
+# Orchard – zusätzliche Pakete aus den offiziellen Arch-Repos (ein Paket pro Zeile)
+# Nur, was Caelestia nicht mitbringt. Den Rest installiert `caelestia install`.
 openssh
-stow
-
-# Schriften
-inter-font
-ttf-jetbrains-mono-nerd
-
-# Sparsamkeit (komprimierter Arbeitsspeicher)
-# braucht /etc/systemd/zram-generator.conf (kommt mit der Installationsstufe)
-zram-generator
+rsync
+jq

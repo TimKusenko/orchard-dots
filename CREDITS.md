@@ -2,14 +2,20 @@
 
 Orchard ist unter der AGPL-3.0 lizenziert. Übernommene Teile werden hier mit Repo und Pfad aufgeführt.
 
+## Caelestia
+
+- Repo: https://github.com/caelestia-dots/shell
+- Lizenz: GPL-3.0
+- Übernommen: die komplette Caelestia-Shell **v2.6.0** als `git subtree` in `shell/` (Fork-Basis; Updates mit `dev/upstream-update.sh <tag>`)
+- Das Original-Plugin (AUR `caelestia-shell 2.6.0`) bleibt systemweit installiert; `shell/` überlagert nur die QML-Dateien.
+
 ## Serpantinum
 
 - Repo: https://github.com/ilyamiro/serpantinum
 - Lizenz: AGPL-3.0
 - Übernommene Dateien: bisher keine
 
-## Caelestia
+## Serpantinum-Wallpaper
 
-- Repo: https://github.com/caelestia-dots/shell
-- Lizenz: GPL-3.0
-- Übernommene Dateien: bisher keine
+- Repo: https://github.com/ilyamiro/shell-wallpapers
+- Lizenz: keine angegeben – deshalb **nur Download** auf das Gerät, die Bilder liegen nie in diesem Repo.
