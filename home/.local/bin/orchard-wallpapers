@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# orchard-wallpapers – lädt die Serpantinum-Hintergrundbilder (ilyamiro/shell-wallpapers).
+# Die Bilder liegen nie im Repo; sie werden nur geprüft und auf das Gerät kopiert.
+set -euo pipefail
+
+API="${ORCHARD_WALLPAPER_API:-https://api.github.com/repos/ilyamiro/shell-wallpapers/releases/latest}"
+ZIEL="${HOME}/Pictures/Wallpapers/serpantinum"
+
+usage() {
+  cat <<'USAGE'
+Aufruf: orchard-wallpapers [--ziel VERZEICHNIS]
+
+Lädt die Serpantinum-Hintergrundbilder (ca. 190 MB), prüft die Prüfsumme
+und kopiert nur neue Bilder nach ~/Pictures/Wallpapers/serpantinum.
+USAGE
+}
+
+fehler() {
+  echo "Fehler: $*" >&2
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ziel)
+      [ $# -ge 2 ] || {
+        echo "Fehler: --ziel braucht ein Verzeichnis." >&2
+        exit 2
+      }
+      ZIEL="$2"
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Fehler: unbekannte Option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [ "$(id -u)" = "0" ]; then
+  fehler "Dieses Skript darf nicht als root laufen. Bitte als normaler Benutzer starten."
+fi
+
+for tool in curl jq tar; do
+  command -v "$tool" >/dev/null 2>&1 || fehler "Das Werkzeug '$tool' fehlt. Bitte installieren."
+done
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else
+  fehler "Weder sha256sum noch shasum gefunden – die Prüfsumme kann nicht geprüft werden."
+fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/orchard-wallpapers.XXXXXX")" || fehler "Temporäres Verzeichnis konnte nicht angelegt werden."
+PARTIAL=""
+cleanup() {
+  [ -z "$PARTIAL" ] || rm -f "$PARTIAL"
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+echo "Suche das neueste Release …"
+curl -fsSL --retry 2 -o "$WORK/release.json" "$API" ||
+  fehler "Die Release-Informationen konnten nicht geladen werden. Besteht eine Internetverbindung?"
+
+asset_url() {
+  jq -r --arg n "$1" '[.assets[]? | select(.name == $n) | .browser_download_url][0] // empty' "$WORK/release.json" 2>/dev/null
+}
+TAR_URL="$(asset_url wallpapers.tar.gz)"
+SUMS_URL="$(asset_url SHA256SUMS)"
+[ -n "$TAR_URL" ] && [ -n "$SUMS_URL" ] ||
+  fehler "Im Release fehlen wallpapers.tar.gz oder SHA256SUMS."
+
+echo "Lade die Bilder herunter (ca. 190 MB) …"
+curl -fsSL --retry 2 -o "$WORK/SHA256SUMS" "$SUMS_URL" ||
+  fehler "SHA256SUMS konnte nicht geladen werden."
+curl -fSL --retry 2 -o "$WORK/wallpapers.tar.gz" "$TAR_URL" ||
+  fehler "Der Download von wallpapers.tar.gz ist fehlgeschlagen."
+
+echo "Prüfe die Prüfsumme …"
+SOLL="$(awk '$2 == "wallpapers.tar.gz" || $2 == "*wallpapers.tar.gz" { print $1; exit }' "$WORK/SHA256SUMS")"
+[ -n "$SOLL" ] || fehler "In SHA256SUMS steht keine Prüfsumme für wallpapers.tar.gz."
+IST="$(sha_of "$WORK/wallpapers.tar.gz")"
+[ "$SOLL" = "$IST" ] ||
+  fehler "Die Prüfsumme stimmt nicht (erwartet $SOLL, erhalten $IST). Es wurde nichts kopiert."
+
+echo "Entpacke …"
+mkdir "$WORK/entpackt"
+# Nur sichere Einträge entpacken: keine absoluten Pfade, kein "..".
+tar -tzf "$WORK/wallpapers.tar.gz" >"$WORK/alle.txt" 2>/dev/null ||
+  fehler "Das Archiv ist beschädigt. Es wurde nichts kopiert."
+grep -Ev '(^|/)\.\.(/|$)|^/' "$WORK/alle.txt" >"$WORK/sicher.txt" || true
+if [ -s "$WORK/sicher.txt" ]; then
+  (cd "$WORK/entpackt" && tar -xzf "$WORK/wallpapers.tar.gz" -T "$WORK/sicher.txt") 2>/dev/null ||
+    fehler "Das Archiv konnte nicht entpackt werden. Es wurde nichts kopiert."
+fi
+
+# Bilder in beliebiger Tiefe, nur reguläre Dateien (keine Symlinks/Geräte), nach Dateiname.
+find "$WORK/entpackt" -type f -print >"$WORK/dateien.txt"
+mkdir -p "$ZIEL" || fehler "Zielverzeichnis $ZIEL konnte nicht angelegt werden."
+
+NEU=0
+while IFS= read -r datei; do
+  name="${datei##*/}"
+  case "$name" in
+    .* | -* | *..*) continue ;;
+  esac
+  ext="$(printf '%s' "${name##*.}" | tr '[:upper:]' '[:lower:]')"
+  case "$ext" in
+    jpg | jpeg | png | webp | gif) ;;
+    *) continue ;;
+  esac
+  if [ -e "$ZIEL/$name" ] || [ -L "$ZIEL/$name" ]; then
+    continue
+  fi
+  PARTIAL="$ZIEL/.orchard-wallpapers.$$.tmp"
+  cp -- "$datei" "$PARTIAL" || fehler "Kopieren nach $ZIEL ist fehlgeschlagen."
+  mv -- "$PARTIAL" "$ZIEL/$name"
+  PARTIAL=""
+  NEU=$((NEU + 1))
+done <"$WORK/dateien.txt"
+
+GESAMT=0
+for f in "$ZIEL"/*; do
+  [ -f "$f" ] && GESAMT=$((GESAMT + 1))
+done
+
+echo "$NEU neue Bilder in $ZIEL (insgesamt $GESAMT)."

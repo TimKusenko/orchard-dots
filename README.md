@@ -44,6 +44,19 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 - `~/.config/hypr/` wird **nie** angefasst – das gehört Caelestia.
 - Ändert sich eine `hypr-*.lua`, lädt der Sync Hyprland per `hyprctl reload` neu; Quickshell lädt selbst neu.
 
+## Hintergrundbilder
+
+`orchard-wallpapers` lädt die Serpantinum-Hintergrundbilder (ca. 190 MB) vom neuesten Release von `ilyamiro/shell-wallpapers`, prüft die Prüfsumme und kopiert nur neue Bilder nach `~/Pictures/Wallpapers/serpantinum` (Caelestia liest diesen Ordner samt Unterordnern).
+
+```
+orchard-wallpapers                 # Standardziel
+orchard-wallpapers --ziel ~/Bilder # anderes Ziel
+```
+
+- Läuft als normaler Benutzer (nie als root); `dev/sync.sh` legt das Skript nach `~/.local/bin/`.
+- Bei Netz- oder Prüfsummenfehler bleibt das Ziel unverändert. Mehrfaches Ausführen lädt nichts doppelt, eigene Bilder bleiben unberührt.
+- Die Bildrechte bleiben bei den Urhebern; die Bilder liegen nie in diesem Repo.
+
 ## Tests
 
 ```

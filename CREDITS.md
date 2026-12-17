@@ -18,4 +18,4 @@ Orchard ist unter der AGPL-3.0 lizenziert. Übernommene Teile werden hier mit Re
 ## Serpantinum-Wallpaper
 
 - Repo: https://github.com/ilyamiro/shell-wallpapers
-- Lizenz: keine angegeben – deshalb **nur Download** auf das Gerät, die Bilder liegen nie in diesem Repo.
+- Lizenz: keine angegeben – deshalb **nur Download** auf das Gerät, die Bilder liegen nie in diesem Repo. Das Skript `orchard-wallpapers` lädt sie vom Release und prüft die SHA-256-Summe; die Rechte bleiben bei den Urhebern.
