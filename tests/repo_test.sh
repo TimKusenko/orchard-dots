@@ -54,4 +54,19 @@ else
   assert_eq "config.example.json == defaults()" "ja" "nein"
 fi
 
+ACER="$ROOT/docs/ACER-INSTALLATION.md"
+assert_file "$ACER"
+for needle in "linux-lts" "caelestia install" "sshd" "zram" "ping -c 3 archlinux.org" "pacman -Q caelestia-shell" "ssh acer true"; do
+  if grep -qF -- "$needle" "$ACER" 2>/dev/null; then
+    assert_eq "ACER-INSTALLATION enthält '$needle'" "ja" "ja"
+  else
+    assert_eq "ACER-INSTALLATION enthält '$needle'" "ja" "nein"
+  fi
+done
+if grep -qF "docs/ACER-INSTALLATION.md" "$ROOT/README.md" 2>/dev/null; then
+  assert_eq "README verlinkt die Acer-Checkliste" "ja" "ja"
+else
+  assert_eq "README verlinkt die Acer-Checkliste" "ja" "nein"
+fi
+
 finish

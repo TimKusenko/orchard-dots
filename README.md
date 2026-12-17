@@ -6,6 +6,10 @@ Eigene Dotfiles für Arch Linux mit Hyprland und Quickshell – ein macOS-/iOS-i
 
 Inspiriert von [Serpantinum](https://github.com/ilyamiro/serpantinum) und [Caelestia](https://github.com/caelestia-dots/shell). Siehe `CREDITS.md`.
 
+## Installation auf dem Acer
+
+Arch Linux und Caelestia Schritt für Schritt einrichten: [docs/ACER-INSTALLATION.md](docs/ACER-INSTALLATION.md).
+
 ## Leistungsstufen
 
 `sparsam`, `ausgewogen` (Standard) und `voll`.
