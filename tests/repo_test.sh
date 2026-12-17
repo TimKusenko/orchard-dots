@@ -25,34 +25,32 @@ for f in pacman aur; do
 done
 
 pk="$(strip "$ROOT/packages/pacman.txt")"
-for need in hyprland hyprlock hypridle quickshell jq rsync inter-font; do
+for need in openssh rsync jq; do
   if printf '%s\n' "$pk" | grep -qx "$need"; then
     assert_eq "pacman.txt enthält $need" "ja" "ja"
   else
     assert_eq "pacman.txt enthält $need" "ja" "nein"
   fi
 done
+assert_eq "pacman.txt enthält nur noch Pakete, die Caelestia nicht mitbringt" "jq openssh rsync" "$(printf '%s\n' "$pk" | sort | tr '\n' ' ' | sed 's/ $//')"
 
-QS="$ROOT/home/.config/quickshell/orchard"
-assert_file "$QS/config/qmldir"
-assert_file "$QS/config/Config.qml"
-assert_file "$QS/config/Theme.qml"
-assert_file "$QS/shell.qml"
-for line in "singleton Config 1.0 Config.qml" "singleton Theme 1.0 Theme.qml"; do
-  if grep -qxF "$line" "$QS/config/qmldir" 2>/dev/null; then
-    assert_eq "qmldir enthält '$line'" "ja" "ja"
-  else
-    assert_eq "qmldir enthält '$line'" "ja" "nein"
-  fi
-done
-
-EX="$ROOT/home/.config/orchard/config.example.json"
-assert_file "$EX"
-if [ -f "$EX" ] && node "$ROOT/tests/js/example_matches.mjs" "$EX" 2>/dev/null; then
-  assert_eq "config.example.json == defaults()" "ja" "ja"
+# Weg A: Caelestia-Fork liegt in shell/, die eigene Hypr/QML-Schicht ist weg.
+assert_file "$ROOT/shell/shell.qml"
+assert_not_file "$ROOT/home/.config/hypr"
+assert_not_file "$ROOT/home/.config/quickshell/orchard"
+assert_not_file "$ROOT/home/.config/orchard"
+assert_not_file "$ROOT/home/.local/bin/orchard-profile"
+assert_not_file "$ROOT/tests/lua"
+assert_not_file "$ROOT/tests/js"
+if grep -qF "v2.6.0" "$ROOT/CREDITS.md" 2>/dev/null; then
+  assert_eq "CREDITS nennt Caelestia v2.6.0" "ja" "ja"
 else
-  assert_eq "config.example.json == defaults()" "ja" "nein"
+  assert_eq "CREDITS nennt Caelestia v2.6.0" "ja" "nein"
 fi
+UP="$ROOT/dev/upstream-update.sh"
+assert_file "$UP"
+bash "$UP" >/dev/null 2>&1
+assert_eq "upstream-update.sh ohne Argument: Exit 1" "1" "$?"
 
 ACER="$ROOT/docs/ACER-INSTALLATION.md"
 assert_file "$ACER"
