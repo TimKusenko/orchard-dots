@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prüft dev/sync.sh gegen ein lokales Zielverzeichnis (ORCHARD_TARGET=/pfad).
+# Prüft dev/sync.sh gegen ein lokales Zielverzeichnis (ORCHARD_TARGET=/pfad)
+# und ein kleines Fake-Repo (ORCHARD_REPO), damit die Tests schnell bleiben.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=tests/lib.sh
 . "$ROOT/tests/lib.sh"
@@ -8,9 +9,23 @@ SYNC="$ROOT/dev/sync.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# HINWEIS (Task 2, Weg A): Alle Prüfungen, die home/.config/hypr, quickshell/orchard und
-# Animations-Symlink voraussetzen, sind entfernt, weil home/ weg ist. Task 3 schreibt
-# dev/sync.sh und diese Datei neu (shell/ + overlay/, .vor-orchard-Sicherung, Löschgrenzen).
+# Fake-Repo: shell/ (mit build/), overlay/caelestia/ und home/.local/bin.
+REPO="$TMP/repo"
+mkdir -p "$REPO/shell/modules" "$REPO/shell/build" "$REPO/overlay/caelestia" "$REPO/home/.local/bin"
+echo "// shell" >"$REPO/shell/shell.qml"
+echo "// modul" >"$REPO/shell/modules/a.qml"
+echo "artefakt" >"$REPO/shell/build/x.o"
+echo "gitkram" >"$REPO/shell/.gitignore"
+echo '{"orchard":true}' >"$REPO/overlay/caelestia/shell.json"
+echo "return {}" >"$REPO/overlay/caelestia/hypr-vars.lua"
+echo "-- user" >"$REPO/overlay/caelestia/hypr-user.lua"
+echo '#!/bin/sh' >"$REPO/home/.local/bin/orchard-tool"
+
+run_sync() { # run_sync <ziel> [args…]
+  local t="$1"
+  shift
+  ORCHARD_REPO="$REPO" ORCHARD_TARGET="$t" bash "$SYNC" "$@" 2>&1
+}
 
 # --- Ziel nicht erreichbar ----------------------------------------------
 err="$(ORCHARD_TARGET="nichtda.invalid:" bash "$SYNC" 2>&1 >/dev/null)"
@@ -34,5 +49,110 @@ case "$err" in
   *) ok=nein ;;
 esac
 assert_eq "--watch ohne fswatch: Installationshinweis" "ja" "$ok"
+
+# --- Grundfall: shell/ → quickshell/caelestia mit --delete ----------------
+T="$TMP/ziel"
+mkdir -p "$T/.config/quickshell/caelestia" "$T/.config/quickshell/andere" \
+  "$T/.config/caelestia/monitors/DP-1" "$T/.config/hypr"
+echo x >"$T/.config/quickshell/caelestia/alt.qml"
+echo x >"$T/.config/quickshell/andere/x.qml"
+echo '{"monitor":1}' >"$T/.config/caelestia/monitors/DP-1/shell.json"
+echo '{"state":1}' >"$T/.config/caelestia/state.json"
+echo "hypr-original" >"$T/.config/hypr/hyprland.lua"
+
+run_sync "$T" >/dev/null
+assert_eq "Sync endet mit Exit 0" "0" "$?"
+assert_file "$T/.config/quickshell/caelestia/shell.qml"
+assert_file "$T/.config/quickshell/caelestia/modules/a.qml"
+assert_not_file "$T/.config/quickshell/caelestia/alt.qml"
+assert_file "$T/.config/quickshell/andere/x.qml"
+assert_not_file "$T/.config/quickshell/caelestia/build"
+assert_not_file "$T/.config/quickshell/caelestia/.gitignore"
+assert_eq "Monitor-Datei unverändert" '{"monitor":1}' "$(cat "$T/.config/caelestia/monitors/DP-1/shell.json")"
+assert_eq "state.json unverändert" '{"state":1}' "$(cat "$T/.config/caelestia/state.json")"
+assert_eq "Overlay shell.json angekommen" '{"orchard":true}' "$(cat "$T/.config/caelestia/shell.json")"
+assert_file "$T/.config/caelestia/hypr-vars.lua"
+assert_file "$T/.config/caelestia/hypr-user.lua"
+assert_file "$T/.local/bin/orchard-tool"
+assert_eq "hypr/ unverändert (Datei)" "hypr-original" "$(cat "$T/.config/hypr/hyprland.lua")"
+assert_eq "hypr/ unverändert (Inhalt)" "hyprland.lua" "$(ls -A "$T/.config/hypr")"
+assert_not_file "$T/.config/caelestia/shell.json.vor-orchard"
+
+
+# --- Erster Sync auf leerem Ziel legt kein hypr/ an --------------------------
+L="$TMP/ziel-leer"
+mkdir -p "$L"
+run_sync "$L" >/dev/null
+assert_not_file "$L/.config/hypr"
+assert_file "$L/.config/caelestia/.orchard-erstlauf"
+assert_not_file "$L/.config/caelestia/shell.json.vor-orchard"
+
+# --- Vorhandene abweichende Datei wird einmalig gesichert ------------------
+E="$TMP/ziel-eigen"
+mkdir -p "$E/.config/caelestia"
+echo '{"meins":1}' >"$E/.config/caelestia/shell.json"
+echo "-- meine vars" >"$E/.config/caelestia/hypr-vars.lua"
+cp "$REPO/overlay/caelestia/hypr-user.lua" "$E/.config/caelestia/hypr-user.lua"
+run_sync "$E" >/dev/null
+assert_eq "shell.json.vor-orchard enthält das Alte" '{"meins":1}' "$(cat "$E/.config/caelestia/shell.json.vor-orchard" 2>/dev/null)"
+assert_eq "hypr-vars.lua.vor-orchard enthält das Alte" "-- meine vars" "$(cat "$E/.config/caelestia/hypr-vars.lua.vor-orchard" 2>/dev/null)"
+assert_eq "shell.json durch Overlay ersetzt" '{"orchard":true}' "$(cat "$E/.config/caelestia/shell.json")"
+assert_not_file "$E/.config/caelestia/hypr-user.lua.vor-orchard"
+# Zweiter Sync überschreibt die Sicherung nicht
+echo '{"zwischendurch":1}' >"$E/.config/caelestia/shell.json"
+run_sync "$E" >/dev/null
+assert_eq "Sicherung bleibt die erste" '{"meins":1}' "$(cat "$E/.config/caelestia/shell.json.vor-orchard")"
+
+# --- --dry-run ----------------------------------------------------------
+D="$TMP/trocken"
+mkdir -p "$D"
+out="$(run_sync "$D" --dry-run)"
+assert_eq "--dry-run endet mit Exit 0" "0" "$?"
+assert_eq "--dry-run legt nichts an" "" "$(ls -A "$D")"
+case "$out" in
+  *"Probelauf – nichts geändert"*) ok=ja ;;
+  *) ok=nein ;;
+esac
+assert_eq "--dry-run: Probelauf-Meldung" "ja" "$ok"
+case "$out" in
+  *"shell.qml"*) ok=ja ;;
+  *) ok=nein ;;
+esac
+assert_eq "--dry-run: Liste enthält shell.qml" "ja" "$ok"
+
+# --- Reload nur bei geänderter hypr-*.lua -----------------------------------
+R="$TMP/ziel-reload"
+mkdir -p "$R"
+run_sync "$R" >/dev/null
+out="$(run_sync "$R")"
+case "$out" in
+  *"Hyprland unverändert"*) ok=ja ;;
+  *) ok=nein ;;
+esac
+assert_eq "Reload: ohne Änderung unverändert" "ja" "$ok"
+echo "return { x = 1 }" >"$REPO/overlay/caelestia/hypr-vars.lua"
+out="$(run_sync "$R")"
+case "$out" in
+  *"Hyprland neu geladen"*) ok=ja ;;
+  *) ok=nein ;;
+esac
+assert_eq "Reload: hypr-vars.lua geändert → neu geladen" "ja" "$ok"
+echo '{"orchard":false}' >"$REPO/overlay/caelestia/shell.json"
+out="$(run_sync "$R")"
+case "$out" in
+  *"Hyprland unverändert"*) ok=ja ;;
+  *) ok=nein ;;
+esac
+assert_eq "Reload: nur shell.json geändert → unverändert" "ja" "$ok"
+
+# --- Echtes Repo: shell.qml kommt an --------------------------------------
+if [ -f "$ROOT/shell/shell.qml" ]; then
+  Z="$TMP/ziel-echt"
+  mkdir -p "$Z"
+  ORCHARD_TARGET="$Z" bash "$SYNC" >/dev/null 2>&1
+  assert_eq "Echtes Repo: Exit 0" "0" "$?"
+  assert_file "$Z/.config/quickshell/caelestia/shell.qml"
+  assert_file "$Z/.config/caelestia/shell.json"
+fi
 
 finish

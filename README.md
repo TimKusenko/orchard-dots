@@ -29,7 +29,19 @@ Neue Caelestia-Version holen: `dev/upstream-update.sh v2.x.y` (Arbeitsbaum muss 
 
 ## Live entwickeln
 
-Wird im nächsten Schritt (Task 3, neuer Live-Sync für `shell/` und `overlay/`) neu geschrieben.
+Vom Mac aus gelangen Änderungen live auf den Acer (SSH-Alias `acer`, siehe `docs/`):
+
+```
+dev/sync.sh            # einmal synchronisieren
+dev/sync.sh --watch    # bei jeder Änderung automatisch (braucht fswatch)
+dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
+```
+
+- `shell/` → `~/.config/quickshell/caelestia/` (mit Löschen; `build/` und `.git*` bleiben außen vor).
+- `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). Dort liegen unsere Anpassungen: `shell.json`, `hypr-vars.lua`, `hypr-user.lua`.
+- Existiert eine abweichende Datei schon, sichert der erste Sync sie einmalig als `<name>.vor-orchard`.
+- `~/.config/hypr/` wird **nie** angefasst – das gehört Caelestia.
+- Ändert sich eine `hypr-*.lua`, lädt der Sync Hyprland per `hyprctl reload` neu; Quickshell lädt selbst neu.
 
 ## Tests
 

@@ -1,0 +1,2 @@
+-- Orchard: eigene Hyprland-Anweisungen für Caelestia (Startpunkt für Etappe 3).
+-- Diese Datei ist absichtlich leer; Einträge kommen später hinzu.
