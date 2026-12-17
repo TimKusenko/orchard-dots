@@ -33,4 +33,25 @@ for need in hyprland hyprlock hypridle quickshell jq rsync inter-font; do
   fi
 done
 
+QS="$ROOT/home/.config/quickshell/orchard"
+assert_file "$QS/config/qmldir"
+assert_file "$QS/config/Config.qml"
+assert_file "$QS/config/Theme.qml"
+assert_file "$QS/shell.qml"
+for line in "singleton Config 1.0 Config.qml" "singleton Theme 1.0 Theme.qml"; do
+  if grep -qxF "$line" "$QS/config/qmldir" 2>/dev/null; then
+    assert_eq "qmldir enthält '$line'" "ja" "ja"
+  else
+    assert_eq "qmldir enthält '$line'" "ja" "nein"
+  fi
+done
+
+EX="$ROOT/home/.config/orchard/config.example.json"
+assert_file "$EX"
+if [ -f "$EX" ] && node "$ROOT/tests/js/example_matches.mjs" "$EX" 2>/dev/null; then
+  assert_eq "config.example.json == defaults()" "ja" "ja"
+else
+  assert_eq "config.example.json == defaults()" "ja" "nein"
+fi
+
 finish

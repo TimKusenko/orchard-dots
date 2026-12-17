@@ -1,0 +1,20 @@
+{
+  "performance": "ausgewogen",
+  "appearance": {
+    "mode": "dark",
+    "accent": "#0A84FF",
+    "radius": 14,
+    "font": "Inter",
+    "fontSize": 13
+  },
+  "modules": {
+    "bar": "apple",
+    "dock": "apple",
+    "launcher": "spotlight",
+    "controlCenter": "apple",
+    "wallpaperPicker": "carousel"
+  },
+  "paths": {
+    "wallpapers": "~/Pictures/Wallpapers"
+  }
+}
