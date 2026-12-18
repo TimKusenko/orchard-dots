@@ -131,9 +131,23 @@ Die Symbole verschwinden ohne Neustart. Falls nicht: `caelestia shell -k` und da
 
 Ob der Stil gut aussieht, lässt sich nur auf dem Gerät beurteilen; die Tests prüfen nur die Dateien. Alles im laufenden Desktop ausführen, nicht in der Text-Konsole.
 
+Lief die Installation in der Text-Konsole, ist der erste Befehl Pflicht: Erst im Desktop bekommen die Fensterrahmen die neuen Farben.
+
+```
+~/.local/bin/orchard-style apple --dunkel
+```
+
+Zuerst die Farben. Ihr Weg ist bisher nur am Quelltext geprüft; klappt hier etwas nicht, sofort melden (zurück: `~/.local/bin/orchard-style standard`).
+
+- [ ] Der Befehl endet mit „Stil apple ist aktiv“, ohne „Hinweis:“. Die Fensterrahmen haben die neue Farbe.
+- [ ] Hintergrundbild über den Launcher wechseln: Das Bild wechselt, die Farben bleiben, keine Fehlermeldung.
+- [ ] In den Einstellungen der Shell zwischen hell und dunkel umschalten: geht in beide Richtungen.
+- [ ] Im Launcher ein anderes Farbschema wählen: geht. Danach `~/.local/bin/orchard-style apple --dunkel`: Apple-Farben sind wieder da.
+
+Dann Schrift und Form:
+
 ```
 ~/.local/bin/orchard-style --liste
-~/.local/bin/orchard-style apple --dunkel
 fc-match Inter
 hyprctl -i 0 configerrors
 ```
@@ -144,7 +158,6 @@ hyprctl -i 0 configerrors
 - [ ] Rahmen ist schmaler, Ecken von Rahmen, Feldern und Fenstern wirken stimmig.
 - [ ] Felder (Launcher, Dashboard) gleiten ohne Nachfedern auf.
 - [ ] Glas: Hintergrund schimmert weich durch, Text bleibt gut lesbar – auch vor einem hellen und einem bunten Bild.
-- [ ] Fensterrahmen haben die neue Farbe. Falls nicht (Installation lief in der Text-Konsole): `orchard-style apple` im Desktop einmal wiederholen.
 
 Hell:
 
@@ -153,12 +166,6 @@ Hell:
 ```
 
 - [ ] Shell, Dateimanager und ein neues Terminal sind hell und gut lesbar. Blaue Knöpfe haben weiße Schrift (im dunklen Modus sehr dunkle, wegen des Kontrasts).
-
-Farben und Bilder:
-
-- [ ] Hintergrundbild über den Launcher wechseln: Das Bild wechselt, die Farben bleiben, keine Fehlermeldung.
-- [ ] In den Einstellungen der Shell zwischen hell und dunkel umschalten: geht in beide Richtungen.
-- [ ] Im Launcher ein anderes Farbschema wählen: geht. Danach `orchard-style apple`: Apple-Farben sind wieder da.
 
 Flüssigkeit (jede Stufe ein paar Minuten benutzen, Launcher und Arbeitsflächen schnell wechseln):
 

@@ -218,6 +218,50 @@ assert_eq "Änderung nach apple: Stand davor zurück" "$vorher" "$(stand "$H")"
 assert_eq "Änderung nach apple: liegt in der Ablage" "1" "$(cat "$H"/.local/share/orchard-dots-backup/stil-*/shell.json | jq .danach)"
 assert_eq "Änderung nach apple: Ablage wird genannt" "ja" "$(has "$OUT" "orchard-dots-backup/stil-")"
 
+# --- eigene Änderung, dann noch einmal apple: nichts geht still verloren ---
+neu zweimal
+vorher="$(stand "$H")"
+stil "$H" apple
+jq '.danach = 1 | .appearance.font.clock = "Meine"' "$H/$C/shell.json" >"$H/x" && mv "$H/x" "$H/$C/shell.json"
+stil "$H" apple --leistung sparsam
+stil "$H" apple --dunkel
+assert_eq "zweimal apple: eigener Schlüssel bleibt, Stil gilt" '[1,"Inter"]' "$(wert shell.json '[.danach,.appearance.font.clock]')"
+stil "$H" standard
+assert_eq "zweimal apple: Stand davor zurück" "0 $vorher" "$RC $(stand "$H")"
+AB="$(echo "$H"/.local/share/orchard-dots-backup/stil-*)"
+assert_eq "zweimal apple: letzte Fassung in der Ablage" "1" "$(jq .danach "$AB/shell.json" 2>/dev/null)"
+assert_eq "zweimal apple: auch der vom Stil überschriebene Wert" "Meine" "$(jq -r .appearance.font.clock "$AB/shell.json.1" 2>/dev/null)"
+assert_eq "zweimal apple: Ablage genannt, nur Geändertes darin" "ja shell.json shell.json.1" "$(has "$OUT" "$AB: shell.json") $(cd "$AB" 2>/dev/null && echo *)"
+
+# --- unterbrochen: gilt nicht als aktiv, der zweite Lauf vollendet ---
+neu unterbrochen
+vorher="$(stand "$H")"
+chmod 555 "$H/.local/state/caelestia"
+stil "$H" apple
+chmod 755 "$H/.local/state/caelestia"
+assert_eq "unterbrochen: Exit 1, shell.json schon geschrieben" "1 Inter" "$RC $(wert shell.json .appearance.font.clock | tr -d '"')"
+assert_eq "unterbrochen: nicht als aktiv gemerkt" "nein" "$([ -e "$H/$C/.orchard-stil/stil" ] && echo ja || echo nein)"
+stil "$H" apple
+assert_eq "unterbrochen: zweiter Lauf vollendet" "0 apple apple" "$RC $(cat "$H/$C/.orchard-stil/stil") $(basename "$(jq -r .name "$H/$S")")"
+stil "$H" standard
+assert_eq "unterbrochen: Sicherung war noch das Original" "$vorher" "$(stand "$H")"
+assert_eq "unterbrochen: keine Ablage, nichts Eigenes" "nein" "$([ -e "$H/.local/share/orchard-dots-backup" ] && echo ja || echo nein)"
+stil "$H" apple
+chmod 555 "$H/.local/state/caelestia"
+stil "$H" apple --dunkel
+chmod 755 "$H/.local/state/caelestia"
+assert_eq "Wechsel unterbrochen: auch nicht mehr aktiv" "1 nein" "$RC $([ -e "$H/$C/.orchard-stil/stil" ] && echo ja || echo nein)"
+
+# --- Ablage scheitert: kein leerer Ordner, nichts geändert ---
+neu ablage
+stil "$H" apple
+echo '{"neu":1}' >"$H/$C/shell.json"
+chmod 000 "$H/$C/shell.json"
+stil "$H" standard
+chmod 644 "$H/$C/shell.json"
+assert_eq "Ablage scheitert: Exit 1, Stil bleibt" "1 apple" "$RC $(cat "$H/$C/.orchard-stil/stil")"
+assert_eq "Ablage scheitert: kein stil-Ordner bleibt" "" "$(find "$H/.local/share/orchard-dots-backup" -name 'stil-*' 2>/dev/null)"
+
 # --- Symlink (z. B. aus einer eigenen Dotfiles-Verwaltung) ---
 neu link
 mv "$H/$C/shell.json" "$H/echt.json"
@@ -255,6 +299,7 @@ neu eigen
 printf 'return { terminal = "kitty" }\n' >"$H/$C/hypr-vars.lua"
 stil "$H" apple
 assert_eq "eigene hypr-vars.lua bleibt" '0 return { terminal = "kitty" }' "$RC $(cat "$H/$C/hypr-vars.lua")"
+assert_eq "eigene hypr-vars.lua: Leistung gilt nur in der Shell" "ja" "$(has "$OUT" "Leistung normal nur in der Shell")"
 assert_eq "eigene hypr-vars.lua: Hinweis auf die Vorlage" "ja" "$(has "$OUT" "$A/hypr-vars.lua")"
 printf 'return { terminal = "foot" }\n' >"$H/$C/hypr-vars.lua"
 stil "$H" standard
@@ -266,6 +311,9 @@ assert_eq "hypr-vars.lua aus dem Overlay wird ersetzt" "1" "$(grep -c windowRoun
 echo "-- von mir" >>"$H/$C/hypr-vars.lua"
 stil "$H" apple --leistung sparsam
 assert_eq "angepasste Orchard-hypr-vars.lua bleibt" "-- von mir" "$(tail -n1 "$H/$C/hypr-vars.lua")"
+assert_eq "angepasst: sagt, welche Zeile zu ändern ist" "ja ja" "$(has "$OUT" 'local leistung = "sparsam"') $(has "$OUT" "Leistung sparsam nur in der Shell")"
+stil "$H" apple --leistung normal
+assert_eq "angepasst, Zeile passt schon: keine Einschränkung" "nein nein" "$(has "$OUT" 'local leistung =') $(has "$OUT" "nur in der Shell")"
 
 # --- Leistungsstufen ---
 neu stufen
@@ -287,6 +335,7 @@ stil "$H" apple --performance high
 pruefe_stufe schoen '[true,0.75,0.8]' "true 3 true"
 stil "$H" apple --performance low
 pruefe_stufe sparsam '[false,0.85,0.5]' "false nil false"
+assert_eq "Stufe: Schlussmeldung ohne Einschränkung" "ja nein" "$(has "$OUT" "Leistung sparsam,") $(has "$OUT" "nur in der Shell")"
 stil "$H" --liste
 assert_eq "--liste zeigt, was aktiv ist" "ja" "$(has "$OUT" "aktiv, Leistung sparsam")"
 
@@ -295,6 +344,25 @@ neu cli
 STUB_CAELESTIA_RC=1 stil "$H" apple
 assert_eq "CLI-Fehler: Exit 0 mit Hinweis" "0 ja" "$RC $(has "$OUT" "Hinweis:")"
 assert_eq "CLI-Fehler: scheme.json steht" "$H/.local/share/orchard-style/schemes/apple" "$(jq -r .name "$H/$S")"
+
+# --- CLI hängt (startet Browser und wartet): Zeitgrenze, falls es timeout gibt ---
+ZEIT="$TMP/zeit"
+mkdir -p "$ZEIT"
+cat >"$ZEIT/timeout" <<'S'
+#!/bin/sh
+echo "timeout $*" >>"$STUB_LOG"
+[ -z "${STUB_HAENGT:-}" ] || exit 124
+while [ "$1" != caelestia ]; do shift; done
+exec "$@"
+S
+chmod +x "$ZEIT/timeout"
+neu zeit
+STUBS="$ZEIT:$STUBS" stil "$H" apple
+assert_eq "timeout: umschließt die CLI" "0 1 1 nein" "$RC $(grep -c '^timeout .*caelestia scheme set -m light$' "$H.log") $(grep -c '^caelestia' "$H.log") $(has "$OUT" "Hinweis:")"
+STUB_HAENGT=1 STUBS="$ZEIT:$STUBS" stil "$H" apple
+assert_eq "Zeit um: Exit 0, Hinweis mit Befehl, Stil aktiv" "0 ja ja apple" "$RC $(has "$OUT" "nicht fertig geworden") $(has "$OUT" "caelestia scheme set -m light") $(cat "$H/$C/.orchard-stil/stil")"
+STUB_HAENGT=1 STUBS="$ZEIT:$STUBS" stil "$H" standard
+assert_eq "Zeit um: standard läuft zu Ende" "0 gruvbox" "$RC $(jq -r .name "$H/$S")"
 
 # --- Schreibfehler: keine halbe Sache ohne Meldung ---
 neu schreibschutz

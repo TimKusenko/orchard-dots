@@ -930,16 +930,62 @@ run_install "$H" --ja --ohne-bilder
 run_uninstall "$H"
 assert_eq "Sync+Stil vorher: uninstall räumt die Einstellungen weg" "0 " "$RC $(stand "$H" | awk '{print $3}' | grep -E 'shell\.json|tokens|hypr-vars|scheme|orchard-stil|share/orchard-style')"
 
-# --- zuruecksetzen.sh holt auch die Farben zurück (scheme.json liegt nicht in ~/.config) ---
-H="$TMP/h-stil-reset"
+# --- eigene Änderung, Stil erneut gesetzt, dann uninstall: Änderung liegt in der Ablage ---
+H="$TMP/h-stil-zweimal"
+make_home "$H"
+run_install "$H" --ja --ohne-bilder
+jq '.danach = 1' "$H/.config/caelestia/shell.json" >"$H.x" && mv "$H.x" "$H/.config/caelestia/shell.json"
+run_install "$H" --ja --ohne-bilder --stil apple
+run_uninstall "$H"
+assert_eq "uninstall nach zweimal Stil: Exit 0, altes shell.json" '0 {"meins":1}' "$RC $(cat "$H/.config/caelestia/shell.json")"
+assert_eq "uninstall nach zweimal Stil: Änderung in der Ablage, genannt" "1 ja" \
+  "$(jq .danach "$H"/.local/share/orchard-dots-backup/stil-*/shell.json 2>/dev/null) $(has "$OUT" "orchard-dots-backup/stil-")"
+
+# --- Stil beim ersten Mal unterbrochen: die nächste Installation vollendet ihn ---
+H="$TMP/h-stil-unterbrochen"
 make_home "$H"
 mkdir -p "$H/.local/state/caelestia"
-echo '{"name":"nord","mode":"dark"}' >"$H/.local/state/caelestia/scheme.json"
+chmod 555 "$H/.local/state/caelestia"
 run_install "$H" --ja --ohne-bilder
-OUT="$(PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" STUB_LOG="$H.log" bash "$REPO/zuruecksetzen.sh" --ja 2>&1 </dev/null)"
-assert_eq "zuruecksetzen: Exit 0" "0" "$?"
+chmod 755 "$H/.local/state/caelestia"
+assert_eq "Stil unterbrochen: Installation läuft weiter" "0 ja" "$RC $(has "$OUT" "nicht vollständig angewendet")"
+run_install "$H" --ja --ohne-bilder
+assert_eq "Stil unterbrochen: nächste Installation vollendet ihn" "0 apple ja" \
+  "$RC $(cat "$H/.config/caelestia/.orchard-stil/stil" 2>/dev/null) $([ -f "$H/.local/state/caelestia/scheme.json" ] && echo ja || echo nein)"
+assert_eq "Stil unterbrochen: Sicherung ist das Original" '{"meins":1}' "$(cat "$H/.config/caelestia/.orchard-stil/vorher/shell.json")"
+
+# --- zuruecksetzen.sh holt auch die Farben zurück (sie liegen nicht in ~/.config) ---
+H="$TMP/h-stil-reset"
+make_home "$H"
+Z="$H/.local/state/caelestia"
+mkdir -p "$Z"
+echo '{"name":"nord","mode":"dark"}' >"$Z/scheme.json"
+run_install "$H" --ja --ohne-bilder
+echo apple-farben >"$Z/sequences.txt"
+reset() {
+  OUT="$(PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" STUB_LOG="$H.log" bash "$REPO/zuruecksetzen.sh" "$@" 2>&1 </dev/null)"
+  RC=$?
+}
+reset --dry-run
+assert_eq "zuruecksetzen: Plan nennt beide Farbdateien" "0 ja ja" "$RC $(has "$OUT" "caelestia/scheme.json") $(has "$OUT" "sequences.txt")"
+reset --ja
+assert_eq "zuruecksetzen: Exit 0" "0" "$RC"
 assert_eq "zuruecksetzen: alte Farben und shell.json" '{"name":"nord","mode":"dark"} {"meins":1}' \
-  "$(cat "$H/.local/state/caelestia/scheme.json") $(cat "$H/.config/caelestia/shell.json")"
-assert_eq "zuruecksetzen: nichts gelöscht" "1" "$(find "$H/.local/state/caelestia" -name 'scheme.json.vor-zuruecksetzen-*' | wc -l | tr -d ' ')"
+  "$(cat "$Z/scheme.json") $(cat "$H/.config/caelestia/shell.json")"
+assert_eq "zuruecksetzen: nichts gelöscht" "1 apple-farben" "$(find "$Z" -name 'scheme.json.vor-zuruecksetzen-*' | wc -l | tr -d ' ') $(cat "$Z"/sequences.txt.vor-zuruecksetzen-* 2>/dev/null)"
+assert_not_file "$Z/sequences.txt"
+assert_eq "zuruecksetzen: Befehl für die Terminalfarben" "ja" "$(has "$OUT" "caelestia scheme set -m dark")"
+reset --dry-run
+assert_eq "zuruecksetzen ohne Stil: Plan nennt keine Farben" "0 nein" "$RC $(has "$OUT" "scheme.json")"
+
+H="$TMP/h-stil-reset-leer"
+make_home "$H"
+Z="$H/.local/state/caelestia"
+run_install "$H" --ja --ohne-bilder
+echo apple-farben >"$Z/sequences.txt"
+reset --ja
+assert_eq "zuruecksetzen, vorher keine Farben: beide Dateien zur Seite, kein Befehl nötig" "0 2 nein" \
+  "$RC $(find "$Z" -name '*.vor-zuruecksetzen-*' | wc -l | tr -d ' ') $(has "$OUT" "caelestia scheme set")"
+assert_not_file "$Z/scheme.json"
 
 finish

@@ -229,6 +229,17 @@ case " $OBEN " in
     ;;
   *) msg "  ~/.config ist nicht in dieser Sicherung und bleibt, wie es ist." "  ~/.config is not in this backup and stays as it is." ;;
 esac
+# Farben: liegen außerhalb von ~/.config, siehe Schritt 6b (dort gilt dieselbe Bedingung).
+MERK="caelestia/.orchard-stil"
+ALT="$HOME_DIR/.config/$MERK/vorher/scheme.json"
+case " $OBEN " in
+  *" .config "*)
+    if { [ -e "$ALT" ] || [ -e "$ALT.fehlte" ]; } && ! grep -qF ".config/$MERK/" <<<"$liste"; then
+      msg "  Farben wie vor dem Orchard-Stil: ~/.local/state/caelestia/scheme.json und sequences.txt (Terminalfarben) werden umbenannt in …$NACH; das alte scheme.json kommt zurück, falls es eines gab." \
+        "  Colours as before the Orchard style: ~/.local/state/caelestia/scheme.json and sequences.txt (terminal colours) are renamed to …$NACH; the old scheme.json comes back if there was one."
+    fi
+    ;;
+esac
 msg "  Pakete, ~/.local/share und die Login-Shell bleiben, wie sie sind." "  Packages, ~/.local/share and the login shell stay as they are."
 echo
 
@@ -335,7 +346,6 @@ esac
 # orchard-style merkt sie sich in ~/.config/caelestia/.orchard-stil/vorher. War der Stil im
 # zurückgeholten Stand noch nicht aktiv, gehören die alten Farben dazu. Scheitert das,
 # bleiben nur die Farben – nie abbrechen.
-MERK="caelestia/.orchard-stil"
 FARBEN="$HOME_DIR/.local/state/caelestia/scheme.json"
 ALT="$HOME_DIR/.config$NACH/$MERK/vorher/scheme.json"
 if [ ! -e "$HOME_DIR/.config/$MERK" ] && { [ -e "$ALT" ] || [ -e "$ALT.fehlte" ]; }; then
@@ -343,6 +353,18 @@ if [ ! -e "$HOME_DIR/.config/$MERK" ] && { [ -e "$ALT" ] || [ -e "$ALT.fehlte" ]
     { [ ! -e "$ALT" ] || cp -p "$ALT" "$FARBEN"; }; then
     msg "Farben zurückgeholt; die bisherigen liegen in ~/.local/state/caelestia/scheme.json$NACH." \
       "Colours restored; the previous ones are in ~/.local/state/caelestia/scheme.json$NACH."
+    # sequences.txt färbt jedes neue Terminal und gehört noch zum Stil. Neu schreiben kann sie
+    # nur die CLI im laufenden Desktop; bis dahin gelten die Farben des Terminals selbst.
+    SEQ="$HOME_DIR/.local/state/caelestia/sequences.txt"
+    if [ -e "$SEQ" ] && ! mv "$SEQ" "$SEQ$NACH"; then
+      msg "Hinweis: ~/.local/state/caelestia/sequences.txt ließ sich nicht umbenennen; neue Terminals behalten die Farben des Stils." \
+        "Note: ~/.local/state/caelestia/sequences.txt could not be renamed; new terminals keep the colours of the style."
+    fi
+    if [ -e "$ALT" ]; then
+      case "$(grep -oE '"mode"[[:space:]]*:[[:space:]]*"[a-z]+"' "$ALT" || true)" in *light*) m=light ;; *) m=dark ;; esac
+      msg "Die alten Terminalfarben kommen mit diesem Befehl zurück, nach dem Anmelden im Desktop: caelestia scheme set -m $m" \
+        "This command brings back the old terminal colours, inside the desktop after logging in: caelestia scheme set -m $m"
+    fi
   else
     msg "Hinweis: Die Farben von vor dem Stil ließen sich nicht zurückholen. Andere wählen: caelestia scheme set -n caelestia" \
       "Note: The colours from before the style could not be restored. To choose others: caelestia scheme set -n caelestia"

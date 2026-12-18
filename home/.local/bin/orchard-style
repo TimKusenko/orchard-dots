@@ -178,8 +178,21 @@ hypr_neu_laden() {
 }
 # farben_verteilen <option> <wert>: Die CLI trägt die Farben aus scheme.json in Hyprland,
 # GTK, Qt und Terminals ein. Die Shell selbst liest scheme.json direkt.
+# Sie startet dabei auch installierte Chromium-Browser kurz und wartet auf sie; deshalb die
+# Zeitgrenze. Scheitert es, gibt es nur einen Hinweis.
 farben_verteilen() {
-  command -v caelestia >/dev/null 2>&1 && caelestia scheme set "$1" "$2" >/dev/null 2>&1 && return 0
+  local rc=0 grenze=""
+  if command -v timeout >/dev/null 2>&1; then grenze="timeout -k 5 60"; fi
+  if command -v caelestia >/dev/null 2>&1; then
+    # shellcheck disable=SC2086 # grenze: mehrere Wörter oder nichts
+    $grenze caelestia scheme set "$1" "$2" >/dev/null 2>&1 </dev/null || rc=$?
+    [ "$rc" -ne 0 ] || return 0
+  fi
+  if [ -n "$grenze" ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; }; then
+    msg "Hinweis: Der Befehl caelestia scheme set $1 $2 ist nach 60 Sekunden nicht fertig geworden und wurde beendet. Manche Programme behalten vielleicht die alten Farben. Browser schließen und im Desktop wiederholen: caelestia scheme set $1 $2" \
+      "Note: The command caelestia scheme set $1 $2 did not finish within 60 seconds and was stopped. Some apps may keep the old colours. Close your browser and repeat it inside the desktop: caelestia scheme set $1 $2"
+    return 0
+  fi
   msg "Hinweis: Die Shell hat die Farben, aber der Befehl caelestia scheme set $1 $2 ist gescheitert. Programme und Terminals behalten so lange die alten Farben." \
     "Note: The shell has the colours, but the command caelestia scheme set $1 $2 failed. Until it works, apps and terminals keep the old colours."
 }
@@ -203,20 +216,29 @@ if [ "$STIL" = standard ]; then
     else
       continue
     fi
-    if da "$z" && ! cmp -s "$z" "$MERK/geschrieben/$n"; then EIGENE="$EIGENE $n"; fi
+    if da "$z" && { [ -e "$MERK/eigene/$n.1" ] || ! cmp -s "$z" "$MERK/geschrieben/$n"; }; then EIGENE="$EIGENE $n"; fi
+  done
+  # Frühere Fassungen, die ein erneutes orchard-style apple überschrieben hat (siehe unten)
+  FRUEHER=""
+  for z in "$MERK/eigene"/*; do
+    if [ -e "$z" ]; then FRUEHER="$FRUEHER ${z##*/}"; fi
   done
   if [ "$DRY" -eq 1 ]; then
     msg "Probelauf – nichts geändert" "Dry run – nothing changed"
     exit 0
   fi
-  if [ -n "$EIGENE" ]; then
+  if [ -n "$EIGENE$FRUEHER" ]; then
     a="$ABLAGE/stil-$(date +%Y%m%d-%H%M%S)"
     while [ -e "$a" ]; do a="$a-1"; done
     mkdir -p "$a" || fehler "$a lässt sich nicht anlegen – nichts geändert." "$a cannot be created – nothing changed."
-    for n in $EIGENE; do
-      cp -pP "$(ziel "$n")" "$a/$n" || fehler "$n lässt sich nicht nach $a sichern – nichts geändert." "$n cannot be saved to $a – nothing changed."
+    for n in $EIGENE $FRUEHER; do
+      z="$MERK/eigene/$n"
+      [ -e "$z" ] || z="$(ziel "$n")"
+      cp -pP "$z" "$a/$n" && continue
+      rm -rf "$a" # eben erst angelegt, enthält nur Kopien
+      fehler "$n lässt sich nicht nach $a sichern – nichts geändert." "$n cannot be saved to $a – nothing changed."
     done
-    msg "Seit dem Stil geändert; diese Fassungen liegen jetzt in $a:$EIGENE" "Changed since the style; these versions are now in $a:$EIGENE"
+    msg "Seit dem Stil geändert; diese Fassungen liegen jetzt in $a:$EIGENE$FRUEHER" "Changed since the style; these versions are now in $a:$EIGENE$FRUEHER"
   fi
   for n in shell.json shell-tokens.json hypr-vars.lua scheme.json; do
     z="$(ziel "$n")"
@@ -321,9 +343,29 @@ if [ "$DRY" -eq 1 ]; then
   exit 0
 fi
 
+# eigene_merken <name>: Hat der Nutzer die Datei seit dem letzten Mal geändert, kommt seine
+# Fassung nach eigene/<name>.1, .2 … Sonst sähe standard nur noch die neu gemischte Datei.
+# scheme.json zählt nicht: Die ändert schon jeder Wechsel von hell und dunkel.
+eigene_merken() {
+  local z i=1
+  z="$(ziel "$1")"
+  if [ "$1" = scheme.json ] || [ ! -f "$z" ] || cmp -s "$z" "$MERK/geschrieben/$1" || cmp -s "$z" "$MERK/vorher/$1"; then return 0; fi
+  while [ -e "$MERK/eigene/$1.$i" ]; do
+    if cmp -s "$z" "$MERK/eigene/$1.$i"; then return 0; fi
+    i=$((i + 1))
+  done
+  if mkdir -p "$MERK/eigene" && cp -p "$z" "$MERK/eigene/$1.neu.$$" && mv -f "$MERK/eigene/$1.neu.$$" "$MERK/eigene/$1.$i"; then return 0; fi
+  rm -f "$MERK/eigene/$1.neu.$$"
+  fehler "Deine geänderte $1 lässt sich nicht nach ~/${MERK#"$HOME"/}/eigene sichern – keine Einstellung geändert." \
+    "Your changed $1 cannot be saved to ~/${MERK#"$HOME"/}/eigene – no setting changed."
+}
+
 # Stand davor sichern: je Datei genau einmal, vor der ersten Änderung an irgendeiner Datei.
 for n in $NAMEN; do
-  if da "$MERK/vorher/$n" || [ -e "$MERK/vorher/$n.fehlte" ]; then continue; fi
+  if da "$MERK/vorher/$n" || [ -e "$MERK/vorher/$n.fehlte" ]; then
+    eigene_merken "$n"
+    continue
+  fi
   z="$(ziel "$n")"
   t="$MERK/vorher/$n.neu.$$"
   if mkdir -p "$MERK/vorher" "$MERK/geschrieben" 2>/dev/null; then
@@ -338,9 +380,10 @@ for n in $NAMEN; do
     "~/${z#"$HOME"/} cannot be backed up to ~/${MERK#"$HOME"/} – no setting changed."
 done
 for m in dark light; do einsetzen "$QUELLE/schemes/$m.txt" "$SCHEMA/default/$m.txt"; done
-printf '%s\n' "$STIL" >"$MERK/stil"
+# „stil“ gibt es nur, wenn alles geschrieben ist. Wird der Lauf unterbrochen, fehlt die Datei,
+# und install.sh vollendet den Stil beim nächsten Mal.
+rm -f "$MERK/stil" "$DATEN/abgewaehlt"
 printf '%s\n' "$LEISTUNG" >"$MERK/leistung"
-rm -f "$DATEN/abgewaehlt"
 
 for n in $NAMEN; do
   z="$(ziel "$n")"
@@ -351,15 +394,29 @@ for n in $NAMEN; do
   einsetzen "$TMP/$n" "$MERK/geschrieben/$n"
   if ! cmp -s "$TMP/$n" "$z" || [ -L "$z" ]; then einsetzen "$TMP/$n" "$z"; fi
 done
+printf '%s\n' "$STIL" >"$MERK/stil"
 farben_verteilen -m "$MODUS" # gleicher Modus wie in scheme.json: verteilt nur
 hypr_neu_laden
 
+# Eine eigene hypr-vars.lua bleibt. Dann gilt die Leistung für Hyprland nur, wenn sie dort steht.
+NUR=""
+NUR_EN=""
 case "$NAMEN" in
   *hypr-vars*) ;;
   *)
-    msg "Hinweis: ~/.config/caelestia/hypr-vars.lua enthält Eigenes und bleibt. Fensterecken, Schatten und Weichzeichner des Stils stehen in $QUELLE/hypr-vars.lua und lassen sich von dort übernehmen." \
-      "Note: ~/.config/caelestia/hypr-vars.lua has your own content and stays. Window corners, shadows and blur of the style are in $QUELLE/hypr-vars.lua; you can copy them from there."
+    zeile="$(sed -n 's/^[[:space:]]*local leistung = "\([a-z]*\)".*/\1/p' "$CFG/hypr-vars.lua" 2>/dev/null | head -n1)" || zeile=""
+    if [ "$zeile" != "$LEISTUNG" ]; then
+      NUR=" nur in der Shell"
+      NUR_EN=" only in the shell"
+    fi
+    if [ -z "$zeile" ]; then
+      msg "Hinweis: ~/.config/caelestia/hypr-vars.lua enthält Eigenes und bleibt. Fensterecken, Schatten und Weichzeichner des Stils stehen in $QUELLE/hypr-vars.lua und lassen sich von dort übernehmen." \
+        "Note: ~/.config/caelestia/hypr-vars.lua has your own content and stays. Window corners, shadows and blur of the style are in $QUELLE/hypr-vars.lua; you can copy them from there."
+    elif [ -n "$NUR" ]; then
+      msg "Hinweis: ~/.config/caelestia/hypr-vars.lua enthält Eigenes und bleibt. Schatten und Weichzeichner der Fenster stehen dort noch auf \"$zeile\". Damit sie zur neuen Stufe passen, die Zeile mit local leistung ändern in: local leistung = \"$LEISTUNG\"" \
+        "Note: ~/.config/caelestia/hypr-vars.lua has your own content and stays. Window shadows and blur there are still set to \"$zeile\". To match the new level, change the line with local leistung to: local leistung = \"$LEISTUNG\""
+    fi
     ;;
 esac
-msg "Stil $STIL ist aktiv (Leistung $LEISTUNG, Farben $MODUS). Zurück: orchard-style standard" \
-  "Style $STIL is active (performance $(printf '%s' "$LEISTUNG" | sed 's/sparsam/low/; s/schoen/high/'), colours $MODUS). Back: orchard-style default"
+msg "Stil $STIL ist aktiv (Leistung $LEISTUNG$NUR, Farben $MODUS). Zurück: orchard-style standard" \
+  "Style $STIL is active (performance $(printf '%s' "$LEISTUNG" | sed 's/sparsam/low/; s/schoen/high/')$NUR_EN, colours $MODUS). Back: orchard-style default"

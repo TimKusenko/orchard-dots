@@ -211,10 +211,10 @@ if [ -n "$STIL" ] && [ "$STIL" != standard ] && [ "$STIL" != default ] && [ ! -f
     "There is no style $STIL. Available: $(cd "$REPO/styles" 2>/dev/null && echo *)" >&2
   exit 64
 fi
-STIL_MERK="$HOME_DIR/.config/caelestia/.orchard-stil"      # Stil ist aktiv (orchard-style)
+STIL_MERK="$HOME_DIR/.config/caelestia/.orchard-stil"      # Merkordner von orchard-style
 STIL_AB="$HOME_DIR/.local/share/orchard-style/abgewaehlt" # bewusst abgewählt
-if [ -z "$STIL" ] && [ "$KEIN_STIL" -eq 0 ] && [ ! -e "$STIL_MERK" ] && [ ! -e "$STIL_AB" ]; then
-  STIL=apple
+if [ -z "$STIL" ] && [ "$KEIN_STIL" -eq 0 ] && [ ! -e "$STIL_MERK/stil" ] && [ ! -e "$STIL_AB" ]; then
+  STIL=apple # auch, wenn ein früherer Lauf unterbrochen wurde: „stil“ entsteht erst am Ende
 fi
 
 installed() { pacman -Q "$1" >/dev/null 2>&1; }
@@ -610,7 +610,7 @@ if [ -n "$STIL" ]; then
     msg "Hinweis: Der Stil $STIL wurde nicht vollständig angewendet; der Rest der Installation läuft weiter. Später erneut versuchen mit: bash $REPO/home/.local/bin/orchard-style $STIL" \
       "Note: The style $STIL was not fully applied; the rest of the installation continues. Try again later with: bash $REPO/home/.local/bin/orchard-style $STIL"
   fi
-elif [ "$KEIN_STIL" -eq 1 ] && [ ! -e "$STIL_MERK" ]; then
+elif [ "$KEIN_STIL" -eq 1 ] && [ ! -e "$STIL_MERK/stil" ]; then
   # Merken, damit eine spätere Installation ohne Angabe den Stil nicht doch anwendet.
   if mkdir -p "${STIL_AB%/*}"; then : >"$STIL_AB" || true; fi
 fi

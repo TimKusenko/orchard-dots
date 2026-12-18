@@ -108,6 +108,8 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 ~/.local/bin/orchard-style --liste                    # was es gibt und was aktiv ist
 ```
 
+**Nach einer Installation aus der Text-Konsole** einmal im Desktop `~/.local/bin/orchard-style apple` ausführen. Erst dann bekommen die Fensterrahmen die neuen Farben.
+
 | Leistung | Glas und Weichzeichner | Schatten | Animationen |
 |----------|------------------------|----------|-------------|
 | `sparsam` | aus | aus | halbe Dauer |
@@ -115,8 +117,8 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 | `schoen` | durchsichtiger, 3 Durchgänge | groß | 0,8-fache Dauer |
 
 - In `shell.json` und `shell-tokens.json` setzt der Stil nur seine eigenen Schlüssel, der Rest bleibt. Hast du einen dieser Schlüssel selbst geändert, gilt das bis zum nächsten `orchard-style apple`.
-- `hypr-vars.lua` wird nur ersetzt, wenn nichts Eigenes darin steht. Sonst sagt das Skript, wo die Vorlage liegt.
-- `standard` stellt die Dateien genau so wieder her, wie sie vor dem Stil waren. Was du seitdem geändert hast, liegt danach in `~/.local/share/orchard-dots-backup/stil-<Zeitpunkt>/`.
+- `hypr-vars.lua` wird nur ersetzt, wenn nichts Eigenes darin steht. Sonst sagt das Skript, wo die Vorlage liegt oder welche Zeile du für eine andere Leistung ändern musst.
+- `standard` stellt die Dateien genau so wieder her, wie sie vor dem Stil waren. Was du seitdem geändert hast, liegt danach in `~/.local/share/orchard-dots-backup/stil-<Zeitpunkt>/` (`shell.json.1`, `.2` … sind Fassungen, die ein erneutes `orchard-style apple` überschrieben hat).
 - Eine erneute Installation oder ein Sync überschreibt den Stil und deine Änderungen daran nicht.
 - **Neues Hintergrundbild:** Das Bild wechselt, die Apple-Farben bleiben. Farben passend zum Bild: `caelestia scheme set -n dynamic`.
 - **Anderes Farbschema über den Launcher:** geht wie gewohnt. „apple“ steht dort nicht in der Liste; zurück kommst du mit `orchard-style apple`. Hell und dunkel lassen sich weiter in der Shell umschalten.
