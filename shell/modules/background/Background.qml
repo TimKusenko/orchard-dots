@@ -59,19 +59,22 @@ Variants {
             }
         }
 
-        // Orchard-Ergänzung: Desktop-Symbole über dem Hintergrundbild, unter der Uhr.
-        // Gleicher linker Versatz wie die Uhr, damit nichts unter der Leiste liegt.
+        // Orchard-Ergänzung: Desktop-Symbole über dem Hintergrundbild, unter der Uhr,
+        // nur auf dem ersten Bildschirm. Gleicher linker Versatz wie die Uhr, damit
+        // nichts unter der Leiste liegt.
+        // Bewusst `source` statt `sourceComponent`: Ein Fehler in DesktopIcons.qml setzt
+        // dann nur diesen Loader auf Loader.Error, Hintergrundbild und Shell laufen weiter.
         Loader {
             id: desktopIconsLoader
 
             asynchronous: true
-            active: OrchardConfig.desktopIcons.enabled
+            active: OrchardConfig.desktopIcons.enabled && win.modelData.name === Quickshell.screens[0]?.name
 
             anchors.fill: parent
             anchors.margins: Tokens.padding.extraLargeIncreased
             anchors.leftMargin: Tokens.padding.extraLargeIncreased + Tokens.sizes.bar.innerWidth + Math.max(Tokens.padding.small, Config.border.thickness)
 
-            sourceComponent: DesktopIcons {}
+            source: Qt.resolvedUrl("DesktopIcons.qml")
         }
 
         Loader {

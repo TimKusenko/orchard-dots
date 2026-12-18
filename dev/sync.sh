@@ -2,6 +2,8 @@
 # Live-Sync Mac → Acer (per rsync/SSH):
 #   shell/             → ~/.config/quickshell/caelestia/   (mit --delete, ohne build/ und .git*)
 #   overlay/caelestia/ → ~/.config/caelestia/              (ohne --delete)
+#     Ausnahme orchard.json: Nutzer-Einstellung, wird nur angelegt, wenn sie fehlt
+#     (rsync --ignore-existing); die Standardwerte stecken in OrchardConfig.qml.
 #   home/.local/bin/   → ~/.local/bin/                     (ohne --delete, falls vorhanden)
 # ~/.config/hypr/ wird nie angefasst. Quickshell lädt selbst neu; nur wenn sich
 # eine hypr-*.lua tatsächlich ändert, wird `hyprctl reload` ausgelöst.
@@ -109,6 +111,9 @@ check_target() {
   return 1
 }
 
+# Overlay-Datei, die der Nutzer selbst pflegt: wird nie überschrieben und nie gesichert.
+USER_SETTINGS="orchard.json"
+
 # rsync mit Auflistung der Änderungen (-i). OUT enthält die Liste; im Probelauf wird
 # sie angezeigt.
 OUT=""
@@ -118,11 +123,12 @@ run_rsync() {
   return 0
 }
 
-# Verzeichnis-Paar synchronisieren: sync_dir <quelle-abs> <ziel-rel> <delete:0|1>
+# Verzeichnis-Paar synchronisieren: sync_dir <quelle-abs> <ziel-rel> <delete:0|1> [rsync-optionen…]
 sync_dir() {
   local src="$1" rel="$2" del="$3"
+  shift 3
   [ -d "$src" ] || return 0
-  local -a opts=(-a --exclude '.DS_Store')
+  local -a opts=(-a --exclude '.DS_Store' "$@")
   if [ "$del" -eq 1 ]; then
     opts+=(--delete --exclude 'build/' --exclude '.git*')
   fi
@@ -143,7 +149,7 @@ backup_first_sync() {
     rel="${f#"$base"/}"
     sum="$(cksum <"$f" | cut -d' ' -f1,2)"
     script="$script t='.config/caelestia/$rel'; if [ -f \"\$t\" ] && [ ! -L \"\$t\" ] && [ ! -e \"\$t.vor-orchard\" ] && [ \"\$(cksum <\"\$t\" | cut -d' ' -f1,2)\" != '$sum' ]; then cp -p \"\$t\" \"\$t.vor-orchard\" || exit 1; fi;"
-  done < <(find "$base" -type f ! -name '.DS_Store' | sort)
+  done < <(find "$base" -type f ! -name '.DS_Store' ! -path "$base/$USER_SETTINGS" | sort)
   script="$script touch '.config/caelestia/.orchard-erstlauf'; fi"
   run_script "$script"
 }
@@ -156,8 +162,14 @@ sync_once() {
   local ov="$REPO/overlay/caelestia"
   if [ -d "$ov" ]; then
     [ "$DRY" -eq 1 ] || backup_first_sync "$ov" || return 1
-    sync_dir "$ov" ".config/caelestia" 0
+    sync_dir "$ov" ".config/caelestia" 0 --exclude "/$USER_SETTINGS"
     if grep -Eq 'hypr-[^/ ]*\.lua$' <<<"$OUT"; then HYPR_CHANGED=1; fi
+    # Nutzer-Einstellung: nur anlegen, nie überschreiben.
+    if [ -f "$ov/$USER_SETTINGS" ]; then
+      local -a ign=(-a --ignore-existing)
+      [ "$DRY" -eq 1 ] && ign+=(--dry-run)
+      run_rsync "${ign[@]}" "$ov/$USER_SETTINGS" "$(dest ".config/caelestia")/"
+    fi
   fi
 
   sync_dir "$REPO/home/.local/bin" ".local/bin" 0

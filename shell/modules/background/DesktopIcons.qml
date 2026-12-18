@@ -20,7 +20,7 @@ Item {
 
     function iconFor(isDir: bool, suffix: string): string {
         if (isDir)
-            return Quickshell.iconPath("folder", "text-x-generic");
+            return Quickshell.iconPath("folder", "inode-directory");
 
         const s = suffix.toLowerCase();
         let name = "text-x-generic";
@@ -72,6 +72,15 @@ Item {
             showHidden: OrchardConfig.desktopIcons.showHidden
             sortField: FolderListModel.Name
             sortCaseSensitive: false
+        }
+
+        // Ändert sich der Ordnerinhalt, zeigt der Index evtl. auf ein anderes Symbol.
+        Connections {
+            target: view.model
+
+            function onCountChanged(): void {
+                view.currentIndex = -1;
+            }
         }
 
         delegate: Item {

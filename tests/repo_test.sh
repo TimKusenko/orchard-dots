@@ -91,10 +91,10 @@ OJ="$ROOT/overlay/caelestia/orchard.json"
 assert_file "$DI"
 assert_file "$OC"
 assert_file "$OJ"
-if grep -q "DesktopIcons" "$ROOT/shell/modules/background/Background.qml" 2>/dev/null; then
-  assert_eq "Background.qml lädt DesktopIcons" "ja" "ja"
+if grep -qF 'source: Qt.resolvedUrl("DesktopIcons.qml")' "$ROOT/shell/modules/background/Background.qml" 2>/dev/null; then
+  assert_eq "Background.qml lädt DesktopIcons per source (Fehler bleibt im Loader)" "ja" "ja"
 else
-  assert_eq "Background.qml lädt DesktopIcons" "ja" "nein"
+  assert_eq "Background.qml lädt DesktopIcons per source (Fehler bleibt im Loader)" "ja" "nein"
 fi
 if command -v jq >/dev/null 2>&1; then
   assert_eq "orchard.json: gültiges JSON mit 4 Schlüsseln" "enabled iconSize path showHidden" \

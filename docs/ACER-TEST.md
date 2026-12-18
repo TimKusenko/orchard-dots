@@ -10,11 +10,14 @@ Vom Mac aus (im Repo):
 dev/sync.sh
 ```
 
-Oder auf dem Acer der Installer aus der README. Danach auf dem Acer die Shell neu starten:
+Oder auf dem Acer der Installer aus der README. Danach auf dem Acer die Shell sauber beenden und neu starten:
 
 ```
+caelestia shell -k
 caelestia shell -d
 ```
+
+Falls `caelestia shell -k` unbekannt ist (ältere caelestia-cli, prüfen mit `caelestia shell -h`): `qs -c caelestia kill`, danach `caelestia shell -d`.
 
 ## 2. RAM vorher messen
 
@@ -59,13 +62,17 @@ Dieselben Befehle wie in Schritt 2 ausführen und die Zahlen vergleichen (Unters
 ## 7. Wenn etwas nicht klappt: Logs
 
 ```
+caelestia shell -l | tail -n 50
 journalctl --user -b | grep -i quickshell | tail -n 30
-qs log -c caelestia | tail -n 50
 ```
 
 Besonders auf Zeilen mit `DesktopIcons`, `OrchardConfig` oder `orchard.json` achten und sie mir schicken.
 
+Steht dort eine Zeile wie `DesktopIcons.qml: …` (ein Fehler in der Symbol-Datei), fehlen **nur die Symbole**. Hintergrundbild, Leiste und Uhr müssen trotzdem da sein. Ist auch das Hintergrundbild weg, bitte unbedingt melden.
+
 ## 8. Rückweg
+
+`~/.config/caelestia/orchard.json` gehört dir: Ist sie einmal da, überschreiben weder `dev/sync.sh` noch der Installer sie. Fehlt sie, wird sie mit den Standardwerten angelegt. Fehlt darin ein Schlüssel, gilt sein Standardwert.
 
 In `~/.config/caelestia/orchard.json` `"enabled": false` setzen:
 
@@ -73,4 +80,4 @@ In `~/.config/caelestia/orchard.json` `"enabled": false` setzen:
 sed -i 's/"enabled": true/"enabled": false/' ~/.config/caelestia/orchard.json
 ```
 
-Die Symbole verschwinden ohne Neustart. Falls nicht: `caelestia shell -d` neu starten.
+Die Symbole verschwinden ohne Neustart. Falls nicht: `caelestia shell -k` und dann `caelestia shell -d`. Der nächste Sync stellt `true` **nicht** wieder her.

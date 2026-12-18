@@ -66,6 +66,7 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 - `shell/` → `~/.config/quickshell/caelestia/` (mit Löschen; `build/` und `.git*` bleiben außen vor).
 - `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). Dort liegen unsere Anpassungen: `shell.json`, `hypr-vars.lua`, `hypr-user.lua`, `orchard.json`.
 - Existiert eine abweichende Datei schon, sichert der erste Sync sie einmalig als `<name>.vor-orchard`.
+- Ausnahme `orchard.json`: wird nur angelegt, wenn sie fehlt, und nie überschrieben oder gesichert (deine Einstellungen bleiben).
 - Gesichert wird nur beim allerersten Sync; später neu hinzugefügte Overlay-Dateien überschreiben vorhandene Dateien ohne Sicherung.
 - `~/.config/hypr/` wird **nie** angefasst – das gehört Caelestia.
 - Ändert sich eine `hypr-*.lua`, lädt der Sync Hyprland per `hyprctl reload` neu; Quickshell lädt selbst neu.
@@ -93,7 +94,7 @@ Einstellungen in `~/.config/caelestia/orchard.json` (wird mit `overlay/caelestia
 {"desktopIcons": {"enabled": true, "path": "~/Desktop", "iconSize": 56, "showHidden": false}}
 ```
 
-Fehlt die Datei oder ein Schlüssel, gelten genau diese Werte. `"enabled": false` schaltet die Symbole ab (dann wird nichts geladen). Prüfschritte für den Acer: [`docs/ACER-TEST.md`](docs/ACER-TEST.md).
+Fehlt die Datei oder ein Schlüssel, gelten genau diese Werte. `orchard.json` ist deine Einstellungsdatei: Sync und Installer legen sie nur an, wenn sie fehlt, und überschreiben sie nie. `"enabled": false` schaltet die Symbole ab (dann wird nichts geladen). Prüfschritte für den Acer: [`docs/ACER-TEST.md`](docs/ACER-TEST.md).
 
 ## Tests
 

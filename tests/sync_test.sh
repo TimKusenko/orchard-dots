@@ -172,6 +172,24 @@ case "$out" in
 esac
 assert_eq "Reload: nur shell.json geändert → unverändert" "ja" "$ok"
 
+# --- orchard.json ist Nutzer-Einstellung: nie überschreiben ---------------
+echo '{"desktopIcons":{"enabled":true}}' >"$REPO/overlay/caelestia/orchard.json"
+O="$TMP/ziel-orchard"
+mkdir -p "$O/.config/caelestia"
+echo '{"desktopIcons":{"enabled":false}}' >"$O/.config/caelestia/orchard.json"
+run_sync "$O" >/dev/null
+assert_eq "orchard.json: vorhandene Datei bleibt (1. Sync)" '{"desktopIcons":{"enabled":false}}' "$(cat "$O/.config/caelestia/orchard.json")"
+assert_not_file "$O/.config/caelestia/orchard.json.vor-orchard"
+echo '{"desktopIcons":{"enabled":true,"iconSize":64}}' >"$REPO/overlay/caelestia/orchard.json"
+run_sync "$O" >/dev/null
+assert_eq "orchard.json: vorhandene Datei bleibt (späterer Sync)" '{"desktopIcons":{"enabled":false}}' "$(cat "$O/.config/caelestia/orchard.json")"
+assert_eq "orchard.json: übrige Overlay-Dateien kommen trotzdem an" "-- user" "$(cat "$O/.config/caelestia/hypr-user.lua" 2>/dev/null)"
+O2="$TMP/ziel-orchard-neu"
+mkdir -p "$O2"
+run_sync "$O2" >/dev/null
+assert_eq "orchard.json: fehlende Datei wird angelegt" '{"desktopIcons":{"enabled":true,"iconSize":64}}' "$(cat "$O2/.config/caelestia/orchard.json" 2>/dev/null)"
+rm -f "$REPO/overlay/caelestia/orchard.json"
+
 # --- Echtes Repo: shell.qml kommt an --------------------------------------
 if [ -f "$ROOT/shell/shell.qml" ]; then
   Z="$TMP/ziel-echt"
