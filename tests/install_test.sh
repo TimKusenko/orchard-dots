@@ -344,9 +344,36 @@ assert_eq "Sync vorher: ursprüngliche hypr-vars.lua zurück" "-- meine vars" "$
 assert_eq "Sync vorher: ursprüngliche shell.json bleibt" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
 assert_not_file "$H/.config/caelestia/.orchard-erstlauf"
 assert_not_file "$H/.config/caelestia/hypr-vars.lua.vor-orchard"
-assert_not_file "$H/.config/quickshell/caelestia"
 assert_not_file "$H/.config/caelestia/orchard.json"
 assert_eq "Sync vorher: monitors/ unberührt" '{"state":1}' "$(cat "$H/.config/caelestia/monitors/x.json")"
+
+# --- Sync vorher, Shell-Ordner mit .git: wird gesichert und kommt zurück -----------------
+H="$TMP/h-sync-git"
+make_home "$H"
+mkdir -p "$H/.config/quickshell/caelestia/.git"
+echo "ref: refs/heads/main" >"$H/.config/quickshell/caelestia/.git/HEAD"
+echo "meine shell" >"$H/.config/quickshell/caelestia/shell.qml"
+ORCHARD_REPO="$REPO" ORCHARD_TARGET="$H" bash "$REPO/dev/sync.sh" >/dev/null 2>&1
+run_install "$H" --ja --ohne-bilder
+assert_eq "Sync+git: install Exit 0" "0" "$RC"
+run_uninstall "$H"
+assert_eq "Sync+git: uninstall Exit 0" "0" "$RC"
+assert_eq "Sync+git: .git/HEAD überlebt" "ref: refs/heads/main" "$(cat "$H/.config/quickshell/caelestia/.git/HEAD" 2>/dev/null)"
+
+# --- Sync vorher, alte shell.json.vor-orchard: jetziger Stand bleibt in der Sicherung -----
+H="$TMP/h-sync-stand"
+make_home "$H"
+ORCHARD_REPO="$REPO" ORCHARD_TARGET="$H" bash "$REPO/dev/sync.sh" >/dev/null 2>&1
+echo '{"tim-neu":1}' >"$H/.config/caelestia/shell.json"
+echo '{"alt":0}' >"$H/.config/caelestia/shell.json.vor-orchard"
+run_install "$H" --ja --ohne-bilder
+assert_eq "Stand: install Exit 0" "0" "$RC"
+run_uninstall "$H"
+assert_eq "Stand: uninstall Exit 0" "0" "$RC"
+assert_eq "Stand: Original zurück" '{"alt":0}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
+assert_eq "Stand: jetziger Stand als .orchard-stand gesichert" '{"tim-neu":1}' \
+  "$(cat "$H"/.local/share/orchard-dots-backup/*/.config/caelestia/shell.json.orchard-stand 2>/dev/null)"
+assert_eq "Stand: uninstall nennt *.orchard-stand" "ja" "$(has "$OUT" "*.orchard-stand")"
 
 # --- Ohne Paketliste in der Sicherung: kein Paket-Hinweis ------------------------------
 H="$TMP/h-ohne-liste"

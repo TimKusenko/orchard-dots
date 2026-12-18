@@ -232,7 +232,9 @@ ERST=0
 [ "$ERST" -eq 1 ] && touch "$BK/.orchard-ursprung"
 # Hat vorher schon ein Sync vom Mac (dev/sync.sh) Orchard verteilt, ist der jetzige
 # Stand nicht mehr der vor Orchard. Dann gilt: <name>.vor-orchard ist das Original
-# von <name>; die Sync-Spuren (Marke, Sicherungen, Shell-Ordner) sind „neu“.
+# von <name> (der jetzige Stand bleibt als <name>.orchard-stand in der Sicherung);
+# Marke und .vor-orchard-Dateien sind „neu“. Der Shell-Ordner wird normal gesichert
+# (er kann .git/ oder build/ enthalten, die der Sync nie löscht).
 VORSYNC=0
 [ "$ERST" -eq 1 ] && [ -e "$HOME_DIR/.config/caelestia/.orchard-erstlauf" ] && VORSYNC=1
 while IFS= read -r rel; do
@@ -253,15 +255,18 @@ while IFS= read -r rel; do
   if [ "$VORSYNC" -eq 1 ]; then
     case "$rel" in
       *.vor-orchard)
-        if [ -f "$src" ] && [ ! -L "$src" ]; then
-          mkdir -p "$(dirname "$BK/${rel%.vor-orchard}")"
-          rm -rf "${BK:?}/${rel%.vor-orchard}"
-          cp -p "$src" "$BK/${rel%.vor-orchard}" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
+        orig="$BK/${rel%.vor-orchard}"
+        if [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$orig.orchard-stand" ]; then
+          mkdir -p "$(dirname "$orig")"
+          if [ -e "$orig" ] || [ -L "$orig" ]; then
+            mv "$orig" "$orig.orchard-stand" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
+          fi
+          cp -p "$src" "$orig" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
         fi
         echo "$rel" >>"$BK/.orchard-neu"
         continue
         ;;
-      .config/caelestia/.orchard-erstlauf | .config/quickshell/caelestia)
+      .config/caelestia/.orchard-erstlauf)
         echo "$rel" >>"$BK/.orchard-neu"
         continue
         ;;
