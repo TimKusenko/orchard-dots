@@ -23,7 +23,7 @@ Known limits:
 - **App picker:** choose from 19 apps and install them in one go.
 - **Wallpapers:** downloads the Serpantinum collection and verifies its checksum.
 - **Way back:** a full backup of `~/.config` before every installation, and a reset script that also works in the text console.
-- **English and German:** the scripts follow your system language. `ORCHARD_LANG=en` or `ORCHARD_LANG=de` overrides it. Code comments and some file and option names are German.
+- **English and German:** the scripts follow your system language. `ORCHARD_LANG=en` or `ORCHARD_LANG=de` overrides it. Code comments and some file names are German.
 
 ## Requirements
 
@@ -85,15 +85,13 @@ About the backups:
 | Option | Meaning |
 |--------|---------|
 | `--dry-run` | only show what would happen |
-| `--ja` | do not ask for confirmation; installs apps only together with `--apps` |
-| `--ohne-bilder` | skip the wallpapers |
+| `--yes` | do not ask for confirmation; installs apps only together with `--apps` |
+| `--no-wallpapers` | skip the wallpapers |
 | `--apps firefox,chrome` | install these apps without the menu |
 | `--no-apps` | do not offer any apps |
 | `--style apple` | apply the style even if it is already active or was turned off |
 | `--no-style` | do not change the look |
 | `--help` | show the help |
-
-`--ja` ("yes") and `--ohne-bilder` ("without images") only exist under their German names.
 
 With the one-line command, options go after the extra word `install.sh`. Without that word, bash would swallow the first option:
 
@@ -140,15 +138,15 @@ Choose `low` on older machines or if animations stutter.
 ~/.local/bin/orchard-apps --apps firefox --dry-run
 ```
 
-`--ja` keeps pacman and yay from asking. The list is in `packages/apps.txt`.
+`--yes` keeps pacman and yay from asking. The list is in `packages/apps.txt`.
 
 ## Wallpapers
 
 `orchard-wallpapers` downloads the Serpantinum wallpapers from the latest release of [ilyamiro/shell-wallpapers](https://github.com/ilyamiro/shell-wallpapers), verifies the checksum and copies only new images.
 
 ```
-~/.local/bin/orchard-wallpapers                  # to ~/Pictures/Wallpapers/serpantinum
-~/.local/bin/orchard-wallpapers --ziel ~/Images  # another folder
+~/.local/bin/orchard-wallpapers                    # to ~/Pictures/Wallpapers/serpantinum
+~/.local/bin/orchard-wallpapers --target ~/Images  # another folder
 ```
 
 Your own images stay as they are. The collection has no licence, so it is never part of this repository, and the rights stay with the authors. To choose a wallpaper, type `>wallpaper` in the launcher.
@@ -173,13 +171,13 @@ These are also the default values if the file or a key is missing. `iconSize` ca
 | `~/.config/caelestia/shell-tokens.json` | sizes and animation curves, created by the style | stays |
 | `~/.config/caelestia/hypr-vars.lua` | Hyprland values such as gaps, corners, blur and shadows | stays |
 | `~/.config/caelestia/orchard.json` | desktop icons | stays |
-| `~/.config/caelestia/hypr-user.lua` | additional Hyprland instructions | **overwritten** |
+| `~/.config/caelestia/hypr-user.lua` | your own Hyprland instructions | stays |
 | `~/.config/quickshell/caelestia/` | code of the shell | **replaced** |
 | `~/.config/hypr/` | belongs to Caelestia; do not edit | not written by Orchard |
 
 "Stays" means that a normal installation only creates the file if it is missing. Running `orchard-style apple` yourself sets the keys of the style again.
 
-Before a file is overwritten, the installer saves it to `~/.local/share/orchard-dots-backup/<time>/`. To change the shell code or `hypr-user.lua` permanently, work in your own fork (`shell/` and `overlay/caelestia/`).
+Before a file is overwritten, the installer saves it to `~/.local/share/orchard-dots-backup/<time>/`. To change the shell code permanently, work in your own fork (`shell/`).
 
 ## Updating
 
@@ -199,13 +197,13 @@ This updates Orchard, not your packages. Caelestia's packages are updated by `ya
 | Remove Orchard, keep Caelestia | `bash ~/.local/share/orchard-dots/uninstall.sh` |
 | Bring back all of `~/.config` from before Orchard | `bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` |
 
-**`uninstall.sh`** restores the files that Orchard replaced and removes the ones it added. Packages, wallpapers and backups stay. `--dry-run` only shows the steps.
+**`uninstall.sh`** restores the files that Orchard replaced and removes the ones it added. If you changed one of the settings files it removes, your version is kept in `~/.local/share/orchard-dots-backup/entfernt-<time>/`. Packages, wallpapers and backups stay. `--dry-run` only shows the steps.
 
 **`zuruecksetzen.sh`** ("reset") is the emergency exit. It also works in the text console (Ctrl+Alt+F3) and without the Orchard folder. Close your browser first.
 
 - It restores `~/.config` and the shell startup files. Packages, `~/.local/share` and the login shell stay. To set the login shell back to bash: `chsh -s /bin/bash`.
 - It deletes nothing. The current state is renamed to `~/.config.vor-zuruecksetzen-<time>`.
-- `--dry-run` lists all backups. `--latest` takes the state before the last installation instead of the original one; it exists from the second installation on. You can also pass the path of a backup. `--ja` skips the question.
+- `--dry-run` lists all backups. `--latest` takes the state before the last installation instead of the original one; it exists from the second installation on. You can also pass the path of a backup. `--yes` skips the question.
 
 ## Troubleshooting
 

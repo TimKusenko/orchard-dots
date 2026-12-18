@@ -103,7 +103,7 @@ vorher="$(snapshot "$H/.config")"
 backup "$H" komplett-20261201-100000.tar.gz
 make_new "$H"
 neu_ohne_browser="$(cd "$H/.config" && find . -path ./chromium -prune -o -print | sort)"
-run_restore "$H" --ja
+run_restore "$H" --yes # wie --ja
 assert_eq "--ja: Exit 0" "0" "$RC"
 assert_eq "--ja: Schlusstext" "ja" "$(has "$OUT" "Fertig. Abmelden und neu anmelden (oder neu starten).")"
 assert_eq "--ja: nennt den alten Ordner" "ja" "$(has "$OUT" "Der Stand vor dem Zurücksetzen liegt in ~/.config.vor-zuruecksetzen-")"
@@ -333,5 +333,15 @@ assert_eq "en: Schlusstext" "ja" "$(has "$OUT" "Done. Log out and back in (or re
 assert_eq "en: zurückgesetzt" "-- alt hypr" "$(cat "$H/.config/hypr/hyprland.lua")"
 assert_eq "en: keine deutschen Reste" "" "$(printf '%s\n' "$OUT" | grep -E 'ä|ö|ü|ß|Ä|Ö|Ü|„|Hinweis|Sicherung')"
 export ORCHARD_LANG=de
+
+# --- Englischer Name --yes ---
+H="$TMP/h-yes"
+mkdir -p "$H"
+run_restore "$H" --yes
+assert_eq "--yes: gilt als Option (Fehler nur, weil keine Sicherung da ist)" "1 ja" "$RC $(has "$OUT" "Keine Vollsicherung gefunden")"
+for L in de en; do
+  OUT="$(ORCHARD_LANG=$L bash "$ROOT/zuruecksetzen.sh" --help)"
+  assert_eq "zuruecksetzen.sh --help ($L) nennt beide Namen" "ja ja" "$(has "$OUT" "--ja") $(has "$OUT" "--yes")"
+done
 
 finish

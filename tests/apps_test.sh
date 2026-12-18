@@ -216,4 +216,13 @@ assert_eq "ORCHARD_REPO: eigene Liste, letzte Zeile ohne Umbruch" "sudo pacman -
 ORCHARD_REPO="$TMP/repo" run --apps boese
 assert_eq "Paketname mit Bindestrich am Anfang: nie übernommen" "2" "$RC"
 
+# --- Englischer Name --yes ---
+: >"$INST"
+run --apps firefox --yes
+assert_eq "--yes wie --ja" "0 1" "$RC $(installs | grep -c -- '--noconfirm')"
+for L in de en; do
+  OUT="$(ORCHARD_LANG=$L bash "$SCRIPT" --help)"
+  assert_eq "orchard-apps --help ($L) nennt beide Namen" "ja ja" "$(has "$OUT" "--ja") $(has "$OUT" "--yes")"
+done
+
 finish

@@ -308,6 +308,12 @@ neu overlay
 cp "$ROOT/overlay/caelestia/hypr-vars.lua" "$H/$C/hypr-vars.lua"
 stil "$H" apple
 assert_eq "hypr-vars.lua aus dem Overlay wird ersetzt" "1" "$(grep -c windowRounding "$H/$C/hypr-vars.lua" | sed 's/[1-9].*/1/')"
+neu overlay-frueher # Startdatei einer früheren Orchard-Version, vom Nutzer nicht geändert
+printf '%s\n' "-- Orchard: eigene Hyprland-Variablen für Caelestia (Startpunkt für Etappe 3)." \
+  "-- Hier Werte eintragen, die Caelestias Standard überschreiben sollen." "return {}" >"$H/$C/hypr-vars.lua"
+stil "$H" apple
+assert_eq "frühere Fassung aus dem Overlay wird ersetzt" "0" "$(cmp -s "$A/hypr-vars.lua" "$H/$C/hypr-vars.lua"; echo $?)"
+assert_eq "Overlay nennt keine internen Etappen" "" "$(grep -l Etappe "$ROOT"/overlay/caelestia/*)"
 echo "-- von mir" >>"$H/$C/hypr-vars.lua"
 stil "$H" apple --leistung sparsam
 assert_eq "angepasste Orchard-hypr-vars.lua bleibt" "-- von mir" "$(tail -n1 "$H/$C/hypr-vars.lua")"
@@ -375,5 +381,13 @@ assert_eq "Ordner schreibgeschützt: Exit 1 mit Meldung" "1 ja" "$RC $(has "$OUT
 neu en
 ORCHARD_LANG=en stil "$H" apple
 assert_eq "en: Meldung" "ja" "$(has "$OUT" "Style apple is active")"
+
+neu en-probe
+for paar in "low sparsam" "normal normal" "high schoen"; do
+  ORCHARD_LANG=en stil "$H" apple --performance "${paar% *}" --dry-run
+  assert_eq "en: --dry-run nennt ${paar% *}" "ja" "$(has "$OUT" "Style apple, performance ${paar% *}, colours")"
+  stil "$H" apple --leistung "${paar#* }" --dry-run
+  assert_eq "de: --dry-run nennt ${paar#* }" "ja" "$(has "$OUT" "Stil apple, Leistung ${paar#* }, Farben")"
+done
 
 finish

@@ -1,3 +1,2 @@
--- Orchard: eigene Hyprland-Anweisungen für Caelestia.
--- Absichtlich leer. Achtung: Jede Installation überschreibt diese Datei; die alte Fassung
--- liegt danach in ~/.local/share/orchard-dots-backup/<Zeitpunkt>/.
+-- Orchard: Platz für deine eigenen Hyprland-Anweisungen.
+-- Die Datei gehört dir: Installer und Live-Sync legen sie nur an, wenn sie fehlt.

@@ -2,7 +2,7 @@
 # Orchard – Installation mit einem Befehl (wie bei Serpantinum):
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 #
-#   install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LISTE | --keine-apps]
+#   install.sh [--dry-run] [--ja|--yes] [--ohne-bilder|--no-wallpapers] [--apps LISTE | --keine-apps]
 #              [--stil NAME | --kein-stil]
 #
 # Läuft per curl (dann wird das Repo nach ~/.local/share/orchard-dots geklont und das
@@ -60,29 +60,29 @@ for arg in "$@"; do
     --apps) APPS_WERT=1 ;;
     --keine-apps | --no-apps) KEINE_APPS=1 ;;
     --dry-run) DRY=1 ;;
-    --ja) JA=1 ;;
-    --ohne-bilder) OHNE_BILDER=1 ;;
+    --ja | --yes) JA=1 ;;
+    --ohne-bilder | --no-wallpapers) OHNE_BILDER=1 ;;
     -h | --help)
       msg "Aufruf: install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LISTE | --keine-apps]
                   [--stil NAME | --kein-stil]
 
   --dry-run      nur anzeigen, nichts ändern
-  --ja           nicht nachfragen
-  --ohne-bilder  Hintergrundbilder überspringen
+  --ja           nicht nachfragen (auch --yes)
+  --ohne-bilder  Hintergrundbilder überspringen (auch --no-wallpapers)
   --apps LISTE   diese Programme mitinstallieren, z. B. --apps firefox,chrome
   --keine-apps   keine Programme anbieten (auch --no-apps)
   --stil NAME    Aussehen, auch wenn schon eines gewählt ist, z. B. --stil apple
   --kein-stil    Aussehen nicht ändern (auch --no-style)" \
-        "Usage: install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LIST | --no-apps]
+        "Usage: install.sh [--dry-run] [--yes] [--no-wallpapers] [--apps LIST | --no-apps]
                   [--style NAME | --no-style]
 
-  --dry-run      only show, change nothing
-  --ja           do not ask for confirmation
-  --ohne-bilder  skip the wallpapers
-  --apps LIST    also install these apps, e.g. --apps firefox,chrome
-  --no-apps      do not offer any apps (also --keine-apps)
-  --style NAME   the look, even if one is chosen already, e.g. --style apple
-  --no-style     do not change the look (also --kein-stil)"
+  --dry-run        only show, change nothing
+  --yes            do not ask for confirmation (also --ja)
+  --no-wallpapers  skip the wallpapers (also --ohne-bilder)
+  --apps LIST      also install these apps, e.g. --apps firefox,chrome
+  --no-apps        do not offer any apps (also --keine-apps)
+  --style NAME     the look, even if one is chosen already, e.g. --style apple
+  --no-style       do not change the look (also --kein-stil)"
       exit 0
       ;;
     *)
@@ -230,10 +230,18 @@ done
 
 # Einstellungsdateien des Nutzers (gleiche Liste wie in dev/sync.sh): werden nur angelegt,
 # wenn sie fehlen, und nie überschrieben. Nur orchard-style ändert sie, mit eigener Sicherung.
-USER_SETTINGS="shell.json orchard.json hypr-vars.lua"
+USER_SETTINGS="shell.json orchard.json hypr-vars.lua hypr-user.lua"
 is_user_setting() {
   local u
   for u in $USER_SETTINGS; do [ "$1" = ".config/caelestia/$u" ] && return 0; done
+  return 1
+}
+# (Gleiche Liste in uninstall.sh; die für hypr-vars.lua auch in orchard-style.)
+frueher() { # frueher <datei>: Ist sie genau eine frühere Fassung der Startdatei aus overlay/?
+  [ -f "$1" ] || return 1
+  case "${1##*/} $(cksum <"$1" | cut -d' ' -f1,2)" in
+    "hypr-vars.lua 2301137134 163" | "hypr-user.lua 3682012335 152" | "hypr-user.lua 4267735104 216") return 0 ;;
+  esac
   return 1
 }
 
@@ -337,7 +345,7 @@ if [ "$JA" -eq 0 ]; then
   else
     echo
     fehler "Keine Eingabe möglich (kein Terminal). Starte den Befehl in einem Terminal oder hänge --ja an." \
-      "No input possible (no terminal). Run the command in a terminal or add --ja."
+      "No input possible (no terminal). Run the command in a terminal or add --yes."
   fi
   case "$ans" in
     j | J | ja | Ja | JA | y | Y | yes) ;;
@@ -544,7 +552,7 @@ while IFS= read -r rel; do
     davor="$STIL_MERK/vorher/${rel##*/}"
     [ -e "$davor" ] || davor="$src"
     if [ "$VORSYNC" -eq 1 ] && [ -f "$davor" ] && [ ! -L "$davor" ] &&
-      cmp -s "$davor" "$REPO/overlay/caelestia/${rel#.config/caelestia/}"; then
+      { cmp -s "$davor" "$REPO/overlay/caelestia/${rel#.config/caelestia/}" || frueher "$davor"; }; then
       echo "$rel" >>"$BK/.orchard-ziele"
       echo "$rel" >>"$BK/.orchard-neu"
     fi

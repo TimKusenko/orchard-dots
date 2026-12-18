@@ -201,7 +201,7 @@ assert_eq "Antwort j: Exit 0" "0" "$RC"
 assert_eq "Antwort j: Overlay angekommen" "-- user" "$(cat "$H/.config/caelestia/hypr-user.lua")"
 assert_eq "Antwort j: eigene hypr-vars.lua bleibt" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
 
-# --- --ja mit eigener hypr-user.lua → Sicherung, dann Overlay; Einstellungen bleiben ---
+# --- --ja mit eigener hypr-user.lua: bleibt wie alle Einstellungen ---
 H="$TMP/h-voll"
 make_home "$H"
 echo "-- mein user" >"$H/.config/caelestia/hypr-user.lua"
@@ -212,10 +212,11 @@ BK="$H/.local/share/orchard-dots-backup"
 backups() { find "$BK" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's|.*/||' | sort; }
 first="$(backups | head -n1)"
 assert_eq "--ja: genau eine Sicherung" "1" "$(backups | wc -l | tr -d ' ')"
-assert_eq "--ja: Sicherung enthält alte hypr-user.lua" "-- mein user" "$(cat "$BK/$first/.config/caelestia/hypr-user.lua" 2>/dev/null)"
-assert_eq "--ja: Overlay hypr-user.lua am Ziel" "-- user" "$(cat "$H/.config/caelestia/hypr-user.lua")"
+assert_not_file "$BK/$first/.config/caelestia/hypr-user.lua"
+assert_not_file "$H/.config/caelestia/hypr-user.lua.vor-orchard"
+assert_eq "--ja: eigene hypr-user.lua bleibt" "-- mein user" "$(cat "$H/.config/caelestia/hypr-user.lua")"
 assert_eq "--ja: eigene hypr-vars.lua bleibt" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
-assert_eq "--ja: eigene shell.json bleibt (des Nutzers Einstellung)" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json")"
+assert_eq "--ja: eigene shell.json bleibt (Einstellung des Nutzers)" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json")"
 assert_eq "--ja: Paketliste gesichert" "jq rsync" "$(sort "$BK/$first/.orchard-pakete" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 assert_file "$H/.config/caelestia/orchard.json"
 assert_file "$H/.config/quickshell/caelestia/shell.qml"
@@ -252,7 +253,8 @@ assert_eq "zweiter Lauf: zwei Sicherungen" "2" "$(backups | wc -l | tr -d ' ')"
 assert_eq "zweiter Lauf: normale Vollsicherung neben dem Ursprung" "1 1" \
   "$(find "$BK" -maxdepth 1 -name 'komplett-ursprung-*.tar.gz' | wc -l | tr -d ' ') $(find "$BK" -maxdepth 1 -name 'komplett-[0-9]*.tar.gz' | wc -l | tr -d ' ')"
 second="$(backups | tail -n1)"
-assert_eq "zweiter Lauf: Sicherung enthält Zwischenstand" "-- zwischendurch" "$(cat "$BK/$second/.config/caelestia/hypr-user.lua" 2>/dev/null)"
+assert_not_file "$BK/$second/.config/caelestia/hypr-user.lua"
+assert_eq "zweiter Lauf: hypr-user.lua bleibt" "-- zwischendurch" "$(cat "$H/.config/caelestia/hypr-user.lua")"
 assert_eq "zweiter Lauf: shell.json bleibt" '{"zwischendurch":1}' "$(cat "$H/.config/caelestia/shell.json")"
 assert_eq "zweiter Lauf: jq nur einmal installiert" "1" "$(log_count "$H" "^pacman -S .*jq")"
 assert_eq "zweiter Lauf: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.config/hypr")"
@@ -260,12 +262,12 @@ assert_eq "zweiter Lauf: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.confi
 # --- uninstall.sh → Zustand vor Orchard ------------------------------------------
 run_uninstall "$H" --dry-run
 assert_eq "uninstall --dry-run: Exit 0" "0" "$RC"
-assert_eq "uninstall --dry-run: nichts geändert" "-- user" "$(cat "$H/.config/caelestia/hypr-user.lua")"
+assert_eq "uninstall --dry-run: nichts geändert" "-- zwischendurch" "$(cat "$H/.config/caelestia/hypr-user.lua")"
 run_uninstall "$H"
 assert_eq "uninstall: Exit 0" "0" "$RC"
-assert_eq "uninstall: alte hypr-user.lua wieder da" "-- mein user" "$(cat "$H/.config/caelestia/hypr-user.lua" 2>/dev/null)"
+assert_eq "uninstall: eigene hypr-user.lua bleibt mit den Änderungen" "-- zwischendurch" "$(cat "$H/.config/caelestia/hypr-user.lua" 2>/dev/null)"
 assert_eq "uninstall: hypr-vars.lua bleibt" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua" 2>/dev/null)"
-assert_eq "uninstall: des Nutzers shell.json bleibt mit seinen Änderungen" '{"zwischendurch":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
+assert_eq "uninstall: eigene shell.json bleibt mit den Änderungen" '{"zwischendurch":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
 assert_not_file "$H/.config/quickshell/caelestia"
 assert_not_file "$H/.config/caelestia/orchard.json"
 assert_not_file "$H/.config/caelestia/hypr-vars.lua.vor-orchard"
@@ -307,6 +309,80 @@ assert_eq "später: eigene Datei aus späterer Sicherung zurück" "eigen" "$(cat
 assert_not_file "$H/.config/caelestia/orchard.json"
 rm -f "$REPO/overlay/caelestia/spaeter.json"
 mv "$TMP/orchard.json.weg" "$REPO/overlay/caelestia/orchard.json"
+
+# --- hypr-user.lua gab es vorher nicht: uninstall entfernt sie, Eigenes daraus geht nicht verloren ---
+H="$TMP/h-user-neu"
+make_home "$H"
+davor="$(snapshot "$H/.config")"
+run_install "$H" --ja --ohne-bilder --kein-stil
+run_uninstall "$H"
+assert_eq "hypr-user.lua neu: uninstall stellt ~/.config genau her" "$davor" "$(snapshot "$H/.config" | grep -v '^\./quickshell$')"
+assert_eq "hypr-user.lua neu, unverändert: keine Ablage" "0" "$(find "$H/.local/share/orchard-dots-backup" -name 'entfernt-*' | wc -l | tr -d ' ')"
+run_install "$H" --ja --ohne-bilder --kein-stil
+echo "-- mein bind" >>"$H/.config/caelestia/hypr-user.lua"
+run_uninstall "$H" --dry-run
+assert_eq "hypr-user.lua geändert: Probelauf nennt die Ablage, legt sie nicht an" "ja 0" \
+  "$(has "$OUT" "orchard-dots-backup/entfernt-") $(find "$H/.local/share/orchard-dots-backup" -name 'entfernt-*' | wc -l | tr -d ' ')"
+run_uninstall "$H"
+assert_eq "hypr-user.lua geändert: ~/.config genau wie davor" "0 $davor" "$RC $(snapshot "$H/.config" | grep -v '^\./quickshell$')"
+assert_eq "hypr-user.lua geändert: Fassung liegt in der Ablage, genannt" "-- mein bind ja" \
+  "$(tail -n1 "$H"/.local/share/orchard-dots-backup/entfernt-*/hypr-user.lua 2>/dev/null) $(has "$OUT" "orchard-dots-backup/entfernt-")"
+
+# --- Frühere Orchard-Version hat hypr-user.lua überschrieben: uninstall holt trotzdem das Original ---
+H="$TMP/h-user-alt"
+make_home "$H"
+echo "-- original" >"$H/.config/caelestia/hypr-user.lua"
+davor="$(snapshot "$H/.config")"
+run_install "$H" --ja --ohne-bilder --kein-stil
+for b in "$H/.local/share/orchard-dots-backup"/*/; do # so sah es nach der alten Version aus
+  mkdir -p "$b.config/caelestia"
+  echo "-- original" >"$b.config/caelestia/hypr-user.lua"
+  echo ".config/caelestia/hypr-user.lua" >>"$b.orchard-ziele"
+done
+echo "-- original" >"$H/.config/caelestia/hypr-user.lua.vor-orchard"
+echo "-- user" >"$H/.config/caelestia/hypr-user.lua"
+sleep 1
+run_install "$H" --ja --ohne-bilder --kein-stil
+run_uninstall "$H"
+assert_eq "Umstieg von alter Version: ~/.config genau wie davor" "0 $davor" "$RC $(snapshot "$H/.config" | grep -v '^\./quickshell$')"
+
+# --- Sync mit früheren Fassungen der Startdateien vor der ersten Installation ---
+alte_fassung() { # alte_fassung <name> <nummer>: frühere Fassungen aus overlay/caelestia/
+  case "$1-$2" in
+    hypr-vars.lua-*) printf '%s\n' "-- Orchard: eigene Hyprland-Variablen für Caelestia (Startpunkt für Etappe 3)." \
+      "-- Hier Werte eintragen, die Caelestias Standard überschreiben sollen." "return {}" ;;
+    hypr-user.lua-1) printf '%s\n' "-- Orchard: eigene Hyprland-Anweisungen für Caelestia (Startpunkt für Etappe 3)." \
+      "-- Diese Datei ist absichtlich leer; Einträge kommen später hinzu." ;;
+    hypr-user.lua-2) printf '%s\n' "-- Orchard: eigene Hyprland-Anweisungen für Caelestia." \
+      "-- Absichtlich leer. Achtung: Jede Installation überschreibt diese Datei; die alte Fassung" \
+      "-- liegt danach in ~/.local/share/orchard-dots-backup/<Zeitpunkt>/." ;;
+  esac
+}
+for nr in 1 2; do
+  for stil in --kein-stil --stil; do
+    H="$TMP/h-alte-fassung-$nr$stil"
+    mkdir -p "$H/.config/caelestia" "$H/.config/hypr"
+    echo 'require("hypr-vars") -- /.config/caelestia/' >"$H/.config/hypr/hyprland.lua"
+    touch "$H/.config/caelestia/.orchard-erstlauf"
+    for f in hypr-vars.lua hypr-user.lua; do alte_fassung "$f" "$nr" >"$H/.config/caelestia/$f"; done
+    if [ "$stil" = --stil ]; then run_install "$H" --ja --ohne-bilder --stil apple; else run_install "$H" --ja --ohne-bilder --kein-stil; fi
+    run_uninstall "$H"
+    assert_eq "alte Fassung $nr, $stil: uninstall entfernt die Startdateien" "0 " "$RC $(find "$H/.config/caelestia" -mindepth 1 2>/dev/null)"
+    assert_eq "alte Fassung $nr, $stil: keine unnötige Ablage" "0" "$(find "$H/.local/share/orchard-dots-backup" -name 'entfernt-*' | wc -l | tr -d ' ')"
+  done
+done
+
+# --- Englische Optionsnamen ---
+H="$TMP/h-englisch"
+make_home "$H"
+run_install "$H" --yes --no-wallpapers --no-style
+assert_eq "--yes --no-wallpapers: installiert ohne Frage und ohne Bilder" "0 nein 0" "$RC $(has "$OUT" "Fortfahren?") $(log_count "$H" "^curl")"
+assert_file "$H/.config/quickshell/caelestia/shell.qml"
+for L in de en; do
+  OUT="$(ORCHARD_LANG=$L bash "$ROOT/install.sh" --help)"
+  assert_eq "install.sh --help ($L) nennt beide Namen" "ja ja ja ja" \
+    "$(has "$OUT" "--ja") $(has "$OUT" "--yes") $(has "$OUT" "--ohne-bilder") $(has "$OUT" "--no-wallpapers")"
+done
 
 # --- Manipulierte Zielliste: ., ./x, x/., a//b werden ignoriert -------------------
 H="$TMP/h-safe"

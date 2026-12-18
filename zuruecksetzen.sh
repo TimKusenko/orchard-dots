@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Orchard – Notausgang: ~/.config komplett auf einen gesicherten Stand zurück.
-#   zuruecksetzen.sh [--dry-run] [--ja] [--neueste | DATEI]
+#   zuruecksetzen.sh [--dry-run] [--ja] [--neueste | DATEI]   (--ja: auch --yes)
 #
 # Ohne Angabe gilt der Ursprung: komplett-ursprung-*.tar.gz, der Stand vor der ersten
 # Orchard-Installation. --neueste (oder --latest) nimmt die neueste normale
@@ -38,10 +38,21 @@ DATEI=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
-    --ja) JA=1 ;;
+    --ja | --yes) JA=1 ;;
     --neueste | --latest) NEUESTE=1 ;;
     -h | --help)
-      msg "Aufruf: zuruecksetzen.sh [--dry-run] [--ja] [--neueste | DATEI]" "Usage: zuruecksetzen.sh [--dry-run] [--ja] [--latest | FILE]"
+      msg "Aufruf: zuruecksetzen.sh [--dry-run] [--ja] [--neueste | DATEI]
+
+  --dry-run   nur anzeigen, nichts ändern
+  --ja        nicht nachfragen (auch --yes)
+  --neueste   den Stand vor der letzten Installation nehmen (auch --latest)
+  DATEI       diese Sicherung nehmen" \
+        "Usage: zuruecksetzen.sh [--dry-run] [--yes] [--latest | FILE]
+
+  --dry-run   only show, change nothing
+  --yes       do not ask for confirmation (also --ja)
+  --latest    use the state before the last installation (also --neueste)
+  FILE        use this backup"
       exit 0
       ;;
     -*)
@@ -259,7 +270,7 @@ if [ "$JA" -eq 0 ]; then
   else
     echo
     fehler "Keine Eingabe möglich (kein Terminal). Starte den Befehl in einem Terminal oder hänge --ja an." \
-      "No input possible (no terminal). Run the command in a terminal or add --ja."
+      "No input possible (no terminal). Run the command in a terminal or add --yes."
   fi
   case "$ans" in
     j | J | ja | Ja | JA | y | Y | yes) ;;

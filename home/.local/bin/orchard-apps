@@ -33,14 +33,14 @@ usage() {
 
 Ohne Optionen öffnet sich ein Auswahlmenü.
   --apps LISTE   diese Programme installieren, z. B. --apps firefox,chrome
-  --ja           pacman und yay nicht nachfragen lassen (--noconfirm)
+  --ja           pacman und yay nicht nachfragen lassen (--noconfirm; auch --yes)
   --dry-run      nur anzeigen, nichts installieren
   --liste        alle Programme anzeigen (auch --list)" \
-    "Usage: orchard-apps [--apps LIST] [--ja] [--dry-run] [--list]
+    "Usage: orchard-apps [--apps LIST] [--yes] [--dry-run] [--list]
 
 Without options a selection menu opens.
   --apps LIST    install these apps, e.g. --apps firefox,chrome
-  --ja           do not let pacman and yay ask (--noconfirm)
+  --yes          do not let pacman and yay ask (--noconfirm; also --ja)
   --dry-run      only show, install nothing
   --list         show all apps (also --liste)"
 }
@@ -61,7 +61,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --dry-run) DRY=1 ;;
-    --ja) JA=1 ;;
+    --ja | --yes) JA=1 ;;
     --liste | --list) NUR_LISTE=1 ;;
     -h | --help)
       usage

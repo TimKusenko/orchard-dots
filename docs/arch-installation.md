@@ -224,7 +224,7 @@ $ ls ~/.config/hypr ~/.config/caelestia
 
 Danach Orchard mit dem Befehl aus der README installieren.
 
-**Wichtig:** Dateien in `~/.config/hypr/` fasst du **nie** an, sie gehören Caelestia. `shell.json`, `orchard.json` und `hypr-vars.lua` in `~/.config/caelestia/` gehören dir: Installer und Live-Sync legen sie nur an, wenn sie fehlen. Nur `hypr-user.lua` wird bei jeder Installation überschrieben. Mehr dazu in der README unter „Anpassen“.
+**Wichtig:** Dateien in `~/.config/hypr/` fasst du **nie** an, sie gehören Caelestia. `shell.json`, `orchard.json`, `hypr-vars.lua` und `hypr-user.lua` in `~/.config/caelestia/` gehören dir: Installer und Live-Sync legen sie nur an, wenn sie fehlen. Mehr dazu in der README unter „Anpassen“.
 
 ---
 

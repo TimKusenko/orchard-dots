@@ -10,6 +10,8 @@
 # ~/.config/hypr/ wird nie angefasst.
 # Ist ein Stil aktiv, macht zuerst „orchard-style standard“ dessen Änderungen an den
 # Einstellungen und Farben rückgängig; erst danach wird entfernt.
+# Einstellungsdateien mit eigenen Änderungen kommen vorher nach
+# ~/.local/share/orchard-dots-backup/entfernt-<Zeitpunkt>/.
 #
 # Umgebung: ORCHARD_TEST_ROOT als Ersatz für $HOME (Tests), ORCHARD_LANG (de|en).
 set -euo pipefail
@@ -79,7 +81,8 @@ fi
 
 # Zuerst der Stil: Seine Sicherung liegt in ~/.config/caelestia/.orchard-stil und würde unten
 # gelöscht. Klappt das Zurückstellen nicht, wird deshalb gar nichts entfernt.
-STYLE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/home/.local/bin/orchard-style"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STYLE="$REPO/home/.local/bin/orchard-style"
 [ -f "$STYLE" ] || STYLE="$HOME_DIR/.local/bin/orchard-style"
 if [ -d "$HOME_DIR/.config/caelestia/.orchard-stil/vorher" ]; then
   STYLE_OPTS=(standard)
@@ -89,6 +92,32 @@ if [ -d "$HOME_DIR/.config/caelestia/.orchard-stil/vorher" ]; then
       "The style could not be reverted – nothing was removed. First orchard-style default has to work (script: $STYLE). Everything back to the state before Orchard: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh"
   fi
 fi
+
+frueher() { # frueher <datei>: Ist sie genau eine frühere Fassung der Startdatei aus overlay/?
+  [ -f "$1" ] || return 1
+  case "${1##*/} $(cksum <"$1" | cut -d' ' -f1,2)" in
+    "hypr-vars.lua 2301137134 163" | "hypr-user.lua 3682012335 152" | "hypr-user.lua 4267735104 216") return 0 ;;
+  esac
+  return 1
+}
+
+# eigenes_retten <rel> <sicherung>: Wird gleich eine Einstellungsdatei entfernt oder ersetzt,
+# die der Nutzer geändert hat, kommt seine Fassung vorher in die Ablage.
+ABLAGE="$BACKUP_ROOT/entfernt-$(date +%Y%m%d-%H%M%S)"
+while [ -e "$ABLAGE" ]; do ABLAGE="$ABLAGE-1"; done
+eigenes_retten() {
+  local n="${1#.config/caelestia/}" jetzt="$HOME_DIR/$1" davor="$HOME_DIR/.config/caelestia/.orchard-stil/vorher"
+  case "$n" in shell.json | orchard.json | hypr-vars.lua | hypr-user.lua) ;; *) return 0 ;; esac
+  # Nur im Probelauf ist der Stil hier noch aktiv: Dann zählt der Stand davor.
+  if [ -e "$davor/$n.fehlte" ]; then return 0; fi
+  if [ -e "$davor/$n" ]; then jetzt="$davor/$n"; fi
+  if [ ! -f "$jetzt" ] || frueher "$jetzt" || cmp -s "$jetzt" "$REPO/overlay/caelestia/$n" || cmp -s "$jetzt" "$2"; then return 0; fi
+  msg "  von dir geändert, aufgehoben in $ABLAGE: $n" "  changed by you, kept in $ABLAGE: $n"
+  [ "$DRY" -eq 0 ] || return 0
+  if mkdir -p "$ABLAGE" && cp -p "$jetzt" "$ABLAGE/$n"; then return 0; fi
+  fehler "$n lässt sich nicht nach $ABLAGE sichern – abgebrochen. Nach dem Beheben uninstall.sh erneut starten." \
+    "$n cannot be saved to $ABLAGE – cancelled. Fix this, then run uninstall.sh again."
+}
 
 # Jedes Ziel aus dem Startpunkt und allen späteren Läufen wird nach der frühesten
 # Sicherung (ab Startpunkt) behandelt, die es kennt: dort gesichert → zurück,
@@ -110,6 +139,7 @@ while IFS="$(printf '\t')" read -r rel b; do
   [ -d "$BACKUP_ROOT/$b" ] || continue
   safe_rel "$rel" || continue
   src="$BACKUP_ROOT/$b/$rel"
+  eigenes_retten "$rel" "$src"
   if [ -e "$src" ] || [ -L "$src" ]; then
     msg "  zurück: ~/$rel" "  restored: ~/$rel"
     if [ "$DRY" -eq 0 ]; then

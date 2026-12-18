@@ -19,6 +19,7 @@ echo "gitkram" >"$REPO/shell/.gitignore"
 echo '{"orchard":true}' >"$REPO/overlay/caelestia/shell.json"
 echo "return {}" >"$REPO/overlay/caelestia/hypr-vars.lua"
 echo "-- user" >"$REPO/overlay/caelestia/hypr-user.lua"
+echo "-- zusatz" >"$REPO/overlay/caelestia/hypr-zusatz.lua" # gehört Orchard, nicht dem Nutzer
 echo '#!/bin/sh' >"$REPO/home/.local/bin/orchard-tool"
 
 run_sync() { # run_sync <ziel> [args…]
@@ -114,9 +115,13 @@ mkdir -p "$E/.config/caelestia"
 echo '{"meins":1}' >"$E/.config/caelestia/shell.json"
 echo "-- meine vars" >"$E/.config/caelestia/hypr-vars.lua"
 echo "-- meins" >"$E/.config/caelestia/hypr-user.lua"
+echo "-- alt" >"$E/.config/caelestia/hypr-zusatz.lua"
 run_sync "$E" >/dev/null
-assert_eq "hypr-user.lua.vor-orchard enthält das Alte" "-- meins" "$(cat "$E/.config/caelestia/hypr-user.lua.vor-orchard" 2>/dev/null)"
-assert_eq "hypr-user.lua durch Overlay ersetzt" "-- user" "$(cat "$E/.config/caelestia/hypr-user.lua")"
+assert_eq "hypr-zusatz.lua.vor-orchard enthält das Alte" "-- alt" "$(cat "$E/.config/caelestia/hypr-zusatz.lua.vor-orchard" 2>/dev/null)"
+assert_eq "hypr-zusatz.lua durch Overlay ersetzt" "-- zusatz" "$(cat "$E/.config/caelestia/hypr-zusatz.lua")"
+# hypr-user.lua gehört dem Nutzer (eigene Hyprland-Anweisungen): bleibt, keine Sicherung.
+assert_eq "hypr-user.lua: vorhandene Datei bleibt (1. Sync)" "-- meins" "$(cat "$E/.config/caelestia/hypr-user.lua")"
+assert_not_file "$E/.config/caelestia/hypr-user.lua.vor-orchard"
 # hypr-vars.lua gehört dem Nutzer (orchard-style schreibt hinein): bleibt, keine Sicherung.
 assert_eq "hypr-vars.lua: vorhandene Datei bleibt (1. Sync)" "-- meine vars" "$(cat "$E/.config/caelestia/hypr-vars.lua")"
 assert_not_file "$E/.config/caelestia/hypr-vars.lua.vor-orchard"
@@ -125,9 +130,12 @@ assert_eq "shell.json: vorhandene Datei bleibt (1. Sync)" '{"meins":1}' "$(cat "
 assert_not_file "$E/.config/caelestia/shell.json.vor-orchard"
 # Zweiter Sync überschreibt die Sicherung nicht
 echo "-- zwischendurch" >"$E/.config/caelestia/hypr-user.lua"
+echo "-- zwischendurch" >"$E/.config/caelestia/hypr-zusatz.lua"
 echo '{"zwischendurch":1}' >"$E/.config/caelestia/shell.json"
 run_sync "$E" >/dev/null
-assert_eq "Sicherung bleibt die erste" "-- meins" "$(cat "$E/.config/caelestia/hypr-user.lua.vor-orchard")"
+assert_eq "Sicherung bleibt die erste" "-- alt" "$(cat "$E/.config/caelestia/hypr-zusatz.lua.vor-orchard")"
+assert_eq "hypr-user.lua: vorhandene Datei bleibt (späterer Sync)" "-- zwischendurch" "$(cat "$E/.config/caelestia/hypr-user.lua")"
+assert_not_file "$E/.config/caelestia/hypr-user.lua.vor-orchard"
 assert_eq "hypr-vars.lua: vorhandene Datei bleibt (späterer Sync)" "-- meine vars" "$(cat "$E/.config/caelestia/hypr-vars.lua")"
 assert_eq "shell.json: vorhandene Datei bleibt (späterer Sync)" '{"zwischendurch":1}' "$(cat "$E/.config/caelestia/shell.json")"
 assert_not_file "$E/.config/caelestia/shell.json.vor-orchard"
@@ -186,15 +194,21 @@ case "$out" in
   *) ok=nein ;;
 esac
 assert_eq "Reload: ohne Änderung unverändert" "ja" "$ok"
-echo "-- user 2" >"$REPO/overlay/caelestia/hypr-user.lua"
+echo "-- zusatz 2" >"$REPO/overlay/caelestia/hypr-zusatz.lua"
 out="$(run_sync "$R")"
 case "$out" in
   *"Hyprland neu geladen"*) ok=ja ;;
   *) ok=nein ;;
 esac
-assert_eq "Reload: hypr-user.lua geändert → neu geladen" "ja" "$ok"
+assert_eq "Reload: hypr-zusatz.lua geändert → neu geladen" "ja" "$ok"
+echo "-- user 2" >"$REPO/overlay/caelestia/hypr-user.lua"
+out="$(run_sync "$R")"
+case "$out" in
+  *"Hyprland unverändert"*) ok=ja ;;
+  *) ok=nein ;;
+esac
+assert_eq "Reload: vorhandene hypr-user.lua bleibt → unverändert" "ja" "$ok"
 echo "-- user" >"$REPO/overlay/caelestia/hypr-user.lua"
-run_sync "$R" >/dev/null
 echo "return { x = 1 }" >"$REPO/overlay/caelestia/hypr-vars.lua"
 out="$(run_sync "$R")"
 case "$out" in

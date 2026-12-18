@@ -17,7 +17,7 @@ Tests on real hardware help most right now. [docs/testing.md](docs/testing.md) (
 ## Rules
 
 - Never write to `~/.config/hypr/`; it belongs to Caelestia.
-- Never overwrite the user's settings `shell.json`, `orchard.json` and `hypr-vars.lua`. Only `orchard-style` changes them, and it keeps a backup.
+- Never overwrite the user's settings `shell.json`, `orchard.json`, `hypr-vars.lua` and `hypr-user.lua`. Only `orchard-style` changes some of them, and it keeps a backup. If you change the text of `hypr-vars.lua` or `hypr-user.lua` in `overlay/caelestia/`, add the checksum of the old version to `frueher()` in `install.sh` and `uninstall.sh`, and for `hypr-vars.lua` also in `orchard-style`.
 - Every script message needs German and English text: `msg "deutsch" "english"`. A test checks this.
 - No personal data in files: no real names, home paths, host names, e-mail addresses or keys. A test looks for common patterns. Use placeholders such as `/home/user` and `name@example.org`.
 - List code from other projects in [CREDITS.md](CREDITS.md) with source and licence. Do not add images or fonts without a licence.
@@ -43,7 +43,7 @@ ORCHARD_TARGET=my-pc: dev/sync.sh --watch     # sync on every change, needs fswa
 - The test machine needs `rsync` and a running SSH server, and your SSH key must work without a password prompt.
 - `shell/` goes to `~/.config/quickshell/caelestia/`. Files that are not in the repository are deleted there.
 - `overlay/caelestia/` goes to `~/.config/caelestia/` and `home/.local/bin/` to `~/.local/bin/`. Nothing is deleted there.
-- The sync makes no full backup. Only the first sync saves differing overlay files as `<name>.vor-orchard`. On a new test machine, run `install.sh` first.
+- The sync makes no full backup. The settings files named above are only created if they are missing. If another file in the overlay would replace an existing one, the first sync saves the old one as `<name>.vor-orchard`. On a new test machine, run `install.sh` first.
 
 ## Updating Caelestia
 

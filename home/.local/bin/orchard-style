@@ -140,6 +140,7 @@ else
   esac
 fi
 
+stufe_en() { case "$1" in sparsam) echo low ;; schoen) echo high ;; *) echo "$1" ;; esac; } # englischer Name
 merker() { # merker <name>: gemerkter Wert (stil, leistung) oder leer
   if [ -f "$MERK/$1" ]; then head -n1 "$MERK/$1"; fi
 }
@@ -148,7 +149,7 @@ if [ "$NUR_LISTE" -eq 1 ]; then
     [ -f "$d/shell.json" ] || continue
     n="$(basename "$d")"
     if [ "$(merker stil)" = "$n" ]; then
-      msg "  $n (aktiv, Leistung $(merker leistung))" "  $n (active, performance $(merker leistung | sed 's/sparsam/low/; s/schoen/high/'))"
+      msg "  $n (aktiv, Leistung $(merker leistung))" "  $n (active, performance $(stufe_en "$(merker leistung)"))"
     else
       echo "  $n"
     fi
@@ -306,12 +307,13 @@ sed "s/^local leistung = \"normal\"/local leistung = \"$LEISTUNG\"/" "$QUELLE/hy
   fehler "hypr-vars.lua ließ sich nicht vorbereiten – nichts geändert." "hypr-vars.lua could not be prepared – nothing changed."
 
 # hypr-vars.lua ist Code und wird nicht gemischt: ersetzt wird sie nur, wenn sie fehlt, leer
-# ist, dem Overlay gleicht oder noch genau so dasteht, wie orchard-style sie geschrieben hat.
+# ist, dem Overlay (auch einer früheren Fassung, per Prüfsumme) gleicht oder noch genau so dasteht, wie orchard-style sie geschrieben hat.
 hypr_frei() {
   local z="$CFG/hypr-vars.lua"
   da "$z" || return 0
   [ -f "$z" ] && [ -r "$z" ] || return 1
   case "$(tr -d '[:space:]' <"$z")" in "" | "return{}") return 0 ;; esac
+  [ "$(cksum <"$z" | cut -d' ' -f1,2)" != "2301137134 163" ] || return 0
   cmp -s "$z" "$BASIS/overlay/caelestia/hypr-vars.lua" || cmp -s "$z" "$MERK/geschrieben/hypr-vars.lua"
 }
 NAMEN="shell.json shell-tokens.json scheme.json"
@@ -332,7 +334,7 @@ for n in $NAMEN; do
 done
 
 if [ "$DRY" -eq 1 ]; then
-  msg "Stil $STIL, Leistung $LEISTUNG, Farben $MODUS. Geschrieben würde:" "Style $STIL, performance $LEISTUNG, colours $MODUS. This would be written:"
+  msg "Stil $STIL, Leistung $LEISTUNG, Farben $MODUS. Geschrieben würde:" "Style $STIL, performance $(stufe_en "$LEISTUNG"), colours $MODUS. This would be written:"
   for n in $NAMEN; do
     z="$(ziel "$n")"
     if cmp -s "$TMP/$n" "$z"; then continue; fi
@@ -419,4 +421,4 @@ case "$NAMEN" in
     ;;
 esac
 msg "Stil $STIL ist aktiv (Leistung $LEISTUNG$NUR, Farben $MODUS). Zurück: orchard-style standard" \
-  "Style $STIL is active (performance $(printf '%s' "$LEISTUNG" | sed 's/sparsam/low/; s/schoen/high/')$NUR_EN, colours $MODUS). Back: orchard-style default"
+  "Style $STIL is active (performance $(stufe_en "$LEISTUNG")$NUR_EN, colours $MODUS). Back: orchard-style default"

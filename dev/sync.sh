@@ -2,8 +2,8 @@
 # Live-Sync vom Entwicklungsrechner auf den Zielrechner (per rsync/SSH):
 #   shell/             → ~/.config/quickshell/caelestia/   (mit --delete, ohne build/ und .git*)
 #   overlay/caelestia/ → ~/.config/caelestia/              (ohne --delete)
-#     Ausnahme shell.json, orchard.json und hypr-vars.lua: Einstellungsdateien des
-#     Nutzers (in shell.json schreiben Caelestias Einstellungs-App und orchard-style, in
+#     Ausnahme shell.json, orchard.json, hypr-vars.lua und hypr-user.lua: Einstellungs-
+#     dateien des Nutzers (in shell.json schreiben Caelestias Einstellungs-App und orchard-style, in
 #     hypr-vars.lua orchard-style). Sie werden nur angelegt, wenn sie fehlen
 #     (rsync --ignore-existing), und nie überschrieben oder gesichert.
 #   home/.local/bin/   → ~/.local/bin/                     (ohne --delete, falls vorhanden)
@@ -143,7 +143,7 @@ check_target() {
 
 # Overlay-Dateien, die dem Nutzer gehören: werden nie überschrieben und nie gesichert.
 # (Gleiche Liste in install.sh.)
-USER_SETTINGS="shell.json orchard.json hypr-vars.lua"
+USER_SETTINGS="shell.json orchard.json hypr-vars.lua hypr-user.lua"
 
 # rsync mit Auflistung der Änderungen (-i). OUT enthält die Liste; im Probelauf wird
 # sie angezeigt.

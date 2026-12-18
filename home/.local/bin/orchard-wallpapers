@@ -14,10 +14,14 @@ usage() {
   msg "Aufruf: orchard-wallpapers [--ziel VERZEICHNIS]
 
 Lädt die Serpantinum-Hintergrundbilder (ca. 190 MB), prüft die Prüfsumme
-und kopiert nur neue Bilder nach ~/Pictures/Wallpapers/serpantinum." "Usage: orchard-wallpapers [--ziel FOLDER]
+und kopiert nur neue Bilder nach ~/Pictures/Wallpapers/serpantinum.
+
+  --ziel VERZEICHNIS  anderer Ordner (auch --target)" "Usage: orchard-wallpapers [--target FOLDER]
 
 Downloads the Serpantinum wallpapers (about 190 MB), verifies the checksum
-and copies only new images to ~/Pictures/Wallpapers/serpantinum."
+and copies only new images to ~/Pictures/Wallpapers/serpantinum.
+
+  --target FOLDER  another folder (also --ziel)"
 }
 
 fehler() { # fehler "deutsch" "english"
@@ -27,9 +31,9 @@ fehler() { # fehler "deutsch" "english"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ziel)
+    --ziel | --target)
       [ $# -ge 2 ] || {
-        msg "Fehler: --ziel braucht ein Verzeichnis." "Error: --ziel needs a folder." >&2
+        msg "Fehler: --ziel braucht ein Verzeichnis." "Error: --target needs a folder." >&2
         exit 2
       }
       ZIEL="$2"

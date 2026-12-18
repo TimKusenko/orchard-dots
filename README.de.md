@@ -23,7 +23,7 @@ Bekannte Grenzen:
 - **Programm-Auswahl:** aus 19 Programmen wählen und alle auf einmal installieren.
 - **Hintergrundbilder:** lädt die Serpantinum-Sammlung und prüft ihre Prüfsumme.
 - **Rückweg:** eine Vollsicherung von `~/.config` vor jeder Installation und ein Skript zum Zurücksetzen, das auch in der Text-Konsole läuft.
-- **Deutsch und Englisch:** Die Skripte richten sich nach der Systemsprache. `ORCHARD_LANG=de` oder `ORCHARD_LANG=en` legt sie fest. Kommentare im Code und manche Datei- und Optionsnamen sind deutsch.
+- **Deutsch und Englisch:** Die Skripte richten sich nach der Systemsprache. `ORCHARD_LANG=de` oder `ORCHARD_LANG=en` legt sie fest. Kommentare im Code und manche Dateinamen sind deutsch.
 
 ## Voraussetzungen
 
@@ -93,7 +93,7 @@ Zu den Sicherungen:
 | `--kein-stil` | Aussehen nicht ändern |
 | `--help` | Hilfe anzeigen |
 
-Englische Namen gibt es auch: `--no-apps`, `--style` und `--no-style`. `--ja` und `--ohne-bilder` gibt es nur auf Deutsch.
+Englische Namen gibt es auch: `--yes`, `--no-wallpapers`, `--no-apps`, `--style` und `--no-style`.
 
 Beim Ein-Befehl stehen Optionen hinter dem zusätzlichen Wort `install.sh`. Ohne dieses Wort würde bash die erste Option verschlucken:
 
@@ -173,13 +173,13 @@ Das sind auch die Standardwerte, falls die Datei oder ein Schlüssel fehlt. `ico
 | `~/.config/caelestia/shell-tokens.json` | Maße und Animationskurven, vom Stil angelegt | bleibt |
 | `~/.config/caelestia/hypr-vars.lua` | Hyprland-Werte wie Abstände, Ecken, Weichzeichner und Schatten | bleibt |
 | `~/.config/caelestia/orchard.json` | Desktop-Symbole | bleibt |
-| `~/.config/caelestia/hypr-user.lua` | zusätzliche Hyprland-Anweisungen | **wird überschrieben** |
+| `~/.config/caelestia/hypr-user.lua` | deine eigenen Hyprland-Anweisungen | bleibt |
 | `~/.config/quickshell/caelestia/` | Code der Shell | **wird ersetzt** |
 | `~/.config/hypr/` | gehört Caelestia, nicht bearbeiten | Orchard schreibt dort nicht |
 
 „Bleibt“ heißt: Eine normale Installation legt die Datei nur an, wenn sie fehlt. Führst du `orchard-style apple` selbst aus, setzt das die Schlüssel des Stils neu.
 
-Bevor der Installer eine Datei überschreibt, sichert er sie nach `~/.local/share/orchard-dots-backup/<Zeitpunkt>/`. Willst du den Code der Shell oder `hypr-user.lua` dauerhaft ändern, arbeite in einem eigenen Fork (`shell/` und `overlay/caelestia/`).
+Bevor der Installer eine Datei überschreibt, sichert er sie nach `~/.local/share/orchard-dots-backup/<Zeitpunkt>/`. Willst du den Code der Shell dauerhaft ändern, arbeite in einem eigenen Fork (`shell/`).
 
 ## Aktualisieren
 
@@ -199,7 +199,7 @@ Das aktualisiert Orchard, nicht deine Pakete. Die Pakete von Caelestia aktualisi
 | Orchard entfernen, Caelestia behalten | `bash ~/.local/share/orchard-dots/uninstall.sh` |
 | Ganz `~/.config` von vor Orchard zurückholen | `bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` |
 
-**`uninstall.sh`** stellt die Dateien wieder her, die Orchard ersetzt hat, und entfernt die, die dazugekommen sind. Pakete, Hintergrundbilder und Sicherungen bleiben. `--dry-run` zeigt nur die Schritte.
+**`uninstall.sh`** stellt die Dateien wieder her, die Orchard ersetzt hat, und entfernt die, die dazugekommen sind. Hast du eine der Einstellungsdateien geändert, die es entfernt, bleibt deine Fassung in `~/.local/share/orchard-dots-backup/entfernt-<Zeitpunkt>/`. Pakete, Hintergrundbilder und Sicherungen bleiben. `--dry-run` zeigt nur die Schritte.
 
 **`zuruecksetzen.sh`** ist der Notausgang. Es läuft auch in der Text-Konsole (Strg+Alt+F3) und ohne den Orchard-Ordner. Schließe vorher deinen Browser.
 

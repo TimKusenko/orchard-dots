@@ -164,4 +164,16 @@ case "$OUT" in *"3 new images in $TMP/ziel-en (3 in total)."*) ok=ja ;; *) ok=ne
 assert_eq "en: Meldung" "ja" "$ok"
 assert_eq "en: keine deutschen Reste" "" "$(printf '%s\n' "$OUT" | grep -E 'ä|ö|ü|ß|Ä|Ö|Ü|„|Bilder')"
 
+# --- Englischer Name --target ---
+run "$GOOD" --target "$TMP/ziel-target"
+assert_eq "--target wie --ziel: Exit 0" "0" "$RC"
+assert_file "$TMP/ziel-target/a.jpg"
+run "$GOOD" --target
+assert_eq "--target ohne Ordner: Exit 2" "2" "$RC"
+for L in de en; do
+  OUT="$(ORCHARD_LANG=$L bash "$SCRIPT" --help)"
+  case "$OUT" in *--ziel*--target* | *--target*--ziel*) ok=ja ;; *) ok=nein ;; esac
+  assert_eq "orchard-wallpapers --help ($L) nennt beide Namen" "ja" "$ok"
+done
+
 finish
