@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Live-Sync Mac → Acer (per rsync/SSH):
+# Live-Sync vom Entwicklungsrechner auf den Zielrechner (per rsync/SSH):
 #   shell/             → ~/.config/quickshell/caelestia/   (mit --delete, ohne build/ und .git*)
 #   overlay/caelestia/ → ~/.config/caelestia/              (ohne --delete)
 #     Ausnahme shell.json, orchard.json und hypr-vars.lua: Einstellungsdateien des
@@ -10,11 +10,12 @@
 # ~/.config/hypr/ wird nie angefasst. Quickshell lädt selbst neu; nur wenn sich
 # eine hypr-*.lua tatsächlich ändert, wird `hyprctl reload` ausgelöst.
 #
-#   dev/sync.sh [--watch] [--dry-run]
+#   ORCHARD_TARGET=mein-pc: dev/sync.sh [--watch] [--dry-run]
 #
 # Umgebung:
-#   ORCHARD_TARGET  Ziel, Standard „acer:“ (SSH-Alias). Beginnt der Wert mit „/“,
-#                   gilt er als lokales Verzeichnis (für Tests).
+#   ORCHARD_TARGET  Ziel, Pflichtangabe: SSH-Alias oder nutzer@rechner mit „:“ am Ende.
+#                   Beginnt der Wert mit „/“, gilt er als lokales Verzeichnis (install.sh,
+#                   Tests).
 #                   Das Präfix darf keine Leerzeichen enthalten.
 #   ORCHARD_REPO    Repo-Wurzel, Standard: das Verzeichnis über dev/ (für Tests).
 #   ORCHARD_LANG    de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
@@ -25,7 +26,7 @@ case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) 
 msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
 
 REPO="${ORCHARD_REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
-TARGET="${ORCHARD_TARGET:-acer:}"
+TARGET="${ORCHARD_TARGET:-}"
 WATCH=0
 DRY=0
 
@@ -34,7 +35,18 @@ for arg in "$@"; do
     --watch) WATCH=1 ;;
     --dry-run) DRY=1 ;;
     -h | --help)
-      msg "Aufruf: dev/sync.sh [--watch] [--dry-run]" "Usage: dev/sync.sh [--watch] [--dry-run]"
+      msg "Aufruf: ORCHARD_TARGET=ZIEL dev/sync.sh [--watch] [--dry-run]
+
+  ORCHARD_TARGET  Zielrechner (SSH-Alias mit Doppelpunkt, z. B. mein-pc:) oder ein
+                  lokales Verzeichnis (/pfad). Pflichtangabe.
+  --watch         bei jeder Änderung erneut synchronisieren (braucht fswatch)
+  --dry-run       nur anzeigen, nichts ändern" \
+        "Usage: ORCHARD_TARGET=TARGET dev/sync.sh [--watch] [--dry-run]
+
+  ORCHARD_TARGET  target machine (SSH alias with a colon, e.g. my-pc:) or a local
+                  folder (/path). Required.
+  --watch         sync again on every change (needs fswatch)
+  --dry-run       only show, change nothing"
       exit 0
       ;;
     *)
@@ -44,8 +56,17 @@ for arg in "$@"; do
   esac
 done
 
+if [ -z "$TARGET" ]; then
+  msg "ORCHARD_TARGET fehlt: Es muss feststehen, auf welchen Zielrechner synchronisiert wird.
+Beispiel (mein-pc ist ein Name aus ~/.ssh/config): ORCHARD_TARGET=mein-pc: dev/sync.sh" \
+    "ORCHARD_TARGET is missing: please say which target machine to sync to.
+Example (my-pc is a name from ~/.ssh/config): ORCHARD_TARGET=my-pc: dev/sync.sh" >&2
+  exit 2
+fi
+
 if [ "$WATCH" -eq 1 ] && ! command -v fswatch >/dev/null 2>&1; then
-  msg "fswatch fehlt. Installieren mit: brew install fswatch" "fswatch is missing. Install it with: brew install fswatch" >&2
+  msg "fswatch fehlt. Installieren mit: brew install fswatch (macOS) oder sudo pacman -S fswatch (Arch)" \
+    "fswatch is missing. Install it with: brew install fswatch (macOS) or sudo pacman -S fswatch (Arch)" >&2
   exit 3
 fi
 
@@ -115,7 +136,7 @@ check_target() {
   else
     ssh -o ConnectTimeout=5 -o BatchMode=yes "$HOST" true >/dev/null 2>&1 && return 0
   fi
-  msg "Acer nicht erreichbar ($TARGET). Läuft SSH, seid ihr im selben WLAN und ist dein SSH-Schlüssel geladen (ssh-add)?" \
+  msg "Zielrechner nicht erreichbar ($TARGET). Läuft dort SSH, sind beide im selben Netz und ist dein SSH-Schlüssel geladen (ssh-add)?" \
     "Target not reachable ($TARGET). Is SSH running, are both on the same network and is your SSH key loaded (ssh-add)?" >&2
   return 1
 }
@@ -205,7 +226,7 @@ sync_once() {
   # nicht, wird der Fehler ignoriert). Bei lokalem Ziel wird nur die Entscheidung gemeldet.
   if [ "$HYPR_CHANGED" -eq 1 ]; then
     if [ "$LOCAL" -eq 0 ]; then
-      # shellcheck disable=SC2016 # Expansion soll erst auf dem Acer passieren
+      # shellcheck disable=SC2016 # Expansion soll erst auf dem Zielrechner passieren
       run_target 'export HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "/run/user/$(id -u)/hypr" 2>/dev/null | head -n1)"; hyprctl reload' >/dev/null 2>&1 || true
       msg "Hyprland neu geladen" "Hyprland reloaded"
     else

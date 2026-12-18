@@ -31,7 +31,7 @@ for need in openssh rsync jq inter-font; do
 done
 assert_eq "pacman.txt enthält nur noch Pakete, die Caelestia nicht mitbringt" "inter-font jq openssh rsync" "$(printf '%s\n' "$pk" | sort | tr '\n' ' ' | sed 's/ $//')"
 
-# Weg A: Caelestia-Fork liegt in shell/, die eigene Hypr/QML-Schicht ist weg.
+# Der Caelestia-Fork liegt in shell/, die eigene Hypr/QML-Schicht ist weg.
 assert_file "$ROOT/shell/shell.qml"
 assert_not_file "$ROOT/home/.config/hypr"
 assert_not_file "$ROOT/home/.config/quickshell/orchard"
@@ -49,20 +49,30 @@ assert_file "$UP"
 bash "$UP" >/dev/null 2>&1
 assert_eq "upstream-update.sh ohne Argument: Exit 1" "1" "$?"
 
-ACER="$ROOT/docs/ACER-INSTALLATION.md"
-assert_file "$ACER"
-for needle in "linux-lts" "caelestia install" "sshd" "zram" "ping -c 3 archlinux.org" "pacman -Q caelestia-shell" "ssh acer true" "quickshell-git" "hyprctl -i 0 configerrors" "nmcli device wifi connect"; do
-  if grep -qF -- "$needle" "$ACER" 2>/dev/null; then
-    assert_eq "ACER-INSTALLATION enthält '$needle'" "ja" "ja"
-  else
-    assert_eq "ACER-INSTALLATION enthält '$needle'" "ja" "nein"
-  fi
+# nennt <datei> <text>: ja, wenn der Text wörtlich in der Datei steht
+nennt() { if grep -qF -- "$2" "$1" 2>/dev/null; then echo ja; else echo nein; fi; }
+
+ARCH="$ROOT/docs/arch-installation.md"
+assert_file "$ARCH"
+for needle in "linux-lts" "caelestia install" "sshd" "zram" "ping -c 3 archlinux.org" "pacman -Q caelestia-shell" "ssh mein-pc true" "quickshell-git" "hyprctl -i 0 configerrors" "nmcli device wifi connect"; do
+  assert_eq "arch-installation.md enthält '$needle'" "ja" "$(nennt "$ARCH" "$needle")"
 done
-if grep -qF "docs/ACER-INSTALLATION.md" "$ROOT/README.md" 2>/dev/null; then
-  assert_eq "README verlinkt die Acer-Checkliste" "ja" "ja"
-else
-  assert_eq "README verlinkt die Acer-Checkliste" "ja" "nein"
-fi
+assert_file "$ROOT/docs/testing.md"
+assert_file "$ROOT/CONTRIBUTING.md"
+# Beide README-Fassungen verlinken einander und dieselben Seiten.
+assert_file "$ROOT/README.de.md"
+assert_eq "README.md verlinkt README.de.md" "ja" "$(nennt "$ROOT/README.md" "(README.de.md)")"
+assert_eq "README.de.md verlinkt README.md" "ja" "$(nennt "$ROOT/README.de.md" "(README.md)")"
+for r in README.md README.de.md; do
+  for ziel in docs/arch-installation.md docs/testing.md CONTRIBUTING.md CREDITS.md LICENSE; do
+    assert_eq "$r verlinkt $ziel" "ja" "$(nennt "$ROOT/$r" "($ziel)")"
+  done
+  for wort in orchard-style orchard-apps orchard-wallpapers uninstall.sh zuruecksetzen.sh; do
+    assert_eq "$r nennt $wort" "ja" "$(nennt "$ROOT/$r" "$wort")"
+  done
+done
+assert_eq "beide README haben gleich viele Abschnitte" "$(grep -cE '^#{2,3} ' "$ROOT/README.md")" "$(grep -cE '^#{2,3} ' "$ROOT/README.de.md")"
+assert_eq "testing.md nennt orchard-style" "ja" "$(nennt "$ROOT/docs/testing.md" orchard-style)"
 
 for t in wunsch fehler; do
   F="$ROOT/.github/ISSUE_TEMPLATE/$t.md"
@@ -73,15 +83,7 @@ for t in wunsch fehler; do
     assert_eq "Vorlage $t hat labels-Feld" "ja" "nein"
   fi
 done
-WS="$ROOT/docs/WUNSCH-SCHLEIFE.md"
-assert_file "$WS"
-if grep -qF "docs/WUNSCH-SCHLEIFE.md" "$ROOT/README.md" 2>/dev/null; then
-  assert_eq "README verlinkt die Wunsch-Schleife" "ja" "ja"
-else
-  assert_eq "README verlinkt die Wunsch-Schleife" "ja" "nein"
-fi
-
-# Task 7: Desktop-Symbole
+# Desktop-Symbole
 DI="$ROOT/shell/modules/background/DesktopIcons.qml"
 OC="$ROOT/shell/services/OrchardConfig.qml"
 OJ="$ROOT/overlay/caelestia/orchard.json"
@@ -113,24 +115,70 @@ if grep -qF "DesktopIcons.qml" "$ROOT/CREDITS.md" 2>/dev/null; then
 else
   assert_eq "CREDITS nennt die Desktop-Symbole" "ja" "nein"
 fi
-if grep -qF "orchard-style" "$ROOT/README.md" && grep -qF "orchard-style" "$ROOT/docs/ACER-TEST.md"; then
-  assert_eq "README und Prüfblock nennen orchard-style" "ja" "ja"
-else
-  assert_eq "README und Prüfblock nennen orchard-style" "ja" "nein"
-fi
 assert_eq "styles/: keine Apple-Schriften, -Bilder oder -Symbole" "" \
   "$(find "$ROOT/styles" -type f ! -name '*.json' ! -name '*.lua' ! -name '*.txt' ! -name '.DS_Store'; grep -rliE 'SF Pro|SF Mono|San Francisco|New York' "$ROOT/styles")"
-assert_file "$ROOT/docs/ACER-TEST.md"
-if grep -qF "docs/ACER-TEST.md" "$ROOT/README.md" 2>/dev/null; then
-  assert_eq "README verlinkt den Acer-Prüfblock" "ja" "ja"
-else
-  assert_eq "README verlinkt den Acer-Prüfblock" "ja" "nein"
-fi
 if command -v qmllint >/dev/null 2>&1; then
   qmllint "$DI" "$OC" >/dev/null 2>&1
   assert_eq "qmllint auf neue QML-Dateien" "0" "$?"
 else
   echo "Hinweis: qmllint nicht installiert – übersprungen"
 fi
+
+# --- Nichts Persönliches in den Dateien ------------------------------------------------
+# Gesucht wird nach Mustern, nie nach bestimmten Namen. Absichtliche Beispiele im Repo
+# nutzen die Platzhalter unten. shell/ ist fremder Code: geprüft werden dort nur unsere Dateien.
+PLATZHALTER='user|username|name|nutzer|dein-name|dein-nutzer|your-name|youruser'
+persoenliches() { # persoenliches <datei…>: Treffer als datei:zeile:fund
+  # Home-Ordner mit Nutzernamen
+  grep -noHIE '/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*' "$@" | grep -viE "/(Users|home)/($PLATZHALTER)\$"
+  # Rechnernamen aus dem Heimnetz
+  grep -noHIE '[A-Za-z0-9-]+\.(local|fritz\.box)([^A-Za-z0-9_-]|$)' "$@"
+  # E-Mail-Adressen; git@ ist die SSH-Adresse von Git-Servern, example.* ist reserviert
+  grep -noHIE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' "$@" |
+    grep -vE ':git@[a-z.]+$|@([a-z0-9-]+\.)*example\.(com|org|net)$'
+  # Schlüssel und Tokens (GitHub, OpenAI/Anthropic, AWS, Slack, Google, SSH)
+  grep -noHIE -e '-----BEGIN [A-Z ]*PRIVATE KEY' -e 'gh[pousr]_[A-Za-z0-9]{20,}' -e 'github_pat_[A-Za-z0-9_]{20,}' \
+    -e '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' \
+    -e 'AIza[0-9A-Za-z_-]{35}' -e 'ssh-(ed25519|rsa) AAAA[A-Za-z0-9+/]+' "$@"
+  return 0
+}
+
+# Gegenprobe: Die Prüfung findet erfundene Beispiele. Sie werden hier zusammengesetzt, damit
+# diese Datei selbst sauber bleibt.
+PROBE="$(mktemp -d)"
+trap 'rm -rf "$PROBE"' EXIT
+N=erika
+viele="$(printf 'a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)"
+i=0
+for fund in "/Users/$N/x" "cd /home/$N" "ssh $N-pc.""local" "http://router.""fritz.box/" "$N@""beispiel.de" \
+  "-----BEGIN OPENSSH ""PRIVATE KEY-----" "ghp_""$viele" "key=sk-""$viele" "ssh-ed25519 ""AAAAC3"; do
+  i=$((i + 1))
+  printf 'davor\n%s\n' "$fund" >"$PROBE/fund"
+  assert_eq "Prüfung findet Beispiel $i ($fund)" "1" "$(persoenliches "$PROBE/fund" | grep -c ':2:')"
+done
+cat >"$PROBE/erlaubt" <<'ERLAUBT'
+/home/user/x /Users/name ~/.local/bin $ROOT/home/.local/bin nutzer@192.168.x.x
+git@github.com:a/b.git name@example.org 1.0.local_x
+ERLAUBT
+assert_eq "Prüfung lässt Platzhalter und ~/.local in Ruhe" "" "$(persoenliches "$PROBE/erlaubt")"
+
+# Alles, was im Repo liegt oder mit „git add“ hineinkäme; ohne git jede Datei.
+repo_dateien() {
+  if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    git -C "$ROOT" ls-files -z --cached --others --exclude-standard
+  else
+    (cd "$ROOT" && find . -name .superpowers -prune -o -type f ! -name .DS_Store -print0) | sed 's|\./||g'
+  fi
+}
+EIGENE=()
+while IFS= read -r -d '' f; do
+  case "$f" in
+    shell/modules/background/Background.qml | shell/modules/background/DesktopIcons.qml | shell/services/OrchardConfig.qml) ;;
+    shell/*) continue ;;
+  esac
+  if [ -f "$ROOT/$f" ]; then EIGENE+=("$ROOT/$f"); fi
+done < <(repo_dateien)
+assert_eq "Prüfung bekommt die eigenen Dateien zu sehen" "ja" "$([ "${#EIGENE[@]}" -ge 30 ] && echo ja || echo "nein (${#EIGENE[@]})")"
+assert_eq "keine persönlichen Daten in eigenen Dateien" "" "$(persoenliches "${EIGENE[@]}" | sed "s|^$ROOT/||" | sort -u)"
 
 finish

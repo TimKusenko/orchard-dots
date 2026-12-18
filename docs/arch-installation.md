@@ -1,30 +1,32 @@
-# Acer: Arch Linux + Caelestia installieren
+# Arch Linux und Caelestia von Grund auf installieren
 
-Diese Checkliste führt dich Schritt für Schritt durch die Neuinstallation des Acer (Intel i3, 4 Kerne, 8 GB RAM). Am Ende läuft Arch Linux mit dem Original-Caelestia, und dein Mac kann per Live-Sync Dateien auf den Acer schicken.
+Diese Checkliste führt dich Schritt für Schritt durch eine Neuinstallation auf einem 64-Bit-PC oder -Laptop mit UEFI. Am Ende laufen Arch Linux, Caelestia und Orchard. Läuft bei dir schon Arch, reicht der Befehl aus der [README](../README.de.md).
 
-**So benutzt du sie:** Hake jeden Schritt ab (`- [x]`), erst wenn die Zeile „So prüfst du, ob es geklappt hat" stimmt. Wenn eine Prüfung nicht stimmt, geh nicht weiter, sondern schick Claude die Ausgabe.
+*This guide is in German. In English, see the [ArchWiki installation guide](https://wiki.archlinux.org/title/Installation_guide) and the [README](../README.md).*
+
+**So benutzt du sie:** Hake jeden Schritt ab (`- [x]`), erst wenn die Zeile „So prüfst du, ob es geklappt hat" stimmt. Wenn eine Prüfung nicht stimmt, geh nicht weiter. Hilfe findest du im ArchWiki (Links unten unter „Quellen“) oder über ein [Issue](https://github.com/TimKusenko/orchard-dots/issues) mit der genauen Ausgabe.
 
 **Schreibweise:** Zeilen mit `#` am Anfang laufen als root (im Installer), Zeilen mit `$` als dein normaler Nutzer. Das `#` bzw. `$` tippst du nicht mit.
 
-**Wichtig vorab:** Die Installation löscht alles auf dem gewählten Laufwerk. Für den Ablauf brauchst du Internet am Acer (WLAN oder Kabel). Vor jedem Schritt, der Netz braucht, steht deshalb eine Netz-Prüfung.
+**Wichtig vorab:** Die Installation löscht alles auf dem gewählten Laufwerk. Für den Ablauf brauchst du Internet am neuen Rechner (WLAN oder Kabel). Vor jedem Schritt, der Netz braucht, steht deshalb eine Netz-Prüfung.
 
 ---
 
-## 1. Vorbereitung (am Mac)
+## 1. Vorbereitung (an einem anderen Rechner)
 
-- [ ] Alle Daten vom Acer sind gesichert (Fotos, Dokumente, Passwörter).
+- [ ] Alle Daten vom Zielrechner sind gesichert (Fotos, Dokumente, Passwörter).
 - [ ] Aktuelles Arch-ISO von <https://archlinux.org/download/> geladen.
-- [ ] ISO auf einen USB-Stick geschrieben (Achtung: der Stick wird gelöscht). Zwei Wege:
+- [ ] ISO auf einen USB-Stick geschrieben (Achtung: der Stick wird gelöscht). Zwei Wege; für Windows und Linux beschreibt das ArchWiki weitere ([USB-Stick](https://wiki.archlinux.org/title/USB_flash_installation_medium)):
   - **Ventoy:** Ventoy auf den Stick installieren und die ISO-Datei einfach auf den Stick kopieren.
-  - **`dd`:** Die ISO liegt meist im Ordner Downloads, der Dateiname enthält das Datum (`archlinux-YYYY.MM.DD-x86_64.iso`). Den Stick findest du so sicher: Stick **abziehen**, `diskutil list` tippen, Stick **einstecken**, `diskutil list` nochmal tippen. Der Eintrag, der neu dazukommt (z. B. `/dev/disk4`), ist der Stick. Prüfe zusätzlich **Größe und Name** (z. B. „16 GB, Name deines Sticks"). `external, physical` allein reicht nicht, denn auch externe SSDs und Backup-Platten sehen so aus. **Achtung:** `dd` überschreibt die gewählte Platte ohne Rückfrage, alles darauf ist danach unwiederbringlich weg. Dann:
+  - **`dd` (hier für macOS):** Die ISO liegt meist im Ordner Downloads, der Dateiname enthält das Datum (`archlinux-YYYY.MM.DD-x86_64.iso`). Den Stick findest du so sicher: Stick **abziehen**, `diskutil list` tippen, Stick **einstecken**, `diskutil list` nochmal tippen. Der Eintrag, der neu dazukommt (z. B. `/dev/disk4`), ist der Stick. Prüfe zusätzlich **Größe und Name** (z. B. „16 GB, Name deines Sticks"). `external, physical` allein reicht nicht, denn auch externe SSDs und Backup-Platten sehen so aus. **Achtung:** `dd` überschreibt die gewählte Platte ohne Rückfrage, alles darauf ist danach unwiederbringlich weg. Dann:
     ```
     $ cd ~/Downloads
     $ diskutil unmountDisk /dev/disk4
     $ sudo dd if=archlinux-YYYY.MM.DD-x86_64.iso of=/dev/rdisk4 bs=4m status=progress
     ```
     Ersetze `YYYY.MM.DD` durch das echte Datum aus dem Dateinamen und `disk4` durch die Nummer deines Sticks (mit `r` davor bei `dd`). Prüfe die Nummer dreimal. Die falsche Nummer löscht die falsche Platte. Nach dem Schreiben meldet macOS „Datenträger nicht lesbar": auf **„Ignorieren"** oder **„Auswerfen"** klicken, **niemals** auf „Initialisieren…" (das löscht den Stick). Der Stick ist trotzdem korrekt.
-- [ ] Am Acer ins BIOS (je nach Gerät beim Einschalten `F2`, `Entf` oder `F12` drücken): **UEFI-Modus** an, **Secure Boot aus**. Das Arch-ISO startet nicht mit Secure Boot.
-  - Bei vielen Acer-Geräten lässt sich Secure Boot erst ausschalten, wenn im BIOS unter „Security" ein **Supervisor-Passwort** gesetzt ist. Setze es, schalte Secure Boot aus (Merke dir das Passwort).
+- [ ] Am Zielrechner ins BIOS (je nach Gerät beim Einschalten `F2`, `Entf` oder `F12` drücken): **UEFI-Modus** an, **Secure Boot aus**. Das Arch-ISO startet nicht mit Secure Boot.
+  - Manche Geräte haben Eigenheiten. Bei manchen Acer-Laptops zum Beispiel lässt sich Secure Boot erst ausschalten, wenn im BIOS unter „Security" ein **Supervisor-Passwort** gesetzt ist. Setze es, schalte Secure Boot aus (merke dir das Passwort).
   - Funktioniert `F12` nicht, schalte im BIOS unter „Main" das **F12 Boot Menu** auf „Enabled".
   - Findet der Installer später keine Festplatte/SSD, stelle im BIOS den **SATA-Modus auf AHCI** (statt RST/Optane).
 - [ ] Vom USB-Stick booten (Bootmenü meist `F12`), im Menü „Arch Linux install medium" wählen.
@@ -35,7 +37,7 @@ Diese Checkliste führt dich Schritt für Schritt durch die Neuinstallation des 
 # cat /sys/firmware/efi/fw_platform_size
 ```
 
-Die Ausgabe ist `64`. Steht dort `32` oder die Datei fehlt, ist der Acer nicht im 64-Bit-UEFI-Modus. Dann zurück ins BIOS.
+Die Ausgabe ist `64`. Steht dort `32` oder die Datei fehlt, ist der Rechner nicht im 64-Bit-UEFI-Modus. Dann zurück ins BIOS.
 
 Falls die Tasten falsch belegt sind (z. B. `z` und `y` vertauscht): `# loadkeys de-latin1`.
 
@@ -80,12 +82,12 @@ Du siehst drei Antwortzeilen mit `time=…` und `0% packet loss`. Bei `Name or s
   # archinstall
   ```
   Du bedienst ihn mit Pfeiltasten, Enter und Leertaste (auswählen). Die Menünamen können sich je nach Version leicht unterscheiden. Die Empfehlungen unten sagen dir, was du wählst.
-- [ ] **Sprache/Tastatur:** Tastaturlayout deutsch, Region Deutschland, Spiegelserver (Mirrors) aus Deutschland.
-- [ ] **Laufwerk:** das interne Laufwerk des Acer wählen, bei der Aufteilung die **automatische Partitionierung** („best-effort"). Als Dateisystem `ext4` (einfach) oder `btrfs`. Die Root-Partition (`/`) muss **mindestens 40 GB** haben. Das ist bei einem normal großen Laufwerk automatisch der Fall. Falls der Installer weniger vorschlägt, lege die Aufteilung selbst fest. Auf die Frage nach einer **separaten /home-Partition** antworte **Nein** (so bleibt alles einfach).
-- [ ] **Swap:** die Option **zram** einschalten (komprimierter Arbeitsspeicher statt Swap-Datei, gut für 8 GB RAM).
+- [ ] **Sprache/Tastatur:** Tastaturlayout, Region und Spiegelserver (Mirrors) passend zu deinem Land, z. B. deutsch und Deutschland.
+- [ ] **Laufwerk:** das interne Laufwerk wählen, bei der Aufteilung die **automatische Partitionierung** („best-effort"). Als Dateisystem `ext4` (einfach) oder `btrfs`. Die Root-Partition (`/`) muss **mindestens 40 GB** haben. Das ist bei einem normal großen Laufwerk automatisch der Fall. Falls der Installer weniger vorschlägt, lege die Aufteilung selbst fest. Auf die Frage nach einer **separaten /home-Partition** antworte **Nein** (so bleibt alles einfach).
+- [ ] **Swap:** die Option **zram** einschalten (komprimierter Arbeitsspeicher statt Swap-Datei, gut bei wenig Arbeitsspeicher, z. B. 8 GB).
 - [ ] **Bootloader:** `systemd-boot`.
 - [ ] **Kernel:** **beide** auswählen: `linux` **und** `linux-lts`. Beide erscheinen später im Startmenü. Der LTS-Kernel ist dein Notausgang, falls ein Update den normalen Kernel kaputt macht.
-- [ ] **Hostname:** z. B. `acer`.
+- [ ] **Hostname:** z. B. `mein-pc`.
 - [ ] **Root-Passwort:** setzen und merken (ein leeres Root-Passwort sperrt das Root-Konto, dann gehst du nur mit `sudo`).
 - [ ] **Nutzerkonto:** deinen Nutzernamen anlegen und **als Administrator (sudo)** markieren.
 - [ ] **Profil:** „Minimal" (Typ: Minimal). Keinen Desktop und keinen Display-Manager wählen, das macht Caelestia später.
@@ -95,13 +97,13 @@ Du siehst drei Antwortzeilen mit `time=…` und `0% packet loss`. Bei `Name or s
   ```
   git base-devel openssh rsync jq
   ```
-- [ ] **Zeitzone:** `Europe/Berlin`.
+- [ ] **Zeitzone:** deine Zeitzone, z. B. `Europe/Berlin`.
 - [ ] Alles bis zum Ende bestätigen („Install"). Am Ende erscheint grüner Text, dass du neu starten kannst. Dann Stick abziehen und:
   ```
   # reboot
   ```
 
-**So prüfst du, ob es geklappt hat:** Nach dem Neustart erscheint das systemd-boot-Menü (zwei Einträge: `Arch Linux (linux)` und `Arch Linux (linux-lts)`), dann eine Anmeldezeile `acer login:`. Mit deinem Nutzernamen und Passwort kommst du hinein.
+**So prüfst du, ob es geklappt hat:** Nach dem Neustart erscheint das systemd-boot-Menü (zwei Einträge: `Arch Linux (linux)` und `Arch Linux (linux-lts)`), dann eine Anmeldezeile `mein-pc login:`. Mit deinem Nutzernamen und Passwort kommst du hinein.
 
 **WLAN auf dem installierten System (immer erledigen):** Die WLAN-Verbindung aus dem Installer wird mit „NetworkManager" **nicht** übernommen. Verbinde dich nach dem ersten Start neu (bei LAN-Kabel entfällt das):
 
@@ -126,7 +128,7 @@ Der LTS-Kernel muss einmal nachweislich laufen, **bevor** du darauf angewiesen b
   ```
 - [ ] Wieder neu starten und diesmal den normalen Eintrag (`linux`) wählen (meist der erste, Standard).
 
-**So prüfst du, ob es geklappt hat:** Im LTS-Kernel steht in der `uname -r`-Ausgabe `lts` (z. B. `6.12.10-1-lts`), im normalen Kernel nicht (z. B. `6.14.2-arch1-1`). Außerdem zeigt `$ free -h` bei „Swap" etwa 4 Gi: das ist zram (bei 8 GB RAM die Hälfte, höchstens 4 GiB).
+**So prüfst du, ob es geklappt hat:** Im LTS-Kernel steht in der `uname -r`-Ausgabe `lts` (z. B. `6.12.10-1-lts`), im normalen Kernel nicht (z. B. `6.14.2-arch1-1`). Außerdem zeigt `$ free -h` bei „Swap" einen Wert größer als 0: das ist zram (die Hälfte des Arbeitsspeichers, höchstens 4 GiB).
 
 ---
 
@@ -144,7 +146,7 @@ Das AUR ist die Nutzer-Paketsammlung von Arch. `yay` holt Pakete von dort. Es wi
   $ makepkg -si
   $ cd ..
   ```
-  Das Bauen dauert auf dem i3 ein paar Minuten. Bei Rückfragen mit `Enter` bestätigen.
+  Das Bauen dauert auf älteren Rechnern ein paar Minuten. Bei Rückfragen mit `Enter` bestätigen.
 
 **So prüfst du, ob es geklappt hat:**
 
@@ -166,7 +168,8 @@ Caelestia ist die Desktop-Umgebung (Hyprland + Quickshell). Die Anleitung von Ca
 $ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 ```
 
-**Der Ein-Befehl funktioniert erst, wenn das Repo öffentlich ist. Solange es privat ist:** erst bei GitHub anmelden, dann Orchard mit `gh` holen und starten:
+<!-- Hinweis privates Repo: Anfang (entfernen, sobald das Repo öffentlich ist) -->
+**Solange das Repo privat ist**, schlägt der Ein-Befehl fehl. Dann erst bei GitHub anmelden, dann Orchard mit `gh` holen und starten:
 
 ```
 $ sudo pacman -S --needed github-cli
@@ -174,21 +177,26 @@ $ gh auth login
 $ gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots && bash ~/.local/share/orchard-dots/install.sh
 ```
 
-(`sudo pacman -S --needed github-cli` installiert `gh`; ist es schon da, passiert nichts. `gh auth login` fragt ein paar Dinge ab, die Standardantworten passen.)
+(`gh auth login` fragt ein paar Dinge ab, die Standardantworten passen.)
+<!-- Hinweis privates Repo: Ende -->
 
-Der Befehl zeigt erst, was er tun wird, und fragt „Fortfahren? [j/N]“. Mit `j` installiert er die fehlenden Pakete, `caelestia-cli` und `caelestia-shell` per `yay` und startet `caelestia install` (siehe unten). Danach verteilt er Orchard und lädt die Hintergrundbilder. Vorhandene Dateien sichert er nach `~/.local/share/orchard-dots-backup/`. Rückweg: `bash ~/.local/share/orchard-dots/uninstall.sh`.
+Der Befehl zeigt erst, was er tun wird, und fragt „Fortfahren? [j/N]“. Mit `j` installiert er die fehlenden Pakete, `caelestia-cli` und `caelestia-shell` per `yay` und startet `caelestia install` (siehe unten). Danach verteilt er Orchard, wendet den Stil `apple` an, bietet Programme zur Auswahl an und lädt die Hintergrundbilder. Vorher sichert er `~/.config` nach `~/.local/share/orchard-dots-backup/`.
 
-Nur schauen, ohne etwas zu ändern (Probelauf):
+**Danach einmal im Desktop** (nicht in der Text-Konsole) `~/.local/bin/orchard-style apple` ausführen: Erst dann bekommen die Fensterrahmen die neuen Farben.
+
+Rückweg: `bash ~/.local/share/orchard-dots/uninstall.sh`.
+
+Nur schauen (Probelauf; lädt nur Orchard selbst nach `~/.local/share/orchard-dots`, sonst ändert sich nichts):
 
 ```
 $ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)" install.sh --dry-run
 ```
 
-Das `install.sh` vor `--dry-run` gehört dazu: Bei `bash -c "…"` ist das erste Wort danach nur der Name des Skripts, erst danach kommen die Optionen. Ohne `install.sh` würde `--dry-run` verschluckt. Genauso ohne Hintergrundbilder: `… install.sh --ohne-bilder`. Im privaten Fall hängst du die Option direkt an: `bash ~/.local/share/orchard-dots/install.sh --dry-run`.
+Das `install.sh` vor `--dry-run` gehört dazu: Bei `bash -c "…"` ist das erste Wort danach nur der Name des Skripts, erst danach kommen die Optionen. Ohne `install.sh` würde `--dry-run` verschluckt. Genauso ohne Hintergrundbilder: `… install.sh --ohne-bilder`. Liegt Orchard schon auf dem Rechner, hängst du die Option direkt an: `bash ~/.local/share/orchard-dots/install.sh --dry-run`.
 
 Die Prüfungen unten gelten genauso. Wer lieber Schritt für Schritt vorgeht, macht es von Hand:
 
-**Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`. Der Schritt lädt viele Pakete und braucht sicher Netz. Plane viel Zeit ein und **sei geduldig**: `quickshell-git` wird gebaut und das dauert auf dem i3 lange (ein bis zwei Stunden sind möglich). Das ist normal, der Bildschirm sieht dabei oft lange gleich aus.
+**Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`. Der Schritt lädt viele Pakete und braucht sicher Netz. Plane viel Zeit ein und **sei geduldig**: `quickshell-git` wird gebaut und das dauert auf älteren Rechnern lange (ein bis zwei Stunden sind möglich). Das ist normal, der Bildschirm sieht dabei oft lange gleich aus.
 
 - [ ] CLI installieren:
   ```
@@ -206,7 +214,7 @@ Die Prüfungen unten gelten genauso. Wer lieber Schritt für Schritt vorgeht, ma
 $ pacman -Q caelestia-shell
 ```
 
-Erwartet: `caelestia-shell 2.6.0-…`. **Bei einer anderen Version:** nicht selbst etwas ändern. Du meldest Claude die genaue Ausgabe, und Claude passt den Fork an diese Version an.
+Erwartet: `caelestia-shell 2.6.0-…`. **Bei einer anderen Version:** Orchard baut auf Caelestia 2.6.0 auf und passt dann vielleicht nicht. Bitte vor der Orchard-Installation ein [Issue](https://github.com/TimKusenko/orchard-dots/issues) mit der genauen Ausgabe öffnen.
 
 Außerdem existieren jetzt die Ordner `~/.config/hypr/` und `~/.config/caelestia/`:
 
@@ -216,7 +224,7 @@ $ ls ~/.config/hypr ~/.config/caelestia
 
 Danach Orchard mit dem Befehl aus der README installieren.
 
-**Wichtig:** Dateien in `~/.config/hypr/` fasst du **nie** an. Änderungen an `hypr-vars.lua` und `hypr-user.lua` gehören ins Repo nach `overlay/caelestia/`, denn Sync und Installer überschreiben diese Dateien in `~/.config/caelestia/`. `shell.json` (die Einstellungs-App von Caelestia schreibt hinein) und `orchard.json` gehören dir: Sync und Installer legen sie nur an, wenn sie fehlen, und überschreiben sie nie.
+**Wichtig:** Dateien in `~/.config/hypr/` fasst du **nie** an, sie gehören Caelestia. `shell.json`, `orchard.json` und `hypr-vars.lua` in `~/.config/caelestia/` gehören dir: Installer und Live-Sync legen sie nur an, wenn sie fehlen. Nur `hypr-user.lua` wird bei jeder Installation überschrieben. Mehr dazu in der README unter „Anpassen“.
 
 ---
 
@@ -230,7 +238,7 @@ Caelestia bringt keinen Anmeldebildschirm mit. Die Caelestia-Anleitung empfiehlt
   ```
   $ start-hyprland
   ```
-  Du solltest den Caelestia-Desktop sehen. Zurück zur TTY kommst du mit `Strg+Alt+Entf` (öffnet das Sitzungsmenü, dort Abmelden/Logout wählen). `Strg+Alt+F3` wechselt außerdem jederzeit in eine Text-Konsole. Klappt es nicht, probiere `$ Hyprland` und melde Claude die Fehlermeldung. Gehe erst weiter, wenn der Desktop erscheint.
+  Du solltest den Caelestia-Desktop sehen. Zurück zur TTY kommst du mit `Strg+Alt+Entf` (öffnet das Sitzungsmenü, dort Abmelden/Logout wählen). `Strg+Alt+F3` wechselt außerdem jederzeit in eine Text-Konsole. Klappt es nicht, probiere `$ Hyprland` und lies die Fehlermeldung. Gehe erst weiter, wenn der Desktop erscheint.
 - [ ] Installieren:
   ```
   $ sudo pacman -S greetd greetd-tuigreet
@@ -258,13 +266,13 @@ Kommt nur ein schwarzer Bildschirm oder der Anmeldebildschirm sofort wieder: Not
 
 ---
 
-## 8. SSH für den Live-Sync einrichten
+## 8. SSH für den Live-Sync einrichten (nur zum Mitentwickeln)
 
-Damit dein Mac Dateien direkt auf den Acer schicken kann (`dev/sync.sh`).
+Nur nötig, wenn du an Orchard mitentwickelst und Dateien von einem anderen Rechner direkt auf diesen schicken willst (`dev/sync.sh`). Sonst weiter mit Schritt 9.
 
-**Netz-Prüfung vorab:** Mac und Acer müssen **im selben WLAN/Netz** sein.
+**Netz-Prüfung vorab:** Beide Rechner müssen **im selben Netz** sein.
 
-**Auf dem Acer:**
+**Auf dem Zielrechner (Arch):**
 
 - [ ] SSH-Dienst starten und dauerhaft aktivieren:
   ```
@@ -276,43 +284,42 @@ Damit dein Mac Dateien direkt auf den Acer schicken kann (`dev/sync.sh`).
   ```
   Suche beim WLAN-Gerät (meist `wlan0` oder `wlp…`) die Zeile `inet 192.168.x.x/24`. Die Zahlen vor dem `/24` sind die IP.
 
-**Auf dem Mac:**
+**Auf dem Entwicklungsrechner:**
 
 - [ ] Schlüssel hinterlegen (falls du noch keinen hast, vorher `$ ssh-keygen -t ed25519`). Ersetze Nutzer und IP:
   ```
   $ ssh-copy-id DEIN-NUTZER@192.168.x.x
   ```
-  Beim allerersten Mal fragt SSH hier, ob du dem Rechner traust: `yes` tippen. Dann das Passwort des Acer-Nutzers.
+  Beim allerersten Mal fragt SSH hier, ob du dem Rechner traust: `yes` tippen. Dann das Passwort deines Nutzers auf dem Zielrechner.
 - [ ] In `~/.ssh/config` (Datei anlegen, falls sie fehlt) diesen Block ergänzen:
   ```
-  Host acer
+  Host mein-pc
     HostName 192.168.x.x
     User DEIN-NUTZER
   ```
   Eine feste IP erreichst du über die Router-Einstellungen („DHCP-Reservierung"). Sonst ändert sie sich gelegentlich, und du trägst die neue IP ein.
 
-**So prüfst du, ob es geklappt hat:** Auf dem Mac:
+**So prüfst du, ob es geklappt hat:** Auf dem Entwicklungsrechner:
 
 ```
-$ ssh acer true && echo OK
+$ ssh mein-pc true && echo OK
 ```
 
-Es erscheint `OK` ohne Passwort-Abfrage.
+Es erscheint `OK` ohne Passwort-Abfrage. Der Live-Sync läuft dann im Repo mit `ORCHARD_TARGET=mein-pc: dev/sync.sh`.
 
 ---
 
-## 9. Rückmeldung an Claude
+## 9. Versionen prüfen
 
-- [ ] Auf dem Acer in einem Terminal (in Caelestia öffnest du es mit der Terminal-Taste, Standard `Super + T`; sonst über den Launcher mit `Super`) diese Ausgaben holen:
+- [ ] In einem Terminal (in Caelestia öffnest du es mit der Terminal-Taste, Standard `Super + T`; sonst über den Launcher mit `Super`) diese Ausgaben holen:
   ```
   $ pacman -Q hyprland quickshell-git caelestia-shell caelestia-cli
   $ uname -r
   $ free -h
   ```
-- [ ] Ein **Foto oder Screenshot** des Desktops dazu.
-- [ ] Alles an Claude schicken.
+- [ ] Wenn du Orchard genauer prüfen willst: [testing.md](testing.md).
 
-**So prüfst du, ob es geklappt hat:** Die Ausgabe zeigt vier Pakete (`quickshell-git` ist das Quickshell, das Caelestia braucht) mit Versionen. Erwartet sind `hyprland 0.57.x` und `caelestia-shell 2.6.0`. `caelestia-cli` steht aktuell bei `1.1.4`. Weicht etwas ab, meldest du es einfach mit, Claude kümmert sich darum.
+**So prüfst du, ob es geklappt hat:** Die Ausgabe zeigt vier Pakete (`quickshell-git` ist das Quickshell, das Caelestia braucht) mit Versionen. Erwartet sind `hyprland 0.57.x` und `caelestia-shell 2.6.0`. `caelestia-cli` steht aktuell bei `1.1.4` (Stand Dezember 2026). Weicht `caelestia-shell` ab, siehe Schritt 6. Bei Fehlern gehören diese Ausgaben mit ins Issue.
 
 ---
 
@@ -320,17 +327,17 @@ Es erscheint `OK` ohne Passwort-Abfrage.
 
 - **Der normale Kernel startet nicht:** Im Boot-Menü den Eintrag mit `linux-lts` wählen (beim Start Leertaste oder Pfeiltasten drücken, falls das Menü nicht erscheint).
 - **Schwarzer Bildschirm oder Desktop startet nicht:** Mit `Strg+Alt+F3` in eine Text-Konsole (TTY) wechseln, dort anmelden. Zurück zum Desktop mit `Strg+Alt+F1` (oder `F2`).
-- **Hyprland zeigt einen Fehler an:** Öffne in Caelestia ein Terminal (`Super + T`) und tippe `$ hyprctl configerrors`. Aus der TTY (`Strg+Alt+F3`) geht es mit `$ hyprctl -i 0 configerrors`. Alternativ: Lies die **Fehlerleiste oben** im Bild und schick Claude einen Screenshot oder ein Foto.
-- **Du hast an `~/.config/caelestia/` etwas geändert und nichts geht mehr:** In der TTY die Datei umbenennen, z. B. `$ mv ~/.config/caelestia/hypr-user.lua ~/.config/caelestia/hypr-user.lua.kaputt`, dann `$ reboot`. Denk daran: `hypr-*.lua` ändert man dauerhaft im Repo unter `overlay/caelestia/` (Sync und Installer überschreiben sie); `shell.json` und `orchard.json` gehören dir und werden nie überschrieben.
+- **Hyprland zeigt einen Fehler an:** Öffne in Caelestia ein Terminal (`Super + T`) und tippe `$ hyprctl configerrors`. Aus der TTY (`Strg+Alt+F3`) geht es mit `$ hyprctl -i 0 configerrors`. Alternativ: Lies die **Fehlerleiste oben** im Bild; dort stehen meist Datei und Zeile.
+- **Du hast an `~/.config/caelestia/` etwas geändert und nichts geht mehr:** In der TTY die Datei umbenennen, z. B. `$ mv ~/.config/caelestia/hypr-user.lua ~/.config/caelestia/hypr-user.lua.kaputt`, dann `$ reboot`. Den ganzen Stand vor Orchard holt `$ bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` zurück.
 - **Kein Netz mehr:** Siehe Schritt 2 (LAN-Kabel oder USB-Tethering), für das installierte System `nmcli` aus Schritt 3.
 - **Der Anmeldebildschirm (`greetd`) macht Probleme:** In die TTY wechseln (`Strg+Alt+F3`), anmelden und `$ sudo systemctl disable greetd`, dann `$ reboot`. Danach landest du wieder in der Textanmeldung.
-- **Gar nichts geht:** Mach ein Foto der Fehlermeldung und schick es Claude.
+- **Gar nichts geht:** Mach ein Foto der Fehlermeldung und öffne ein [Issue](https://github.com/TimKusenko/orchard-dots/issues).
 
 ---
 
 ## Quellen
 
-Alle Befehle stammen aus diesen offiziellen Quellen (abgerufen am 2026-12-17):
+Die Befehle für Arch und Caelestia stammen aus diesen offiziellen Quellen (abgerufen am 2026-12-17):
 
 - ArchWiki, Installationsanleitung: <https://wiki.archlinux.org/title/Installation_guide> (Boot-Modus-Prüfung, `loadkeys`, `rfkill`, `ping`, Secure Boot)
 - ArchWiki, archinstall: <https://wiki.archlinux.org/title/Archinstall> (zusätzliche Pakete, Profile, Root-Passwort)

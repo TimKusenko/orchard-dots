@@ -1,169 +1,253 @@
 # Orchard
 
+[Deutsch](README.de.md)
+
+Orchard is a desktop setup (dotfiles) for Arch Linux with [Hyprland](https://hypr.land). It builds on the [Caelestia shell](https://github.com/caelestia-dots/shell) and adds a calm look inspired by macOS, desktop icons, an app picker and scripts for backup and restore.
+
+## Status
+
+**Early stage.** So far Orchard has only been tested with automated tests on macOS, not on a real Arch machine. Expect rough edges and try it on a machine you can afford to set up again.
+
+Known limits:
+
+- The Apple colour scheme uses an absolute path as its scheme name. The Caelestia CLI does not document this, so a future version could break it.
+- After an installation from a text console, the window borders only get the new colours once you run `~/.local/bin/orchard-style apple` inside the desktop.
+- Uninstalling does not restore files that the Caelestia CLI generates itself (such as colours for GTK, Qt and terminals) byte for byte.
+- There are no screenshots yet.
+
+## Features
+
+- **Caelestia as the base:** a fork of the Caelestia shell v2.6.0 with its bar, launcher, dashboard and settings.
+- **Apple style:** Inter font, round corners, glass, animations without overshoot, light and dark colours, three performance levels.
+- **Desktop icons:** the content of `~/Desktop` on the wallpaper.
+- **App picker:** choose from 19 apps and install them in one go.
+- **Wallpapers:** downloads the Serpantinum collection and verifies its checksum.
+- **Way back:** a full backup of `~/.config` before every installation, and a reset script that also works in the text console.
+- **English and German:** the scripts follow your system language. `ORCHARD_LANG=en` or `ORCHARD_LANG=de` overrides it. Code comments and some file and option names are German.
+
+## Requirements
+
+- Arch Linux, already running. Starting from scratch? See [Installing Arch from scratch](docs/arch-installation.md) (in German).
+- A normal user with `sudo`. The scripts refuse to run as root.
+- `git` and `curl`: `sudo pacman -S --needed git curl`
+- [`yay`](https://github.com/Jguer/yay) if Caelestia is not installed yet. The installer tells you how to set it up.
+- An internet connection. The wallpapers need about 190 MB of download and more free space for unpacking.
+
 ## Installation
 
-Auf einem laufenden Arch Linux (mit `yay`) im Terminal als normaler Benutzer:
+Run this in a terminal as a normal user:
 
 ```
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 ```
 
-**Der Ein-Befehl funktioniert erst, wenn das Repo öffentlich ist. Solange es privat ist:** bei GitHub anmelden und Orchard mit `gh` holen (falls `gh` fehlt: `sudo pacman -S github-cli`):
+<!-- private repo note: start (remove once the repository is public) -->
+> **Note:** While this repository is private, the command above and plain `git clone` fail. If you have access, sign in with the GitHub CLI instead:
+>
+> ```
+> sudo pacman -S --needed github-cli
+> gh auth login
+> gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots
+> bash ~/.local/share/orchard-dots/install.sh
+> ```
+<!-- private repo note: end -->
+
+If you prefer to read the code first, clone it, do a dry run and then install:
 
 ```
-gh auth login
-gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots && bash ~/.local/share/orchard-dots/install.sh
+git clone https://github.com/TimKusenko/orchard-dots.git ~/.local/share/orchard-dots
+bash ~/.local/share/orchard-dots/install.sh --dry-run
+bash ~/.local/share/orchard-dots/install.sh
 ```
 
-Der Befehl
+Afterwards log out and back in. If you installed from a text console, run `~/.local/bin/orchard-style apple` once inside the desktop.
 
-- lädt Orchard nach `~/.local/share/orchard-dots` (oder aktualisiert es dort),
-- zeigt vorher, welche Pakete und Dateien betroffen sind, und fragt „Fortfahren? [j/N]“,
-- installiert fehlende Pakete (`sudo pacman`, Caelestia per `yay`) und richtet Caelestia mit `caelestia install` ein, falls das noch nicht passiert ist,
-- sichert vorhandene Dateien nach `~/.local/share/orchard-dots-backup/<Zeitpunkt>/` und verteilt dann Shell, Einstellungen und Werkzeuge (`~/.config/hypr/` bleibt unberührt),
-- wendet beim ersten Mal den Stil `apple` an (siehe [Aussehen](#aussehen)),
-- bietet ein Auswahlmenü mit Programmen an (Enter = keine),
-- lädt die Serpantinum-Hintergrundbilder nach `~/Pictures/Wallpapers/serpantinum`.
+### What the installer does
 
-Optionen werden hinten angehängt, zum Beispiel der Probelauf:
+1. It shows the packages and files involved and asks `Continue? [y/N]`.
+2. It backs up `~/.config` and your shell startup files (`~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`) as an archive in `~/.local/share/orchard-dots-backup/`.
+3. It installs missing packages: `openssh`, `rsync`, `jq` and `inter-font` with `sudo pacman`, `caelestia-cli` and `caelestia-shell` with `yay`.
+4. It runs `caelestia install` if Caelestia is not set up yet.
+5. It copies the shell, the settings and the tools to `~/.config/quickshell/caelestia/`, `~/.config/caelestia/` and `~/.local/bin/`. Files it replaces are backed up once more.
+6. It applies the `apple` style the first time.
+7. It offers the app picker. Enter means no apps.
+8. It downloads the wallpapers to `~/Pictures/Wallpapers/serpantinum`.
+
+About the backups:
+
+- The first one (`komplett-ursprung-<time>.tar.gz`) holds the state before Orchard and is never deleted. Of the later ones (`komplett-<time>.tar.gz`) the three newest stay.
+- Profiles of Chromium, Google Chrome and Brave in `~/.config` and cache folders are left out because of their size. A reset keeps your current browser profiles.
+- If `~/.config` is a link, the installer stops. For linked folders inside it, only the link is backed up, and the installer lists them.
+- The archives can contain private data from your settings. Do not share them.
+
+### Options
+
+| Option | Meaning |
+|--------|---------|
+| `--dry-run` | only show what would happen |
+| `--ja` | do not ask for confirmation; installs apps only together with `--apps` |
+| `--ohne-bilder` | skip the wallpapers |
+| `--apps firefox,chrome` | install these apps without the menu |
+| `--no-apps` | do not offer any apps |
+| `--style apple` | apply the style even if it is already active or was turned off |
+| `--no-style` | do not change the look |
+| `--help` | show the help |
+
+`--ja` ("yes") and `--ohne-bilder` ("without images") only exist under their German names.
+
+With the one-line command, options go after the extra word `install.sh`. Without that word, bash would swallow the first option:
 
 ```
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)" install.sh --dry-run
 ```
 
-Das `install.sh` vor der Option gehört dazu: Bei `bash -c "…"` ist das erste Wort danach nur der Skriptname, erst dann kommen die Optionen. Ohne `install.sh` würde die Option verschluckt. Mit einem Klon (privater Fall) geht es direkt: `bash ~/.local/share/orchard-dots/install.sh --dry-run`.
+This dry run still downloads Orchard itself to `~/.local/share/orchard-dots` (or updates it there). Nothing else changes.
 
-- `--dry-run` – nur anzeigen, was passieren würde (nichts ändern),
-- `--ohne-bilder` – Hintergrundbilder überspringen (`… install.sh --ohne-bilder`),
-- `--apps firefox,chrome` – diese Programme ohne Menü mitinstallieren,
-- `--keine-apps` (oder `--no-apps`) – keine Programme anbieten,
-- `--kein-stil` (oder `--no-style`) – Aussehen nicht ändern; `--stil apple` (oder `--style apple`) wendet den Stil auch dann an, wenn er schon aktiv oder abgewählt ist,
-- `--ja` – nicht nachfragen (Programme dann nur mit `--apps`).
+## Apple style
 
-Rückgängig machen: `bash ~/.local/share/orchard-dots/uninstall.sh` (stellt die Sicherung von vor Orchard wieder her; Pakete und Bilder bleiben).
-
-Vor jeder Änderung sichert der Installer außerdem `~/.config` und die Shell-Startdateien komplett nach `~/.local/share/orchard-dots-backup/`. Die erste Sicherung (`komplett-ursprung-<Zeitpunkt>.tar.gz`, Stand vor Orchard) wird nie gelöscht. Geht etwas kaputt, holt `bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` diesen Stand zurück – auch aus der Text-Konsole (Strg+Alt+F3); Pakete, `~/.local/share` und die Login-Shell bleiben dabei (Login-Shell zurück: `chsh -s /bin/bash`). Schritt für Schritt: [docs/ACER-TEST.md, Abschnitt 0](docs/ACER-TEST.md#0-sicher-testen-zuerst-lesen).
-
-Orchard erweitert [Caelestia](https://github.com/caelestia-dots/shell) (Quickshell-Shell für Hyprland) um Teile von [Serpantinum](https://github.com/ilyamiro/serpantinum) und einen Apple-/iOS-/macOS-Look – sparsam genug für einen alten Laptop (i3, 4 Kerne, 8 GB RAM).
-
-**Weg A:** Wir bauen keine eigene Hyprland-/QML-Schicht mehr, sondern erweitern Caelestia. `~/.config/hypr/` gehört Caelestia; Orchard schreibt dort nie.
-
-**Status:** im Aufbau (Etappe 1+2: Caelestia-Basis).
-
-## Neuinstallation (Arch von Grund auf)
-
-Nur nötig, wenn Arch neu aufgesetzt wird; auf einem laufenden Arch reicht der Befehl oben.
-
-Arch Linux und Caelestia Schritt für Schritt einrichten: [docs/ACER-INSTALLATION.md](docs/ACER-INSTALLATION.md).
-
-Wünsche und Fehler laufen über GitHub-Issues: [docs/WUNSCH-SCHLEIFE.md](docs/WUNSCH-SCHLEIFE.md).
-
-## Aufbau
-
-| Ordner | Inhalt |
-|--------|--------|
-| `shell/` | Caelestia-Fork (`git subtree` von `caelestia-dots/shell`, Tag v2.6.0). Hier entstehen die QML-Änderungen. |
-| `overlay/` | Unsere Dateien für `~/.config/caelestia/`: `hypr-user.lua` (wird überschrieben) sowie die Startdateien `shell.json`, `orchard.json` und `hypr-vars.lua` (nur angelegt, wenn sie fehlen). |
-| `styles/` | Stile für `orchard-style`, bisher `apple` (Einstellungen, Leistungsstufen, Farbschema). |
-| `home/.local/bin/` | Werkzeuge für `~/.local/bin/` (z. B. `orchard-wallpapers`). |
-| `dev/` | Entwicklungswerkzeuge: Live-Sync (`sync.sh`) und Upstream-Update (`upstream-update.sh <tag>`). |
-| `docs/` | Checklisten und Spezifikation. |
-| `packages/` | Zusätzliche Pakete (alles andere installiert `caelestia install`). |
-| `tests/` | `bash tests/run.sh` |
-
-Neue Caelestia-Version holen: `dev/upstream-update.sh v2.x.y` (Arbeitsbaum muss sauber sein). Das Tag muss zum AUR-Paket `caelestia-shell` auf dem Acer passen.
-
-## Spezifikation
-
-[docs/superpowers/specs/2026-12-17-orchard-dots-design.md](docs/superpowers/specs/2026-12-17-orchard-dots-design.md) – **Abschnitt 0 (Weg A) ist bindend** und geht allen späteren Abschnitten vor.
-
-## Live entwickeln
-
-Vom Mac aus gelangen Änderungen live auf den Acer (SSH-Alias `acer`, siehe `docs/`):
+`orchard-style` changes settings and colours only, no code.
 
 ```
-dev/sync.sh            # einmal synchronisieren
-dev/sync.sh --watch    # bei jeder Änderung automatisch (braucht fswatch)
-dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
+~/.local/bin/orchard-style apple                     # keeps the current light or dark setting
+~/.local/bin/orchard-style apple --light             # or --dark
+~/.local/bin/orchard-style apple --performance low   # or normal, high
+~/.local/bin/orchard-style default                   # back to the state before the style
+~/.local/bin/orchard-style --list                    # available styles and the active one
 ```
 
-- `shell/` → `~/.config/quickshell/caelestia/` (mit Löschen; `build/` und `.git*` bleiben außen vor).
-- `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). `hypr-user.lua` wird überschrieben – Änderungen daran gehören also ins Repo.
-- Existiert eine abweichende Datei schon, sichert der erste Sync sie einmalig als `<name>.vor-orchard`.
-- Ausnahme `shell.json`, `orchard.json` und `hypr-vars.lua`: Das sind deine Einstellungsdateien (die Einstellungs-App von Caelestia schreibt in `shell.json`, `orchard-style` in `shell.json` und `hypr-vars.lua`). Sie werden nur angelegt, wenn sie fehlen, und nie überschrieben oder gesichert.
-- `home/.local/bin/` → `~/.local/bin/` (ohne Löschen).
-- Gesichert wird nur beim allerersten Sync; später neu hinzugefügte Overlay-Dateien überschreiben vorhandene Dateien ohne Sicherung.
-- `~/.config/hypr/` wird **nie** angefasst – das gehört Caelestia.
-- Ändert sich eine `hypr-*.lua`, lädt der Sync Hyprland per `hyprctl reload` neu; Quickshell lädt selbst neu.
+| Level | Glass and blur | Shadows | Animations |
+|-------|----------------|---------|------------|
+| `low` | off | off | half the duration |
+| `normal` (default) | glass, small blur (2 passes) | small | 0.8 times the duration |
+| `high` | more transparent, 3 passes | large | 0.8 times the duration |
 
-## Aussehen
+Choose `low` on older machines or if animations stutter.
 
-`orchard-style` stellt Orchard auf einen ruhigen, an macOS angelehnten Stil um: Schrift Inter, runde Ecken, Glas, Animationen ohne Überschwingen, Farben hell oder dunkel. Es ändert nur Einstellungen, keinen Code.
+- In `shell.json` and `shell-tokens.json` the style only sets its own keys. If you change one of them yourself, your value stays until you run `orchard-style apple` again.
+- `hypr-vars.lua` is only replaced if it has none of your own content. Otherwise the script tells you what to change by hand.
+- `default` restores these files exactly as they were. Your changes since then are saved to `~/.local/share/orchard-dots-backup/stil-<time>/`.
+- A new wallpaper does not change the Apple colours. For colours that match the image, run `caelestia scheme set -n dynamic`.
+- You can pick other colour schemes in the launcher. `apple` is not in that list; `orchard-style apple` brings it back.
 
-```
-~/.local/bin/orchard-style apple                      # Farben hell/dunkel bleiben, wie eingestellt
-~/.local/bin/orchard-style apple --hell               # oder --dunkel
-~/.local/bin/orchard-style apple --leistung sparsam   # oder normal, schoen
-~/.local/bin/orchard-style standard                   # zurück auf den Stand davor
-~/.local/bin/orchard-style --liste                    # was es gibt und was aktiv ist
-```
+## Apps
 
-**Nach einer Installation aus der Text-Konsole** einmal im Desktop `~/.local/bin/orchard-style apple` ausführen. Erst dann bekommen die Fensterrahmen die neuen Farben.
-
-| Leistung | Glas und Weichzeichner | Schatten | Animationen |
-|----------|------------------------|----------|-------------|
-| `sparsam` | aus | aus | halbe Dauer |
-| `normal` (Standard) | Glas, kleiner Weichzeichner (2 Durchgänge) | klein | 0,8-fache Dauer |
-| `schoen` | durchsichtiger, 3 Durchgänge | groß | 0,8-fache Dauer |
-
-- In `shell.json` und `shell-tokens.json` setzt der Stil nur seine eigenen Schlüssel, der Rest bleibt. Hast du einen dieser Schlüssel selbst geändert, gilt das bis zum nächsten `orchard-style apple`.
-- `hypr-vars.lua` wird nur ersetzt, wenn nichts Eigenes darin steht. Sonst sagt das Skript, wo die Vorlage liegt oder welche Zeile du für eine andere Leistung ändern musst.
-- `standard` stellt die Dateien genau so wieder her, wie sie vor dem Stil waren. Was du seitdem geändert hast, liegt danach in `~/.local/share/orchard-dots-backup/stil-<Zeitpunkt>/` (`shell.json.1`, `.2` … sind Fassungen, die ein erneutes `orchard-style apple` überschrieben hat).
-- Eine erneute Installation oder ein Sync überschreibt den Stil und deine Änderungen daran nicht.
-- **Neues Hintergrundbild:** Das Bild wechselt, die Apple-Farben bleiben. Farben passend zum Bild: `caelestia scheme set -n dynamic`.
-- **Anderes Farbschema über den Launcher:** geht wie gewohnt. „apple“ steht dort nicht in der Liste; zurück kommst du mit `orchard-style apple`. Hell und dunkel lassen sich weiter in der Shell umschalten.
-
-## Programme
-
-`orchard-apps` zeigt Programme wie Firefox, Chrome oder LibreOffice zur Auswahl und installiert sie (Arch-Repos per `sudo pacman`, AUR per `yay`). Der Installer öffnet das Menü einmal, später geht es jederzeit mit `~/.local/bin/orchard-apps`. Ohne Menü: `orchard-apps --apps firefox,chrome`; alle Programme zeigt `orchard-apps --liste`. Die Liste steht in `packages/apps.txt`.
-
-Alle Skripte sprechen Deutsch oder Englisch, je nach Systemsprache; `ORCHARD_LANG=de` oder `ORCHARD_LANG=en` legt sie fest.
-
-## Hintergrundbilder
-
-`orchard-wallpapers` lädt die Serpantinum-Hintergrundbilder (ca. 190 MB) vom neuesten Release von `ilyamiro/shell-wallpapers`, prüft die Prüfsumme und kopiert nur neue Bilder nach `~/Pictures/Wallpapers/serpantinum` (Caelestia liest diesen Ordner samt Unterordnern).
+`orchard-apps` shows a menu with browsers, chat, media, office and other apps and installs your choice. Packages from the Arch repos come through `sudo pacman`, packages from the AUR through `yay`.
 
 ```
-~/.local/bin/orchard-wallpapers                 # Standardziel
-~/.local/bin/orchard-wallpapers --ziel ~/Bilder # anderes Ziel
+~/.local/bin/orchard-apps                         # menu
+~/.local/bin/orchard-apps --list                  # show all apps
+~/.local/bin/orchard-apps --apps firefox,chrome   # without the menu
+~/.local/bin/orchard-apps --apps firefox --dry-run
 ```
 
-- Läuft als normaler Benutzer (nie als root); Installer und `dev/sync.sh` legen das Skript nach `~/.local/bin/`. Mit vollem Pfad startet es auch, wenn `~/.local/bin` nicht im Suchpfad steht.
-- Bei Netz- oder Prüfsummenfehler bleibt das Ziel unverändert. Mehrfaches Ausführen lädt nichts doppelt, eigene Bilder bleiben unberührt.
-- Die Bildrechte bleiben bei den Urhebern; die Bilder liegen nie in diesem Repo.
+`--ja` keeps pacman and yay from asking. The list is in `packages/apps.txt`.
 
-## Desktop-Symbole
+## Wallpapers
 
-Orchard zeigt den Inhalt von `~/Desktop` als Symbole auf dem Hintergrund (Ordner zuerst, alphabetisch). Einfachklick markiert, Doppelklick öffnet mit `xdg-open`. Neue Dateien erscheinen ohne Neustart. Die Symbole liegen im Hintergrundfenster, normale Fenster liegen also immer darüber.
+`orchard-wallpapers` downloads the Serpantinum wallpapers from the latest release of [ilyamiro/shell-wallpapers](https://github.com/ilyamiro/shell-wallpapers), verifies the checksum and copies only new images.
 
-Einstellungen in `~/.config/caelestia/orchard.json` (wird mit `overlay/caelestia/` verteilt):
+```
+~/.local/bin/orchard-wallpapers                  # to ~/Pictures/Wallpapers/serpantinum
+~/.local/bin/orchard-wallpapers --ziel ~/Images  # another folder
+```
+
+Your own images stay as they are. The collection has no licence, so it is never part of this repository, and the rights stay with the authors. To choose a wallpaper, type `>wallpaper` in the launcher.
+
+## Desktop icons
+
+Orchard shows the content of `~/Desktop` on the wallpaper of the first screen, folders first. A click selects, a double click opens the file with `xdg-open`. New files appear without a restart. Windows always stay above the icons.
+
+The settings are in `~/.config/caelestia/orchard.json`:
 
 ```json
 {"desktopIcons": {"enabled": true, "path": "~/Desktop", "iconSize": 56, "showHidden": false}}
 ```
 
-Fehlt die Datei oder ein Schlüssel, gelten genau diese Werte. `orchard.json` ist deine Einstellungsdatei: Sync und Installer legen sie nur an, wenn sie fehlt, und überschreiben sie nie. `"enabled": false` schaltet die Symbole ab (dann wird nichts geladen). Prüfschritte für den Acer: [`docs/ACER-TEST.md`](docs/ACER-TEST.md).
+These are also the default values if the file or a key is missing. `iconSize` can be 16 to 256. `"enabled": false` turns the icons off.
 
-## Tests
+## Customising
+
+| File | What it is for | On updates |
+|------|----------------|------------|
+| `~/.config/caelestia/shell.json` | settings of the shell; its settings window writes here too | stays |
+| `~/.config/caelestia/shell-tokens.json` | sizes and animation curves, created by the style | stays |
+| `~/.config/caelestia/hypr-vars.lua` | Hyprland values such as gaps, corners, blur and shadows | stays |
+| `~/.config/caelestia/orchard.json` | desktop icons | stays |
+| `~/.config/caelestia/hypr-user.lua` | additional Hyprland instructions | **overwritten** |
+| `~/.config/quickshell/caelestia/` | code of the shell | **replaced** |
+| `~/.config/hypr/` | belongs to Caelestia; do not edit | not written by Orchard |
+
+"Stays" means that a normal installation only creates the file if it is missing. Running `orchard-style apple` yourself sets the keys of the style again.
+
+Before a file is overwritten, the installer saves it to `~/.local/share/orchard-dots-backup/<time>/`. To change the shell code or `hypr-user.lua` permanently, work in your own fork (`shell/` and `overlay/caelestia/`).
+
+## Updating
 
 ```
-bash tests/run.sh
+git -C ~/.local/share/orchard-dots pull --ff-only && bash ~/.local/share/orchard-dots/install.sh
 ```
 
-Führt alle `tests/*_test.sh` aus und – falls installiert – `shellcheck` (ohne `shell/`, das ist fremder Code).
+The one-line command from [Installation](#installation) does the same.
 
-Voraussetzungen auf dem Mac: `jq` ist nötig; `shellcheck` und `qmllint` sind optional.
+This updates Orchard, not your packages. Caelestia's packages are updated by `yay -Syu`. Orchard is based on Caelestia 2.6.0, and part of it is a plugin that comes from the package. If `pacman -Q caelestia-shell` shows another version, the two may not fit together.
 
-## Lizenz
+## Resetting and uninstalling
 
-AGPL-3.0, siehe `LICENSE`. Übernommene Teile: `CREDITS.md`.
+| Goal | Command |
+|------|---------|
+| Only undo the style | `~/.local/bin/orchard-style default` |
+| Remove Orchard, keep Caelestia | `bash ~/.local/share/orchard-dots/uninstall.sh` |
+| Bring back all of `~/.config` from before Orchard | `bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` |
+
+**`uninstall.sh`** restores the files that Orchard replaced and removes the ones it added. Packages, wallpapers and backups stay. `--dry-run` only shows the steps.
+
+**`zuruecksetzen.sh`** ("reset") is the emergency exit. It also works in the text console (Ctrl+Alt+F3) and without the Orchard folder. Close your browser first.
+
+- It restores `~/.config` and the shell startup files. Packages, `~/.local/share` and the login shell stay. To set the login shell back to bash: `chsh -s /bin/bash`.
+- It deletes nothing. The current state is renamed to `~/.config.vor-zuruecksetzen-<time>`.
+- `--dry-run` lists all backups. `--latest` takes the state before the last installation instead of the original one; it exists from the second installation on. You can also pass the path of a backup. `--ja` skips the question.
+
+## Troubleshooting
+
+| Problem | What helps |
+|---------|------------|
+| Black screen or the desktop does not start | Ctrl+Alt+F3, log in, then run `zuruecksetzen.sh` as shown above and `reboot` |
+| The shell is not running | `caelestia shell -d` |
+| Something looks wrong | `caelestia shell -l \| tail -n 50` shows the log of the shell, `hyprctl configerrors` errors in the Hyprland settings |
+| Window borders have the old colours | run `~/.local/bin/orchard-style apple` inside the desktop |
+| Animations stutter | `~/.local/bin/orchard-style apple --performance low` |
+| `orchard-style: command not found` | use the full path `~/.local/bin/orchard-style` |
+| "yay is missing" | run the commands from the message, then start the installer again |
+| Installing packages fails | `sudo pacman -Syu`, then try again |
+| The wallpapers did not download | run `~/.local/bin/orchard-wallpapers` again later |
+
+If that does not help, please open an [issue](https://github.com/TimKusenko/orchard-dots/issues). Remove private data from logs and screenshots first.
+
+## Contributing
+
+Ideas, bug reports and tests on real hardware are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains branches, tests and the live sync. The [test checklist](docs/testing.md) (in German) leads through a test on a real machine.
+
+| Folder | Content |
+|--------|---------|
+| `shell/` | fork of the Caelestia shell (`git subtree`, v2.6.0) |
+| `overlay/` | files for `~/.config/caelestia/` |
+| `styles/` | styles for `orchard-style` |
+| `home/.local/bin/` | the tools `orchard-apps`, `orchard-style` and `orchard-wallpapers` |
+| `packages/` | package list and app list |
+| `dev/` | live sync and upstream update |
+| `docs/` | Arch installation and test checklist |
+| `tests/` | automated tests: `bash tests/run.sh` |
+
+## Roadmap
+
+Planned, not available yet:
+
+- wallpaper carousel and transitions from Serpantinum
+- top bar and dock in the style of macOS
+- a settings app for Orchard
+
+## License and credits
+
+Copyright (C) 2026 TimKusenko. Orchard is licensed under the [AGPL-3.0](LICENSE). The included Caelestia shell in `shell/` is licensed under the GPL-3.0. All sources and licences are listed in [CREDITS.md](CREDITS.md). Thanks to the authors of [Caelestia](https://github.com/caelestia-dots/shell), [Serpantinum](https://github.com/ilyamiro/serpantinum) and [Inter](https://rsms.me/inter/).
+
+Orchard is an independent project. It is not affiliated with or endorsed by Apple Inc. and its own files contain no fonts, icons or images from Apple. Apple and macOS are trademarks of Apple Inc.

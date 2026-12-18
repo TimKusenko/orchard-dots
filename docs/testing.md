@@ -1,6 +1,10 @@
-# Acer-Prüfblock: Desktop-Symbole (v1) und Apple-Stil
+# Orchard auf echter Hardware testen
 
-Kurzer Test auf dem Acer. Blöcke der Reihe nach ins Terminal kopieren.
+Prüfliste für Desktop-Symbole und Apple-Stil auf einem laufenden Arch Linux. Bisher ist Orchard nur mit automatischen Tests auf macOS geprüft, nicht auf einem echten Arch-Rechner. Jede Rückmeldung hilft also. Am besten ein Gerät nehmen, auf dem nichts Wichtiges liegt. Blöcke der Reihe nach ins Terminal kopieren.
+
+Passt etwas nicht, bitte ein [Issue](https://github.com/TimKusenko/orchard-dots/issues) öffnen: mit Nummer des Schritts, Ausgabe und Gerät (Prozessor, Grafik, Arbeitsspeicher). Vorher Persönliches aus Logs und Fotos entfernen.
+
+*This checklist is in German. English overview: [README](../README.md).*
 
 ## 0. Sicher testen (zuerst lesen)
 
@@ -13,13 +17,21 @@ Zum Abhaken, der Reihe nach:
    ```
 
    Steht dort „wurde nicht gefunden“ / „was not found“, diesen Punkt einfach überspringen. (Nachrüsten ginge mit `sudo pacman -S linux-lts`, braucht danach aber noch einen eigenen Booteintrag – für den Test nicht nötig, die Text-Konsole reicht.)
-2. [ ] **Orchard holen** (solange das Repo privat ist, geht es nur mit Anmeldung bei GitHub):
+2. [ ] **Orchard holen:**
+
+   ```
+   git clone https://github.com/TimKusenko/orchard-dots.git ~/.local/share/orchard-dots
+   ```
+
+   <!-- Hinweis privates Repo: Anfang (entfernen, sobald das Repo öffentlich ist) -->
+   Solange das Repo privat ist, geht es stattdessen nur mit Anmeldung bei GitHub:
 
    ```
    sudo pacman -S --needed github-cli
    gh auth login
    gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots
    ```
+   <!-- Hinweis privates Repo: Ende -->
 
 3. [ ] **Probelauf** (zeigt nur an, ändert nichts):
 
@@ -45,17 +57,19 @@ Zum Abhaken, der Reihe nach:
 
    Zurückgesetzt werden nur `~/.config` und die Shell-Startdateien (`~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`). Pakete, `~/.local/share` und die Login-Shell bleiben. Die Login-Shell zurück auf bash: `chsh -s /bin/bash`.
 7. [ ] **Nur die Orchard-Teile entfernen (sanfter):** `bash ~/.local/share/orchard-dots/uninstall.sh`.
-   Unterschied: `uninstall.sh` entfernt nur, was Orchard verteilt hat (Caelestias Einrichtung bleibt). `zuruecksetzen.sh` holt den kompletten alten Stand von `~/.config` zurück, also auch vor `caelestia install`.
+   Unterschied: `uninstall.sh` entfernt nur, was Orchard verteilt hat (Caelestias Einrichtung bleibt). Dateien, die die Caelestia-CLI selbst erzeugt (z. B. Farben für GTK, Qt und Terminals), schreibt sie dabei neu; sie sind danach nicht Byte für Byte wie vorher. `zuruecksetzen.sh` holt den kompletten alten Stand von `~/.config` zurück, also auch vor `caelestia install`.
 
 ## 1. Neuen Stand holen
 
-Vom Mac aus (im Repo):
+Nur nötig, wenn sich seit der Installation etwas geändert hat:
 
 ```
-dev/sync.sh
+git -C ~/.local/share/orchard-dots pull --ff-only && bash ~/.local/share/orchard-dots/install.sh
 ```
 
-Oder auf dem Acer der Installer aus der README. Danach auf dem Acer die Shell sauber beenden und neu starten:
+Wer mitentwickelt, nimmt stattdessen den Live-Sync vom Entwicklungsrechner aus (im Repo, `mein-pc` ist der SSH-Alias des Testgeräts): `ORCHARD_TARGET=mein-pc: dev/sync.sh`.
+
+Danach auf dem Testgerät die Shell sauber beenden und neu starten:
 
 ```
 caelestia shell -k
@@ -111,7 +125,7 @@ caelestia shell -l | tail -n 50
 journalctl --user -b | grep -i quickshell | tail -n 30
 ```
 
-Besonders auf Zeilen mit `DesktopIcons`, `OrchardConfig` oder `orchard.json` achten und sie mir schicken.
+Besonders auf Zeilen mit `DesktopIcons`, `OrchardConfig` oder `orchard.json` achten; sie gehören mit ins Issue.
 
 Steht dort eine Zeile wie `DesktopIcons.qml: …` (ein Fehler in der Symbol-Datei), fehlen **nur die Symbole**. Hintergrundbild, Leiste und Uhr müssen trotzdem da sein. Ist auch das Hintergrundbild weg, bitte unbedingt melden.
 
@@ -137,7 +151,7 @@ Lief die Installation in der Text-Konsole, ist der erste Befehl Pflicht: Erst im
 ~/.local/bin/orchard-style apple --dunkel
 ```
 
-Zuerst die Farben. Ihr Weg ist bisher nur am Quelltext geprüft; klappt hier etwas nicht, sofort melden (zurück: `~/.local/bin/orchard-style standard`).
+Zuerst die Farben. Orchard nutzt als Schema-Namen einen absoluten Pfad. Das ist bei der Caelestia-CLI nicht dokumentiert und bisher nur am Quelltext geprüft. Klappt hier etwas nicht, bitte unbedingt melden (zurück: `~/.local/bin/orchard-style standard`).
 
 - [ ] Der Befehl endet mit „Stil apple ist aktiv“, ohne „Hinweis:“. Die Fensterrahmen haben die neue Farbe.
 - [ ] Hintergrundbild über den Launcher wechseln: Das Bild wechselt, die Farben bleiben, keine Fehlermeldung.

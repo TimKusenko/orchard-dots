@@ -1,2 +1,3 @@
--- Orchard: eigene Hyprland-Anweisungen für Caelestia (Startpunkt für Etappe 3).
--- Diese Datei ist absichtlich leer; Einträge kommen später hinzu.
+-- Orchard: eigene Hyprland-Anweisungen für Caelestia.
+-- Absichtlich leer. Achtung: Jede Installation überschreibt diese Datei; die alte Fassung
+-- liegt danach in ~/.local/share/orchard-dots-backup/<Zeitpunkt>/.

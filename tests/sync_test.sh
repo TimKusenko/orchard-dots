@@ -27,11 +27,32 @@ run_sync() { # run_sync <ziel> [args…]
   ORCHARD_REPO="$REPO" ORCHARD_TARGET="$t" bash "$SYNC" "$@" 2>&1
 }
 
+# --- Ohne ORCHARD_TARGET: verständliche Meldung, Exit 2, kein SSH-Versuch ---
+mkdir -p "$TMP/falle"
+printf '#!/bin/sh\necho ssh >>"%s/ssh-benutzt"\nexit 1\n' "$TMP" >"$TMP/falle/ssh"
+chmod +x "$TMP/falle/ssh"
+ohne_ziel() { env -u ORCHARD_TARGET PATH="$TMP/falle:$PATH" ORCHARD_REPO="$REPO" "$@" 2>&1; }
+err="$(ohne_ziel bash "$SYNC")"
+assert_eq "ohne Ziel: Exit 2" "2" "$?"
+case "$err" in *"ORCHARD_TARGET fehlt"*"ORCHARD_TARGET=mein-pc: dev/sync.sh"*) ok=ja ;; *) ok=nein ;; esac
+assert_eq "ohne Ziel: Meldung nennt ORCHARD_TARGET mit Beispiel" "ja" "$ok"
+err="$(ohne_ziel ORCHARD_TARGET= bash "$SYNC" --dry-run)"
+assert_eq "leeres Ziel: Exit 2, auch bei --dry-run" "2" "$?"
+err="$(ohne_ziel ORCHARD_LANG=en bash "$SYNC" --watch)"
+assert_eq "en: ohne Ziel mit --watch Exit 2" "2" "$?"
+case "$err" in *"ORCHARD_TARGET is missing"*) ok=ja ;; *) ok=nein ;; esac
+assert_eq "en: ohne Ziel Meldung" "ja" "$ok"
+assert_not_file "$TMP/ssh-benutzt"
+err="$(ohne_ziel bash "$SYNC" --help)"
+assert_eq "ohne Ziel: --help geht trotzdem" "0" "$?"
+case "$err" in *"ORCHARD_TARGET"*) ok=ja ;; *) ok=nein ;; esac
+assert_eq "--help nennt ORCHARD_TARGET" "ja" "$ok"
+
 # --- Ziel nicht erreichbar ----------------------------------------------
 err="$(ORCHARD_TARGET="nichtda.invalid:" bash "$SYNC" 2>&1 >/dev/null)"
 assert_eq "unerreichbar: Exit 2" "2" "$?"
 case "$err" in
-  *"Acer nicht erreichbar (nichtda.invalid:)"*) ok=ja ;;
+  *"Zielrechner nicht erreichbar (nichtda.invalid:)"*) ok=ja ;;
   *) ok=nein ;;
 esac
 assert_eq "unerreichbar: Meldung auf stderr" "ja" "$ok"
@@ -99,7 +120,7 @@ assert_eq "hypr-user.lua durch Overlay ersetzt" "-- user" "$(cat "$E/.config/cae
 # hypr-vars.lua gehört dem Nutzer (orchard-style schreibt hinein): bleibt, keine Sicherung.
 assert_eq "hypr-vars.lua: vorhandene Datei bleibt (1. Sync)" "-- meine vars" "$(cat "$E/.config/caelestia/hypr-vars.lua")"
 assert_not_file "$E/.config/caelestia/hypr-vars.lua.vor-orchard"
-# shell.json gehört der Nutzer (Nexus schreibt hinein): bleibt, keine Sicherung.
+# shell.json gehört dem Nutzer (Nexus schreibt hinein): bleibt, keine Sicherung.
 assert_eq "shell.json: vorhandene Datei bleibt (1. Sync)" '{"meins":1}' "$(cat "$E/.config/caelestia/shell.json")"
 assert_not_file "$E/.config/caelestia/shell.json.vor-orchard"
 # Zweiter Sync überschreibt die Sicherung nicht

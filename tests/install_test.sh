@@ -366,7 +366,7 @@ run_uninstall "$H"
 assert_eq "qs vorhanden: nach uninstall wieder alt" "alt" "$(cat "$H/.config/quickshell/caelestia/shell.qml" 2>/dev/null)"
 assert_not_file "$H/.config/quickshell/caelestia/modules"
 
-# --- Sync vom Mac vor der Installation → uninstall gibt den Stand vor Orchard zurück ---
+# --- Live-Sync vor der Installation → uninstall gibt den Stand vor Orchard zurück ---
 H="$TMP/h-sync-vorher"
 make_home "$H"
 ORCHARD_REPO="$REPO" ORCHARD_TARGET="$H" bash "$REPO/dev/sync.sh" >/dev/null 2>&1
@@ -400,14 +400,14 @@ assert_eq "Sync+git: .git/HEAD überlebt" "ref: refs/heads/main" "$(cat "$H/.con
 H="$TMP/h-sync-stand"
 make_home "$H"
 ORCHARD_REPO="$REPO" ORCHARD_TARGET="$H" bash "$REPO/dev/sync.sh" >/dev/null 2>&1
-echo '{"tim-neu":1}' >"$H/.config/caelestia/shell.json"
+echo '{"zwischenstand":1}' >"$H/.config/caelestia/shell.json"
 echo '{"alt":0}' >"$H/.config/caelestia/shell.json.vor-orchard"
 run_install "$H" --ja --ohne-bilder
 assert_eq "Stand: install Exit 0" "0" "$RC"
 run_uninstall "$H"
 assert_eq "Stand: uninstall Exit 0" "0" "$RC"
 assert_eq "Stand: Original zurück" '{"alt":0}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
-assert_eq "Stand: jetziger Stand als .orchard-stand gesichert" '{"tim-neu":1}' \
+assert_eq "Stand: jetziger Stand als .orchard-stand gesichert" '{"zwischenstand":1}' \
   "$(cat "$H"/.local/share/orchard-dots-backup/*/.config/caelestia/shell.json.orchard-stand 2>/dev/null)"
 assert_eq "Stand: uninstall nennt *.orchard-stand" "ja" "$(has "$OUT" "*.orchard-stand")"
 

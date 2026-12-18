@@ -155,7 +155,7 @@ von vor Orchard holt bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh zu
 (das geht auch, wenn ~/.local/share/orchard-dots schon gelöscht ist).
 Leere Ordner wie ~/.config/quickshell oder ~/.local/bin können übrig bleiben.
 
-Dateien, die nur per Live-Sync vom Mac (dev/sync.sh) kamen, kennt dieser Rückweg
+Dateien, die nur per Live-Sync (dev/sync.sh) kamen, kennt dieser Rückweg
 nicht. Bei Bedarf von Hand prüfen:
   ~/.local/bin/orchard-*
   ~/.config/caelestia/hypr-vars.lua, hypr-user.lua, orchard.json, *.vor-orchard

@@ -18,7 +18,7 @@ Voraussetzungen:
   - sauberer Arbeitsbaum (alles committet)
   - Remote 'caelestia' existiert:
       git remote add caelestia https://github.com/caelestia-dots/shell
-  - Das Tag muss zum AUR-Paket caelestia-shell auf dem Acer passen, weil das
+  - Das Tag muss zum AUR-Paket caelestia-shell auf dem Zielrechner passen, weil das
     C++-Plugin systemweit installiert ist." "Usage: dev/upstream-update.sh <tag>
 
 Fetches the Caelestia shell in the given version (tag) into shell/.

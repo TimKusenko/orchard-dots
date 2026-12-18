@@ -291,7 +291,7 @@ NEED_YAY=0
 [ "${#MISSING_AUR[@]}" -gt 0 ] && NEED_YAY=1
 YAY_BEFEHLE="  sudo pacman -S --needed git base-devel
   git clone https://aur.archlinux.org/yay.git && cd yay && makepkg -si"
-YAY_HINT="yay fehlt. Installiere es zuerst nach docs/ACER-INSTALLATION.md, Schritt 5 (als normaler Benutzer, nie mit sudo):
+YAY_HINT="yay fehlt. Installiere es zuerst nach docs/arch-installation.md, Schritt 5 (als normaler Benutzer, nie mit sudo):
 $YAY_BEFEHLE
 Danach den Installationsbefehl erneut starten."
 YAY_HINT_EN="yay is missing. Install it first (as a normal user, never with sudo):
@@ -521,7 +521,7 @@ if [ "${#MISSING_AUR[@]}" -gt 0 ]; then printf '%s\n' "${MISSING_AUR[@]}"; fi >"
 ERST=0
 [ -e "$BACKUP_ROOT/.installiert" ] || ERST=1
 [ "$ERST" -eq 1 ] && touch "$BK/.orchard-ursprung"
-# Hat vorher schon ein Sync vom Mac (dev/sync.sh) Orchard verteilt, ist der jetzige
+# Hat vorher schon ein Live-Sync (dev/sync.sh) Orchard verteilt, ist der jetzige
 # Stand nicht mehr der vor Orchard. Dann gilt: <name>.vor-orchard ist das Original
 # von <name> (der jetzige Stand bleibt als <name>.orchard-stand in der Sicherung);
 # Marke und .vor-orchard-Dateien sind „neu“. Der Shell-Ordner wird normal gesichert
