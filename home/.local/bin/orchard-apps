@@ -162,8 +162,9 @@ keine_wahl
 
 # waehle_ids "a,b": 2 bei unbekannter id (dann wird gar nichts installiert).
 waehle_ids() {
-  local teile=() t i da alle=0 rc=0
-  IFS=$' \t,' read -r -a teile <<<"$1" || true
+  local teile=() t i da alle=0 rc=0 nl=$'\n' liste
+  liste="${1//$nl/,}" # read liest nur eine Zeile
+  IFS=$' \t,' read -r -a teile <<<"$liste" || true
   for t in ${teile[@]+"${teile[@]}"}; do
     [ -n "$t" ] || continue
     alle=$((alle + 1))

@@ -74,6 +74,14 @@ assert_eq "--apps: Repo per sudo pacman, AUR per yay ohne sudo" \
   "sudo pacman -S --needed firefox;yay -S --needed google-chrome;" "$(installs)"
 run --ja --apps firefox,firefox,vlc
 assert_eq "--ja: ohne Rückfrage, nichts doppelt" "sudo pacman -S --needed --noconfirm firefox vlc;" "$(installs)"
+run --apps "firefox
+vlc,
+chrome"
+assert_eq "--apps mit Zeilenumbrüchen: nichts fällt weg" \
+  "sudo pacman -S --needed firefox vlc;yay -S --needed google-chrome;" "$(installs)"
+run --apps "firefox
+gibtsnicht"
+assert_eq "--apps mit Zeilenumbruch: unbekannte id fällt auf" "2" "$RC"
 echo firefox >"$INST"
 run --apps firefox
 assert_eq "schon installiert: Exit 0" "0" "$RC"

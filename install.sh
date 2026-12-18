@@ -498,9 +498,13 @@ while IFS= read -r rel; do
         if [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$orig.orchard-stand" ]; then
           mkdir -p "$(dirname "$orig")"
           if [ -e "$orig" ] || [ -L "$orig" ]; then
-            mv "$orig" "$orig.orchard-stand" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
+            mv "$orig" "$orig.orchard-stand" ||
+              fehler "Sicherung von ~/$rel fehlgeschlagen – in diesem Lauf wurden keine Orchard-Dateien verteilt." \
+                "Backing up ~/$rel failed – no Orchard files were copied in this run."
           fi
-          cp -p "$src" "$orig" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
+          cp -p "$src" "$orig" ||
+            fehler "Sicherung von ~/$rel fehlgeschlagen – in diesem Lauf wurden keine Orchard-Dateien verteilt." \
+              "Backing up ~/$rel failed – no Orchard files were copied in this run."
         fi
         echo "$rel" >>"$BK/.orchard-neu"
         continue
@@ -513,7 +517,9 @@ while IFS= read -r rel; do
   fi
   if [ -e "$src" ] || [ -L "$src" ]; then
     mkdir -p "$(dirname "$BK/$rel")"
-    cp -PpR "$src" "$BK/$rel" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
+    cp -PpR "$src" "$BK/$rel" ||
+      fehler "Sicherung von ~/$rel fehlgeschlagen – es wurden keine Orchard-Dateien verteilt." \
+        "Backing up ~/$rel failed – no Orchard files were copied."
   else
     echo "$rel" >>"$BK/.orchard-neu"
   fi
@@ -538,6 +544,13 @@ msg "Dateien verteilt." "Files are in place."
 
 # --- 7b. Programme (freiwillig) -------------------------------------------------------
 # Scheitern, Ablehnen oder Strg+C beendet nur diesen Schritt, nie die Installation.
+# Befehl für später. Liegt das Repo nicht am Standardort, braucht orchard-apps den Pfad
+# zur Liste; in einfachen Anführungszeichen geht er in bash, zsh und fish.
+# shellcheck disable=SC2088 # nur Anzeige, die Tilde soll stehen bleiben
+APPS_SPAETER="~/.local/bin/orchard-apps"
+if [ ! "$REPO" -ef "$HOME_DIR/.local/share/orchard-dots" ]; then
+  APPS_SPAETER="ORCHARD_REPO='$(printf '%s' "$REPO" | sed "s/'/'\\\\''/g")' $APPS_SPAETER"
+fi
 apps_starten() {
   local rc=0
   trap ':' INT
@@ -545,8 +558,8 @@ apps_starten() {
   trap - INT
   [ "$rc" -ne 130 ] || echo # nach ^C in eine neue Zeile
   if [ "$rc" -ne 0 ]; then
-    msg "Hinweis: Nicht alle Programme wurden installiert; der Rest der Installation läuft weiter. Später erneut versuchen mit: ~/.local/bin/orchard-apps" \
-      "Note: Not all apps were installed; the rest of the installation continues. Try again later with: ~/.local/bin/orchard-apps"
+    msg "Hinweis: Nicht alle Programme wurden installiert; der Rest der Installation läuft weiter. Später erneut versuchen mit: $APPS_SPAETER" \
+      "Note: Not all apps were installed; the rest of the installation continues. Try again later with: $APPS_SPAETER"
   fi
 }
 APPS_OPTS=()
@@ -554,7 +567,7 @@ APPS_OPTS=()
 case "$APPS_ART" in
   liste) apps_starten ${APPS_OPTS[@]+"${APPS_OPTS[@]}"} --apps "$APPS" ;;
   menue) apps_starten ;;
-  *) msg "Programme kannst du später auswählen mit: ~/.local/bin/orchard-apps" "You can choose apps later with: ~/.local/bin/orchard-apps" ;;
+  *) msg "Programme kannst du später auswählen mit: $APPS_SPAETER" "You can choose apps later with: $APPS_SPAETER" ;;
 esac
 
 # --- 8. Bilder ---------------------------------------------------------------------

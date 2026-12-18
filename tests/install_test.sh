@@ -773,4 +773,51 @@ assert_eq "en: root Exit 1" "1" "$RC"
 assert_eq "en: root Meldung" "ja" "$(has "$OUT" "Error: Please do not run this as root")"
 export ORCHARD_LANG=de
 
+# --- Sicherung einer vorhandenen Zieldatei scheitert: Meldung in beiden Sprachen ----------
+for sp in de en; do
+  H="$TMP/h-ziel-unlesbar-$sp"
+  make_home "$H"
+  mkdir -p "$H/.local/bin"
+  echo meins >"$H/.local/bin/orchard-wallpapers"
+  chmod 000 "$H/.local/bin/orchard-wallpapers"
+  ORCHARD_LANG=$sp run_install "$H" --ja --ohne-bilder
+  chmod 644 "$H/.local/bin/orchard-wallpapers"
+  if [ "$sp" = de ]; then
+    soll="Fehler: Sicherung von ~/.local/bin/orchard-wallpapers fehlgeschlagen – es wurden keine Orchard-Dateien verteilt."
+  else
+    soll="Error: Backing up ~/.local/bin/orchard-wallpapers failed – no Orchard files were copied."
+  fi
+  assert_eq "Ziel unlesbar ($sp): Exit 1" "1" "$RC"
+  assert_eq "Ziel unlesbar ($sp): Meldung" "ja" "$(has "$OUT" "$soll")"
+  assert_eq "Ziel unlesbar ($sp): Datei unverändert" "meins" "$(cat "$H/.local/bin/orchard-wallpapers")"
+  assert_not_file "$H/.config/quickshell/caelestia"
+  assert_eq "Ziel unlesbar ($sp): hypr-vars.lua unverändert" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
+done
+
+# --- Hinweis „später mit orchard-apps“ funktioniert wörtlich, egal wo der Checkout liegt ----
+befehl_aus() { printf '%s\n' "$OUT" | sed -n 's/^.*auswählen mit: //p; s/^.*erneut versuchen mit: \(.*orchard-apps\)$/\1/p' | head -n1; }
+H="$TMP/h-hinweis"
+make_home "$H"
+WOANDERS="$TMP/mein 'repo' \$x"
+cp -R "$REPO" "$WOANDERS"
+for args in "" "--apps gibtsnicht"; do
+  # shellcheck disable=SC2086 # in einzelne Optionen zerlegen ist gewollt
+  RUN_SCRIPT="$WOANDERS/install.sh" run_install "$H" --ja --ohne-bilder $args
+  befehl="$(befehl_aus)"
+  assert_eq "Checkout woanders [$args]: Hinweis nennt ORCHARD_REPO" "ja" "$(has "$befehl" "ORCHARD_REPO=")"
+  aus="$(PATH="$STUBS:$PATH" HOME="$H" STUB_LOG="$H.log" bash -c "$befehl --liste" 2>&1 </dev/null)"
+  assert_eq "Checkout woanders [$args]: Befehl aus dem Hinweis läuft" "0 ja" "$? $(has "$aus" "Firefox")"
+done
+H="$TMP/h-hinweis-standard"
+make_home "$H"
+mkdir -p "$H/.local/share"
+cp -R "$REPO" "$H/.local/share/orchard-dots"
+RUN_SCRIPT="$H/.local/share/orchard-dots/install.sh" run_install "$H" --ja --ohne-bilder
+assert_eq "Standardort: Hinweis kurz" "$(printf '%s' '~')/.local/bin/orchard-apps" "$(befehl_aus)"
+run_uninstall "$H"
+assert_eq "uninstall: Programme bleiben" "ja" "$(has "$OUT" "Mit orchard-apps installierte Programme bleiben ebenfalls.")"
+ORCHARD_LANG=en run_install "$H" --ja --ohne-bilder
+ORCHARD_LANG=en run_uninstall "$H"
+assert_eq "en: uninstall: Programme bleiben" "ja" "$(has "$OUT" "Apps installed with orchard-apps stay as well.")"
+
 finish
