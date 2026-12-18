@@ -110,7 +110,8 @@ NORMAL_NEUESTE="$(komplett_liste komplett- | tail -n1)"
 HINWEIS=""
 if [ -n "$DATEI" ]; then
   [ -f "$DATEI" ] || fehler "Die Sicherung $DATEI gibt es nicht."
-  ARCHIV="$(cd "$(dirname "$DATEI")" && pwd)/$(basename "$DATEI")"
+  ORDNER="$(cd "$(dirname "$DATEI")" && pwd)" || fehler "Der Ordner von $DATEI ist nicht erreichbar – nichts geändert."
+  ARCHIV="$ORDNER/$(basename "$DATEI")"
 elif [ "$NEUESTE" -eq 1 ]; then
   [ -n "$NORMAL_NEUESTE" ] || fehler "Keine normale Vollsicherung gefunden (gesucht: $BACKUP_ROOT/komplett-*.tar.gz). Nichts geändert.
 Ohne --neueste wird der Ursprung genommen, falls vorhanden."
@@ -198,7 +199,10 @@ for top in $OBEN; do
   fi
 done
 echo "  Die Sicherung wird nach ~ entpackt ($OBEN)."
-echo "  Browserprofile ($BROWSER) sind nicht in der Sicherung; sie werden vom jetzigen Stand übernommen."
+case " $OBEN " in
+  *" .config "*) echo "  Browserprofile ($BROWSER) sind nicht in der Sicherung; sie werden vom jetzigen Stand übernommen." ;;
+  *) echo "  ~/.config ist nicht in dieser Sicherung und bleibt, wie es ist." ;;
+esac
 echo "  Pakete, ~/.local/share und die Login-Shell bleiben, wie sie sind."
 echo
 
@@ -304,4 +308,4 @@ esac
 for top in $VERSCHOBEN; do
   [ "$top" = ".config" ] || echo "Die alte ~/$top liegt in ~/$top$NACH."
 done
-echo "Zurückgesetzt sind nur ~/.config und die Shell-Startdateien. Pakete, ~/.local/share und die Login-Shell bleiben; die Login-Shell zurück auf bash: chsh -s /bin/bash"
+echo "Zurückgesetzt ist nur, was in der Sicherung stand ($OBEN). Pakete, ~/.local/share und die Login-Shell bleiben; die Login-Shell zurück auf bash: chsh -s /bin/bash"

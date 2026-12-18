@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/tests/lib.sh"
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 
 # --- Fake-Repo (Checkout) ----------------------------------------------------
 REPO="$TMP/repo"
@@ -546,7 +546,10 @@ H="$TMP/h-neu"
 mkdir -p "$H"
 run_install "$H" --ja
 assert_eq "neu: Exit 0 (Bilder-Fehler ist nicht fatal)" "0" "$RC"
-assert_eq "neu: ohne ~/.config nichts zu sichern" "ja" "$(has "$OUT" "nichts zu sichern")"
+assert_eq "neu: Hinweis leerer Ursprung" "ja" "$(has "$OUT" "gab es noch nicht")"
+KB="$H/.local/share/orchard-dots-backup"
+assert_eq "neu: Ursprung enthält nur ein leeres ~/.config" ".config/" "$(tar -tzf "$KB"/komplett-ursprung-*.tar.gz 2>/dev/null </dev/null)"
+assert_file "$KB/zuruecksetzen.sh"
 assert_eq "neu: yay installiert Caelestia" "1" "$(log_count "$H" "^yay -S --needed .*caelestia-cli caelestia-shell")"
 assert_eq "neu: caelestia install --noconfirm (wegen --ja)" "1" "$(log_count "$H" "^caelestia install --noconfirm")"
 assert_eq "neu: Bilder versucht (curl)" "ja" "$([ "$(log_count "$H" "^curl")" -gt 0 ] && echo ja || echo nein)"
@@ -554,6 +557,39 @@ assert_eq "neu: Hinweis Bilder später" "ja" "$(has "$OUT" "erneut versuchen mit
 run_uninstall "$H"
 assert_eq "neu: uninstall nennt yay-Pakete" "ja" "$(has "$OUT" "yay -Rns caelestia-cli caelestia-shell")"
 assert_eq "neu: uninstall nennt Repo-Pakete" "ja" "$(has "$OUT" "sudo pacman -Rns openssh rsync jq")"
+
+# --- Ohne ~/.config, aber mit .bashrc: Zurücksetzen räumt Orchards ~/.config zur Seite ---
+H="$TMP/h-nur-bashrc"
+mkdir -p "$H"
+echo "alias x=1" >"$H/.bashrc"
+run_install "$H" --ja --ohne-bilder
+assert_eq "nur .bashrc: Exit 0" "0" "$RC"
+assert_file "$H/.config/caelestia/hypr-vars.lua"
+OUT="$(PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" STUB_LOG="$H.log" \
+  bash "$H/.local/share/orchard-dots-backup/zuruecksetzen.sh" --ja 2>&1 </dev/null)"
+RC=$?
+assert_eq "nur .bashrc: Zurücksetzen Exit 0" "0" "$RC"
+assert_eq "nur .bashrc: ~/.config wieder leer" "." "$(cd "$H/.config" && find . -print)"
+assert_eq "nur .bashrc: .bashrc wie vorher" "alias x=1" "$(cat "$H/.bashrc")"
+assert_eq "nur .bashrc: Orchard-Stand umbenannt" "return {}" "$(cat "$H"/.config.vor-zuruecksetzen-*/caelestia/hypr-vars.lua 2>/dev/null)"
+
+# --- Sicherung scheitert ohne ~/.config: kein leerer Ordner bleibt zurück ----------------
+H="$TMP/h-leer-fail"
+mkdir -p "$H"
+STUB_TAR_FAIL=1 run_install "$H" --ja --ohne-bilder
+assert_eq "leer + tar-Fehler: Exit 1" "1" "$RC"
+assert_not_file "$H/.config"
+
+# --- Nicht lesbarer Ordner in ~/.config: nie stiller Abbruch -----------------------------
+# GNU tar endet hier mit 2 (Abbruch mit Meldung), bsdtar mit 1.
+H="$TMP/h-unlesbar"
+make_home "$H"
+mkdir -p "$H/.config/gesperrt/tief"
+chmod 000 "$H/.config/gesperrt"
+run_install "$H" --ja --ohne-bilder
+chmod 755 "$H/.config/gesperrt"
+assert_eq "unlesbarer Ordner: Erfolg oder sichtbare Meldung" "ja" \
+  "$(if [ "$RC" -eq 0 ]; then has "$OUT" "Fertig!"; else has "$OUT" "Fehler: Vollsicherung"; fi)"
 
 # --- Fehlendes yay → Exit 1 mit Hinweis, nichts geändert ---------------------------
 H="$TMP/h-noyay"

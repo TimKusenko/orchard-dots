@@ -247,79 +247,90 @@ KOMPLETT_AUS=(
 if [ -L "$HOME_DIR/.config" ]; then
   fehler "Der Ordner ~/.config ist ein Link (auf $(readlink "$HOME_DIR/.config")). Die Vollsicherung würde nur den Link sichern, nicht den Inhalt – abgebrochen, nichts geändert."
 fi
+# Gibt es ~/.config noch nicht, wird es leer angelegt und so gesichert. Dann kennt auch
+# diese Sicherung den Stand „~/.config war leer“, und zuruecksetzen.sh räumt Orchards
+# ~/.config später richtig zur Seite.
+CONFIG_NEU=0
+if [ ! -e "$HOME_DIR/.config" ]; then
+  mkdir -p "$HOME_DIR/.config" || fehler "Der Ordner ~/.config lässt sich nicht anlegen – nichts geändert."
+  CONFIG_NEU=1
+  echo "Hinweis: ~/.config gab es noch nicht; gesichert wird ein leerer Ordner."
+fi
 SICHERN=()
 for f in .config .bashrc .bash_profile .profile .zshrc; do
   if [ -e "$HOME_DIR/$f" ] || [ -L "$HOME_DIR/$f" ]; then SICHERN+=("$f"); fi
 done
-if [ "${#SICHERN[@]}" -eq 0 ]; then
-  echo "Vollsicherung: ~/.config gibt es noch nicht – nichts zu sichern."
-else
-  # Ordner in ~/.config, die Links sind: gesichert wird nur der Link, nicht der Inhalt.
-  LINKS=""
-  if [ -d "$HOME_DIR/.config" ]; then
-    LINKS="$(cd "$HOME_DIR" && find .config -mindepth 1 -maxdepth 2 -type l -exec test -d {} \; -print 2>/dev/null | sort)"
-  fi
-  if [ -n "$LINKS" ]; then
-    echo "Hinweis: Diese Ordner in ~/.config sind Links. Gesichert wird nur der Link, nicht der Inhalt:"
-    printf '%s\n' "$LINKS" | sed 's|^|  ~/|'
-  fi
+# Ordner in ~/.config, die Links sind: gesichert wird nur der Link, nicht der Inhalt.
+# „|| true“: find endet bei nicht lesbaren Ordnern mit Fehler; das darf hier nicht still
+# abbrechen (set -e). Ob die Sicherung klappt, entscheidet gleich tar – mit Meldung.
+LINKS=""
+if [ -d "$HOME_DIR/.config" ]; then
+  LINKS="$(cd "$HOME_DIR" && find .config -mindepth 1 -maxdepth 2 -type l -exec test -d {} \; -print 2>/dev/null | sort)" || true
+fi
+if [ -n "$LINKS" ]; then
+  echo "Hinweis: Diese Ordner in ~/.config sind Links. Gesichert wird nur der Link, nicht der Inhalt:"
+  printf '%s\n' "$LINKS" | sed 's|^|  ~/|'
+fi
 
-  mkdir -p "$BACKUP_ROOT" || fehler "Sicherungsordner $BACKUP_ROOT lässt sich nicht anlegen – nichts geändert."
-  KOMPLETT="$BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz"
-  n=1
-  while [ -e "$KOMPLETT" ] || [ -L "$KOMPLETT" ] || [ -e "$KOMPLETT.unfertig" ]; do
-    KOMPLETT="$BACKUP_ROOT/$KOMPLETT_ART$STAMP-$n.tar.gz"
-    n=$((n + 1))
-  done
-  # Erst unter anderem Namen schreiben: Ein abgebrochenes Archiv hat nie den Namen einer
-  # Vollsicherung und wird von zuruecksetzen.sh nie genommen.
-  UNFERTIG="$KOMPLETT.unfertig"
-  echo "Sichere ~/.config komplett (das kann einen Moment dauern) …"
-  tar_rc=0
-  tar -czf "$UNFERTIG" "${KOMPLETT_AUS[@]}" -C "$HOME_DIR" "${SICHERN[@]}" || tar_rc=$?
-  # GNU tar endet mit 1, wenn sich eine Datei beim Lesen geändert hat („file changed as
-  # we read it“, z. B. Logs laufender Programme). Das Archiv ist dann trotzdem fertig
-  # geschrieben – das ist nur eine Warnung, aber nur, wenn es da ist und sich lesen lässt.
-  # Ab 2 ist es ein echter Fehler (Datei nicht lesbar, Platte voll …).
-  liste=""
-  if [ "$tar_rc" -le 1 ] && [ -s "$UNFERTIG" ] && liste="$(tar -tzf "$UNFERTIG" 2>/dev/null)" && [ -n "$liste" ]; then
-    if [ "$tar_rc" -eq 1 ]; then
-      echo "Hinweis: Einige Dateien haben sich beim Sichern verändert (normal bei laufenden Programmen). Die Sicherung ist trotzdem lesbar."
-    fi
-    mv "$UNFERTIG" "$KOMPLETT" || fehler "Vollsicherung ließ sich nicht ablegen – nichts geändert."
-  else
-    rm -f "$UNFERTIG" # nur das eigene, unbrauchbare Teilarchiv
-    fehler "Vollsicherung von ~/.config fehlgeschlagen (leer oder Fehler) – nichts geändert.
+mkdir -p "$BACKUP_ROOT" || fehler "Sicherungsordner $BACKUP_ROOT lässt sich nicht anlegen – nichts geändert."
+KOMPLETT="$BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz"
+n=1
+while [ -e "$KOMPLETT" ] || [ -L "$KOMPLETT" ] || [ -e "$KOMPLETT.unfertig" ]; do
+  KOMPLETT="$BACKUP_ROOT/$KOMPLETT_ART$STAMP-$n.tar.gz"
+  n=$((n + 1))
+done
+# Erst unter anderem Namen schreiben: Ein abgebrochenes Archiv hat nie den Namen einer
+# Vollsicherung und wird von zuruecksetzen.sh nie genommen.
+UNFERTIG="$KOMPLETT.unfertig"
+echo "Sichere ~/.config komplett (das kann einen Moment dauern) …"
+tar_rc=0
+tar -czf "$UNFERTIG" "${KOMPLETT_AUS[@]}" -C "$HOME_DIR" "${SICHERN[@]}" || tar_rc=$?
+# GNU tar endet mit 1, wenn sich eine Datei beim Lesen geändert hat („file changed as
+# we read it“, z. B. Logs laufender Programme). Das Archiv ist dann trotzdem fertig
+# geschrieben – das ist nur eine Warnung, aber nur, wenn es da ist und sich lesen lässt.
+# Ab 2 ist es ein echter Fehler (Datei nicht lesbar, Platte voll …).
+liste=""
+if [ "$tar_rc" -le 1 ] && [ -s "$UNFERTIG" ] && liste="$(tar -tzf "$UNFERTIG" 2>/dev/null)" && [ -n "$liste" ]; then
+  if [ "$tar_rc" -eq 1 ]; then
+    echo "Hinweis: Einige Dateien haben sich beim Sichern verändert (normal bei laufenden Programmen). Die Sicherung ist trotzdem lesbar."
+  fi
+  mv "$UNFERTIG" "$KOMPLETT" || fehler "Vollsicherung ließ sich nicht ablegen – nichts geändert."
+else
+  rm -f "$UNFERTIG" # nur das eigene, unbrauchbare Teilarchiv
+  if [ "$CONFIG_NEU" -eq 1 ]; then rmdir "$HOME_DIR/.config" 2>/dev/null || true; fi
+  fehler "Vollsicherung von ~/.config fehlgeschlagen (leer oder Fehler) – nichts geändert.
 Prüfe die Meldungen von tar oben. Häufige Ursachen:
+  - Nicht lesbare Dateien oder Ordner (die Namen stehen oben bei tar)
   - Dateien in ~/.config, die root gehören: find ~/.config ! -user \"\$USER\"
   - Platte voll: df -h ~"
-  fi
-  # Notausgang neben die Sicherungen legen (jedes Mal neu): Er funktioniert auch, wenn
-  # ~/.local/share/orchard-dots gelöscht wurde, und braucht keine Repo-Dateien.
-  if ! cp "$REPO/zuruecksetzen.sh" "$BACKUP_ROOT/zuruecksetzen.sh.neu" ||
-    ! mv "$BACKUP_ROOT/zuruecksetzen.sh.neu" "$BACKUP_ROOT/zuruecksetzen.sh"; then
-    rm -f "$BACKUP_ROOT/zuruecksetzen.sh.neu"
-    fehler "zuruecksetzen.sh ließ sich nicht nach $BACKUP_ROOT kopieren – abgebrochen (nur die Sicherung wurde angelegt)."
-  fi
-  chmod 755 "$BACKUP_ROOT/zuruecksetzen.sh" 2>/dev/null || true
-  if [ "$KOMPLETT_ART" = "komplett-ursprung-" ]; then
-    echo "Vollsicherung (Stand vor Orchard, wird nie gelöscht): $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
-  else
-    echo "Vollsicherung: $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
-  fi
-  echo "Falls etwas kaputtgeht: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)"
-
-  # Von den normalen Vollsicherungen nur die 3 neuesten behalten. Gelöscht werden
-  # ausschließlich reguläre Dateien mit genau dem Namen komplett-JJJJMMTT-HHMMSS[-N].tar.gz
-  # direkt in $BACKUP_ROOT – nie der Ursprung, nie die gerade angelegte.
-  ALLE=()
-  while IFS= read -r f; do ALLE+=("$f"); done < <(komplett_liste "komplett-")
-  i=0
-  while [ "$i" -lt $((${#ALLE[@]} - 3)) ]; do
-    if [ "$BACKUP_ROOT/${ALLE[$i]}" != "$KOMPLETT" ]; then rm -f "$BACKUP_ROOT/${ALLE[$i]}"; fi
-    i=$((i + 1))
-  done
 fi
+# Notausgang neben die Sicherungen legen (jedes Mal neu): Er funktioniert auch, wenn
+# ~/.local/share/orchard-dots gelöscht wurde, und braucht keine Repo-Dateien.
+if ! cp "$REPO/zuruecksetzen.sh" "$BACKUP_ROOT/zuruecksetzen.sh.neu" ||
+  ! mv "$BACKUP_ROOT/zuruecksetzen.sh.neu" "$BACKUP_ROOT/zuruecksetzen.sh"; then
+  rm -f "$BACKUP_ROOT/zuruecksetzen.sh.neu"
+  fehler "zuruecksetzen.sh ließ sich nicht nach $BACKUP_ROOT kopieren – abgebrochen (nur die Sicherung wurde angelegt)."
+fi
+chmod 755 "$BACKUP_ROOT/zuruecksetzen.sh" 2>/dev/null || true
+if [ "$KOMPLETT_ART" = "komplett-ursprung-" ]; then
+  echo "Vollsicherung (Stand vor Orchard, wird nie gelöscht): $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
+else
+  echo "Vollsicherung: $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
+fi
+echo "Falls etwas kaputtgeht: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)"
+
+# Von den normalen Vollsicherungen nur die 3 neuesten behalten. Gelöscht werden
+# ausschließlich reguläre Dateien mit genau dem Namen komplett-JJJJMMTT-HHMMSS[-N].tar.gz
+# direkt in $BACKUP_ROOT – nie der Ursprung, nie die gerade angelegte.
+ALLE=()
+while IFS= read -r f; do ALLE+=("$f"); done < <(komplett_liste "komplett-")
+i=0
+while [ "$i" -lt $((${#ALLE[@]} - 3)) ]; do
+  if [ "$BACKUP_ROOT/${ALLE[$i]}" != "$KOMPLETT" ]; then
+    rm -f "$BACKUP_ROOT/${ALLE[$i]}" || echo "Hinweis: Alte Sicherung ${ALLE[$i]} ließ sich nicht löschen."
+  fi
+  i=$((i + 1))
+done
 
 # --- 5. Pakete ---------------------------------------------------------------------
 NOCONFIRM=()
