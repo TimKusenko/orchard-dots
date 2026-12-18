@@ -233,6 +233,64 @@ assert_not_file "$H/.local/bin/orchard-wallpapers"
 assert_eq "uninstall: monitors/ unberührt" '{"state":1}' "$(cat "$H/.config/caelestia/monitors/x.json")"
 assert_eq "uninstall: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.config/hypr")"
 assert_eq "uninstall: Hinweis Pakete" "ja" "$(has "$OUT" "pacman -Rns")"
+assert_eq "uninstall: Hinweis leere Ordner" "ja" "$(has "$OUT" "Leere Ordner")"
+assert_eq "uninstall: Hinweis spätere Stände" "ja" "$(has "$OUT" "spätere Stände")"
+run_uninstall "$H"
+assert_eq "uninstall zweimal: Exit 0" "0" "$RC"
+assert_eq "uninstall zweimal: nichts zu tun" "ja" "$(has "$OUT" "Orchard ist nicht installiert – nichts zu tun.")"
+assert_eq "uninstall zweimal: shell.json bleibt" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
+H="$TMP/h-nie"
+mkdir -p "$H"
+run_uninstall "$H"
+assert_eq "uninstall ohne Installation: Exit 0" "0" "$RC"
+assert_eq "uninstall ohne Installation: Meldung" "ja" "$(has "$OUT" "nichts zu tun")"
+
+# --- Später hinzugekommene Overlay-Datei: aus der frühesten kennenden Sicherung ------
+H="$TMP/h-spaeter"
+make_home "$H"
+run_install "$H" --ja --ohne-bilder
+mv "$REPO/overlay/caelestia/orchard.json" "$TMP/orchard.json.weg"
+echo "neu" >"$REPO/overlay/caelestia/spaeter.json"
+echo "eigen" >"$H/.config/caelestia/spaeter.json"
+sleep 1
+run_install "$H" --ja --ohne-bilder
+assert_eq "später: Overlay ersetzt eigene Datei" "neu" "$(cat "$H/.config/caelestia/spaeter.json")"
+run_uninstall "$H"
+assert_eq "später: eigene Datei aus späterer Sicherung zurück" "eigen" "$(cat "$H/.config/caelestia/spaeter.json" 2>/dev/null)"
+assert_not_file "$H/.config/caelestia/orchard.json"
+rm -f "$REPO/overlay/caelestia/spaeter.json"
+mv "$TMP/orchard.json.weg" "$REPO/overlay/caelestia/orchard.json"
+
+# --- Manipulierte Zielliste: ., ./x, x/., a//b werden ignoriert -------------------
+H="$TMP/h-safe"
+make_home "$H"
+run_install "$H" --ja --ohne-bilder
+for b in "$H/.local/share/orchard-dots-backup"/*/; do
+  printf '.\n./.config\n.config/.\n.config//caelestia\n' >>"$b.orchard-neu"
+  printf '.\n./.config\n.config/.\n.config//caelestia\n' >>"$b.orchard-ziele"
+done
+run_uninstall "$H"
+assert_eq "safe_rel: Exit 0" "0" "$RC"
+assert_file "$H/.config/hypr/hyprland.lua"
+assert_eq "safe_rel: shell.json zurück" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
+assert_file "$H/.config/caelestia/monitors/x.json"
+
+# --- Symlink als Shell-Ordner: Linkziel überlebt install und uninstall ----------------
+H="$TMP/h-link"
+make_home "$H"
+ECHT="$TMP/echt-qs"
+mkdir -p "$ECHT" "$H/.config/quickshell"
+echo "meins" >"$ECHT/meins.qml"
+ln -s "$ECHT" "$H/.config/quickshell/caelestia"
+run_install "$H" --ja --ohne-bilder
+assert_eq "Link: Exit 0" "0" "$RC"
+assert_eq "Link: Datei im Linkziel überlebt install" "meins" "$(cat "$ECHT/meins.qml" 2>/dev/null)"
+assert_not_file "$ECHT/shell.qml"
+assert_eq "Link: jetzt echter Ordner" "nein" "$([ -L "$H/.config/quickshell/caelestia" ] && echo ja || echo nein)"
+assert_file "$H/.config/quickshell/caelestia/shell.qml"
+run_uninstall "$H"
+assert_eq "Link: nach uninstall wieder Link" "$ECHT" "$(readlink "$H/.config/quickshell/caelestia")"
+assert_eq "Link: Datei im Linkziel überlebt uninstall" "meins" "$(cat "$ECHT/meins.qml" 2>/dev/null)"
 
 # --- Vorher vorhandenes quickshell/caelestia bleibt nach uninstall ---------------
 H="$TMP/h-qs"
@@ -251,7 +309,7 @@ mkdir -p "$H"
 run_install "$H" --ja
 assert_eq "neu: Exit 0 (Bilder-Fehler ist nicht fatal)" "0" "$RC"
 assert_eq "neu: yay installiert Caelestia" "1" "$(log_count "$H" "^yay -S --needed .*caelestia-cli caelestia-shell")"
-assert_eq "neu: caelestia install aufgerufen" "1" "$(log_count "$H" "^caelestia install")"
+assert_eq "neu: caelestia install --noconfirm (wegen --ja)" "1" "$(log_count "$H" "^caelestia install --noconfirm")"
 assert_eq "neu: Bilder versucht (curl)" "ja" "$([ "$(log_count "$H" "^curl")" -gt 0 ] && echo ja || echo nein)"
 assert_eq "neu: Hinweis Bilder später" "ja" "$(has "$OUT" "orchard-wallpapers")"
 
@@ -282,5 +340,26 @@ OUT="$(cd "$TMP" && PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" ORCHARD_ARCH_RELE
   bash -c "$(cat "$REPO/install.sh")" install.sh --dry-run 2>&1 </dev/null)"
 assert_eq "curl zweimal: pull statt clone" "1" "$(log_count "$H" "pull --ff-only")"
 assert_eq "curl zweimal: kein zweiter clone" "1" "$(log_count "$H" "^git clone")"
+
+
+# --- Unvollständiger Klon: kein Endlos-Neustart ------------------------------------
+H="$TMP/h-kaputt"
+mkdir -p "$H" "$TMP/kaputt-src"
+cp "$REPO/install.sh" "$TMP/kaputt-src/"
+OUT="$(cd "$TMP" && PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" ORCHARD_ARCH_RELEASE="$ARCH" ORCHARD_TTY="$TMP/kein-tty" \
+  STUB_LOG="$H.log" STUB_INSTALLED="$H.pakete" STUB_GIT_SRC="$TMP/kaputt-src" \
+  bash -c "$(cat "$REPO/install.sh")" install.sh --dry-run 2>&1 </dev/null)"
+RC=$?
+assert_eq "kaputter Klon: Exit 1" "1" "$RC"
+assert_eq "kaputter Klon: Meldung" "ja" "$(has "$OUT" "ist unvollständig")"
+assert_eq "kaputter Klon: genau ein git-Aufruf" "1" "$(log_count "$H" "^git")"
+H="$TMP/h-reexec"
+mkdir -p "$H"
+OUT="$(cd "$TMP" && PATH="$STUBS:$PATH" ORCHARD_REEXEC=1 ORCHARD_TEST_ROOT="$H" ORCHARD_ARCH_RELEASE="$ARCH" \
+  STUB_LOG="$H.log" STUB_GIT_SRC="$REPO" bash -c "$(cat "$REPO/install.sh")" install.sh --dry-run 2>&1 </dev/null)"
+RC=$?
+assert_eq "Neustart ohne Checkout: Exit 1" "1" "$RC"
+assert_eq "Neustart ohne Checkout: Meldung" "ja" "$(has "$OUT" "ist unvollständig")"
+assert_eq "Neustart ohne Checkout: kein git" "0" "$(log_count "$H" "^git")"
 
 finish

@@ -36,6 +36,11 @@ fehler() {
 HOME_DIR="${ORCHARD_TEST_ROOT:-$HOME}"
 BACKUP_ROOT="$HOME_DIR/.local/share/orchard-dots-backup"
 
+if [ ! -e "$BACKUP_ROOT/.installiert" ]; then
+  echo "Orchard ist nicht installiert – nichts zu tun."
+  exit 0
+fi
+
 BACKUPS=()
 for d in "$BACKUP_ROOT"/*/; do # Glob liefert sortiert, also älteste zuerst
   [ -f "$d.orchard-ziele" ] || continue
@@ -50,44 +55,43 @@ for b in "${BACKUPS[@]}"; do
   [ -e "$BACKUP_ROOT/$b/.orchard-ursprung" ] && START="$b"
 done
 [ -n "$START" ] || START="${BACKUPS[${#BACKUPS[@]} - 1]}"
-SB="$BACKUP_ROOT/$START"
 
 safe_rel() {
   case "$1" in
-    "" | /* | ..* | */..* | .config/hypr | .config/hypr/*) return 1 ;;
+    "" | . | ./* | */. | */./* | *//* | /* | ..* | */..* | .config/hypr | .config/hypr/*) return 1 ;;
   esac
   return 0
 }
 
 echo "Stelle Sicherung $START wieder her$([ "$DRY" -eq 1 ] && echo " (Probelauf)") …"
 
-while IFS= read -r rel; do
+# Jedes Ziel aus dem Startpunkt und allen späteren Läufen wird nach der frühesten
+# Sicherung (ab Startpunkt) behandelt, die es kennt: dort gesichert → zurück,
+# dort als neu vermerkt → entfernen.
+plan() {
+  local b started=0 rel
+  for b in "${BACKUPS[@]}"; do
+    [ "$b" = "$START" ] && started=1
+    [ "$started" -eq 1 ] || continue
+    while IFS= read -r rel; do printf '%s\t%s\n' "$rel" "$b"; done <"$BACKUP_ROOT/$b/.orchard-ziele"
+  done | awk -F'\t' '!seen[$1]++'
+}
+
+while IFS="$(printf '\t')" read -r rel b; do
   safe_rel "$rel" || continue
-  if [ -e "$SB/$rel" ] || [ -L "$SB/$rel" ]; then
+  src="$BACKUP_ROOT/$b/$rel"
+  if [ -e "$src" ] || [ -L "$src" ]; then
     echo "  zurück: ~/$rel"
     if [ "$DRY" -eq 0 ]; then
       rm -rf "${HOME_DIR:?}/$rel"
       mkdir -p "$(dirname "$HOME_DIR/$rel")"
-      cp -pR "$SB/$rel" "$HOME_DIR/$rel"
+      cp -PpR "$src" "$HOME_DIR/$rel"
     fi
+  elif [ -e "$HOME_DIR/$rel" ] || [ -L "$HOME_DIR/$rel" ]; then
+    echo "  entfernt: ~/$rel"
+    [ "$DRY" -eq 1 ] || rm -rf "${HOME_DIR:?}/$rel"
   fi
-done <"$SB/.orchard-ziele"
-
-# Entfernen, was es vor Orchard nicht gab (Startpunkt und alle späteren Läufe).
-started=0
-for b in "${BACKUPS[@]}"; do
-  [ "$b" = "$START" ] && started=1
-  [ "$started" -eq 1 ] || continue
-  [ -f "$BACKUP_ROOT/$b/.orchard-neu" ] || continue
-  while IFS= read -r rel; do
-    safe_rel "$rel" || continue
-    [ -e "$SB/$rel" ] && continue
-    if [ -e "$HOME_DIR/$rel" ] || [ -L "$HOME_DIR/$rel" ]; then
-      echo "  entfernt: ~/$rel"
-      [ "$DRY" -eq 1 ] || rm -rf "${HOME_DIR:?}/$rel"
-    fi
-  done <"$BACKUP_ROOT/$b/.orchard-neu"
-done
+done < <(plan)
 
 if [ "$DRY" -eq 1 ]; then
   echo "Probelauf – nichts geändert"
@@ -98,7 +102,9 @@ rm -f "$BACKUP_ROOT/.installiert"
 cat <<'EOF'
 
 Orchard ist entfernt. Abmelden und neu anmelden, damit alles frisch startet.
-Die Sicherungen bleiben in ~/.local/share/orchard-dots-backup/.
+Die Sicherungen bleiben in ~/.local/share/orchard-dots-backup/ – dort liegen auch
+spätere Stände (z. B. Änderungen zwischen zwei Installationen), falls du sie brauchst.
+Leere Ordner wie ~/.config/quickshell oder ~/.local/bin können übrig bleiben.
 
 Bewusst stehen geblieben (bei Bedarf selbst entfernen):
   Pakete:  sudo pacman -Rns jq rsync openssh   (nur, wenn du sie sonst nicht brauchst)

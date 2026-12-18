@@ -55,11 +55,16 @@ fi
 command -v git >/dev/null 2>&1 || fehler "git fehlt. Installieren mit: sudo pacman -S --needed git"
 
 # --- 2. Checkout ---------------------------------------------------------------
+complete_checkout() { [ -f "$1/install.sh" ] && [ -f "$1/dev/sync.sh" ] && [ -f "$1/packages/pacman.txt" ]; }
 SELF="${BASH_SOURCE[0]:-}"
 REPO=""
 if [ -n "$SELF" ] && [ -f "$SELF" ]; then
   d="$(cd "$(dirname "$SELF")" && pwd)"
-  if [ -f "$d/dev/sync.sh" ] && [ -f "$d/packages/pacman.txt" ]; then REPO="$d"; fi
+  if complete_checkout "$d"; then REPO="$d"; fi
+fi
+# Schutz vor einer Endlosschleife: nach dem Neustart aus dem Klon muss ein Checkout da sein.
+if [ -z "$REPO" ] && [ -n "${ORCHARD_REEXEC:-}" ]; then
+  fehler "$ORCHARD_HOME ist unvollständig (dev/sync.sh oder packages/pacman.txt fehlt)."
 fi
 if [ -z "$REPO" ]; then
   if [ -d "$ORCHARD_HOME/.git" ]; then
@@ -72,7 +77,9 @@ if [ -z "$REPO" ]; then
     mkdir -p "$(dirname "$ORCHARD_HOME")"
     git clone "$REPO_URL" "$ORCHARD_HOME" || fehler "Herunterladen von $REPO_URL fehlgeschlagen. Besteht eine Internetverbindung?"
   fi
-  [ -f "$ORCHARD_HOME/install.sh" ] || fehler "$ORCHARD_HOME/install.sh fehlt."
+  complete_checkout "$ORCHARD_HOME" ||
+    fehler "$ORCHARD_HOME ist unvollständig (install.sh, dev/sync.sh oder packages/pacman.txt fehlt)."
+  export ORCHARD_REEXEC=1
   exec bash "$ORCHARD_HOME/install.sh" "$@"
 fi
 
@@ -172,15 +179,17 @@ if [ "$NEED_YAY" -eq 1 ]; then
 fi
 
 # Caelestias hyprland.lua bindet ~/.config/caelestia/ ein (package.path, hypr-vars.lua).
+CAELESTIA_OPTS=()
+[ "$JA" -eq 1 ] && CAELESTIA_OPTS=(--noconfirm)
 HYPR_CONF="$HOME_DIR/.config/hypr/hyprland.lua"
 if [ -f "$HYPR_CONF" ] && grep -qi caelestia "$HYPR_CONF"; then
   echo "Caelestia ist schon eingerichtet (~/.config/hypr/hyprland.lua)."
 else
   echo "Richte Caelestia ein: caelestia install. Bei Rückfragen ist die Standardantwort (Enter) richtig."
   if { : <"$TTY"; } 2>/dev/null; then
-    caelestia install <"$TTY" || fehler "caelestia install fehlgeschlagen."
+    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} <"$TTY" || fehler "caelestia install fehlgeschlagen."
   else
-    caelestia install || fehler "caelestia install fehlgeschlagen."
+    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} || fehler "caelestia install fehlgeschlagen."
   fi
 fi
 
@@ -202,13 +211,22 @@ while IFS= read -r rel; do
   src="$HOME_DIR/$rel"
   if [ -e "$src" ] || [ -L "$src" ]; then
     mkdir -p "$(dirname "$BK/$rel")"
-    cp -pR "$src" "$BK/$rel" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
+    cp -PpR "$src" "$BK/$rel" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
   else
     echo "$rel" >>"$BK/.orchard-neu"
   fi
 done < <(targets)
 touch "$BACKUP_ROOT/.installiert"
 echo "Sicherung: $BK"
+
+# Ist der Shell-Ordner ein Symlink, würde rsync --delete im Linkziel löschen. Der Link
+# ist gesichert; er wird entfernt (nur der Link, nie das Ziel), damit rsync einen echten
+# Ordner anlegt. uninstall.sh stellt den Link wieder her.
+QS="$HOME_DIR/.config/quickshell/caelestia"
+if [ -L "$QS" ]; then
+  echo "Hinweis: ~/.config/quickshell/caelestia war ein Link; er wird durch einen Ordner ersetzt (Linkziel bleibt unberührt)."
+  rm "$QS"
+fi
 
 # --- 7. Verteilen (gleiche Paare wie der Live-Sync) ----------------------------------
 ORCHARD_REPO="$REPO" ORCHARD_TARGET="$HOME_DIR" bash "$REPO/dev/sync.sh" >/dev/null ||
