@@ -8,6 +8,13 @@ Auf einem laufenden Arch Linux (mit `yay`) im Terminal als normaler Benutzer:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 ```
 
+**Der Ein-Befehl funktioniert erst, wenn das Repo öffentlich ist. Solange es privat ist:** bei GitHub anmelden und Orchard mit `gh` holen (falls `gh` fehlt: `sudo pacman -S github-cli`):
+
+```
+gh auth login
+gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots && bash ~/.local/share/orchard-dots/install.sh
+```
+
 Der Befehl
 
 - lädt Orchard nach `~/.local/share/orchard-dots` (oder aktualisiert es dort),
@@ -16,10 +23,16 @@ Der Befehl
 - sichert vorhandene Dateien nach `~/.local/share/orchard-dots-backup/<Zeitpunkt>/` und verteilt dann Shell, Einstellungen und Werkzeuge (`~/.config/hypr/` bleibt unberührt),
 - lädt die Serpantinum-Hintergrundbilder nach `~/Pictures/Wallpapers/serpantinum`.
 
-Optionen (hinten anhängen, z. B. `bash -c "$(curl …)" install.sh --dry-run`):
+Optionen werden hinten angehängt, zum Beispiel der Probelauf:
+
+```
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)" install.sh --dry-run
+```
+
+Das `install.sh` vor der Option gehört dazu: Bei `bash -c "…"` ist das erste Wort danach nur der Skriptname, erst dann kommen die Optionen. Ohne `install.sh` würde die Option verschluckt. Mit einem Klon (privater Fall) geht es direkt: `bash ~/.local/share/orchard-dots/install.sh --dry-run`.
 
 - `--dry-run` – nur anzeigen, was passieren würde (nichts ändern),
-- `--ohne-bilder` – Hintergrundbilder überspringen,
+- `--ohne-bilder` – Hintergrundbilder überspringen (`… install.sh --ohne-bilder`),
 - `--ja` – nicht nachfragen.
 
 Rückgängig machen: `bash ~/.local/share/orchard-dots/uninstall.sh` (stellt die Sicherung von vor Orchard wieder her; Pakete und Bilder bleiben).
@@ -30,7 +43,9 @@ Orchard erweitert [Caelestia](https://github.com/caelestia-dots/shell) (Quickshe
 
 **Status:** im Aufbau (Etappe 1+2: Caelestia-Basis).
 
-## Installation auf dem Acer
+## Neuinstallation (Arch von Grund auf)
+
+Nur nötig, wenn Arch neu aufgesetzt wird; auf einem laufenden Arch reicht der Befehl oben.
 
 Arch Linux und Caelestia Schritt für Schritt einrichten: [docs/ACER-INSTALLATION.md](docs/ACER-INSTALLATION.md).
 
@@ -41,7 +56,8 @@ Wünsche und Fehler laufen über GitHub-Issues: [docs/WUNSCH-SCHLEIFE.md](docs/W
 | Ordner | Inhalt |
 |--------|--------|
 | `shell/` | Caelestia-Fork (`git subtree` von `caelestia-dots/shell`, Tag v2.6.0). Hier entstehen die QML-Änderungen. |
-| `overlay/` | Unsere Dateien für `~/.config/caelestia/` (`shell.json`, `hypr-vars.lua`, `hypr-user.lua`). |
+| `overlay/` | Unsere Dateien für `~/.config/caelestia/`: `hypr-vars.lua`, `hypr-user.lua` (werden überschrieben) sowie die Startdateien `shell.json` und `orchard.json` (nur angelegt, wenn sie fehlen). |
+| `home/.local/bin/` | Werkzeuge für `~/.local/bin/` (z. B. `orchard-wallpapers`). |
 | `dev/` | Entwicklungswerkzeuge: Live-Sync (`sync.sh`) und Upstream-Update (`upstream-update.sh <tag>`). |
 | `docs/` | Checklisten und Spezifikation. |
 | `packages/` | Zusätzliche Pakete (alles andere installiert `caelestia install`). |
@@ -64,9 +80,10 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 ```
 
 - `shell/` → `~/.config/quickshell/caelestia/` (mit Löschen; `build/` und `.git*` bleiben außen vor).
-- `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). Dort liegen unsere Anpassungen: `shell.json`, `hypr-vars.lua`, `hypr-user.lua`, `orchard.json`.
+- `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). `hypr-vars.lua` und `hypr-user.lua` werden überschrieben – Änderungen daran gehören also ins Repo.
 - Existiert eine abweichende Datei schon, sichert der erste Sync sie einmalig als `<name>.vor-orchard`.
-- Ausnahme `orchard.json`: wird nur angelegt, wenn sie fehlt, und nie überschrieben oder gesichert (deine Einstellungen bleiben).
+- Ausnahme `shell.json` und `orchard.json`: Das sind deine Einstellungsdateien (die Einstellungs-App von Caelestia schreibt in `shell.json`). Sie werden nur angelegt, wenn sie fehlen, und nie überschrieben oder gesichert.
+- `home/.local/bin/` → `~/.local/bin/` (ohne Löschen).
 - Gesichert wird nur beim allerersten Sync; später neu hinzugefügte Overlay-Dateien überschreiben vorhandene Dateien ohne Sicherung.
 - `~/.config/hypr/` wird **nie** angefasst – das gehört Caelestia.
 - Ändert sich eine `hypr-*.lua`, lädt der Sync Hyprland per `hyprctl reload` neu; Quickshell lädt selbst neu.
@@ -76,11 +93,11 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 `orchard-wallpapers` lädt die Serpantinum-Hintergrundbilder (ca. 190 MB) vom neuesten Release von `ilyamiro/shell-wallpapers`, prüft die Prüfsumme und kopiert nur neue Bilder nach `~/Pictures/Wallpapers/serpantinum` (Caelestia liest diesen Ordner samt Unterordnern).
 
 ```
-orchard-wallpapers                 # Standardziel
-orchard-wallpapers --ziel ~/Bilder # anderes Ziel
+~/.local/bin/orchard-wallpapers                 # Standardziel
+~/.local/bin/orchard-wallpapers --ziel ~/Bilder # anderes Ziel
 ```
 
-- Läuft als normaler Benutzer (nie als root); `dev/sync.sh` legt das Skript nach `~/.local/bin/`.
+- Läuft als normaler Benutzer (nie als root); Installer und `dev/sync.sh` legen das Skript nach `~/.local/bin/`. Mit vollem Pfad startet es auch, wenn `~/.local/bin` nicht im Suchpfad steht.
 - Bei Netz- oder Prüfsummenfehler bleibt das Ziel unverändert. Mehrfaches Ausführen lädt nichts doppelt, eigene Bilder bleiben unberührt.
 - Die Bildrechte bleiben bei den Urhebern; die Bilder liegen nie in diesem Repo.
 
@@ -102,9 +119,9 @@ Fehlt die Datei oder ein Schlüssel, gelten genau diese Werte. `orchard.json` is
 bash tests/run.sh
 ```
 
-Führt alle `tests/*_test.sh` aus und – falls vorhanden – JS-Tests, `luac` und `shellcheck` (ohne `shell/`, das ist fremder Code).
+Führt alle `tests/*_test.sh` aus und – falls installiert – `shellcheck` (ohne `shell/`, das ist fremder Code).
 
-Voraussetzungen auf dem Mac: `jq` ist nötig; `node`, `luac` und `shellcheck` sind optional.
+Voraussetzungen auf dem Mac: `jq` ist nötig; `shellcheck` und `qmllint` sind optional.
 
 ## Lizenz
 

@@ -9,7 +9,10 @@ labels: fehler
 
 ## Was hast du erwartet?
 
-## Ausgabe von `journalctl --user -b | tail -50` oder Foto
+## Ausgabe der Logs oder Foto
+
+Shell-Log: `caelestia shell -l | tail -n 50`
+System-Log: `journalctl --user -b | tail -50`
 
 ```
 (hier einfügen)

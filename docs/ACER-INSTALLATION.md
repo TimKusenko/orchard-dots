@@ -166,7 +166,25 @@ Caelestia ist die Desktop-Umgebung (Hyprland + Quickshell). Die Anleitung von Ca
 $ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 ```
 
-Der Befehl zeigt erst, was er tun wird, und fragt „Fortfahren? [j/N]“. Mit `j` installiert er die fehlenden Pakete, `caelestia-cli` und `caelestia-shell` per `yay` und startet `caelestia install` (siehe unten). Danach verteilt er Orchard und lädt die Hintergrundbilder. Vorhandene Dateien sichert er nach `~/.local/share/orchard-dots-backup/`. Rückweg: `bash ~/.local/share/orchard-dots/uninstall.sh`. Nur schauen, ohne etwas zu ändern: hinten ` install.sh --dry-run` anhängen.
+**Der Ein-Befehl funktioniert erst, wenn das Repo öffentlich ist. Solange es privat ist:** erst bei GitHub anmelden, dann Orchard mit `gh` holen und starten:
+
+```
+$ sudo pacman -S --needed github-cli
+$ gh auth login
+$ gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots && bash ~/.local/share/orchard-dots/install.sh
+```
+
+(`sudo pacman -S --needed github-cli` installiert `gh`; ist es schon da, passiert nichts. `gh auth login` fragt ein paar Dinge ab, die Standardantworten passen.)
+
+Der Befehl zeigt erst, was er tun wird, und fragt „Fortfahren? [j/N]“. Mit `j` installiert er die fehlenden Pakete, `caelestia-cli` und `caelestia-shell` per `yay` und startet `caelestia install` (siehe unten). Danach verteilt er Orchard und lädt die Hintergrundbilder. Vorhandene Dateien sichert er nach `~/.local/share/orchard-dots-backup/`. Rückweg: `bash ~/.local/share/orchard-dots/uninstall.sh`.
+
+Nur schauen, ohne etwas zu ändern (Probelauf):
+
+```
+$ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)" install.sh --dry-run
+```
+
+Das `install.sh` vor `--dry-run` gehört dazu: Bei `bash -c "…"` ist das erste Wort danach nur der Name des Skripts, erst danach kommen die Optionen. Ohne `install.sh` würde `--dry-run` verschluckt. Genauso ohne Hintergrundbilder: `… install.sh --ohne-bilder`. Im privaten Fall hängst du die Option direkt an: `bash ~/.local/share/orchard-dots/install.sh --dry-run`.
 
 Die Prüfungen unten gelten genauso. Wer lieber Schritt für Schritt vorgeht, macht es von Hand:
 
@@ -196,7 +214,9 @@ Außerdem existieren jetzt die Ordner `~/.config/hypr/` und `~/.config/caelestia
 $ ls ~/.config/hypr ~/.config/caelestia
 ```
 
-**Wichtig:** Dateien in `~/.config/hypr/` fasst du **nie** an. Eigene Änderungen gehören nur in `~/.config/caelestia/` (`hypr-vars.lua`, `hypr-user.lua`, `shell.json`).
+Danach Orchard mit dem Befehl aus der README installieren.
+
+**Wichtig:** Dateien in `~/.config/hypr/` fasst du **nie** an. Änderungen an `hypr-vars.lua` und `hypr-user.lua` gehören ins Repo nach `overlay/caelestia/`, denn Sync und Installer überschreiben diese Dateien in `~/.config/caelestia/`. `shell.json` (die Einstellungs-App von Caelestia schreibt hinein) und `orchard.json` gehören dir: Sync und Installer legen sie nur an, wenn sie fehlen, und überschreiben sie nie.
 
 ---
 
@@ -237,7 +257,6 @@ Caelestia bringt keinen Anmeldebildschirm mit. Die Caelestia-Anleitung empfiehlt
 Kommt nur ein schwarzer Bildschirm oder der Anmeldebildschirm sofort wieder: Notfall, Schritt 10 (Weg zurück zur Textanmeldung).
 
 ---
-
 
 ## 8. SSH für den Live-Sync einrichten
 
@@ -302,7 +321,7 @@ Es erscheint `OK` ohne Passwort-Abfrage.
 - **Der normale Kernel startet nicht:** Im Boot-Menü den Eintrag mit `linux-lts` wählen (beim Start Leertaste oder Pfeiltasten drücken, falls das Menü nicht erscheint).
 - **Schwarzer Bildschirm oder Desktop startet nicht:** Mit `Strg+Alt+F3` in eine Text-Konsole (TTY) wechseln, dort anmelden. Zurück zum Desktop mit `Strg+Alt+F1` (oder `F2`).
 - **Hyprland zeigt einen Fehler an:** Öffne in Caelestia ein Terminal (`Super + T`) und tippe `$ hyprctl configerrors`. Aus der TTY (`Strg+Alt+F3`) geht es mit `$ hyprctl -i 0 configerrors`. Alternativ: Lies die **Fehlerleiste oben** im Bild und schick Claude einen Screenshot oder ein Foto.
-- **Du hast an `~/.config/caelestia/` etwas geändert und nichts geht mehr:** In der TTY die Datei umbenennen, z. B. `$ mv ~/.config/caelestia/hypr-user.lua ~/.config/caelestia/hypr-user.lua.kaputt`, dann `$ reboot`.
+- **Du hast an `~/.config/caelestia/` etwas geändert und nichts geht mehr:** In der TTY die Datei umbenennen, z. B. `$ mv ~/.config/caelestia/hypr-user.lua ~/.config/caelestia/hypr-user.lua.kaputt`, dann `$ reboot`. Denk daran: `hypr-*.lua` ändert man dauerhaft im Repo unter `overlay/caelestia/` (Sync und Installer überschreiben sie); `shell.json` und `orchard.json` gehören dir und werden nie überschrieben.
 - **Kein Netz mehr:** Siehe Schritt 2 (LAN-Kabel oder USB-Tethering), für das installierte System `nmcli` aus Schritt 3.
 - **Der Anmeldebildschirm (`greetd`) macht Probleme:** In die TTY wechseln (`Strg+Alt+F3`), anmelden und `$ sudo systemctl disable greetd`, dann `$ reboot`. Danach landest du wieder in der Textanmeldung.
 - **Gar nichts geht:** Mach ein Foto der Fehlermeldung und schick es Claude.
