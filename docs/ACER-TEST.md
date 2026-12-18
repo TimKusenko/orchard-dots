@@ -1,4 +1,4 @@
-# Acer-Prüfblock: Desktop-Symbole (v1)
+# Acer-Prüfblock: Desktop-Symbole (v1) und Apple-Stil
 
 Kurzer Test auf dem Acer. Blöcke der Reihe nach ins Terminal kopieren.
 
@@ -33,7 +33,7 @@ Zum Abhaken, der Reihe nach:
    bash ~/.local/share/orchard-dots/install.sh
    ```
 
-5. [ ] **Abmelden und wieder anmelden**, dann die Schritte 1–8 unten.
+5. [ ] **Abmelden und wieder anmelden**, dann die Schritte 1–9 unten.
 6. [ ] **Wenn etwas kaputt ist:** Browser schließen (falls offen), Strg+Alt+F3, anmelden, dann:
 
    ```
@@ -126,3 +126,55 @@ sed -i 's/"enabled": true/"enabled": false/' ~/.config/caelestia/orchard.json
 ```
 
 Die Symbole verschwinden ohne Neustart. Falls nicht: `caelestia shell -k` und dann `caelestia shell -d`. Der nächste Sync stellt `true` **nicht** wieder her.
+
+## 9. Apple-Stil ansehen
+
+Ob der Stil gut aussieht, lässt sich nur auf dem Gerät beurteilen; die Tests prüfen nur die Dateien. Alles im laufenden Desktop ausführen, nicht in der Text-Konsole.
+
+```
+~/.local/bin/orchard-style --liste
+~/.local/bin/orchard-style apple --dunkel
+fc-match Inter
+hyprctl -i 0 configerrors
+```
+
+- [ ] `--liste` zeigt `apple (aktiv, …)`, `fc-match` nennt eine Inter-Datei, `configerrors` ist leer.
+- [ ] Die Shell meldet **kein** „Config loaded with … issues“ / „Failed to parse“.
+- [ ] Schrift in Leiste, Launcher und Dashboard ist Inter. Nirgends Kästchen, auch nicht bei den Arbeitsflächen; Uhr und Datum passen in die Leiste.
+- [ ] Rahmen ist schmaler, Ecken von Rahmen, Feldern und Fenstern wirken stimmig.
+- [ ] Felder (Launcher, Dashboard) gleiten ohne Nachfedern auf.
+- [ ] Glas: Hintergrund schimmert weich durch, Text bleibt gut lesbar – auch vor einem hellen und einem bunten Bild.
+- [ ] Fensterrahmen haben die neue Farbe. Falls nicht (Installation lief in der Text-Konsole): `orchard-style apple` im Desktop einmal wiederholen.
+
+Hell:
+
+```
+~/.local/bin/orchard-style apple --hell
+```
+
+- [ ] Shell, Dateimanager und ein neues Terminal sind hell und gut lesbar. Blaue Knöpfe haben weiße Schrift (im dunklen Modus sehr dunkle, wegen des Kontrasts).
+
+Farben und Bilder:
+
+- [ ] Hintergrundbild über den Launcher wechseln: Das Bild wechselt, die Farben bleiben, keine Fehlermeldung.
+- [ ] In den Einstellungen der Shell zwischen hell und dunkel umschalten: geht in beide Richtungen.
+- [ ] Im Launcher ein anderes Farbschema wählen: geht. Danach `orchard-style apple`: Apple-Farben sind wieder da.
+
+Flüssigkeit (jede Stufe ein paar Minuten benutzen, Launcher und Arbeitsflächen schnell wechseln):
+
+```
+~/.local/bin/orchard-style apple --leistung sparsam
+~/.local/bin/orchard-style apple --leistung normal
+~/.local/bin/orchard-style apple --leistung schoen
+```
+
+- [ ] `normal` ruckelt nicht. Sonst bei `sparsam` bleiben und es melden.
+- [ ] Bei `sparsam` sind Glas, Weichzeichner und Schatten wirklich weg.
+
+Zurück:
+
+```
+~/.local/bin/orchard-style standard
+```
+
+- [ ] Alles sieht aus wie vor dem Stil (Schrift, Farben, Fenster). Danach wieder `orchard-style apple`, falls er gefällt.

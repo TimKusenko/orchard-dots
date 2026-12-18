@@ -22,14 +22,14 @@ dups="$(strip "$ROOT/packages/pacman.txt" | sort | uniq -d | tr '\n' ' ')"
 assert_eq "keine Duplikate in pacman.txt" "" "$dups"
 
 pk="$(strip "$ROOT/packages/pacman.txt")"
-for need in openssh rsync jq; do
+for need in openssh rsync jq inter-font; do
   if printf '%s\n' "$pk" | grep -qx "$need"; then
     assert_eq "pacman.txt enthält $need" "ja" "ja"
   else
     assert_eq "pacman.txt enthält $need" "ja" "nein"
   fi
 done
-assert_eq "pacman.txt enthält nur noch Pakete, die Caelestia nicht mitbringt" "jq openssh rsync" "$(printf '%s\n' "$pk" | sort | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "pacman.txt enthält nur noch Pakete, die Caelestia nicht mitbringt" "inter-font jq openssh rsync" "$(printf '%s\n' "$pk" | sort | tr '\n' ' ' | sed 's/ $//')"
 
 # Weg A: Caelestia-Fork liegt in shell/, die eigene Hypr/QML-Schicht ist weg.
 assert_file "$ROOT/shell/shell.qml"
@@ -113,6 +113,13 @@ if grep -qF "DesktopIcons.qml" "$ROOT/CREDITS.md" 2>/dev/null; then
 else
   assert_eq "CREDITS nennt die Desktop-Symbole" "ja" "nein"
 fi
+if grep -qF "orchard-style" "$ROOT/README.md" && grep -qF "orchard-style" "$ROOT/docs/ACER-TEST.md"; then
+  assert_eq "README und Prüfblock nennen orchard-style" "ja" "ja"
+else
+  assert_eq "README und Prüfblock nennen orchard-style" "ja" "nein"
+fi
+assert_eq "styles/: keine Apple-Schriften, -Bilder oder -Symbole" "" \
+  "$(find "$ROOT/styles" -type f ! -name '*.json' ! -name '*.lua' ! -name '*.txt' ! -name '.DS_Store'; grep -rliE 'SF Pro|SF Mono|San Francisco|New York' "$ROOT/styles")"
 assert_file "$ROOT/docs/ACER-TEST.md"
 if grep -qF "docs/ACER-TEST.md" "$ROOT/README.md" 2>/dev/null; then
   assert_eq "README verlinkt den Acer-Prüfblock" "ja" "ja"

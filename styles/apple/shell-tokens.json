@@ -1,0 +1,38 @@
+{
+  "appearance": {
+    "rounding": {
+      "extraSmall": 6,
+      "small": 10,
+      "medium": 14,
+      "large": 18,
+      "largeIncreased": 22,
+      "extraLarge": 26
+    },
+    "curves": {
+      "expressiveFastSpatial": [
+        0.25,
+        0.1,
+        0.25,
+        1,
+        1,
+        1
+      ],
+      "expressiveDefaultSpatial": [
+        0.32,
+        0.72,
+        0,
+        1,
+        1,
+        1
+      ],
+      "expressiveSlowSpatial": [
+        0.32,
+        0.72,
+        0,
+        1,
+        1,
+        1
+      ]
+    }
+  }
+}

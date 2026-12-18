@@ -2,9 +2,10 @@
 # Live-Sync Mac → Acer (per rsync/SSH):
 #   shell/             → ~/.config/quickshell/caelestia/   (mit --delete, ohne build/ und .git*)
 #   overlay/caelestia/ → ~/.config/caelestia/              (ohne --delete)
-#     Ausnahme shell.json und orchard.json: des Nutzers Einstellungsdateien (Caelestias
-#     Einstellungs-App schreibt in shell.json). Sie werden nur angelegt, wenn sie
-#     fehlen (rsync --ignore-existing), und nie überschrieben oder gesichert.
+#     Ausnahme shell.json, orchard.json und hypr-vars.lua: Einstellungsdateien des
+#     Nutzers (in shell.json schreiben Caelestias Einstellungs-App und orchard-style, in
+#     hypr-vars.lua orchard-style). Sie werden nur angelegt, wenn sie fehlen
+#     (rsync --ignore-existing), und nie überschrieben oder gesichert.
 #   home/.local/bin/   → ~/.local/bin/                     (ohne --delete, falls vorhanden)
 # ~/.config/hypr/ wird nie angefasst. Quickshell lädt selbst neu; nur wenn sich
 # eine hypr-*.lua tatsächlich ändert, wird `hyprctl reload` ausgelöst.
@@ -119,9 +120,9 @@ check_target() {
   return 1
 }
 
-# Overlay-Dateien, die der Nutzer selbst pflegt: werden nie überschrieben und nie gesichert.
+# Overlay-Dateien, die dem Nutzer gehören: werden nie überschrieben und nie gesichert.
 # (Gleiche Liste in install.sh.)
-USER_SETTINGS="shell.json orchard.json"
+USER_SETTINGS="shell.json orchard.json hypr-vars.lua"
 
 # rsync mit Auflistung der Änderungen (-i). OUT enthält die Liste; im Probelauf wird
 # sie angezeigt.
@@ -189,6 +190,7 @@ sync_once() {
       local -a ign=(-a --ignore-existing)
       [ "$DRY" -eq 1 ] && ign+=(--dry-run)
       run_rsync "${ign[@]}" "$ov/$u" "$(dest ".config/caelestia")/"
+      case "$u" in hypr-*.lua) [ -z "$OUT" ] || HYPR_CHANGED=1 ;; esac
     done
   fi
 

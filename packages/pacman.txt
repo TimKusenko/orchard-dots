@@ -1,5 +1,6 @@
 # Orchard – zusätzliche Pakete aus den offiziellen Arch-Repos (ein Paket pro Zeile)
-# Nur, was Caelestia nicht mitbringt. Den Rest installiert `caelestia install`.
+# Nur, was Caelestia nicht mitbringt (inter-font: Schrift für den Stil apple). Den Rest installiert `caelestia install`.
 openssh
 rsync
 jq
+inter-font

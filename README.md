@@ -21,6 +21,7 @@ Der Befehl
 - zeigt vorher, welche Pakete und Dateien betroffen sind, und fragt „Fortfahren? [j/N]“,
 - installiert fehlende Pakete (`sudo pacman`, Caelestia per `yay`) und richtet Caelestia mit `caelestia install` ein, falls das noch nicht passiert ist,
 - sichert vorhandene Dateien nach `~/.local/share/orchard-dots-backup/<Zeitpunkt>/` und verteilt dann Shell, Einstellungen und Werkzeuge (`~/.config/hypr/` bleibt unberührt),
+- wendet beim ersten Mal den Stil `apple` an (siehe [Aussehen](#aussehen)),
 - bietet ein Auswahlmenü mit Programmen an (Enter = keine),
 - lädt die Serpantinum-Hintergrundbilder nach `~/Pictures/Wallpapers/serpantinum`.
 
@@ -36,6 +37,7 @@ Das `install.sh` vor der Option gehört dazu: Bei `bash -c "…"` ist das erste 
 - `--ohne-bilder` – Hintergrundbilder überspringen (`… install.sh --ohne-bilder`),
 - `--apps firefox,chrome` – diese Programme ohne Menü mitinstallieren,
 - `--keine-apps` (oder `--no-apps`) – keine Programme anbieten,
+- `--kein-stil` (oder `--no-style`) – Aussehen nicht ändern; `--stil apple` (oder `--style apple`) wendet den Stil auch dann an, wenn er schon aktiv oder abgewählt ist,
 - `--ja` – nicht nachfragen (Programme dann nur mit `--apps`).
 
 Rückgängig machen: `bash ~/.local/share/orchard-dots/uninstall.sh` (stellt die Sicherung von vor Orchard wieder her; Pakete und Bilder bleiben).
@@ -61,7 +63,8 @@ Wünsche und Fehler laufen über GitHub-Issues: [docs/WUNSCH-SCHLEIFE.md](docs/W
 | Ordner | Inhalt |
 |--------|--------|
 | `shell/` | Caelestia-Fork (`git subtree` von `caelestia-dots/shell`, Tag v2.6.0). Hier entstehen die QML-Änderungen. |
-| `overlay/` | Unsere Dateien für `~/.config/caelestia/`: `hypr-vars.lua`, `hypr-user.lua` (werden überschrieben) sowie die Startdateien `shell.json` und `orchard.json` (nur angelegt, wenn sie fehlen). |
+| `overlay/` | Unsere Dateien für `~/.config/caelestia/`: `hypr-user.lua` (wird überschrieben) sowie die Startdateien `shell.json`, `orchard.json` und `hypr-vars.lua` (nur angelegt, wenn sie fehlen). |
+| `styles/` | Stile für `orchard-style`, bisher `apple` (Einstellungen, Leistungsstufen, Farbschema). |
 | `home/.local/bin/` | Werkzeuge für `~/.local/bin/` (z. B. `orchard-wallpapers`). |
 | `dev/` | Entwicklungswerkzeuge: Live-Sync (`sync.sh`) und Upstream-Update (`upstream-update.sh <tag>`). |
 | `docs/` | Checklisten und Spezifikation. |
@@ -85,13 +88,38 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 ```
 
 - `shell/` → `~/.config/quickshell/caelestia/` (mit Löschen; `build/` und `.git*` bleiben außen vor).
-- `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). `hypr-vars.lua` und `hypr-user.lua` werden überschrieben – Änderungen daran gehören also ins Repo.
+- `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). `hypr-user.lua` wird überschrieben – Änderungen daran gehören also ins Repo.
 - Existiert eine abweichende Datei schon, sichert der erste Sync sie einmalig als `<name>.vor-orchard`.
-- Ausnahme `shell.json` und `orchard.json`: Das sind deine Einstellungsdateien (die Einstellungs-App von Caelestia schreibt in `shell.json`). Sie werden nur angelegt, wenn sie fehlen, und nie überschrieben oder gesichert.
+- Ausnahme `shell.json`, `orchard.json` und `hypr-vars.lua`: Das sind deine Einstellungsdateien (die Einstellungs-App von Caelestia schreibt in `shell.json`, `orchard-style` in `shell.json` und `hypr-vars.lua`). Sie werden nur angelegt, wenn sie fehlen, und nie überschrieben oder gesichert.
 - `home/.local/bin/` → `~/.local/bin/` (ohne Löschen).
 - Gesichert wird nur beim allerersten Sync; später neu hinzugefügte Overlay-Dateien überschreiben vorhandene Dateien ohne Sicherung.
 - `~/.config/hypr/` wird **nie** angefasst – das gehört Caelestia.
 - Ändert sich eine `hypr-*.lua`, lädt der Sync Hyprland per `hyprctl reload` neu; Quickshell lädt selbst neu.
+
+## Aussehen
+
+`orchard-style` stellt Orchard auf einen ruhigen, an macOS angelehnten Stil um: Schrift Inter, runde Ecken, Glas, Animationen ohne Überschwingen, Farben hell oder dunkel. Es ändert nur Einstellungen, keinen Code.
+
+```
+~/.local/bin/orchard-style apple                      # Farben hell/dunkel bleiben, wie eingestellt
+~/.local/bin/orchard-style apple --hell               # oder --dunkel
+~/.local/bin/orchard-style apple --leistung sparsam   # oder normal, schoen
+~/.local/bin/orchard-style standard                   # zurück auf den Stand davor
+~/.local/bin/orchard-style --liste                    # was es gibt und was aktiv ist
+```
+
+| Leistung | Glas und Weichzeichner | Schatten | Animationen |
+|----------|------------------------|----------|-------------|
+| `sparsam` | aus | aus | halbe Dauer |
+| `normal` (Standard) | Glas, kleiner Weichzeichner (2 Durchgänge) | klein | 0,8-fache Dauer |
+| `schoen` | durchsichtiger, 3 Durchgänge | groß | 0,8-fache Dauer |
+
+- In `shell.json` und `shell-tokens.json` setzt der Stil nur seine eigenen Schlüssel, der Rest bleibt. Hast du einen dieser Schlüssel selbst geändert, gilt das bis zum nächsten `orchard-style apple`.
+- `hypr-vars.lua` wird nur ersetzt, wenn nichts Eigenes darin steht. Sonst sagt das Skript, wo die Vorlage liegt.
+- `standard` stellt die Dateien genau so wieder her, wie sie vor dem Stil waren. Was du seitdem geändert hast, liegt danach in `~/.local/share/orchard-dots-backup/stil-<Zeitpunkt>/`.
+- Eine erneute Installation oder ein Sync überschreibt den Stil und deine Änderungen daran nicht.
+- **Neues Hintergrundbild:** Das Bild wechselt, die Apple-Farben bleiben. Farben passend zum Bild: `caelestia scheme set -n dynamic`.
+- **Anderes Farbschema über den Launcher:** geht wie gewohnt. „apple“ steht dort nicht in der Liste; zurück kommst du mit `orchard-style apple`. Hell und dunkel lassen sich weiter in der Shell umschalten.
 
 ## Programme
 

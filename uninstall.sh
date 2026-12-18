@@ -8,6 +8,8 @@
 # ~/.config/quickshell/caelestia/), wird entfernt. Pakete und Bilder bleiben; für die
 # Pakete, die install.sh selbst installiert hat, gibt es am Ende einen Vorschlag.
 # ~/.config/hypr/ wird nie angefasst.
+# Ist ein Stil aktiv, macht zuerst „orchard-style standard“ dessen Änderungen an den
+# Einstellungen und Farben rückgängig; erst danach wird entfernt.
 #
 # Umgebung: ORCHARD_TEST_ROOT als Ersatz für $HOME (Tests), ORCHARD_LANG (de|en).
 set -euo pipefail
@@ -73,6 +75,19 @@ if [ "$DRY" -eq 1 ]; then
   msg "Stelle Sicherung $START wieder her (Probelauf) …" "Restoring backup $START (dry run) …"
 else
   msg "Stelle Sicherung $START wieder her …" "Restoring backup $START …"
+fi
+
+# Zuerst der Stil: Seine Sicherung liegt in ~/.config/caelestia/.orchard-stil und würde unten
+# gelöscht. Klappt das Zurückstellen nicht, wird deshalb gar nichts entfernt.
+STYLE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/home/.local/bin/orchard-style"
+[ -f "$STYLE" ] || STYLE="$HOME_DIR/.local/bin/orchard-style"
+if [ -d "$HOME_DIR/.config/caelestia/.orchard-stil/vorher" ]; then
+  STYLE_OPTS=(standard)
+  if [ "$DRY" -eq 1 ]; then STYLE_OPTS=(standard --dry-run); fi
+  if [ ! -f "$STYLE" ] || ! HOME="$HOME_DIR" bash "$STYLE" "${STYLE_OPTS[@]}"; then
+    fehler "Der Stil ließ sich nicht zurückstellen – es wurde nichts entfernt. Zuerst muss orchard-style standard klappen (Skript: $STYLE). Alles auf den Stand vor Orchard: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh" \
+      "The style could not be reverted – nothing was removed. First orchard-style default has to work (script: $STYLE). Everything back to the state before Orchard: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh"
+  fi
 fi
 
 # Jedes Ziel aus dem Startpunkt und allen späteren Läufen wird nach der frühesten

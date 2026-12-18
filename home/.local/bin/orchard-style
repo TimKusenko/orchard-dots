@@ -1,0 +1,365 @@
+#!/usr/bin/env bash
+# orchard-style – Aussehen von Orchard umschalten, nur über Einstellungen.
+#   orchard-style apple [--hell|--dunkel] [--leistung sparsam|normal|schoen]
+#   orchard-style standard      zurück auf den Stand vor dem Stil
+#   orchard-style --liste       Stile und was gerade aktiv ist
+#
+# Geschrieben wird nur:
+#   ~/.config/caelestia/shell.json, shell-tokens.json   nur die Schlüssel des Stils
+#   ~/.config/caelestia/hypr-vars.lua                   nur, wenn nichts Eigenes darin steht
+#   ~/.local/state/caelestia/scheme.json                Farben (siehe unten)
+#   ~/.local/share/orchard-style/                       Farbschema, Merker „abgewählt“
+#   ~/.config/caelestia/.orchard-stil/                  Stand davor (vorher/) und das
+#                                                       zuletzt Geschriebene (geschrieben/)
+# Vor der ersten Änderung einer Datei kommt sie nach vorher/; spätere Läufe überschreiben
+# das nie. „standard“ stellt sie byte-genau wieder her. Wurde eine Datei nach dem Stil
+# noch geändert, liegt diese Fassung danach in ~/.local/share/orchard-dots-backup/stil-*.
+#
+# Farben: Caelestias CLI sucht Schemata als <paketordner>/<name>/<flavour>/<modus>.txt.
+# Ist <name> ein absoluter Pfad, ersetzt er in Python (pathlib) den Paketordner. So
+# findet die CLI das Schema ohne root, und Bildwechsel und Hell/Dunkel gehen weiter.
+#
+# Exit: 0 = fertig, 1 = Fehler, 2 = falscher Aufruf.
+#
+# Umgebung:
+#   ORCHARD_LANG   de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
+#   ORCHARD_REPO   Ordner mit styles/ (sonst: Checkout, in dem das Skript liegt, oder
+#                  ~/.local/share/orchard-dots)
+#   ORCHARD_HOME   Ersatz für ~/.local/share/orchard-dots (wie in install.sh)
+# shellcheck disable=SC2088 # „~/…“ steht nur in Meldungen
+set -euo pipefail
+
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+# msg "deutsch" "english"
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+fehler() {
+  msg "Fehler: $1" "Error: $2" >&2
+  exit 1
+}
+falsch() {
+  msg "Fehler: $1" "Error: $2" >&2
+  exit 2
+}
+
+usage() {
+  msg "Aufruf: orchard-style STIL [--hell|--dunkel] [--leistung STUFE] [--dry-run]
+        orchard-style standard [--dry-run]
+        orchard-style --liste
+
+  STIL              zum Beispiel apple
+  standard          zurück auf den Stand vor dem Stil (auch default)
+  --hell, --dunkel  Farben; ohne Angabe bleibt, was gerade eingestellt ist
+  --leistung STUFE  sparsam = ohne Glas, Weichzeichner und Schatten, kurze Animationen
+                    normal  = Glas mit kleinem Weichzeichner
+                    schoen  = mehr Glas, braucht eine stärkere Grafik
+                    ohne Angabe bleibt die Stufe, beim ersten Mal normal
+  --dry-run         nur anzeigen, nichts ändern
+  --liste           Stile anzeigen (auch --list)" \
+    "Usage: orchard-style STYLE [--light|--dark] [--performance LEVEL] [--dry-run]
+       orchard-style default [--dry-run]
+       orchard-style --list
+
+  STYLE                for example apple
+  default              back to the state before the style (also standard)
+  --light, --dark      colours; without it the current setting stays
+  --performance LEVEL  low    = no glass, blur or shadows, short animations
+                       normal = glass with a small blur
+                       high   = more glass, needs stronger graphics
+                       without it the level stays, the first time it is normal
+  --dry-run            only show, change nothing
+  --list               show the styles (also --liste)"
+}
+
+STIL=""
+MODUS=""
+LEISTUNG=""
+DRY=0
+NUR_LISTE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --hell | --light | --dunkel | --dark)
+      neu=dark
+      case "$1" in --hell | --light) neu=light ;; esac
+      if [ -n "$MODUS" ] && [ "$MODUS" != "$neu" ]; then
+        falsch "Bitte entweder --hell oder --dunkel angeben, nicht beides." "Please use either --light or --dark, not both."
+      fi
+      MODUS="$neu"
+      ;;
+    --leistung | --performance)
+      case "${2:-}" in
+        sparsam | low) LEISTUNG=sparsam ;;
+        normal) LEISTUNG=normal ;;
+        schoen | schön | high) LEISTUNG=schoen ;;
+        *) falsch "$1 braucht sparsam, normal oder schoen." "$1 needs low, normal or high." ;;
+      esac
+      shift
+      ;;
+    --dry-run) DRY=1 ;;
+    --liste | --list) NUR_LISTE=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    "" | -* | *[!A-Za-z0-9_-]*) falsch "Unbekannte Option oder ungültiger Name: $1" "Unknown option or invalid name: $1" ;;
+    *)
+      [ -z "$STIL" ] || falsch "Bitte nur einen Stil angeben." "Please give only one style."
+      STIL="$1"
+      ;;
+  esac
+  shift
+done
+[ "$STIL" != default ] || STIL=standard
+if [ -z "$STIL" ] && [ "$NUR_LISTE" -eq 0 ]; then
+  usage >&2
+  exit 2
+fi
+if [ "$STIL" = standard ] && [ -n "$MODUS$LEISTUNG" ]; then
+  falsch "Farben und Leistung gehören zu einem Stil, nicht zu standard." "Colours and performance belong to a style, not to default."
+fi
+
+[ "$(id -u)" != "0" ] ||
+  fehler "Bitte nicht als root oder mit sudo starten, sondern als normaler Benutzer." \
+    "Please do not run this as root or with sudo, but as a normal user."
+
+CFG="$HOME/.config/caelestia"
+MERK="$CFG/.orchard-stil"
+SCHEME="$HOME/.local/state/caelestia/scheme.json"
+DATEN="$HOME/.local/share/orchard-style"
+ABLAGE="$HOME/.local/share/orchard-dots-backup"
+
+# Ordner mit styles/ (gleiche Suche wie in orchard-apps)
+BASIS="${ORCHARD_HOME:-$HOME/.local/share/orchard-dots}"
+if [ -n "${ORCHARD_REPO:-}" ]; then
+  BASIS="$ORCHARD_REPO"
+else
+  d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || d=""
+  case "$d" in
+    */home/.local/bin) # im Checkout
+      if [ -d "${d%/home/.local/bin}/styles" ]; then BASIS="${d%/home/.local/bin}"; fi
+      ;;
+  esac
+fi
+
+merker() { # merker <name>: gemerkter Wert (stil, leistung) oder leer
+  if [ -f "$MERK/$1" ]; then head -n1 "$MERK/$1"; fi
+}
+if [ "$NUR_LISTE" -eq 1 ]; then
+  for d in "$BASIS"/styles/*/; do
+    [ -f "$d/shell.json" ] || continue
+    n="$(basename "$d")"
+    if [ "$(merker stil)" = "$n" ]; then
+      msg "  $n (aktiv, Leistung $(merker leistung))" "  $n (active, performance $(merker leistung | sed 's/sparsam/low/; s/schoen/high/'))"
+    else
+      echo "  $n"
+    fi
+  done
+  msg "  standard (Stand vor dem Stil)" "  default (state before the style)"
+  exit 0
+fi
+
+# ziel <name>: Pfad der Datei, die orchard-style unter diesem Namen führt
+ziel() { if [ "$1" = scheme.json ]; then echo "$SCHEME"; else echo "$CFG/$1"; fi; }
+da() { [ -e "$1" ] || [ -L "$1" ]; }
+
+# einsetzen <quelle> <ziel>: erst daneben ablegen, dann mit mv an den Platz. Wer liest,
+# sieht immer die alte oder die neue Datei, nie eine halbe. Links werden als Link kopiert.
+einsetzen() {
+  local t="$2.neu.$$"
+  if mkdir -p "$(dirname "$2")" && cp -pP "$1" "$t" && mv -f "$t" "$2"; then return 0; fi
+  rm -f "$t"
+  fehler "~/${2#"$HOME"/} lässt sich nicht schreiben. Zurück auf den Stand davor: orchard-style standard" \
+    "~/${2#"$HOME"/} cannot be written. Back to the state before: orchard-style default"
+}
+
+hypr_neu_laden() {
+  if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
+    hyprctl reload >/dev/null 2>&1 || true
+  fi
+}
+# farben_verteilen <option> <wert>: Die CLI trägt die Farben aus scheme.json in Hyprland,
+# GTK, Qt und Terminals ein. Die Shell selbst liest scheme.json direkt.
+farben_verteilen() {
+  command -v caelestia >/dev/null 2>&1 && caelestia scheme set "$1" "$2" >/dev/null 2>&1 && return 0
+  msg "Hinweis: Die Shell hat die Farben, aber der Befehl caelestia scheme set $1 $2 ist gescheitert. Programme und Terminals behalten so lange die alten Farben." \
+    "Note: The shell has the colours, but the command caelestia scheme set $1 $2 failed. Until it works, apps and terminals keep the old colours."
+}
+modus_von() { # hell oder dunkel laut einer scheme.json; unlesbar → leer
+  jq -r '.mode | select(. == "light" or . == "dark")' "$1" 2>/dev/null || true
+}
+
+# --- standard: zurück auf den Stand davor ------------------------------------------------
+if [ "$STIL" = standard ]; then
+  if [ ! -d "$MERK/vorher" ]; then
+    msg "Es ist kein Stil aktiv – nichts zu tun." "No style is active – nothing to do."
+    exit 0
+  fi
+  EIGENE=""
+  for n in shell.json shell-tokens.json hypr-vars.lua scheme.json; do
+    z="$(ziel "$n")"
+    if da "$MERK/vorher/$n"; then
+      msg "  zurück: ~/${z#"$HOME"/}" "  restored: ~/${z#"$HOME"/}"
+    elif [ -e "$MERK/vorher/$n.fehlte" ]; then
+      msg "  entfernt: ~/${z#"$HOME"/}" "  removed: ~/${z#"$HOME"/}"
+    else
+      continue
+    fi
+    if da "$z" && ! cmp -s "$z" "$MERK/geschrieben/$n"; then EIGENE="$EIGENE $n"; fi
+  done
+  if [ "$DRY" -eq 1 ]; then
+    msg "Probelauf – nichts geändert" "Dry run – nothing changed"
+    exit 0
+  fi
+  if [ -n "$EIGENE" ]; then
+    a="$ABLAGE/stil-$(date +%Y%m%d-%H%M%S)"
+    while [ -e "$a" ]; do a="$a-1"; done
+    mkdir -p "$a" || fehler "$a lässt sich nicht anlegen – nichts geändert." "$a cannot be created – nothing changed."
+    for n in $EIGENE; do
+      cp -pP "$(ziel "$n")" "$a/$n" || fehler "$n lässt sich nicht nach $a sichern – nichts geändert." "$n cannot be saved to $a – nothing changed."
+    done
+    msg "Seit dem Stil geändert; diese Fassungen liegen jetzt in $a:$EIGENE" "Changed since the style; these versions are now in $a:$EIGENE"
+  fi
+  for n in shell.json shell-tokens.json hypr-vars.lua scheme.json; do
+    z="$(ziel "$n")"
+    if da "$MERK/vorher/$n"; then
+      einsetzen "$MERK/vorher/$n" "$z"
+      if [ "$n" = scheme.json ]; then
+        m="$(modus_von "$z")"
+        [ -z "$m" ] || farben_verteilen -m "$m" # gleicher Modus: verteilt nur, schreibt scheme.json nicht
+      fi
+    elif [ -e "$MERK/vorher/$n.fehlte" ]; then
+      # Ohne altes Schema: Programme bekommen Caelestias Standardfarben (wie bei caelestia install).
+      [ "$n" != scheme.json ] || farben_verteilen -n caelestia
+      rm -f "$z" || fehler "$z lässt sich nicht entfernen." "$z cannot be removed."
+    fi
+  done
+  hypr_neu_laden
+  rm -rf "$DATEN/schemes" "$MERK"
+  # Merker für install.sh: bewusst abgewählt, also beim nächsten Mal nicht wieder anwenden.
+  if mkdir -p "$DATEN"; then : >"$DATEN/abgewaehlt"; fi
+  msg "Der Stand vor dem Stil ist wiederhergestellt." "The state before the style has been restored."
+  exit 0
+fi
+
+# --- Stil: erst alles prüfen und fertig vorbereiten, dann schreiben --------------------------
+QUELLE="$BASIS/styles/$STIL"
+if [ ! -d "$BASIS/styles" ]; then
+  fehler "Der Ordner $BASIS/styles fehlt. Liegt Orchard woanders, hilft: ORCHARD_REPO=<Ordner> orchard-style $STIL" \
+    "The folder $BASIS/styles is missing. If Orchard is somewhere else, use: ORCHARD_REPO=<folder> orchard-style $STIL"
+fi
+[ -f "$QUELLE/shell.json" ] || falsch "Den Stil $STIL gibt es nicht. Alle zeigt: orchard-style --liste" "There is no style $STIL. To see all: orchard-style --list"
+command -v jq >/dev/null 2>&1 || fehler "jq fehlt. Installieren mit: sudo pacman -S --needed jq" "jq is missing. Install it with: sudo pacman -S --needed jq"
+
+[ -n "$LEISTUNG" ] || LEISTUNG="$(merker leistung)"
+[ -n "$LEISTUNG" ] || LEISTUNG=normal
+[ -n "$MODUS" ] || MODUS="$(modus_von "$SCHEME")"
+[ -n "$MODUS" ] || MODUS=dark
+for f in "shell-tokens.json" "hypr-vars.lua" "leistung-$LEISTUNG.json" "schemes/$MODUS.txt"; do
+  [ -f "$QUELLE/$f" ] || fehler "$QUELLE/$f fehlt – nichts geändert." "$QUELLE/$f is missing – nothing changed."
+done
+
+TMP="$(mktemp -d)" || fehler "Kein Platz für Zwischendateien – nichts geändert." "No room for temporary files – nothing changed."
+trap 'rm -rf "$TMP"' EXIT
+
+# mische <name> <stil-json…>: Datei des Nutzers plus die Schlüssel des Stils → $TMP/<name>.
+# Nur Blätter werden gesetzt; ein leeres Objekt (vaxes) und Listen gelten als Blatt.
+mische() {
+  local n="$1" z="$TMP/leer"
+  shift
+  echo '{}' >"$z"
+  if da "$CFG/$n" && { [ ! -e "$CFG/$n" ] || [ -s "$CFG/$n" ]; }; then z="$CFG/$n"; fi # 0 Byte zählt als {}
+  jq -se 'length == 1 and (.[0] | type == "object")' "$z" >/dev/null 2>&1 ||
+    fehler "~/${CFG#"$HOME"/}/$n ist kein gültiges JSON – nichts geändert. Bitte erst reparieren; die Stelle zeigt: jq . ~/${CFG#"$HOME"/}/$n" \
+      "~/${CFG#"$HOME"/}/$n is not valid JSON – nothing changed. Please repair it first; this shows where: jq . ~/${CFG#"$HOME"/}/$n"
+  # shellcheck disable=SC2016 # $-Namen gehören jq
+  jq -s 'def setze($s): reduce ($s | keys_unsorted[]) as $k (.;
+      if ($s[$k] | type == "object" and length > 0)
+      then .[$k] = ((.[$k] | if type == "object" then . else {} end) | setze($s[$k]))
+      else .[$k] = $s[$k] end);
+    reduce .[1:][] as $s (.[0]; setze($s))' "$z" "$@" >"$TMP/$n" ||
+    fehler "$n ließ sich nicht zusammenführen – nichts geändert." "$n could not be merged – nothing changed."
+}
+mische shell.json "$QUELLE/shell.json" "$QUELLE/leistung-$LEISTUNG.json"
+mische shell-tokens.json "$QUELLE/shell-tokens.json"
+sed "s/^local leistung = \"normal\"/local leistung = \"$LEISTUNG\"/" "$QUELLE/hypr-vars.lua" >"$TMP/hypr-vars.lua" ||
+  fehler "hypr-vars.lua ließ sich nicht vorbereiten – nichts geändert." "hypr-vars.lua could not be prepared – nothing changed."
+
+# hypr-vars.lua ist Code und wird nicht gemischt: ersetzt wird sie nur, wenn sie fehlt, leer
+# ist, dem Overlay gleicht oder noch genau so dasteht, wie orchard-style sie geschrieben hat.
+hypr_frei() {
+  local z="$CFG/hypr-vars.lua"
+  da "$z" || return 0
+  [ -f "$z" ] && [ -r "$z" ] || return 1
+  case "$(tr -d '[:space:]' <"$z")" in "" | "return{}") return 0 ;; esac
+  cmp -s "$z" "$BASIS/overlay/caelestia/hypr-vars.lua" || cmp -s "$z" "$MERK/geschrieben/hypr-vars.lua"
+}
+NAMEN="shell.json shell-tokens.json scheme.json"
+if hypr_frei; then NAMEN="$NAMEN hypr-vars.lua"; fi
+
+SCHEMA="$DATEN/schemes/$STIL"
+VARIANTE="$(jq -r '.variant | strings' "$SCHEME" 2>/dev/null)" || VARIANTE=""
+# shellcheck disable=SC2016 # $-Namen gehören jq
+jq -Rn --arg name "$SCHEMA" --arg mode "$MODUS" --arg variant "${VARIANTE:-tonalspot}" \
+  '{name: $name, flavour: "default", mode: $mode, variant: $variant,
+    colours: ([inputs | select(length > 0) | split(" ") | {key: .[0], value: .[1]}] | from_entries)}' \
+  "$QUELLE/schemes/$MODUS.txt" >"$TMP/scheme.json" ||
+  fehler "Das Farbschema ließ sich nicht vorbereiten – nichts geändert." "The colour scheme could not be prepared – nothing changed."
+
+for n in $NAMEN; do
+  z="$(ziel "$n")"
+  if [ -d "$z" ]; then fehler "$z ist ein Ordner – nichts geändert." "$z is a folder – nothing changed."; fi
+done
+
+if [ "$DRY" -eq 1 ]; then
+  msg "Stil $STIL, Leistung $LEISTUNG, Farben $MODUS. Geschrieben würde:" "Style $STIL, performance $LEISTUNG, colours $MODUS. This would be written:"
+  for n in $NAMEN; do
+    z="$(ziel "$n")"
+    if cmp -s "$TMP/$n" "$z"; then continue; fi
+    echo "  ~/${z#"$HOME"/}"
+  done
+  case "$NAMEN" in *hypr-vars*) ;; *) msg "  (hypr-vars.lua enthält Eigenes und bleibt)" "  (hypr-vars.lua has your own content and stays)" ;; esac
+  msg "Probelauf – nichts geändert" "Dry run – nothing changed"
+  exit 0
+fi
+
+# Stand davor sichern: je Datei genau einmal, vor der ersten Änderung an irgendeiner Datei.
+for n in $NAMEN; do
+  if da "$MERK/vorher/$n" || [ -e "$MERK/vorher/$n.fehlte" ]; then continue; fi
+  z="$(ziel "$n")"
+  t="$MERK/vorher/$n.neu.$$"
+  if mkdir -p "$MERK/vorher" "$MERK/geschrieben" 2>/dev/null; then
+    if ! da "$z"; then
+      : >"$MERK/vorher/$n.fehlte" && continue
+    elif cp -pP "$z" "$t" && mv -f "$t" "$MERK/vorher/$n"; then
+      continue
+    fi
+    rm -f "$t"
+  fi
+  fehler "~/${z#"$HOME"/} lässt sich nicht nach ~/${MERK#"$HOME"/} sichern – keine Einstellung geändert." \
+    "~/${z#"$HOME"/} cannot be backed up to ~/${MERK#"$HOME"/} – no setting changed."
+done
+for m in dark light; do einsetzen "$QUELLE/schemes/$m.txt" "$SCHEMA/default/$m.txt"; done
+printf '%s\n' "$STIL" >"$MERK/stil"
+printf '%s\n' "$LEISTUNG" >"$MERK/leistung"
+rm -f "$DATEN/abgewaehlt"
+
+for n in $NAMEN; do
+  z="$(ziel "$n")"
+  rechte=644
+  # Eine private Datei (chmod 600) bleibt privat.
+  if [ -f "$z" ] && [ -z "$(find -L "$z" -perm -004)" ]; then rechte=600; fi
+  chmod "$rechte" "$TMP/$n"
+  einsetzen "$TMP/$n" "$MERK/geschrieben/$n"
+  if ! cmp -s "$TMP/$n" "$z" || [ -L "$z" ]; then einsetzen "$TMP/$n" "$z"; fi
+done
+farben_verteilen -m "$MODUS" # gleicher Modus wie in scheme.json: verteilt nur
+hypr_neu_laden
+
+case "$NAMEN" in
+  *hypr-vars*) ;;
+  *)
+    msg "Hinweis: ~/.config/caelestia/hypr-vars.lua enthält Eigenes und bleibt. Fensterecken, Schatten und Weichzeichner des Stils stehen in $QUELLE/hypr-vars.lua und lassen sich von dort übernehmen." \
+      "Note: ~/.config/caelestia/hypr-vars.lua has your own content and stays. Window corners, shadows and blur of the style are in $QUELLE/hypr-vars.lua; you can copy them from there."
+    ;;
+esac
+msg "Stil $STIL ist aktiv (Leistung $LEISTUNG, Farben $MODUS). Zurück: orchard-style standard" \
+  "Style $STIL is active (performance $(printf '%s' "$LEISTUNG" | sed 's/sparsam/low/; s/schoen/high/'), colours $MODUS). Back: orchard-style default"

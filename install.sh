@@ -3,6 +3,7 @@
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 #
 #   install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LISTE | --keine-apps]
+#              [--stil NAME | --kein-stil]
 #
 # Läuft per curl (dann wird das Repo nach ~/.local/share/orchard-dots geklont und das
 # Skript von dort neu gestartet) oder direkt aus einem Checkout.
@@ -14,6 +15,9 @@
 # Nach dem Verteilen kann man Programme auswählen (home/.local/bin/orchard-apps):
 #   --apps firefox,chrome   ohne Menü; --keine-apps (oder --no-apps) überspringt das.
 #   Mit --ja ohne --apps werden keine Programme installiert.
+# Beim ersten Mal wird der Stil apple angewendet (home/.local/bin/orchard-style). Ist schon
+# einer aktiv oder wurde er abgewählt, bleibt alles, wie es ist – außer mit --stil NAME.
+#   --stil apple (oder --style)   --kein-stil (oder --no-style) überspringt das.
 #
 # Umgebung (vor allem für Tests):
 #   ORCHARD_LANG          de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
@@ -34,6 +38,9 @@ OHNE_BILDER=0
 APPS=""
 KEINE_APPS=0
 APPS_WERT=0 # 1 = das nächste Wort ist die Liste zu --apps ("$@" bleibt für den Neustart ganz)
+STIL=""
+KEIN_STIL=0
+STIL_WERT=0 # 1 = das nächste Wort ist der Name zu --stil
 for arg in "$@"; do
   if [ "$APPS_WERT" -eq 1 ]; then
     case "$arg" in "" | -*) break ;; esac
@@ -41,7 +48,15 @@ for arg in "$@"; do
     APPS_WERT=0
     continue
   fi
+  if [ "$STIL_WERT" -eq 1 ]; then
+    case "$arg" in "" | -* | *[!A-Za-z0-9_-]*) break ;; esac
+    STIL="$arg"
+    STIL_WERT=0
+    continue
+  fi
   case "$arg" in
+    --stil | --style) STIL_WERT=1 ;;
+    --kein-stil | --no-style) KEIN_STIL=1 ;;
     --apps) APPS_WERT=1 ;;
     --keine-apps | --no-apps) KEINE_APPS=1 ;;
     --dry-run) DRY=1 ;;
@@ -49,19 +64,25 @@ for arg in "$@"; do
     --ohne-bilder) OHNE_BILDER=1 ;;
     -h | --help)
       msg "Aufruf: install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LISTE | --keine-apps]
+                  [--stil NAME | --kein-stil]
 
   --dry-run      nur anzeigen, nichts ändern
   --ja           nicht nachfragen
   --ohne-bilder  Hintergrundbilder überspringen
   --apps LISTE   diese Programme mitinstallieren, z. B. --apps firefox,chrome
-  --keine-apps   keine Programme anbieten (auch --no-apps)" \
+  --keine-apps   keine Programme anbieten (auch --no-apps)
+  --stil NAME    Aussehen, auch wenn schon eines gewählt ist, z. B. --stil apple
+  --kein-stil    Aussehen nicht ändern (auch --no-style)" \
         "Usage: install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LIST | --no-apps]
+                  [--style NAME | --no-style]
 
   --dry-run      only show, change nothing
   --ja           do not ask for confirmation
   --ohne-bilder  skip the wallpapers
   --apps LIST    also install these apps, e.g. --apps firefox,chrome
-  --no-apps      do not offer any apps (also --keine-apps)"
+  --no-apps      do not offer any apps (also --keine-apps)
+  --style NAME   the look, even if one is chosen already, e.g. --style apple
+  --no-style     do not change the look (also --kein-stil)"
       exit 0
       ;;
     *)
@@ -72,6 +93,14 @@ for arg in "$@"; do
 done
 if [ "$APPS_WERT" -eq 1 ]; then
   msg "--apps braucht eine Liste, z. B. --apps firefox,chrome" "--apps needs a list, e.g. --apps firefox,chrome" >&2
+  exit 64
+fi
+if [ "$STIL_WERT" -eq 1 ]; then
+  msg "--stil braucht einen Namen, z. B. --stil apple" "--style needs a name, e.g. --style apple" >&2
+  exit 64
+fi
+if [ -n "$STIL" ] && [ "$KEIN_STIL" -eq 1 ]; then
+  msg "Bitte entweder --stil oder --kein-stil angeben, nicht beides." "Please use either --style or --no-style, not both." >&2
   exit 64
 fi
 if [ -n "$APPS" ] && [ "$KEINE_APPS" -eq 1 ]; then
@@ -176,6 +205,18 @@ $MIT_GH"
 fi
 
 # --- 3. Plan -------------------------------------------------------------------
+# Was in Schritt 7a mit dem Aussehen passiert: STIL ist der Name oder leer (= nichts tun).
+if [ -n "$STIL" ] && [ "$STIL" != standard ] && [ "$STIL" != default ] && [ ! -f "$REPO/styles/$STIL/shell.json" ]; then
+  msg "Den Stil $STIL gibt es nicht. Vorhanden: $(cd "$REPO/styles" 2>/dev/null && echo *)" \
+    "There is no style $STIL. Available: $(cd "$REPO/styles" 2>/dev/null && echo *)" >&2
+  exit 64
+fi
+STIL_MERK="$HOME_DIR/.config/caelestia/.orchard-stil"      # Stil ist aktiv (orchard-style)
+STIL_AB="$HOME_DIR/.local/share/orchard-style/abgewaehlt" # bewusst abgewählt
+if [ -z "$STIL" ] && [ "$KEIN_STIL" -eq 0 ] && [ ! -e "$STIL_MERK" ] && [ ! -e "$STIL_AB" ]; then
+  STIL=apple
+fi
+
 installed() { pacman -Q "$1" >/dev/null 2>&1; }
 
 MISSING_REPO=()
@@ -187,9 +228,9 @@ for p in caelestia-cli caelestia-shell; do
   installed "$p" || MISSING_AUR+=("$p")
 done
 
-# des Nutzers Einstellungsdateien (gleiche Liste wie in dev/sync.sh): werden nur angelegt,
-# wenn sie fehlen, und nie überschrieben.
-USER_SETTINGS="shell.json orchard.json"
+# Einstellungsdateien des Nutzers (gleiche Liste wie in dev/sync.sh): werden nur angelegt,
+# wenn sie fehlen, und nie überschrieben. Nur orchard-style ändert sie, mit eigener Sicherung.
+USER_SETTINGS="shell.json orchard.json hypr-vars.lua"
 is_user_setting() {
   local u
   for u in $USER_SETTINGS; do [ "$1" = ".config/caelestia/$u" ] && return 0; done
@@ -208,7 +249,12 @@ targets() {
   done < <(files_in "$REPO/overlay/caelestia")
   echo ".config/caelestia/.orchard-erstlauf"
   while IFS= read -r r; do echo ".local/bin/$r"; done < <(files_in "$REPO/home/.local/bin")
+  printf '%s\n' "$STIL_ORDNER"
 }
+# Ordner, die nur orchard-style anlegt: immer „neu“, also nach uninstall.sh weg. Die vom Stil
+# geänderten Einstellungen stellt uninstall.sh vorher mit „orchard-style standard“ zurück.
+STIL_ORDNER=".config/caelestia/.orchard-stil
+.local/share/orchard-style"
 
 msg "Orchard-Installation" "Orchard installation"
 echo
@@ -263,6 +309,12 @@ case "$APPS_ART" in
   menue) msg "Programme: Nach dem Verteilen kommt ein Auswahlmenü (Browser, Chat, Büro …)." "Apps: after the files are in place, a selection menu follows (browsers, chat, office …)." ;;
 esac
 [ "$APPS_ART" = keine ] || echo
+if [ -n "$STIL" ]; then
+  msg "Stil: $STIL (nur Einstellungen und Farben, zurück mit: orchard-style standard)" "Style: $STIL (settings and colours only, back with: orchard-style default)"
+elif [ "$KEIN_STIL" -eq 0 ]; then
+  msg "Stil: bleibt, wie er ist (neu anwenden mit --stil apple)" "Style: stays as it is (apply again with --style apple)"
+fi
+echo
 
 if [ "$DRY" -eq 1 ]; then
   if [ "$NEED_YAY" -eq 1 ] && ! command -v yay >/dev/null 2>&1; then msg "Achtung: $YAY_HINT" "Warning: $YAY_HINT_EN"; fi
@@ -478,13 +530,21 @@ VORSYNC=0
 [ "$ERST" -eq 1 ] && [ -e "$HOME_DIR/.config/caelestia/.orchard-erstlauf" ] && VORSYNC=1
 while IFS= read -r rel; do
   src="$HOME_DIR/$rel"
-  # Vorhandene Einstellungsdatei von der Nutzer: Orchard ändert sie nie, also auch nicht
-  # sichern oder beim Rückweg zurücksetzen.
+  if grep -qxF "$rel" <<<"$STIL_ORDNER"; then
+    echo "$rel" >>"$BK/.orchard-ziele"
+    echo "$rel" >>"$BK/.orchard-neu"
+    continue
+  fi
+  # Vorhandene Einstellungsdatei des Nutzers: Das Verteilen ändert sie nie, also auch
+  # nicht sichern oder beim Rückweg zurücksetzen (für den Stil sichert orchard-style).
   if is_user_setting "$rel" && { [ -e "$src" ] || [ -L "$src" ]; } && [ ! -e "$src.vor-orchard" ]; then
     # Ausnahme nach einem Sync: gleicht sie der Startdatei aus dem Repo, hat sie
-    # der Sync angelegt – dann gilt sie als neu.
-    if [ "$VORSYNC" -eq 1 ] && [ -f "$src" ] && [ ! -L "$src" ] &&
-      cmp -s "$src" "$REPO/overlay/caelestia/${rel#.config/caelestia/}"; then
+    # der Sync angelegt – dann gilt sie als neu. Ist schon ein Stil aktiv, zählt der
+    # Stand davor.
+    davor="$STIL_MERK/vorher/${rel##*/}"
+    [ -e "$davor" ] || davor="$src"
+    if [ "$VORSYNC" -eq 1 ] && [ -f "$davor" ] && [ ! -L "$davor" ] &&
+      cmp -s "$davor" "$REPO/overlay/caelestia/${rel#.config/caelestia/}"; then
       echo "$rel" >>"$BK/.orchard-ziele"
       echo "$rel" >>"$BK/.orchard-neu"
     fi
@@ -541,6 +601,19 @@ fi
 ORCHARD_REPO="$REPO" ORCHARD_TARGET="$HOME_DIR" bash "$REPO/dev/sync.sh" >/dev/null ||
   fehler "Verteilen fehlgeschlagen. Rückweg: bash $REPO/uninstall.sh" "Copying the files failed. To go back: bash $REPO/uninstall.sh"
 msg "Dateien verteilt." "Files are in place."
+
+# --- 7a. Aussehen ---------------------------------------------------------------------
+# Scheitert der Stil, läuft die Installation weiter; orchard-style ändert dann nichts oder
+# sagt, wie es zurückgeht.
+if [ -n "$STIL" ]; then
+  if ! HOME="$HOME_DIR" ORCHARD_REPO="$REPO" bash "$REPO/home/.local/bin/orchard-style" "$STIL"; then
+    msg "Hinweis: Der Stil $STIL wurde nicht vollständig angewendet; der Rest der Installation läuft weiter. Später erneut versuchen mit: bash $REPO/home/.local/bin/orchard-style $STIL" \
+      "Note: The style $STIL was not fully applied; the rest of the installation continues. Try again later with: bash $REPO/home/.local/bin/orchard-style $STIL"
+  fi
+elif [ "$KEIN_STIL" -eq 1 ] && [ ! -e "$STIL_MERK" ]; then
+  # Merken, damit eine spätere Installation ohne Angabe den Stil nicht doch anwendet.
+  if mkdir -p "${STIL_AB%/*}"; then : >"$STIL_AB" || true; fi
+fi
 
 # --- 7b. Programme (freiwillig) -------------------------------------------------------
 # Scheitern, Ablehnen oder Strg+C beendet nur diesen Schritt, nie die Installation.

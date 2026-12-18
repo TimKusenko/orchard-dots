@@ -10,7 +10,9 @@
 # auch in der Text-Konsole (Strg+Alt+F3).
 #
 # Betroffen sind nur ~/.config und ~/.bashrc, ~/.bash_profile, ~/.profile, ~/.zshrc.
-# Pakete, ~/.local/share und die Login-Shell bleiben.
+# Pakete, ~/.local/share und die Login-Shell bleiben. Einzige Ausnahme: War ein
+# Orchard-Stil aktiv, kommen auch die Farben von davor zurück
+# (~/.local/state/caelestia/scheme.json; die jetzige wird umbenannt).
 #
 # Nichts wird gelöscht: Der jetzige Stand wird umbenannt (~/.config →
 # ~/.config.vor-zuruecksetzen-<Zeitpunkt>, ebenso die rc-Dateien, soweit sie in der
@@ -328,6 +330,24 @@ case " $VERSCHOBEN " in
     done
     ;;
 esac
+
+# --- 6b. Farben vor dem Orchard-Stil -----------------------------------------------------
+# orchard-style merkt sie sich in ~/.config/caelestia/.orchard-stil/vorher. War der Stil im
+# zurückgeholten Stand noch nicht aktiv, gehören die alten Farben dazu. Scheitert das,
+# bleiben nur die Farben – nie abbrechen.
+MERK="caelestia/.orchard-stil"
+FARBEN="$HOME_DIR/.local/state/caelestia/scheme.json"
+ALT="$HOME_DIR/.config$NACH/$MERK/vorher/scheme.json"
+if [ ! -e "$HOME_DIR/.config/$MERK" ] && { [ -e "$ALT" ] || [ -e "$ALT.fehlte" ]; }; then
+  if { [ ! -e "$FARBEN" ] || mv "$FARBEN" "$FARBEN$NACH"; } &&
+    { [ ! -e "$ALT" ] || cp -p "$ALT" "$FARBEN"; }; then
+    msg "Farben zurückgeholt; die bisherigen liegen in ~/.local/state/caelestia/scheme.json$NACH." \
+      "Colours restored; the previous ones are in ~/.local/state/caelestia/scheme.json$NACH."
+  else
+    msg "Hinweis: Die Farben von vor dem Stil ließen sich nicht zurückholen. Andere wählen: caelestia scheme set -n caelestia" \
+      "Note: The colours from before the style could not be restored. To choose others: caelestia scheme set -n caelestia"
+  fi
+fi
 
 # --- 7. Ende ----------------------------------------------------------------------------
 echo

@@ -1,0 +1,14 @@
+{
+  "appearance": {
+    "anim": {
+      "durations": {
+        "scale": 0.8
+      }
+    },
+    "transparency": {
+      "enabled": true,
+      "base": 0.85,
+      "layers": 0.4
+    }
+  }
+}

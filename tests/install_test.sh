@@ -13,7 +13,8 @@ REPO="$TMP/repo"
 mkdir -p "$REPO/dev" "$REPO/packages" "$REPO/shell/modules" "$REPO/overlay/caelestia" "$REPO/home/.local/bin"
 cp "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/zuruecksetzen.sh" "$REPO/" 2>/dev/null
 cp "$ROOT/dev/sync.sh" "$REPO/dev/"
-cp "$ROOT/home/.local/bin/orchard-wallpapers" "$ROOT/home/.local/bin/orchard-apps" "$REPO/home/.local/bin/"
+cp "$ROOT/home/.local/bin/orchard-wallpapers" "$ROOT/home/.local/bin/orchard-apps" "$ROOT/home/.local/bin/orchard-style" "$REPO/home/.local/bin/"
+cp -R "$ROOT/styles" "$REPO/"
 cp "$ROOT/packages/apps.txt" "$REPO/packages/"
 printf '# Kommentar\nopenssh\n\nrsync   # mit Kommentar\njq\n' >"$REPO/packages/pacman.txt"
 echo "// shell" >"$REPO/shell/shell.qml"
@@ -197,20 +198,23 @@ make_home "$H"
 echo j >"$TMP/antwort-j"
 RUN_TTY="$TMP/antwort-j" run_install "$H" --ohne-bilder
 assert_eq "Antwort j: Exit 0" "0" "$RC"
-assert_eq "Antwort j: Overlay angekommen" "return {}" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
+assert_eq "Antwort j: Overlay angekommen" "-- user" "$(cat "$H/.config/caelestia/hypr-user.lua")"
+assert_eq "Antwort j: eigene hypr-vars.lua bleibt" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
 
-# --- --ja mit eigener hypr-vars.lua → Sicherung, dann Overlay; shell.json bleibt ---
+# --- --ja mit eigener hypr-user.lua → Sicherung, dann Overlay; Einstellungen bleiben ---
 H="$TMP/h-voll"
 make_home "$H"
+echo "-- mein user" >"$H/.config/caelestia/hypr-user.lua"
 hypr_vorher="$(snapshot "$H/.config/hypr")"
-run_install "$H" --ja --ohne-bilder
+run_install "$H" --ja --ohne-bilder --kein-stil
 assert_eq "--ja: Exit 0" "0" "$RC"
 BK="$H/.local/share/orchard-dots-backup"
 backups() { find "$BK" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's|.*/||' | sort; }
 first="$(backups | head -n1)"
 assert_eq "--ja: genau eine Sicherung" "1" "$(backups | wc -l | tr -d ' ')"
-assert_eq "--ja: Sicherung enthält alte hypr-vars.lua" "-- meine vars" "$(cat "$BK/$first/.config/caelestia/hypr-vars.lua" 2>/dev/null)"
-assert_eq "--ja: Overlay hypr-vars.lua am Ziel" "return {}" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
+assert_eq "--ja: Sicherung enthält alte hypr-user.lua" "-- mein user" "$(cat "$BK/$first/.config/caelestia/hypr-user.lua" 2>/dev/null)"
+assert_eq "--ja: Overlay hypr-user.lua am Ziel" "-- user" "$(cat "$H/.config/caelestia/hypr-user.lua")"
+assert_eq "--ja: eigene hypr-vars.lua bleibt" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
 assert_eq "--ja: eigene shell.json bleibt (des Nutzers Einstellung)" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json")"
 assert_eq "--ja: Paketliste gesichert" "jq rsync" "$(sort "$BK/$first/.orchard-pakete" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 assert_file "$H/.config/caelestia/orchard.json"
@@ -240,15 +244,15 @@ assert_eq "--ja: Hinweis Login-Shell" "ja" "$(has "$OUT" "chsh -s /bin/bash")"
 
 # --- Zweiter Lauf → neue Sicherung, keine doppelten Pakete ----------------------
 sleep 1
-echo "-- zwischendurch" >"$H/.config/caelestia/hypr-vars.lua"
+echo "-- zwischendurch" >"$H/.config/caelestia/hypr-user.lua"
 echo '{"zwischendurch":1}' >"$H/.config/caelestia/shell.json"
-run_install "$H" --ja --ohne-bilder
+run_install "$H" --ja --ohne-bilder --kein-stil
 assert_eq "zweiter Lauf: Exit 0" "0" "$RC"
 assert_eq "zweiter Lauf: zwei Sicherungen" "2" "$(backups | wc -l | tr -d ' ')"
 assert_eq "zweiter Lauf: normale Vollsicherung neben dem Ursprung" "1 1" \
   "$(find "$BK" -maxdepth 1 -name 'komplett-ursprung-*.tar.gz' | wc -l | tr -d ' ') $(find "$BK" -maxdepth 1 -name 'komplett-[0-9]*.tar.gz' | wc -l | tr -d ' ')"
 second="$(backups | tail -n1)"
-assert_eq "zweiter Lauf: Sicherung enthält Zwischenstand" "-- zwischendurch" "$(cat "$BK/$second/.config/caelestia/hypr-vars.lua" 2>/dev/null)"
+assert_eq "zweiter Lauf: Sicherung enthält Zwischenstand" "-- zwischendurch" "$(cat "$BK/$second/.config/caelestia/hypr-user.lua" 2>/dev/null)"
 assert_eq "zweiter Lauf: shell.json bleibt" '{"zwischendurch":1}' "$(cat "$H/.config/caelestia/shell.json")"
 assert_eq "zweiter Lauf: jq nur einmal installiert" "1" "$(log_count "$H" "^pacman -S .*jq")"
 assert_eq "zweiter Lauf: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.config/hypr")"
@@ -256,14 +260,14 @@ assert_eq "zweiter Lauf: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.confi
 # --- uninstall.sh → Zustand vor Orchard ------------------------------------------
 run_uninstall "$H" --dry-run
 assert_eq "uninstall --dry-run: Exit 0" "0" "$RC"
-assert_eq "uninstall --dry-run: nichts geändert" "return {}" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
+assert_eq "uninstall --dry-run: nichts geändert" "-- user" "$(cat "$H/.config/caelestia/hypr-user.lua")"
 run_uninstall "$H"
 assert_eq "uninstall: Exit 0" "0" "$RC"
-assert_eq "uninstall: alte hypr-vars.lua wieder da" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua" 2>/dev/null)"
+assert_eq "uninstall: alte hypr-user.lua wieder da" "-- mein user" "$(cat "$H/.config/caelestia/hypr-user.lua" 2>/dev/null)"
+assert_eq "uninstall: hypr-vars.lua bleibt" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua" 2>/dev/null)"
 assert_eq "uninstall: des Nutzers shell.json bleibt mit seinen Änderungen" '{"zwischendurch":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
 assert_not_file "$H/.config/quickshell/caelestia"
 assert_not_file "$H/.config/caelestia/orchard.json"
-assert_not_file "$H/.config/caelestia/hypr-user.lua"
 assert_not_file "$H/.config/caelestia/hypr-vars.lua.vor-orchard"
 assert_not_file "$H/.config/caelestia/shell.json.vor-orchard"
 assert_not_file "$H/.config/caelestia/.orchard-erstlauf"
@@ -366,7 +370,7 @@ assert_not_file "$H/.config/quickshell/caelestia/modules"
 H="$TMP/h-sync-vorher"
 make_home "$H"
 ORCHARD_REPO="$REPO" ORCHARD_TARGET="$H" bash "$REPO/dev/sync.sh" >/dev/null 2>&1
-assert_eq "Sync vorher: Overlay angekommen" "return {}" "$(cat "$H/.config/caelestia/hypr-vars.lua")"
+assert_eq "Sync vorher: Overlay angekommen" "-- user" "$(cat "$H/.config/caelestia/hypr-user.lua")"
 assert_file "$H/.config/caelestia/.orchard-erstlauf"
 run_install "$H" --ja --ohne-bilder
 assert_eq "Sync vorher: install Exit 0" "0" "$RC"
@@ -572,7 +576,7 @@ RC=$?
 assert_eq "nur .bashrc: Zurücksetzen Exit 0" "0" "$RC"
 assert_eq "nur .bashrc: ~/.config wieder leer" "." "$(cd "$H/.config" && find . -print)"
 assert_eq "nur .bashrc: .bashrc wie vorher" "alias x=1" "$(cat "$H/.bashrc")"
-assert_eq "nur .bashrc: Orchard-Stand umbenannt" "return {}" "$(cat "$H"/.config.vor-zuruecksetzen-*/caelestia/hypr-vars.lua 2>/dev/null)"
+assert_eq "nur .bashrc: Orchard-Stand umbenannt" "-- user" "$(cat "$H"/.config.vor-zuruecksetzen-*/caelestia/hypr-user.lua 2>/dev/null)"
 
 # --- Sicherung scheitert ohne ~/.config: kein leerer Ordner bleibt zurück ----------------
 H="$TMP/h-leer-fail"
@@ -819,5 +823,123 @@ assert_eq "uninstall: Programme bleiben" "ja" "$(has "$OUT" "Mit orchard-apps in
 ORCHARD_LANG=en run_install "$H" --ja --ohne-bilder
 ORCHARD_LANG=en run_uninstall "$H"
 assert_eq "en: uninstall: Programme bleiben" "ja" "$(has "$OUT" "Apps installed with orchard-apps stay as well.")"
+
+# --- Apple-Stil: nach dem Verteilen angewendet, uninstall gibt alles genau zurück -------
+# Alles im Home außer den Sicherungen und leeren Ordnern.
+stand() {
+  (cd "$1" && find . -path ./.local/share/orchard-dots-backup -prune -o \( -type f -o -type l \) -exec cksum {} + | LC_ALL=C sort)
+}
+stil_von() { jq -r '.appearance.font.clock // "keiner"' "$1/.config/caelestia/shell.json" 2>/dev/null; }
+H="$TMP/h-stil"
+make_home "$H"
+echo "return {}" >"$H/.config/caelestia/hypr-vars.lua"
+mkdir -p "$H/.local/state/caelestia"
+echo '{"name":"gruvbox","flavour":"hard","mode":"dark","variant":"tonalspot","colours":{}}' >"$H/.local/state/caelestia/scheme.json"
+vorher="$(stand "$H")"
+run_install "$H" --dry-run
+assert_eq "Stil: Probelauf nennt ihn" "ja" "$(has "$OUT" "Stil: apple")"
+assert_eq "Stil: Probelauf ändert nichts" "$vorher" "$(stand "$H")"
+run_install "$H" --ja --ohne-bilder
+assert_eq "Stil: Exit 0" "0" "$RC"
+assert_eq "Stil: angewendet, Eigenes bleibt" "Inter 1" "$(stil_von "$H") $(jq .meins "$H/.config/caelestia/shell.json")"
+assert_eq "Stil: Meldung" "ja" "$(has "$OUT" "Stil apple ist aktiv")"
+assert_eq "Stil: Farben gesetzt" "$H/.local/share/orchard-style/schemes/apple" "$(jq -r .name "$H/.local/state/caelestia/scheme.json")"
+assert_eq "Stil: hypr-vars.lua eingesetzt" "1" "$(grep -c '^local leistung' "$H/.config/caelestia/hypr-vars.lua")"
+assert_file "$H/.local/bin/orchard-style"
+# Später von Hand geändert: weder Sync noch erneute Installation überschreiben das.
+jq '.appearance.font.clock = "Meine"' "$H/.config/caelestia/shell.json" >"$H/x" && mv "$H/x" "$H/.config/caelestia/shell.json"
+echo "-- von mir" >>"$H/.config/caelestia/hypr-vars.lua"
+ORCHARD_REPO="$REPO" ORCHARD_TARGET="$H" bash "$REPO/dev/sync.sh" >/dev/null 2>&1
+assert_eq "Stil: Sync lässt ihn stehen" "Meine -- von mir" "$(stil_von "$H") $(tail -n1 "$H/.config/caelestia/hypr-vars.lua")"
+sleep 1
+run_install "$H" --ja --ohne-bilder
+assert_eq "Stil: erneute Installation überschreibt nichts" "0 Meine -- von mir" "$RC $(stil_von "$H") $(tail -n1 "$H/.config/caelestia/hypr-vars.lua")"
+run_install "$H" --ja --ohne-bilder --style apple
+assert_eq "Stil: --style apple setzt ihn ausdrücklich neu" "0 Inter" "$RC $(stil_von "$H")"
+run_uninstall "$H" --dry-run
+assert_eq "Stil: uninstall --dry-run ändert nichts" "0 Inter" "$RC $(stil_von "$H")"
+run_uninstall "$H"
+assert_eq "Stil: uninstall Exit 0" "0" "$RC"
+assert_eq "Stil: uninstall stellt den Stand davor genau her" "$vorher" "$(stand "$H")"
+assert_eq "Stil: eigene hypr-vars.lua liegt in der Ablage" "-- von mir" "$(tail -n1 "$H"/.local/share/orchard-dots-backup/stil-*/hypr-vars.lua 2>/dev/null)"
+
+# --- Stil auf leerem Home: uninstall räumt alles weg ---
+H="$TMP/h-stil-leer"
+mkdir -p "$H"
+run_install "$H" --ja --ohne-bilder
+assert_eq "Stil leer: angewendet" "0 Inter" "$RC $(stil_von "$H")"
+run_uninstall "$H"
+assert_eq "Stil leer: nur Caelestias hypr/ bleibt" "0 ./.config/hypr/hyprland.lua" "$RC $(stand "$H" | awk '{print $3}')"
+
+# --- --kein-stil, abgewählter Stil ---
+for opt in --kein-stil --no-style; do
+  H="$TMP/h$opt"
+  make_home "$H"
+  run_install "$H" --ja --ohne-bilder "$opt"
+  assert_eq "$opt: kein Stil" "0 keiner nein" "$RC $(stil_von "$H") $([ -e "$H/.config/caelestia/.orchard-stil" ] && echo ja || echo nein)"
+done
+run_install "$H" --ja --ohne-bilder
+assert_eq "nach --no-style: spätere Installation wendet ihn nicht an" "0 keiner" "$RC $(stil_von "$H")"
+run_install "$H" --ja --ohne-bilder --stil apple
+assert_eq "nach --no-style: --stil apple schon" "0 Inter" "$RC $(stil_von "$H")"
+HOME="$H" PATH="$STUBS:$PATH" STUB_LOG="$H.log" bash "$H/.local/bin/orchard-style" standard >/dev/null 2>&1
+run_install "$H" --ja --ohne-bilder
+assert_eq "abgewählt mit standard: bleibt abgewählt" "0 keiner" "$RC $(stil_von "$H")"
+run_uninstall "$H"
+assert_not_file "$H/.local/share/orchard-style"
+
+# --- falsche Angaben ---
+H="$TMP/h-stil-falsch"
+make_home "$H"
+vorher="$(stand "$H")"
+for opts in "--stil" "--stil --ja" "--stil gibtsnicht --ja" "--stil ../x --ja" "--stil apple --kein-stil --ja"; do
+  # shellcheck disable=SC2086 # absichtlich in Wörter geteilt
+  run_install "$H" $opts
+  assert_eq "install.sh $opts: Exit 64, nichts geändert" "64 $vorher" "$RC $(stand "$H")"
+done
+
+# --- Stil scheitert: Installation läuft weiter ---
+H="$TMP/h-stil-kaputt"
+make_home "$H"
+echo '{"kaputt":' >"$H/.config/caelestia/shell.json"
+run_install "$H" --ja --ohne-bilder
+assert_eq "Stil scheitert: Installation fertig, mit Hinweis" "0 ja ja" "$RC $(has "$OUT" "Fertig!") $(has "$OUT" "Hinweis: Der Stil apple")"
+assert_eq "Stil scheitert: shell.json unverändert" '{"kaputt":' "$(cat "$H/.config/caelestia/shell.json")"
+
+# --- uninstall ohne orchard-style: abbrechen, statt die Sicherung des Stils zu löschen ---
+H="$TMP/h-stil-ohne"
+make_home "$H"
+run_install "$H" --ja --ohne-bilder
+mv "$REPO/home/.local/bin/orchard-style" "$TMP/weg"
+rm -f "$H/.local/bin/orchard-style"
+run_uninstall "$H"
+assert_eq "uninstall ohne orchard-style: Exit 1" "1" "$RC"
+assert_file "$H/.config/caelestia/.orchard-stil/vorher/shell.json"
+mv "$TMP/weg" "$REPO/home/.local/bin/orchard-style"
+run_uninstall "$H"
+assert_eq "uninstall danach: Stand davor" '0 {"meins":1}' "$RC $(cat "$H/.config/caelestia/shell.json")"
+
+# --- Sync und Stil schon vor der ersten Installation ---
+H="$TMP/h-stil-sync"
+mkdir -p "$H/.config/hypr"
+echo 'require("hypr-vars") -- /.config/caelestia/' >"$H/.config/hypr/hyprland.lua"
+ORCHARD_REPO="$REPO" ORCHARD_TARGET="$H" bash "$REPO/dev/sync.sh" >/dev/null 2>&1
+HOME="$H" ORCHARD_REPO="$REPO" PATH="$STUBS:$PATH" STUB_LOG="$H.log" bash "$H/.local/bin/orchard-style" apple >/dev/null 2>&1
+assert_eq "Sync+Stil vorher: aktiv" "Inter" "$(stil_von "$H")"
+run_install "$H" --ja --ohne-bilder
+run_uninstall "$H"
+assert_eq "Sync+Stil vorher: uninstall räumt die Einstellungen weg" "0 " "$RC $(stand "$H" | awk '{print $3}' | grep -E 'shell\.json|tokens|hypr-vars|scheme|orchard-stil|share/orchard-style')"
+
+# --- zuruecksetzen.sh holt auch die Farben zurück (scheme.json liegt nicht in ~/.config) ---
+H="$TMP/h-stil-reset"
+make_home "$H"
+mkdir -p "$H/.local/state/caelestia"
+echo '{"name":"nord","mode":"dark"}' >"$H/.local/state/caelestia/scheme.json"
+run_install "$H" --ja --ohne-bilder
+OUT="$(PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" STUB_LOG="$H.log" bash "$REPO/zuruecksetzen.sh" --ja 2>&1 </dev/null)"
+assert_eq "zuruecksetzen: Exit 0" "0" "$?"
+assert_eq "zuruecksetzen: alte Farben und shell.json" '{"name":"nord","mode":"dark"} {"meins":1}' \
+  "$(cat "$H/.local/state/caelestia/scheme.json") $(cat "$H/.config/caelestia/shell.json")"
+assert_eq "zuruecksetzen: nichts gelöscht" "1" "$(find "$H/.local/state/caelestia" -name 'scheme.json.vor-zuruecksetzen-*' | wc -l | tr -d ' ')"
 
 finish
