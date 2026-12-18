@@ -20,9 +20,14 @@
 # install.sh) und werden vom jetzigen Stand übernommen.
 #
 # Umgebung (vor allem für Tests):
+#   ORCHARD_LANG        de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
 #   ORCHARD_TEST_ROOT   Ersatz für $HOME
 #   ORCHARD_TTY         Woher die Antwort gelesen wird, Standard /dev/tty
 set -euo pipefail
+
+# Sprache: ORCHARD_LANG (de|en), sonst LC_ALL, LC_MESSAGES, LANG. msg "deutsch" "english"
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
 
 DRY=0
 JA=0
@@ -34,16 +39,16 @@ for arg in "$@"; do
     --ja) JA=1 ;;
     --neueste | --latest) NEUESTE=1 ;;
     -h | --help)
-      echo "Aufruf: zuruecksetzen.sh [--dry-run] [--ja] [--neueste | DATEI]"
+      msg "Aufruf: zuruecksetzen.sh [--dry-run] [--ja] [--neueste | DATEI]" "Usage: zuruecksetzen.sh [--dry-run] [--ja] [--latest | FILE]"
       exit 0
       ;;
     -*)
-      echo "Unbekannte Option: $arg" >&2
+      msg "Unbekannte Option: $arg" "Unknown option: $arg" >&2
       exit 64
       ;;
     *)
       if [ -n "$DATEI" ]; then
-        echo "Bitte nur eine Sicherung angeben." >&2
+        msg "Bitte nur eine Sicherung angeben." "Please give only one backup." >&2
         exit 64
       fi
       DATEI="$arg"
@@ -51,16 +56,17 @@ for arg in "$@"; do
   esac
 done
 if [ -n "$DATEI" ] && [ "$NEUESTE" -eq 1 ]; then
-  echo "Bitte entweder --neueste oder eine Datei angeben, nicht beides." >&2
+  msg "Bitte entweder --neueste oder eine Datei angeben, nicht beides." "Please give either --latest or a file, not both." >&2
   exit 64
 fi
 
-fehler() {
-  echo "Fehler: $*" >&2
+fehler() { # fehler "deutsch" "english"
+  msg "Fehler: $1" "Error: $2" >&2
   exit 1
 }
 
-[ "$(id -u)" != "0" ] || fehler "Bitte nicht als root oder mit sudo starten, sondern als normaler Benutzer."
+[ "$(id -u)" != "0" ] || fehler "Bitte nicht als root oder mit sudo starten, sondern als normaler Benutzer." \
+  "Please do not run this as root or with sudo, but as a normal user."
 
 HOME_DIR="${ORCHARD_TEST_ROOT:-$HOME}"
 TTY="${ORCHARD_TTY:-/dev/tty}"
@@ -97,24 +103,30 @@ komplett_liste() {
     printf '%s\n' "${name%.tar.gz}"
   done | LC_ALL=C sort | sed 's/$/.tar.gz/'
 }
-# datum_von <name>: „TT.MM.JJJJ HH:MM:SS Uhr“ aus dem Dateinamen, sonst „unbekannt“.
+# datum_von <name>: „TT.MM.JJJJ HH:MM:SS Uhr“ (englisch „JJJJ-MM-TT HH:MM:SS“) aus dem
+# Dateinamen, sonst „unbekannt“.
 datum_von() {
-  local d
-  d="$(printf '%s' "$1" | sed -n 's/^komplett-\(ursprung-\)\{0,1\}\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)-\([0-9]\{2\}\)\([0-9]\{2\}\)\([0-9]\{2\}\).*/\4.\3.\2 \5:\6:\7 Uhr/p')"
-  echo "${d:-unbekannt}"
+  local d form
+  form="$(msg '\4.\3.\2 \5:\6:\7 Uhr' '\2-\3-\4 \5:\6:\7')"
+  d="$(printf '%s' "$1" | sed -n 's/^komplett-\(ursprung-\)\{0,1\}\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)-\([0-9]\{2\}\)\([0-9]\{2\}\)\([0-9]\{2\}\).*/'"$form"'/p')"
+  if [ -n "$d" ]; then printf '%s\n' "$d"; else msg "unbekannt" "unknown"; fi
 }
 
 # --- 1. Sicherung wählen und prüfen ------------------------------------------------
 URSPRUNG="$(komplett_liste komplett-ursprung- | tail -n1)"
 NORMAL_NEUESTE="$(komplett_liste komplett- | tail -n1)"
 HINWEIS=""
+HINWEIS_EN=""
 if [ -n "$DATEI" ]; then
-  [ -f "$DATEI" ] || fehler "Die Sicherung $DATEI gibt es nicht."
-  ORDNER="$(cd "$(dirname "$DATEI")" && pwd)" || fehler "Der Ordner von $DATEI ist nicht erreichbar – nichts geändert."
+  [ -f "$DATEI" ] || fehler "Die Sicherung $DATEI gibt es nicht." "The backup $DATEI does not exist."
+  ORDNER="$(cd "$(dirname "$DATEI")" && pwd)" || fehler "Der Ordner von $DATEI ist nicht erreichbar – nichts geändert." \
+    "The folder of $DATEI is not accessible – nothing changed."
   ARCHIV="$ORDNER/$(basename "$DATEI")"
 elif [ "$NEUESTE" -eq 1 ]; then
   [ -n "$NORMAL_NEUESTE" ] || fehler "Keine normale Vollsicherung gefunden (gesucht: $BACKUP_ROOT/komplett-*.tar.gz). Nichts geändert.
-Ohne --neueste wird der Ursprung genommen, falls vorhanden."
+Ohne --neueste wird der Ursprung genommen, falls vorhanden." \
+    "No regular full backup found (looked for: $BACKUP_ROOT/komplett-*.tar.gz). Nothing changed.
+Without --latest the original backup is used, if there is one."
   ARCHIV="$BACKUP_ROOT/$NORMAL_NEUESTE"
 elif [ -n "$URSPRUNG" ]; then
   ARCHIV="$BACKUP_ROOT/$URSPRUNG"
@@ -122,15 +134,20 @@ elif [ -n "$NORMAL_NEUESTE" ]; then
   # Ältere Installationen kannten noch keinen Ursprung.
   ARCHIV="$BACKUP_ROOT/$NORMAL_NEUESTE"
   HINWEIS="Kein Ursprung (komplett-ursprung-*) gefunden – nehme die neueste Vollsicherung."
+  HINWEIS_EN="No original backup (komplett-ursprung-*) found – using the latest full backup."
 else
   fehler "Keine Vollsicherung gefunden (gesucht: $BACKUP_ROOT/komplett-*.tar.gz).
-Sie entsteht bei jeder Installation mit install.sh. Nichts geändert."
+Sie entsteht bei jeder Installation mit install.sh. Nichts geändert." \
+    "No full backup found (looked for: $BACKUP_ROOT/komplett-*.tar.gz).
+install.sh creates one with every installation. Nothing changed."
 fi
 
 liste="$(tar -tzf "$ARCHIV" 2>/dev/null)" ||
   fehler "Die Sicherung $ARCHIV ist beschädigt (tar kann sie nicht lesen) – nichts geändert.
-Andere Sicherung wählen: zuruecksetzen.sh --dry-run zeigt alle, dann zuruecksetzen.sh <DATEI>"
-[ -n "$liste" ] || fehler "Die Sicherung $ARCHIV ist leer – nichts geändert."
+Andere Sicherung wählen: zuruecksetzen.sh --dry-run zeigt alle, dann zuruecksetzen.sh <DATEI>" \
+    "The backup $ARCHIV is damaged (tar cannot read it) – nothing changed.
+To choose another backup: zuruecksetzen.sh --dry-run lists them all, then zuruecksetzen.sh <FILE>"
+[ -n "$liste" ] || fehler "Die Sicherung $ARCHIV ist leer – nichts geändert." "The backup $ARCHIV is empty – nothing changed."
 
 # Jeder Eintrag muss relativ sein, darf kein „..“ enthalten und muss unter einem der
 # erlaubten Namen liegen – sonst könnte das Entpacken außerhalb von ~/.config schreiben.
@@ -139,13 +156,17 @@ while IFS= read -r e; do
   e="${e#./}"
   case "$e" in
     /* | .. | ../* | */.. | */../*)
-      fehler "Die Sicherung enthält einen unsicheren Eintrag ($e) – abgebrochen, nichts geändert."
+      fehler "Die Sicherung enthält einen unsicheren Eintrag ($e) – abgebrochen, nichts geändert." \
+        "The backup contains an unsafe entry ($e) – cancelled, nothing changed."
       ;;
   esac
   top="${e%%/*}"
   case " $ERLAUBT " in
     *" $top "*) ;;
-    *) fehler "Die Sicherung enthält einen unsicheren Eintrag ($e) – abgebrochen, nichts geändert." ;;
+    *)
+      fehler "Die Sicherung enthält einen unsicheren Eintrag ($e) – abgebrochen, nichts geändert." \
+        "The backup contains an unsafe entry ($e) – cancelled, nothing changed."
+      ;;
   esac
   case " $OBEN " in
     *" $top "*) ;;
@@ -172,48 +193,51 @@ NACH=".vor-zuruecksetzen$ENDE"
 HALB=".entpacken-fehlgeschlagen$ENDE"
 
 # --- 2. Plan -------------------------------------------------------------------------
-echo "Orchard – Zurücksetzen auf eine Vollsicherung"
+msg "Orchard – Zurücksetzen auf eine Vollsicherung" "Orchard – reset to a full backup"
 echo
-echo "Vorhandene Vollsicherungen in $BACKUP_ROOT:"
+msg "Vorhandene Vollsicherungen in $BACKUP_ROOT:" "Full backups in $BACKUP_ROOT:"
 gefunden=0
 while IFS= read -r name; do
   [ -n "$name" ] || continue
   gefunden=1
-  art="normal"
-  case "$name" in komplett-ursprung-*) art="Ursprung, Stand vor Orchard" ;; esac
+  art="$(msg "normal" "regular")"
+  case "$name" in komplett-ursprung-*) art="$(msg "Ursprung, Stand vor Orchard" "original, state before Orchard")" ;; esac
   marke=""
-  [ "$BACKUP_ROOT/$name" = "$ARCHIV" ] && marke="   <-- wird verwendet"
-  echo "  $name  ($art, vom $(datum_von "$name"), $(du -h "$BACKUP_ROOT/$name" | cut -f1))$marke"
+  [ "$BACKUP_ROOT/$name" = "$ARCHIV" ] && marke="   <-- $(msg "wird verwendet" "will be used")"
+  echo "  $name  ($art, $(msg "vom" "from") $(datum_von "$name"), $(du -h "$BACKUP_ROOT/$name" | cut -f1))$marke"
 done <<<"$(komplett_liste komplett-ursprung-; komplett_liste komplett-)"
-[ "$gefunden" -eq 1 ] || echo "  (keine)"
+[ "$gefunden" -eq 1 ] || msg "  (keine)" "  (none)"
 case "$ARCHIV" in
   "$BACKUP_ROOT"/komplett-*) ;;
-  *) echo "Verwendet wird: $ARCHIV ($(du -h "$ARCHIV" | cut -f1))" ;;
+  *) echo "$(msg "Verwendet wird:" "Will be used:") $ARCHIV ($(du -h "$ARCHIV" | cut -f1))" ;;
 esac
-[ -z "$HINWEIS" ] || echo "Hinweis: $HINWEIS"
+[ -z "$HINWEIS" ] || msg "Hinweis: $HINWEIS" "Note: $HINWEIS_EN"
 echo
-echo "Das passiert:"
+msg "Das passiert:" "What will happen:"
 for top in $OBEN; do
   if [ -e "$HOME_DIR/$top" ] || [ -L "$HOME_DIR/$top" ]; then
-    echo "  ~/$top wird umbenannt in ~/$top$NACH (nichts wird gelöscht)"
+    msg "  ~/$top wird umbenannt in ~/$top$NACH (nichts wird gelöscht)" "  ~/$top is renamed to ~/$top$NACH (nothing is deleted)"
   fi
 done
-echo "  Die Sicherung wird nach ~ entpackt ($OBEN)."
+msg "  Die Sicherung wird nach ~ entpackt ($OBEN)." "  The backup is unpacked to ~ ($OBEN)."
 case " $OBEN " in
-  *" .config "*) echo "  Browserprofile ($BROWSER) sind nicht in der Sicherung; sie werden vom jetzigen Stand übernommen." ;;
-  *) echo "  ~/.config ist nicht in dieser Sicherung und bleibt, wie es ist." ;;
+  *" .config "*)
+    msg "  Browserprofile ($BROWSER) sind nicht in der Sicherung; sie werden vom jetzigen Stand übernommen." \
+      "  Browser profiles ($BROWSER) are not in the backup; they are kept from the current state."
+    ;;
+  *) msg "  ~/.config ist nicht in dieser Sicherung und bleibt, wie es ist." "  ~/.config is not in this backup and stays as it is." ;;
 esac
-echo "  Pakete, ~/.local/share und die Login-Shell bleiben, wie sie sind."
+msg "  Pakete, ~/.local/share und die Login-Shell bleiben, wie sie sind." "  Packages, ~/.local/share and the login shell stay as they are."
 echo
 
 if [ "$DRY" -eq 1 ]; then
-  echo "Probelauf – nichts geändert"
+  msg "Probelauf – nichts geändert" "Dry run – nothing changed"
   exit 0
 fi
 
 # --- 3. Rückfrage --------------------------------------------------------------------
 if [ "$JA" -eq 0 ]; then
-  printf 'Fortfahren? [j/N] '
+  printf '%s' "$(msg "Fortfahren? [j/N] " "Continue? [y/N] ")"
   ans=""
   if { read -r ans <"$TTY"; } 2>/dev/null; then
     :
@@ -221,12 +245,13 @@ if [ "$JA" -eq 0 ]; then
     :
   else
     echo
-    fehler "Keine Eingabe möglich (kein Terminal). Starte den Befehl in einem Terminal oder hänge --ja an."
+    fehler "Keine Eingabe möglich (kein Terminal). Starte den Befehl in einem Terminal oder hänge --ja an." \
+      "No input possible (no terminal). Run the command in a terminal or add --ja."
   fi
   case "$ans" in
     j | J | ja | Ja | JA | y | Y | yes) ;;
     *)
-      echo "Abgebrochen – nichts geändert."
+      msg "Abgebrochen – nichts geändert." "Cancelled – nothing changed."
       exit 0
       ;;
   esac
@@ -243,8 +268,10 @@ zurueckbenennen() {
     if [ -e "$HOME_DIR/$top" ] || [ -L "$HOME_DIR/$top" ] ||
       ! mv "$HOME_DIR/$top$NACH" "$HOME_DIR/$top" 2>/dev/null; then
       ZURUECK_OK=0
-      echo "Achtung: ~/$top ließ sich nicht zurückbenennen. Dein vorheriger Stand liegt sicher in ~/$top$NACH." >&2
-      echo "  Von Hand zurückholen (wenn ~/$top nicht mehr da ist): mv ~/$top$NACH ~/$top" >&2
+      msg "Achtung: ~/$top ließ sich nicht zurückbenennen. Dein vorheriger Stand liegt sicher in ~/$top$NACH." \
+        "Warning: ~/$top could not be renamed back. Your previous state is safe in ~/$top$NACH." >&2
+      msg "  Von Hand zurückholen (wenn ~/$top nicht mehr da ist): mv ~/$top$NACH ~/$top" \
+        "  To get it back by hand (once ~/$top is gone): mv ~/$top$NACH ~/$top" >&2
     fi
   done
 }
@@ -252,14 +279,14 @@ for top in $OBEN; do
   if [ -e "$HOME_DIR/$top" ] || [ -L "$HOME_DIR/$top" ]; then
     if ! mv "$HOME_DIR/$top" "$HOME_DIR/$top$NACH"; then
       zurueckbenennen
-      fehler "Umbenennen von ~/$top fehlgeschlagen – nichts geändert."
+      fehler "Umbenennen von ~/$top fehlgeschlagen – nichts geändert." "Renaming ~/$top failed – nothing changed."
     fi
     VERSCHOBEN="${VERSCHOBEN:+$VERSCHOBEN }$top"
   fi
 done
 
 # --- 5. Entpacken (bei Fehler: Rollback) ----------------------------------------------
-echo "Entpacke die Sicherung …"
+msg "Entpacke die Sicherung …" "Unpacking the backup …"
 if ! tar -xzf "$ARCHIV" -C "$HOME_DIR"; then
   # Nichts löschen: Das halb Entpackte wird beschreibbar gemacht (falls darin
   # schreibgeschützte Ordner sind) und zur Seite gelegt, dann kommt der alte Stand zurück.
@@ -267,17 +294,20 @@ if ! tar -xzf "$ARCHIV" -C "$HOME_DIR"; then
     if [ -e "$HOME_DIR/$top" ] || [ -L "$HOME_DIR/$top" ]; then
       chmod -R u+w "$HOME_DIR/$top" 2>/dev/null || true
       if mv "$HOME_DIR/$top" "$HOME_DIR/$top$HALB" 2>/dev/null; then
-        echo "Halb Entpacktes zur Seite gelegt: ~/$top$HALB (kann gelöscht werden)" >&2
+        msg "Halb Entpacktes zur Seite gelegt: ~/$top$HALB (kann gelöscht werden)" \
+          "Partly unpacked files moved aside: ~/$top$HALB (can be deleted)" >&2
       else
-        echo "Achtung: Das halb Entpackte ~/$top ließ sich nicht zur Seite legen." >&2
+        msg "Achtung: Das halb Entpackte ~/$top ließ sich nicht zur Seite legen." \
+          "Warning: The partly unpacked ~/$top could not be moved aside." >&2
       fi
     fi
   done
   zurueckbenennen
   if [ "$ZURUECK_OK" -eq 1 ]; then
-    fehler "Entpacken fehlgeschlagen. Der vorherige Stand ist zurückgeholt."
+    fehler "Entpacken fehlgeschlagen. Der vorherige Stand ist zurückgeholt." "Unpacking failed. The previous state has been restored."
   fi
-  fehler "Entpacken fehlgeschlagen. Der vorherige Stand ist nicht verloren, aber noch nicht zurück – bitte die mv-Befehle oben ausführen."
+  fehler "Entpacken fehlgeschlagen. Der vorherige Stand ist nicht verloren, aber noch nicht zurück – bitte die mv-Befehle oben ausführen." \
+    "Unpacking failed. The previous state is not lost, but not back yet either – please run the mv commands above."
 fi
 
 # --- 6. Browserprofile vom jetzigen Stand übernehmen ------------------------------------
@@ -287,11 +317,13 @@ case " $VERSCHOBEN " in
       alt="$HOME_DIR/.config$NACH/$b"
       if [ ! -e "$alt" ] && [ ! -L "$alt" ]; then continue; fi
       if [ -e "$HOME_DIR/.config/$b" ] || [ -L "$HOME_DIR/.config/$b" ]; then
-        echo "Hinweis: ~/.config/$b kam aus der Sicherung. Dein jetziges Profil ist in ~/.config$NACH/$b geblieben."
+        msg "Hinweis: ~/.config/$b kam aus der Sicherung. Dein jetziges Profil ist in ~/.config$NACH/$b geblieben." \
+          "Note: ~/.config/$b came from the backup. Your current profile stayed in ~/.config$NACH/$b."
       elif mv "$alt" "$HOME_DIR/.config/$b"; then
-        echo "Browserprofil übernommen: ~/.config/$b"
+        msg "Browserprofil übernommen: ~/.config/$b" "Browser profile kept: ~/.config/$b"
       else
-        echo "Hinweis: ~/.config/$b ließ sich nicht übernehmen; es liegt weiter in ~/.config$NACH/$b."
+        msg "Hinweis: ~/.config/$b ließ sich nicht übernehmen; es liegt weiter in ~/.config$NACH/$b." \
+          "Note: ~/.config/$b could not be moved over; it is still in ~/.config$NACH/$b."
       fi
     done
     ;;
@@ -301,11 +333,13 @@ esac
 echo
 case " $VERSCHOBEN " in
   *" .config "*)
-    echo "Fertig. Abmelden und neu anmelden (oder neu starten). Der Stand vor dem Zurücksetzen liegt in ~/.config$NACH."
+    msg "Fertig. Abmelden und neu anmelden (oder neu starten). Der Stand vor dem Zurücksetzen liegt in ~/.config$NACH." \
+      "Done. Log out and back in (or reboot). The state before the reset is in ~/.config$NACH."
     ;;
-  *) echo "Fertig. Abmelden und neu anmelden (oder neu starten)." ;;
+  *) msg "Fertig. Abmelden und neu anmelden (oder neu starten)." "Done. Log out and back in (or reboot)." ;;
 esac
 for top in $VERSCHOBEN; do
-  [ "$top" = ".config" ] || echo "Die alte ~/$top liegt in ~/$top$NACH."
+  [ "$top" = ".config" ] || msg "Die alte ~/$top liegt in ~/$top$NACH." "The old ~/$top is in ~/$top$NACH."
 done
-echo "Zurückgesetzt ist nur, was in der Sicherung stand ($OBEN). Pakete, ~/.local/share und die Login-Shell bleiben; die Login-Shell zurück auf bash: chsh -s /bin/bash"
+msg "Zurückgesetzt ist nur, was in der Sicherung stand ($OBEN). Pakete, ~/.local/share und die Login-Shell bleiben; die Login-Shell zurück auf bash: chsh -s /bin/bash" \
+  "Only what was in the backup has been reset ($OBEN). Packages, ~/.local/share and the login shell stay; to set the login shell back to bash: chsh -s /bin/bash"

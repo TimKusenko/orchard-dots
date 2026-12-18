@@ -21,6 +21,7 @@ Der Befehl
 - zeigt vorher, welche Pakete und Dateien betroffen sind, und fragt „Fortfahren? [j/N]“,
 - installiert fehlende Pakete (`sudo pacman`, Caelestia per `yay`) und richtet Caelestia mit `caelestia install` ein, falls das noch nicht passiert ist,
 - sichert vorhandene Dateien nach `~/.local/share/orchard-dots-backup/<Zeitpunkt>/` und verteilt dann Shell, Einstellungen und Werkzeuge (`~/.config/hypr/` bleibt unberührt),
+- bietet ein Auswahlmenü mit Programmen an (Enter = keine),
 - lädt die Serpantinum-Hintergrundbilder nach `~/Pictures/Wallpapers/serpantinum`.
 
 Optionen werden hinten angehängt, zum Beispiel der Probelauf:
@@ -33,7 +34,9 @@ Das `install.sh` vor der Option gehört dazu: Bei `bash -c "…"` ist das erste 
 
 - `--dry-run` – nur anzeigen, was passieren würde (nichts ändern),
 - `--ohne-bilder` – Hintergrundbilder überspringen (`… install.sh --ohne-bilder`),
-- `--ja` – nicht nachfragen.
+- `--apps firefox,chrome` – diese Programme ohne Menü mitinstallieren,
+- `--keine-apps` (oder `--no-apps`) – keine Programme anbieten,
+- `--ja` – nicht nachfragen (Programme dann nur mit `--apps`).
 
 Rückgängig machen: `bash ~/.local/share/orchard-dots/uninstall.sh` (stellt die Sicherung von vor Orchard wieder her; Pakete und Bilder bleiben).
 
@@ -89,6 +92,12 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 - Gesichert wird nur beim allerersten Sync; später neu hinzugefügte Overlay-Dateien überschreiben vorhandene Dateien ohne Sicherung.
 - `~/.config/hypr/` wird **nie** angefasst – das gehört Caelestia.
 - Ändert sich eine `hypr-*.lua`, lädt der Sync Hyprland per `hyprctl reload` neu; Quickshell lädt selbst neu.
+
+## Programme
+
+`orchard-apps` zeigt Programme wie Firefox, Chrome oder LibreOffice zur Auswahl und installiert sie (Arch-Repos per `sudo pacman`, AUR per `yay`). Der Installer öffnet das Menü einmal, später geht es jederzeit mit `~/.local/bin/orchard-apps`. Ohne Menü: `orchard-apps --apps firefox,chrome`; alle Programme zeigt `orchard-apps --liste`. Die Liste steht in `packages/apps.txt`.
+
+Alle Skripte sprechen Deutsch oder Englisch, je nach Systemsprache; `ORCHARD_LANG=de` oder `ORCHARD_LANG=en` legt sie fest.
 
 ## Hintergrundbilder
 

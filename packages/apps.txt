@@ -1,0 +1,22 @@
+# Orchard – Programme zur Auswahl (orchard-apps, install.sh --apps)
+# Eine Zeile pro Programm: kategorie|id|Anzeigename|quelle|paket
+# quelle: repo (offizielle Arch-Repos, sudo pacman) oder aur (yay)
+Browser|firefox|Firefox|repo|firefox
+Browser|chromium|Chromium|repo|chromium
+Browser|chrome|Google Chrome|aur|google-chrome
+Browser|brave|Brave|aur|brave-bin
+Code|vscode-oss|Code - OSS|repo|code
+Code|vscode|Visual Studio Code|aur|visual-studio-code-bin
+Chat|discord|Discord|repo|discord
+Chat|telegram|Telegram|repo|telegram-desktop
+Chat|signal|Signal|repo|signal-desktop
+Medien|vlc|VLC|repo|vlc
+Medien|mpv|mpv|repo|mpv
+Medien|spotify|Spotify|repo|spotify-launcher
+Medien|obs|OBS Studio|repo|obs-studio
+Büro|libreoffice|LibreOffice|repo|libreoffice-fresh
+Büro|obsidian|Obsidian|repo|obsidian
+Büro|thunderbird|Thunderbird|repo|thunderbird
+Grafik|gimp|GIMP|repo|gimp
+Grafik|inkscape|Inkscape|repo|inkscape
+Werkzeuge|keepassxc|KeePassXC|repo|keepassxc

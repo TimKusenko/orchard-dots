@@ -2,7 +2,7 @@
 # Orchard – Installation mit einem Befehl (wie bei Serpantinum):
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 #
-#   install.sh [--dry-run] [--ja] [--ohne-bilder]
+#   install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LISTE | --keine-apps]
 #
 # Läuft per curl (dann wird das Repo nach ~/.local/share/orchard-dots geklont und das
 # Skript von dort neu gestartet) oder direkt aus einem Checkout.
@@ -11,7 +11,12 @@
 # komplett-ursprung-<Zeitpunkt>.tar.gz, die nie gelöscht wird); zuruecksetzen.sh holt den
 # Stand zurück und liegt dafür auch in ~/.local/share/orchard-dots-backup/.
 #
+# Nach dem Verteilen kann man Programme auswählen (home/.local/bin/orchard-apps):
+#   --apps firefox,chrome   ohne Menü; --keine-apps (oder --no-apps) überspringt das.
+#   Mit --ja ohne --apps werden keine Programme installiert.
+#
 # Umgebung (vor allem für Tests):
+#   ORCHARD_LANG          de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
 #   ORCHARD_TEST_ROOT     Ersatz für $HOME
 #   ORCHARD_HOME          Klon-Ziel, Standard ~/.local/share/orchard-dots
 #   ORCHARD_REPO_URL      Standard https://github.com/TimKusenko/orchard-dots.git
@@ -19,27 +24,63 @@
 #   ORCHARD_TTY           Woher die Antwort gelesen wird, Standard /dev/tty
 set -euo pipefail
 
+# Sprache: ORCHARD_LANG (de|en), sonst LC_ALL, LC_MESSAGES, LANG. msg "deutsch" "english"
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+
 DRY=0
 JA=0
 OHNE_BILDER=0
+APPS=""
+KEINE_APPS=0
+APPS_WERT=0 # 1 = das nächste Wort ist die Liste zu --apps ("$@" bleibt für den Neustart ganz)
 for arg in "$@"; do
+  if [ "$APPS_WERT" -eq 1 ]; then
+    case "$arg" in "" | -*) break ;; esac
+    APPS="$arg"
+    APPS_WERT=0
+    continue
+  fi
   case "$arg" in
+    --apps) APPS_WERT=1 ;;
+    --keine-apps | --no-apps) KEINE_APPS=1 ;;
     --dry-run) DRY=1 ;;
     --ja) JA=1 ;;
     --ohne-bilder) OHNE_BILDER=1 ;;
     -h | --help)
-      echo "Aufruf: install.sh [--dry-run] [--ja] [--ohne-bilder]"
+      msg "Aufruf: install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LISTE | --keine-apps]
+
+  --dry-run      nur anzeigen, nichts ändern
+  --ja           nicht nachfragen
+  --ohne-bilder  Hintergrundbilder überspringen
+  --apps LISTE   diese Programme mitinstallieren, z. B. --apps firefox,chrome
+  --keine-apps   keine Programme anbieten (auch --no-apps)" \
+        "Usage: install.sh [--dry-run] [--ja] [--ohne-bilder] [--apps LIST | --no-apps]
+
+  --dry-run      only show, change nothing
+  --ja           do not ask for confirmation
+  --ohne-bilder  skip the wallpapers
+  --apps LIST    also install these apps, e.g. --apps firefox,chrome
+  --no-apps      do not offer any apps (also --keine-apps)"
       exit 0
       ;;
     *)
-      echo "Unbekannte Option: $arg" >&2
+      msg "Unbekannte Option: $arg" "Unknown option: $arg" >&2
       exit 64
       ;;
   esac
 done
+if [ "$APPS_WERT" -eq 1 ]; then
+  msg "--apps braucht eine Liste, z. B. --apps firefox,chrome" "--apps needs a list, e.g. --apps firefox,chrome" >&2
+  exit 64
+fi
+if [ -n "$APPS" ] && [ "$KEINE_APPS" -eq 1 ]; then
+  msg "Bitte entweder --apps oder --keine-apps angeben, nicht beides." "Please use either --apps or --no-apps, not both." >&2
+  exit 64
+fi
 
-fehler() {
-  echo "Fehler: $*" >&2
+fehler() { # fehler "deutsch" "english"
+  msg "Fehler: $1" "Error: $2" >&2
   exit 1
 }
 
@@ -86,10 +127,13 @@ fi
 
 # --- 1. Prüfungen --------------------------------------------------------------
 if [ "$(id -u)" = "0" ]; then
-  fehler "Bitte nicht als root oder mit sudo starten, sondern als normaler Benutzer. Das Skript fragt selbst nach sudo, wo es nötig ist."
+  fehler "Bitte nicht als root oder mit sudo starten, sondern als normaler Benutzer. Das Skript fragt selbst nach sudo, wo es nötig ist." \
+    "Please do not run this as root or with sudo, but as a normal user. The script asks for sudo itself where it is needed."
 fi
-[ -f "$ARCH_RELEASE" ] || fehler "Orchard ist nur für Arch Linux gedacht ($ARCH_RELEASE fehlt)."
-command -v git >/dev/null 2>&1 || fehler "git fehlt. Installieren mit: sudo pacman -S --needed git"
+[ -f "$ARCH_RELEASE" ] || fehler "Orchard ist nur für Arch Linux gedacht ($ARCH_RELEASE fehlt)." \
+  "Orchard is for Arch Linux only ($ARCH_RELEASE is missing)."
+command -v git >/dev/null 2>&1 || fehler "git fehlt. Installieren mit: sudo pacman -S --needed git" \
+  "git is missing. Install it with: sudo pacman -S --needed git"
 
 # --- 2. Checkout ---------------------------------------------------------------
 complete_checkout() { [ -f "$1/install.sh" ] && [ -f "$1/dev/sync.sh" ] && [ -f "$1/packages/pacman.txt" ]; }
@@ -101,25 +145,32 @@ if [ -n "$SELF" ] && [ -f "$SELF" ]; then
 fi
 # Schutz vor einer Endlosschleife: nach dem Neustart aus dem Klon muss ein Checkout da sein.
 if [ -z "$REPO" ] && [ -n "${ORCHARD_REEXEC:-}" ]; then
-  fehler "$ORCHARD_HOME ist unvollständig (dev/sync.sh oder packages/pacman.txt fehlt)."
+  fehler "$ORCHARD_HOME ist unvollständig (dev/sync.sh oder packages/pacman.txt fehlt)." \
+    "$ORCHARD_HOME is incomplete (dev/sync.sh or packages/pacman.txt is missing)."
 fi
 if [ -z "$REPO" ]; then
   if [ -d "$ORCHARD_HOME/.git" ]; then
-    echo "Aktualisiere $ORCHARD_HOME …"
-    git -C "$ORCHARD_HOME" pull --ff-only || fehler "Aktualisieren von $ORCHARD_HOME fehlgeschlagen."
+    msg "Aktualisiere $ORCHARD_HOME …" "Updating $ORCHARD_HOME …"
+    git -C "$ORCHARD_HOME" pull --ff-only || fehler "Aktualisieren von $ORCHARD_HOME fehlgeschlagen." \
+      "Updating $ORCHARD_HOME failed."
   elif [ -e "$ORCHARD_HOME" ]; then
-    fehler "$ORCHARD_HOME existiert, ist aber kein git-Klon. Bitte umbenennen und erneut starten."
+    fehler "$ORCHARD_HOME existiert, ist aber kein git-Klon. Bitte umbenennen und erneut starten." \
+      "$ORCHARD_HOME exists but is not a git clone. Please rename it and start again."
   else
-    echo "Lade Orchard nach $ORCHARD_HOME …"
+    msg "Lade Orchard nach $ORCHARD_HOME …" "Downloading Orchard to $ORCHARD_HOME …"
     mkdir -p "$(dirname "$ORCHARD_HOME")"
-    git clone "$REPO_URL" "$ORCHARD_HOME" || fehler "Herunterladen von $REPO_URL fehlgeschlagen. Besteht eine Internetverbindung?
-Ist das Repo noch privat, geht es nur mit Anmeldung bei GitHub:
-  sudo pacman -S --needed github-cli
+    MIT_GH="  sudo pacman -S --needed github-cli
   gh auth login
   gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots && bash ~/.local/share/orchard-dots/install.sh"
+    git clone "$REPO_URL" "$ORCHARD_HOME" || fehler "Herunterladen von $REPO_URL fehlgeschlagen. Besteht eine Internetverbindung?
+Ist das Repo noch privat, geht es nur mit Anmeldung bei GitHub:
+$MIT_GH" "Downloading $REPO_URL failed. Is there an internet connection?
+If the repo is still private, it only works after signing in to GitHub:
+$MIT_GH"
   fi
   complete_checkout "$ORCHARD_HOME" ||
-    fehler "$ORCHARD_HOME ist unvollständig (install.sh, dev/sync.sh oder packages/pacman.txt fehlt)."
+    fehler "$ORCHARD_HOME ist unvollständig (install.sh, dev/sync.sh oder packages/pacman.txt fehlt)." \
+      "$ORCHARD_HOME is incomplete (install.sh, dev/sync.sh or packages/pacman.txt is missing)."
   export ORCHARD_REEXEC=1
   exec bash "$ORCHARD_HOME/install.sh" "$@"
 fi
@@ -159,52 +210,73 @@ targets() {
   while IFS= read -r r; do echo ".local/bin/$r"; done < <(files_in "$REPO/home/.local/bin")
 }
 
-echo "Orchard-Installation"
+msg "Orchard-Installation" "Orchard installation"
 echo
-echo "Pakete:"
+msg "Pakete:" "Packages:"
 if [ "${#MISSING_REPO[@]}" -gt 0 ]; then
-  echo "  aus den Arch-Repos (sudo pacman): ${MISSING_REPO[*]}"
+  msg "  aus den Arch-Repos (sudo pacman): ${MISSING_REPO[*]}" "  from the Arch repos (sudo pacman): ${MISSING_REPO[*]}"
 fi
 if [ "${#MISSING_AUR[@]}" -gt 0 ]; then
-  echo "  aus dem AUR (yay): ${MISSING_AUR[*]}"
+  msg "  aus dem AUR (yay): ${MISSING_AUR[*]}" "  from the AUR (yay): ${MISSING_AUR[*]}"
 fi
 if [ "${#MISSING_REPO[@]}" -eq 0 ] && [ "${#MISSING_AUR[@]}" -eq 0 ]; then
-  echo "  alle schon installiert"
+  msg "  alle schon installiert" "  all installed already"
 fi
 echo
-echo "Ziele (vorhandene werden vorher nach ~/.local/share/orchard-dots-backup/ gesichert):"
+msg "Ziele (vorhandene werden vorher nach ~/.local/share/orchard-dots-backup/ gesichert):" \
+  "Targets (existing ones are backed up to ~/.local/share/orchard-dots-backup/ first):"
 echo "  ~/.config/quickshell/caelestia/"
 while IFS= read -r r; do
   if is_user_setting ".config/caelestia/$r"; then
-    echo "  ~/.config/caelestia/$r (deine Einstellungen: nur angelegt, wenn sie fehlt)"
+    msg "  ~/.config/caelestia/$r (deine Einstellungen: nur angelegt, wenn sie fehlt)" \
+      "  ~/.config/caelestia/$r (your settings: only created if missing)"
   else
     echo "  ~/.config/caelestia/$r"
   fi
 done < <(files_in "$REPO/overlay/caelestia")
 while IFS= read -r r; do echo "  ~/.local/bin/$r"; done < <(files_in "$REPO/home/.local/bin")
-if [ "$OHNE_BILDER" -eq 0 ]; then echo "  ~/Pictures/Wallpapers/serpantinum (Hintergrundbilder, ca. 190 MB)"; fi
-echo "  ~/.config/hypr/ bleibt unberührt."
+if [ "$OHNE_BILDER" -eq 0 ]; then
+  msg "  ~/Pictures/Wallpapers/serpantinum (Hintergrundbilder, ca. 190 MB)" "  ~/Pictures/Wallpapers/serpantinum (wallpapers, about 190 MB)"
+fi
+msg "  ~/.config/hypr/ bleibt unberührt." "  ~/.config/hypr/ is not touched."
 echo
 
 NEED_YAY=0
 [ "${#MISSING_AUR[@]}" -gt 0 ] && NEED_YAY=1
+YAY_BEFEHLE="  sudo pacman -S --needed git base-devel
+  git clone https://aur.archlinux.org/yay.git && cd yay && makepkg -si"
 YAY_HINT="yay fehlt. Installiere es zuerst nach docs/ACER-INSTALLATION.md, Schritt 5 (als normaler Benutzer, nie mit sudo):
-  sudo pacman -S --needed git base-devel
-  git clone https://aur.archlinux.org/yay.git && cd yay && makepkg -si
+$YAY_BEFEHLE
 Danach den Installationsbefehl erneut starten."
+YAY_HINT_EN="yay is missing. Install it first (as a normal user, never with sudo):
+$YAY_BEFEHLE
+Then run the install command again."
+# Was in Schritt 7b mit den Programmen passiert: liste, menue oder keine.
+APPS_ART=menue
+if [ -n "$APPS" ]; then
+  APPS_ART=liste
+elif [ "$KEINE_APPS" -eq 1 ] || [ "$JA" -eq 1 ]; then
+  APPS_ART=keine
+fi
+case "$APPS_ART" in
+  liste) msg "Programme (nach dem Verteilen): $APPS" "Apps (after the files are in place): $APPS" ;;
+  menue) msg "Programme: Nach dem Verteilen kommt ein Auswahlmenü (Browser, Chat, Büro …)." "Apps: after the files are in place, a selection menu follows (browsers, chat, office …)." ;;
+esac
+[ "$APPS_ART" = keine ] || echo
 
 if [ "$DRY" -eq 1 ]; then
-  if [ "$NEED_YAY" -eq 1 ] && ! command -v yay >/dev/null 2>&1; then echo "Achtung: $YAY_HINT"; fi
-  echo "Würde ~/.config komplett sichern nach $BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz"
-  echo "Probelauf – nichts geändert"
+  if [ "$NEED_YAY" -eq 1 ] && ! command -v yay >/dev/null 2>&1; then msg "Achtung: $YAY_HINT" "Warning: $YAY_HINT_EN"; fi
+  msg "Würde ~/.config komplett sichern nach $BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz" \
+    "Would back up all of ~/.config to $BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz"
+  msg "Probelauf – nichts geändert" "Dry run – nothing changed"
   exit 0
 fi
 
-if [ "$NEED_YAY" -eq 1 ] && ! command -v yay >/dev/null 2>&1; then fehler "$YAY_HINT"; fi
+if [ "$NEED_YAY" -eq 1 ] && ! command -v yay >/dev/null 2>&1; then fehler "$YAY_HINT" "$YAY_HINT_EN"; fi
 
 # --- 4. Rückfrage ----------------------------------------------------------------
 if [ "$JA" -eq 0 ]; then
-  printf 'Fortfahren? [j/N] '
+  printf '%s' "$(msg "Fortfahren? [j/N] " "Continue? [y/N] ")"
   ans=""
   if { read -r ans <"$TTY"; } 2>/dev/null; then
     :
@@ -212,12 +284,13 @@ if [ "$JA" -eq 0 ]; then
     :
   else
     echo
-    fehler "Keine Eingabe möglich (kein Terminal). Starte den Befehl in einem Terminal oder hänge --ja an."
+    fehler "Keine Eingabe möglich (kein Terminal). Starte den Befehl in einem Terminal oder hänge --ja an." \
+      "No input possible (no terminal). Run the command in a terminal or add --ja."
   fi
   case "$ans" in
     j | J | ja | Ja | JA | y | Y | yes) ;;
     *)
-      echo "Abgebrochen – nichts geändert."
+      msg "Abgebrochen – nichts geändert." "Cancelled – nothing changed."
       exit 0
       ;;
   esac
@@ -245,16 +318,18 @@ KOMPLETT_AUS=(
   --exclude='*/cache'
 )
 if [ -L "$HOME_DIR/.config" ]; then
-  fehler "Der Ordner ~/.config ist ein Link (auf $(readlink "$HOME_DIR/.config")). Die Vollsicherung würde nur den Link sichern, nicht den Inhalt – abgebrochen, nichts geändert."
+  fehler "Der Ordner ~/.config ist ein Link (auf $(readlink "$HOME_DIR/.config")). Die Vollsicherung würde nur den Link sichern, nicht den Inhalt – abgebrochen, nichts geändert." \
+    "The folder ~/.config is a link (to $(readlink "$HOME_DIR/.config")). The full backup would only save the link, not its content – cancelled, nothing changed."
 fi
 # Gibt es ~/.config noch nicht, wird es leer angelegt und so gesichert. Dann kennt auch
 # diese Sicherung den Stand „~/.config war leer“, und zuruecksetzen.sh räumt Orchards
 # ~/.config später richtig zur Seite.
 CONFIG_NEU=0
 if [ ! -e "$HOME_DIR/.config" ]; then
-  mkdir -p "$HOME_DIR/.config" || fehler "Der Ordner ~/.config lässt sich nicht anlegen – nichts geändert."
+  mkdir -p "$HOME_DIR/.config" || fehler "Der Ordner ~/.config lässt sich nicht anlegen – nichts geändert." \
+    "The folder ~/.config cannot be created – nothing changed."
   CONFIG_NEU=1
-  echo "Hinweis: ~/.config gab es noch nicht; gesichert wird ein leerer Ordner."
+  msg "Hinweis: ~/.config gab es noch nicht; gesichert wird ein leerer Ordner." "Note: ~/.config did not exist yet; an empty folder is backed up."
 fi
 SICHERN=()
 for f in .config .bashrc .bash_profile .profile .zshrc; do
@@ -268,11 +343,13 @@ if [ -d "$HOME_DIR/.config" ]; then
   LINKS="$(cd "$HOME_DIR" && find .config -mindepth 1 -maxdepth 2 -type l -exec test -d {} \; -print 2>/dev/null | sort)" || true
 fi
 if [ -n "$LINKS" ]; then
-  echo "Hinweis: Diese Ordner in ~/.config sind Links. Gesichert wird nur der Link, nicht der Inhalt:"
+  msg "Hinweis: Diese Ordner in ~/.config sind Links. Gesichert wird nur der Link, nicht der Inhalt:" \
+    "Note: These folders in ~/.config are links. Only the link is backed up, not the content:"
   printf '%s\n' "$LINKS" | sed 's|^|  ~/|'
 fi
 
-mkdir -p "$BACKUP_ROOT" || fehler "Sicherungsordner $BACKUP_ROOT lässt sich nicht anlegen – nichts geändert."
+mkdir -p "$BACKUP_ROOT" || fehler "Sicherungsordner $BACKUP_ROOT lässt sich nicht anlegen – nichts geändert." \
+  "The backup folder $BACKUP_ROOT cannot be created – nothing changed."
 KOMPLETT="$BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz"
 n=1
 while [ -e "$KOMPLETT" ] || [ -L "$KOMPLETT" ] || [ -e "$KOMPLETT.unfertig" ]; do
@@ -282,7 +359,7 @@ done
 # Erst unter anderem Namen schreiben: Ein abgebrochenes Archiv hat nie den Namen einer
 # Vollsicherung und wird von zuruecksetzen.sh nie genommen.
 UNFERTIG="$KOMPLETT.unfertig"
-echo "Sichere ~/.config komplett (das kann einen Moment dauern) …"
+msg "Sichere ~/.config komplett (das kann einen Moment dauern) …" "Backing up all of ~/.config (this can take a moment) …"
 tar_rc=0
 tar -czf "$UNFERTIG" "${KOMPLETT_AUS[@]}" -C "$HOME_DIR" "${SICHERN[@]}" || tar_rc=$?
 # GNU tar endet mit 1, wenn sich eine Datei beim Lesen geändert hat („file changed as
@@ -292,9 +369,11 @@ tar -czf "$UNFERTIG" "${KOMPLETT_AUS[@]}" -C "$HOME_DIR" "${SICHERN[@]}" || tar_
 liste=""
 if [ "$tar_rc" -le 1 ] && [ -s "$UNFERTIG" ] && liste="$(tar -tzf "$UNFERTIG" 2>/dev/null)" && [ -n "$liste" ]; then
   if [ "$tar_rc" -eq 1 ]; then
-    echo "Hinweis: Einige Dateien haben sich beim Sichern verändert (normal bei laufenden Programmen). Die Sicherung ist trotzdem lesbar."
+    msg "Hinweis: Einige Dateien haben sich beim Sichern verändert (normal bei laufenden Programmen). Die Sicherung ist trotzdem lesbar." \
+      "Note: Some files changed during the backup (normal while programs are running). The backup is readable anyway."
   fi
-  mv "$UNFERTIG" "$KOMPLETT" || fehler "Vollsicherung ließ sich nicht ablegen – nichts geändert."
+  mv "$UNFERTIG" "$KOMPLETT" || fehler "Vollsicherung ließ sich nicht ablegen – nichts geändert." \
+    "The full backup could not be saved – nothing changed."
 else
   rm -f "$UNFERTIG" # nur das eigene, unbrauchbare Teilarchiv
   if [ "$CONFIG_NEU" -eq 1 ]; then rmdir "$HOME_DIR/.config" 2>/dev/null || true; fi
@@ -302,22 +381,30 @@ else
 Prüfe die Meldungen von tar oben. Häufige Ursachen:
   - Nicht lesbare Dateien oder Ordner (die Namen stehen oben bei tar)
   - Dateien in ~/.config, die root gehören: find ~/.config ! -user \"\$USER\"
-  - Platte voll: df -h ~"
+  - Platte voll: df -h ~" "The full backup of ~/.config failed (empty or error) – nothing changed.
+Check the messages from tar above. Common causes:
+  - Unreadable files or folders (tar names them above)
+  - Files in ~/.config owned by root: find ~/.config ! -user \"\$USER\"
+  - Disk full: df -h ~"
 fi
 # Notausgang neben die Sicherungen legen (jedes Mal neu): Er funktioniert auch, wenn
 # ~/.local/share/orchard-dots gelöscht wurde, und braucht keine Repo-Dateien.
 if ! cp "$REPO/zuruecksetzen.sh" "$BACKUP_ROOT/zuruecksetzen.sh.neu" ||
   ! mv "$BACKUP_ROOT/zuruecksetzen.sh.neu" "$BACKUP_ROOT/zuruecksetzen.sh"; then
   rm -f "$BACKUP_ROOT/zuruecksetzen.sh.neu"
-  fehler "zuruecksetzen.sh ließ sich nicht nach $BACKUP_ROOT kopieren – abgebrochen (nur die Sicherung wurde angelegt)."
+  fehler "zuruecksetzen.sh ließ sich nicht nach $BACKUP_ROOT kopieren – abgebrochen (nur die Sicherung wurde angelegt)." \
+    "zuruecksetzen.sh could not be copied to $BACKUP_ROOT – cancelled (only the backup was created)."
 fi
 chmod 755 "$BACKUP_ROOT/zuruecksetzen.sh" 2>/dev/null || true
+GROESSE="$(du -h "$KOMPLETT" | cut -f1)" || true # nur Anzeige, darf nie abbrechen
 if [ "$KOMPLETT_ART" = "komplett-ursprung-" ]; then
-  echo "Vollsicherung (Stand vor Orchard, wird nie gelöscht): $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
+  msg "Vollsicherung (Stand vor Orchard, wird nie gelöscht): $KOMPLETT ($GROESSE)" \
+    "Full backup (state before Orchard, never deleted): $KOMPLETT ($GROESSE)"
 else
-  echo "Vollsicherung: $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
+  msg "Vollsicherung: $KOMPLETT ($GROESSE)" "Full backup: $KOMPLETT ($GROESSE)"
 fi
-echo "Falls etwas kaputtgeht: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)"
+msg "Falls etwas kaputtgeht: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)" \
+  "If something breaks: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh (also works in the text console, Ctrl+Alt+F3)"
 
 # Von den normalen Vollsicherungen nur die 3 neuesten behalten. Gelöscht werden
 # ausschließlich reguläre Dateien mit genau dem Namen komplett-JJJJMMTT-HHMMSS[-N].tar.gz
@@ -327,7 +414,8 @@ while IFS= read -r f; do ALLE+=("$f"); done < <(komplett_liste "komplett-")
 i=0
 while [ "$i" -lt $((${#ALLE[@]} - 3)) ]; do
   if [ "$BACKUP_ROOT/${ALLE[$i]}" != "$KOMPLETT" ]; then
-    rm -f "$BACKUP_ROOT/${ALLE[$i]}" || echo "Hinweis: Alte Sicherung ${ALLE[$i]} ließ sich nicht löschen."
+    rm -f "$BACKUP_ROOT/${ALLE[$i]}" ||
+      msg "Hinweis: Alte Sicherung ${ALLE[$i]} ließ sich nicht löschen." "Note: The old backup ${ALLE[$i]} could not be deleted."
   fi
   i=$((i + 1))
 done
@@ -336,12 +424,14 @@ done
 NOCONFIRM=()
 [ "$JA" -eq 1 ] && NOCONFIRM=(--noconfirm)
 if [ "${#MISSING_REPO[@]}" -gt 0 ]; then
-  echo "Installiere ${MISSING_REPO[*]} (sudo fragt nach deinem Passwort) …"
-  sudo pacman -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} "${MISSING_REPO[@]}" || fehler "Paketinstallation fehlgeschlagen."
+  msg "Installiere ${MISSING_REPO[*]} (sudo fragt nach deinem Passwort) …" "Installing ${MISSING_REPO[*]} (sudo asks for your password) …"
+  sudo pacman -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} "${MISSING_REPO[@]}" ||
+    fehler "Paketinstallation fehlgeschlagen." "Installing the packages failed."
 fi
 if [ "$NEED_YAY" -eq 1 ]; then
-  echo "Installiere Caelestia aus dem AUR (das kann auf dem i3 lange dauern) …"
-  yay -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} caelestia-cli caelestia-shell || fehler "Installation von Caelestia fehlgeschlagen."
+  msg "Installiere Caelestia aus dem AUR (das kann auf älteren Rechnern lange dauern) …" "Installing Caelestia from the AUR (this can take long on older machines) …"
+  yay -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} caelestia-cli caelestia-shell ||
+    fehler "Installation von Caelestia fehlgeschlagen." "Installing Caelestia failed."
 fi
 
 # Caelestias hyprland.lua bindet ~/.config/caelestia/ ein (package.path, hypr-vars.lua).
@@ -349,13 +439,16 @@ CAELESTIA_OPTS=()
 [ "$JA" -eq 1 ] && CAELESTIA_OPTS=(--noconfirm)
 HYPR_CONF="$HOME_DIR/.config/hypr/hyprland.lua"
 if [ -f "$HYPR_CONF" ] && grep -qi caelestia "$HYPR_CONF"; then
-  echo "Caelestia ist schon eingerichtet (~/.config/hypr/hyprland.lua)."
+  msg "Caelestia ist schon eingerichtet (~/.config/hypr/hyprland.lua)." "Caelestia is already set up (~/.config/hypr/hyprland.lua)."
 else
-  echo "Richte Caelestia ein: caelestia install. Bei Rückfragen ist die Standardantwort (Enter) richtig."
+  msg "Richte Caelestia ein: caelestia install. Bei Rückfragen ist die Standardantwort (Enter) richtig." \
+    "Setting up Caelestia: caelestia install. If it asks, the default answer (Enter) is right."
   if { : <"$TTY"; } 2>/dev/null; then
-    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} <"$TTY" || fehler "caelestia install fehlgeschlagen."
+    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} <"$TTY" ||
+      fehler "caelestia install fehlgeschlagen." "caelestia install failed."
   else
-    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} || fehler "caelestia install fehlgeschlagen."
+    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} ||
+      fehler "caelestia install fehlgeschlagen." "caelestia install failed."
   fi
 fi
 
@@ -426,37 +519,64 @@ while IFS= read -r rel; do
   fi
 done < <(targets)
 touch "$BACKUP_ROOT/.installiert"
-echo "Sicherung: $BK"
+msg "Sicherung: $BK" "Backup: $BK"
 
 # Ist der Shell-Ordner ein Symlink, würde rsync --delete im Linkziel löschen. Der Link
 # ist gesichert; er wird entfernt (nur der Link, nie das Ziel), damit rsync einen echten
 # Ordner anlegt. uninstall.sh stellt den Link wieder her.
 QS="$HOME_DIR/.config/quickshell/caelestia"
 if [ -L "$QS" ]; then
-  echo "Hinweis: ~/.config/quickshell/caelestia war ein Link; er wird durch einen Ordner ersetzt (Linkziel bleibt unberührt)."
+  msg "Hinweis: ~/.config/quickshell/caelestia war ein Link; er wird durch einen Ordner ersetzt (Linkziel bleibt unberührt)." \
+    "Note: ~/.config/quickshell/caelestia was a link; it is replaced by a folder (the link target is not touched)."
   rm "$QS"
 fi
 
 # --- 7. Verteilen (gleiche Paare wie der Live-Sync) ----------------------------------
 ORCHARD_REPO="$REPO" ORCHARD_TARGET="$HOME_DIR" bash "$REPO/dev/sync.sh" >/dev/null ||
-  fehler "Verteilen fehlgeschlagen. Rückweg: bash $REPO/uninstall.sh"
-echo "Dateien verteilt."
+  fehler "Verteilen fehlgeschlagen. Rückweg: bash $REPO/uninstall.sh" "Copying the files failed. To go back: bash $REPO/uninstall.sh"
+msg "Dateien verteilt." "Files are in place."
+
+# --- 7b. Programme (freiwillig) -------------------------------------------------------
+# Scheitern, Ablehnen oder Strg+C beendet nur diesen Schritt, nie die Installation.
+apps_starten() {
+  local rc=0
+  trap ':' INT
+  HOME="$HOME_DIR" ORCHARD_REPO="$REPO" ORCHARD_TTY="$TTY" bash "$REPO/home/.local/bin/orchard-apps" "$@" || rc=$?
+  trap - INT
+  [ "$rc" -ne 130 ] || echo # nach ^C in eine neue Zeile
+  if [ "$rc" -ne 0 ]; then
+    msg "Hinweis: Nicht alle Programme wurden installiert; der Rest der Installation läuft weiter. Später erneut versuchen mit: ~/.local/bin/orchard-apps" \
+      "Note: Not all apps were installed; the rest of the installation continues. Try again later with: ~/.local/bin/orchard-apps"
+  fi
+}
+APPS_OPTS=()
+[ "$JA" -eq 1 ] && APPS_OPTS=(--ja)
+case "$APPS_ART" in
+  liste) apps_starten ${APPS_OPTS[@]+"${APPS_OPTS[@]}"} --apps "$APPS" ;;
+  menue) apps_starten ;;
+  *) msg "Programme kannst du später auswählen mit: ~/.local/bin/orchard-apps" "You can choose apps later with: ~/.local/bin/orchard-apps" ;;
+esac
 
 # --- 8. Bilder ---------------------------------------------------------------------
 if [ "$OHNE_BILDER" -eq 0 ]; then
-  echo "Lade Hintergrundbilder …"
+  msg "Lade Hintergrundbilder …" "Downloading wallpapers …"
   if ! HOME="$HOME_DIR" bash "$REPO/home/.local/bin/orchard-wallpapers" --ziel "$HOME_DIR/Pictures/Wallpapers/serpantinum"; then
-    echo "Hinweis: Die Hintergrundbilder konnten nicht geladen werden. Später erneut versuchen mit: ~/.local/bin/orchard-wallpapers"
+    msg "Hinweis: Die Hintergrundbilder konnten nicht geladen werden. Später erneut versuchen mit: ~/.local/bin/orchard-wallpapers" \
+      "Note: The wallpapers could not be downloaded. Try again later with: ~/.local/bin/orchard-wallpapers"
   fi
 fi
 
 # --- 9. Ende ------------------------------------------------------------------------
-cat <<EOF
-
+msg "
 Fertig! Abmelden und neu anmelden – dann startet alles frisch.
 Läuft die Shell noch nicht, starte sie mit: caelestia shell -d
 Nur die Orchard-Teile entfernen: bash $REPO/uninstall.sh
 Alles auf den Stand vor Orchard: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh
   (das betrifft ~/.config und ~/.bashrc, ~/.bash_profile, ~/.profile, ~/.zshrc; Pakete,
-  ~/.local/share und die Login-Shell bleiben – die Login-Shell zurück: chsh -s /bin/bash)
-EOF
+  ~/.local/share und die Login-Shell bleiben – die Login-Shell zurück: chsh -s /bin/bash)" "
+Done! Log out and back in – then everything starts fresh.
+If the shell is not running yet, start it with: caelestia shell -d
+Remove only the Orchard parts: bash $REPO/uninstall.sh
+Everything back to the state before Orchard: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh
+  (this covers ~/.config and ~/.bashrc, ~/.bash_profile, ~/.profile, ~/.zshrc; packages,
+  ~/.local/share and the login shell stay – login shell back: chsh -s /bin/bash)"

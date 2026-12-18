@@ -16,7 +16,12 @@
 #                   gilt er als lokales Verzeichnis (für Tests).
 #                   Das Präfix darf keine Leerzeichen enthalten.
 #   ORCHARD_REPO    Repo-Wurzel, Standard: das Verzeichnis über dev/ (für Tests).
+#   ORCHARD_LANG    de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
 set -euo pipefail
+
+# Sprache: ORCHARD_LANG (de|en), sonst LC_ALL, LC_MESSAGES, LANG. msg "deutsch" "english"
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
 
 REPO="${ORCHARD_REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
 TARGET="${ORCHARD_TARGET:-acer:}"
@@ -28,24 +33,25 @@ for arg in "$@"; do
     --watch) WATCH=1 ;;
     --dry-run) DRY=1 ;;
     -h | --help)
-      echo "Aufruf: dev/sync.sh [--watch] [--dry-run]"
+      msg "Aufruf: dev/sync.sh [--watch] [--dry-run]" "Usage: dev/sync.sh [--watch] [--dry-run]"
       exit 0
       ;;
     *)
-      echo "Unbekannte Option: $arg" >&2
+      msg "Unbekannte Option: $arg" "Unknown option: $arg" >&2
       exit 64
       ;;
   esac
 done
 
 if [ "$WATCH" -eq 1 ] && ! command -v fswatch >/dev/null 2>&1; then
-  echo "fswatch fehlt. Installieren mit: brew install fswatch" >&2
+  msg "fswatch fehlt. Installieren mit: brew install fswatch" "fswatch is missing. Install it with: brew install fswatch" >&2
   exit 3
 fi
 
 # Schutz: ein leeres/unvollständiges shell/ würde per --delete das Ziel leeren.
 if [ -d "$REPO/shell" ] && [ ! -f "$REPO/shell/shell.qml" ]; then
-  echo "shell/ ist unvollständig (shell.qml fehlt) – Abbruch, damit nichts gelöscht wird." >&2
+  msg "shell/ ist unvollständig (shell.qml fehlt) – Abbruch, damit nichts gelöscht wird." \
+    "shell/ is incomplete (shell.qml is missing) – stopping so that nothing gets deleted." >&2
   exit 1
 fi
 
@@ -108,7 +114,8 @@ check_target() {
   else
     ssh -o ConnectTimeout=5 -o BatchMode=yes "$HOST" true >/dev/null 2>&1 && return 0
   fi
-  echo "Acer nicht erreichbar ($TARGET). Läuft SSH, seid ihr im selben WLAN und ist dein SSH-Schlüssel geladen (ssh-add)?" >&2
+  msg "Acer nicht erreichbar ($TARGET). Läuft SSH, seid ihr im selben WLAN und ist dein SSH-Schlüssel geladen (ssh-add)?" \
+    "Target not reachable ($TARGET). Is SSH running, are both on the same network and is your SSH key loaded (ssh-add)?" >&2
   return 1
 }
 
@@ -188,7 +195,7 @@ sync_once() {
   sync_dir "$REPO/home/.local/bin" ".local/bin" 0
 
   if [ "$DRY" -eq 1 ]; then
-    echo "Probelauf – nichts geändert"
+    msg "Probelauf – nichts geändert" "Dry run – nothing changed"
     return 0
   fi
 
@@ -198,31 +205,31 @@ sync_once() {
     if [ "$LOCAL" -eq 0 ]; then
       # shellcheck disable=SC2016 # Expansion soll erst auf dem Acer passieren
       run_target 'export HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "/run/user/$(id -u)/hypr" 2>/dev/null | head -n1)"; hyprctl reload' >/dev/null 2>&1 || true
-      echo "Hyprland neu geladen"
+      msg "Hyprland neu geladen" "Hyprland reloaded"
     else
-      echo "Hyprland neu geladen (lokales Ziel: kein hyprctl)"
+      msg "Hyprland neu geladen (lokales Ziel: kein hyprctl)" "Hyprland reloaded (local target: no hyprctl)"
     fi
   else
-    echo "Hyprland unverändert"
+    msg "Hyprland unverändert" "Hyprland unchanged"
   fi
 }
 
 check_target || exit 2
 
 sync_once
-if [ "$DRY" -eq 0 ]; then echo "Synchronisiert → $TARGET"; fi
+if [ "$DRY" -eq 0 ]; then msg "Synchronisiert → $TARGET" "Synced → $TARGET"; fi
 
 if [ "$WATCH" -eq 1 ]; then
-  echo "Beobachte shell/, overlay/ und home/ (Strg+C beendet)…"
+  msg "Beobachte shell/, overlay/ und home/ (Strg+C beendet)…" "Watching shell/, overlay/ and home/ (Ctrl+C to stop)…"
   WATCH_DIRS=()
   for d in shell overlay home; do
     [ -d "$REPO/$d" ] && WATCH_DIRS+=("$REPO/$d")
   done
   if [ "${#WATCH_DIRS[@]}" -eq 0 ]; then
-    echo "Nichts zu beobachten (shell/, overlay/, home/ fehlen)." >&2
+    msg "Nichts zu beobachten (shell/, overlay/, home/ fehlen)." "Nothing to watch (shell/, overlay/, home/ are missing)." >&2
     exit 1
   fi
   fswatch -o "${WATCH_DIRS[@]}" | while read -r _; do
-    sync_once && echo "Synchronisiert → $TARGET ($(date +%H:%M:%S))"
+    sync_once && msg "Synchronisiert → $TARGET ($(date +%H:%M:%S))" "Synced → $TARGET ($(date +%H:%M:%S))"
   done
 fi

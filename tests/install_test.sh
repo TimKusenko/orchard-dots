@@ -13,7 +13,8 @@ REPO="$TMP/repo"
 mkdir -p "$REPO/dev" "$REPO/packages" "$REPO/shell/modules" "$REPO/overlay/caelestia" "$REPO/home/.local/bin"
 cp "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/zuruecksetzen.sh" "$REPO/" 2>/dev/null
 cp "$ROOT/dev/sync.sh" "$REPO/dev/"
-cp "$ROOT/home/.local/bin/orchard-wallpapers" "$REPO/home/.local/bin/"
+cp "$ROOT/home/.local/bin/orchard-wallpapers" "$ROOT/home/.local/bin/orchard-apps" "$REPO/home/.local/bin/"
+cp "$ROOT/packages/apps.txt" "$REPO/packages/"
 printf '# Kommentar\nopenssh\n\nrsync   # mit Kommentar\njq\n' >"$REPO/packages/pacman.txt"
 echo "// shell" >"$REPO/shell/shell.qml"
 echo "// modul" >"$REPO/shell/modules/a.qml"
@@ -649,5 +650,127 @@ RC=$?
 assert_eq "Neustart ohne Checkout: Exit 1" "1" "$RC"
 assert_eq "Neustart ohne Checkout: Meldung" "ja" "$(has "$OUT" "ist unvollständig")"
 assert_eq "Neustart ohne Checkout: kein git" "0" "$(log_count "$H" "^git")"
+
+
+# --- Programme: --apps, --ja ohne --apps, --keine-apps, Menü ------------------------
+unset RUN_SCRIPT # oben für den curl-Start gesetzt
+# Alle Stub-Aufrufe, die eines der auswählbaren Programme installieren.
+app_installs() { log_count "$1" '^\(sudo pacman\|yay\) -S.* \(firefox\|google-chrome\|chromium\)'; }
+H="$TMP/h-apps"
+make_home "$H"
+run_install "$H" --ja --ohne-bilder --apps firefox,chrome
+assert_eq "--apps: Exit 0" "0" "$RC"
+assert_eq "--apps: firefox per sudo pacman (ohne Rückfrage wegen --ja)" "1" "$(log_count "$H" "^sudo pacman -S --needed --noconfirm firefox$")"
+assert_eq "--apps: google-chrome per yay" "1" "$(log_count "$H" "^yay -S --needed --noconfirm google-chrome$")"
+assert_eq "--apps: Reihenfolge Sicherung → Pakete → Programme" "tar -czf,sudo pacman,sudo pacman," \
+  "$(grep -E '^(tar -c|sudo pacman)' "$H.log" | cut -d' ' -f1-2 | tr '\n' ',')"
+assert_eq "--apps: Programme nach den Basis-Paketen" "firefox" "$(grep '^sudo pacman' "$H.log" | tail -n1 | sed 's/.* //')"
+assert_eq "--apps: orchard-apps verteilt und ausführbar" "ja" "$([ -x "$H/.local/bin/orchard-apps" ] && echo ja || echo nein)"
+assert_eq "--apps: orchard-apps steht in .orchard-ziele" "1" "$(cat "$H"/.local/share/orchard-dots-backup/*/.orchard-ziele | grep -cx '.local/bin/orchard-apps')"
+run_uninstall "$H"
+assert_eq "--apps: uninstall Exit 0" "0" "$RC"
+assert_not_file "$H/.local/bin/orchard-apps"
+
+H="$TMP/h-apps-ja"
+make_home "$H"
+run_install "$H" --ja --ohne-bilder
+assert_eq "--ja ohne --apps: Exit 0" "0" "$RC"
+assert_eq "--ja ohne --apps: keine Programme" "0" "$(app_installs "$H")"
+assert_eq "--ja ohne --apps: Hinweis auf orchard-apps" "ja" "$(has "$OUT" "/.local/bin/orchard-apps")"
+
+# Fake-TTY: install.sh liest die erste Zeile (j). Das Menü öffnet die Datei neu, liest
+# also erst „j“ (ungültig → fragt noch einmal), dann „1“ (Firefox) und „j“.
+printf 'j\n1\nj\n' >"$TMP/antwort-menue"
+H="$TMP/h-apps-menue"
+make_home "$H"
+RUN_TTY="$TMP/antwort-menue" run_install "$H" --ohne-bilder
+assert_eq "Menü im Installer: Exit 0" "0" "$RC"
+assert_eq "Menü im Installer: firefox installiert" "1" "$(log_count "$H" "^sudo pacman -S --needed firefox$")"
+for opt in --keine-apps --no-apps; do
+  H="$TMP/h-apps$opt"
+  make_home "$H"
+  RUN_TTY="$TMP/antwort-menue" run_install "$H" --ohne-bilder "$opt"
+  assert_eq "$opt: Exit 0" "0" "$RC"
+  assert_eq "$opt: keine Programme" "0" "$(app_installs "$H")"
+  assert_eq "$opt: kein Menü" "nein" "$(has "$OUT" "Firefox")"
+done
+
+# Scheitern oder Ablehnen der Programme bricht die Installation nie ab.
+printf 'j\n1\nn\n' >"$TMP/antwort-menue-nein"
+H="$TMP/h-apps-nein"
+make_home "$H"
+RUN_TTY="$TMP/antwort-menue-nein" run_install "$H"
+assert_eq "Programme abgelehnt: Exit 0" "0" "$RC"
+assert_eq "Programme abgelehnt: nichts installiert" "0" "$(app_installs "$H")"
+assert_eq "Programme abgelehnt: Bilder kommen trotzdem dran" "ja" "$([ "$(log_count "$H" "^curl")" -gt 0 ] && echo ja || echo nein)"
+assert_eq "Programme abgelehnt: Schlusstext" "ja" "$(has "$OUT" "Fertig!")"
+H="$TMP/h-apps-unbekannt"
+make_home "$H"
+run_install "$H" --ja --apps gibtsnicht
+assert_eq "unbekanntes Programm: Exit 0" "0" "$RC"
+assert_eq "unbekanntes Programm: Hinweis" "ja" "$(has "$OUT" "Nicht alle Programme wurden installiert")"
+assert_eq "unbekanntes Programm: Bilder kommen trotzdem dran" "ja" "$([ "$(log_count "$H" "^curl")" -gt 0 ] && echo ja || echo nein)"
+assert_eq "unbekanntes Programm: Schlusstext" "ja" "$(has "$OUT" "Fertig!")"
+# yay fehlt (Caelestia ist schon da): Installation läuft durch, Hinweis zum AUR.
+H="$TMP/h-apps-noyay"
+make_home "$H"
+for tool in tar du readlink tail awk chmod rmdir sleep; do
+  p="$(command -v "$tool")" && ln -sf "$p" "$NOYAY/$tool"
+done
+RUN_PATH="$NOYAY" run_install "$H" --ja --ohne-bilder --apps chrome,firefox
+assert_eq "Programme ohne yay: Exit 0" "0" "$RC"
+assert_eq "Programme ohne yay: firefox installiert" "1" "$(log_count "$H" "^sudo pacman -S --needed --noconfirm firefox$")"
+assert_eq "Programme ohne yay: Schlusstext" "ja" "$(has "$OUT" "Fertig!")"
+
+# --dry-run nennt die Programme nur; die Option überlebt den Neustart aus dem Klon.
+H="$TMP/h-apps-dry"
+make_home "$H"
+vorher="$(snapshot "$H")"
+run_install "$H" --dry-run --apps firefox
+assert_eq "--dry-run --apps: Exit 0" "0" "$RC"
+assert_eq "--dry-run --apps: nennt das Programm" "ja" "$(has "$OUT" "firefox")"
+assert_eq "--dry-run --apps: nichts installiert" "0" "$(log_count "$H" "-S")"
+assert_eq "--dry-run --apps: Dateibaum unverändert" "$vorher" "$(snapshot "$H")"
+run_install "$H" --dry-run
+assert_eq "--dry-run: kündigt die Auswahl an" "ja" "$(has "$OUT" "Auswahlmenü")"
+run_install "$H" --dry-run --keine-apps
+assert_eq "--dry-run --keine-apps: keine Auswahl" "nein" "$(has "$OUT" "Auswahlmenü")"
+OUT="$(cd "$TMP" && PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" ORCHARD_ARCH_RELEASE="$ARCH" ORCHARD_TTY="$TMP/kein-tty" \
+  STUB_LOG="$H.log" STUB_INSTALLED="$H.pakete" STUB_GIT_SRC="$REPO" \
+  bash -c "$(cat "$REPO/install.sh")" install.sh --dry-run --apps firefox 2>&1 </dev/null)"
+assert_eq "curl + --apps: Wert kommt im Klon an" "ja" "$(has "$OUT" "firefox")"
+
+# Falscher Aufruf: Abbruch vor jeder Änderung.
+H="$TMP/h-apps-falsch"
+make_home "$H"
+vorher="$(snapshot "$H")"
+for falsch in "--apps" "--apps --ja" "--apps firefox --keine-apps"; do
+  # shellcheck disable=SC2086 # in einzelne Optionen zerlegen ist gewollt
+  run_install "$H" $falsch
+  assert_eq "falscher Aufruf '$falsch': Exit 64" "64" "$RC"
+done
+assert_eq "falscher Aufruf: Dateibaum unverändert" "$vorher" "$(snapshot "$H")"
+
+# --- Englisch: ganzer Ablauf ohne deutsche Reste --------------------------------------
+deutsche_reste() { printf '%s\n' "$1" | grep -E 'ä|ö|ü|ß|Ä|Ö|Ü|„|Hinweis|Fehler|Sicherung|Pakete'; }
+H="$TMP/h-en"
+mkdir -p "$H"
+echo y >"$TMP/antwort-y"
+export ORCHARD_LANG=en
+run_install "$H" --dry-run
+assert_eq "en: --dry-run Meldung" "ja" "$(has "$OUT" "Dry run – nothing changed")"
+assert_eq "en: --dry-run ohne deutsche Reste" "" "$(deutsche_reste "$OUT")"
+RUN_TTY="$TMP/antwort-y" run_install "$H"
+assert_eq "en: Exit 0" "0" "$RC"
+assert_eq "en: Frage" "ja" "$(has "$OUT" "Continue? [y/N]")"
+assert_eq "en: Schlusstext" "ja" "$(has "$OUT" "Done!")"
+assert_eq "en: install ohne deutsche Reste" "" "$(deutsche_reste "$OUT")"
+run_uninstall "$H"
+assert_eq "en: uninstall Meldung" "ja" "$(has "$OUT" "Orchard has been removed.")"
+assert_eq "en: uninstall ohne deutsche Reste" "" "$(deutsche_reste "$OUT")"
+RUN_UID=0 run_install "$H" --ja
+assert_eq "en: root Exit 1" "1" "$RC"
+assert_eq "en: root Meldung" "ja" "$(has "$OUT" "Error: Please do not run this as root")"
+export ORCHARD_LANG=de
 
 finish

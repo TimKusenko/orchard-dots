@@ -205,4 +205,16 @@ if [ -f "$ROOT/shell/shell.qml" ]; then
   assert_file "$Z/.config/caelestia/shell.json"
 fi
 
+# --- Englisch -------------------------------------------------------------
+out="$(ORCHARD_LANG=en run_sync "$R")"
+case "$out" in
+  *"Hyprland unchanged"*"Synced → $R"*) ok=ja ;;
+  *) ok=nein ;;
+esac
+assert_eq "en: Meldungen" "ja" "$ok"
+err="$(ORCHARD_LANG=en ORCHARD_TARGET="nichtda.invalid:" bash "$SYNC" 2>&1 >/dev/null)"
+assert_eq "en: unerreichbar Exit 2" "2" "$?"
+case "$err" in *"Target not reachable (nichtda.invalid:)"*) ok=ja ;; *) ok=nein ;; esac
+assert_eq "en: unerreichbar Meldung" "ja" "$ok"
+
 finish

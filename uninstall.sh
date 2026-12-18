@@ -9,36 +9,40 @@
 # Pakete, die install.sh selbst installiert hat, gibt es am Ende einen Vorschlag.
 # ~/.config/hypr/ wird nie angefasst.
 #
-# Umgebung: ORCHARD_TEST_ROOT als Ersatz für $HOME (Tests).
+# Umgebung: ORCHARD_TEST_ROOT als Ersatz für $HOME (Tests), ORCHARD_LANG (de|en).
 set -euo pipefail
+
+# Sprache: ORCHARD_LANG (de|en), sonst LC_ALL, LC_MESSAGES, LANG. msg "deutsch" "english"
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
 
 DRY=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
     -h | --help)
-      echo "Aufruf: uninstall.sh [--dry-run]"
+      msg "Aufruf: uninstall.sh [--dry-run]" "Usage: uninstall.sh [--dry-run]"
       exit 0
       ;;
     *)
-      echo "Unbekannte Option: $arg" >&2
+      msg "Unbekannte Option: $arg" "Unknown option: $arg" >&2
       exit 64
       ;;
   esac
 done
 
-fehler() {
-  echo "Fehler: $*" >&2
+fehler() { # fehler "deutsch" "english"
+  msg "Fehler: $1" "Error: $2" >&2
   exit 1
 }
 
-[ "$(id -u)" != "0" ] || fehler "Bitte nicht als root oder mit sudo starten."
+[ "$(id -u)" != "0" ] || fehler "Bitte nicht als root oder mit sudo starten." "Please do not run this as root or with sudo."
 
 HOME_DIR="${ORCHARD_TEST_ROOT:-$HOME}"
 BACKUP_ROOT="$HOME_DIR/.local/share/orchard-dots-backup"
 
 if [ ! -e "$BACKUP_ROOT/.installiert" ]; then
-  echo "Orchard ist nicht installiert – nichts zu tun."
+  msg "Orchard ist nicht installiert – nichts zu tun." "Orchard is not installed – nothing to do."
   exit 0
 fi
 
@@ -49,7 +53,7 @@ for d in "$BACKUP_ROOT"/*/; do # Glob liefert sortiert, also älteste zuerst
   d="${d%/}"
   BACKUPS+=("${d##*/}")
 done
-[ "${#BACKUPS[@]}" -gt 0 ] || fehler "Keine Sicherung in $BACKUP_ROOT gefunden."
+[ "${#BACKUPS[@]}" -gt 0 ] || fehler "Keine Sicherung in $BACKUP_ROOT gefunden." "No backup found in $BACKUP_ROOT."
 
 # Startpunkt: neueste Sicherung mit Ursprungs-Marke, sonst die neueste überhaupt.
 START=""
@@ -65,7 +69,11 @@ safe_rel() {
   return 0
 }
 
-echo "Stelle Sicherung $START wieder her$([ "$DRY" -eq 1 ] && echo " (Probelauf)") …"
+if [ "$DRY" -eq 1 ]; then
+  msg "Stelle Sicherung $START wieder her (Probelauf) …" "Restoring backup $START (dry run) …"
+else
+  msg "Stelle Sicherung $START wieder her …" "Restoring backup $START …"
+fi
 
 # Jedes Ziel aus dem Startpunkt und allen späteren Läufen wird nach der frühesten
 # Sicherung (ab Startpunkt) behandelt, die es kennt: dort gesichert → zurück,
@@ -88,20 +96,20 @@ while IFS="$(printf '\t')" read -r rel b; do
   safe_rel "$rel" || continue
   src="$BACKUP_ROOT/$b/$rel"
   if [ -e "$src" ] || [ -L "$src" ]; then
-    echo "  zurück: ~/$rel"
+    msg "  zurück: ~/$rel" "  restored: ~/$rel"
     if [ "$DRY" -eq 0 ]; then
       rm -rf "${HOME_DIR:?}/$rel"
       mkdir -p "$(dirname "$HOME_DIR/$rel")"
       cp -PpR "$src" "$HOME_DIR/$rel"
     fi
   elif [ -e "$HOME_DIR/$rel" ] || [ -L "$HOME_DIR/$rel" ]; then
-    echo "  entfernt: ~/$rel"
+    msg "  entfernt: ~/$rel" "  removed: ~/$rel"
     [ "$DRY" -eq 1 ] || rm -rf "${HOME_DIR:?}/$rel"
   fi
 done < <(plan)
 
 if [ "$DRY" -eq 1 ]; then
-  echo "Probelauf – nichts geändert"
+  msg "Probelauf – nichts geändert" "Dry run – nothing changed"
   exit 0
 fi
 rm -f "$BACKUP_ROOT/.installiert"
@@ -122,8 +130,7 @@ pakete() {
 REPO_PAKETE="$(pakete .orchard-pakete)"
 AUR_PAKETE="$(pakete .orchard-aur-pakete)"
 
-cat <<'EOF'
-
+msg "
 Orchard ist entfernt. Abmelden und neu anmelden, damit alles frisch startet.
 Die Sicherungen bleiben in ~/.local/share/orchard-dots-backup/ – dort liegen auch
 spätere Stände (z. B. Änderungen zwischen zwei Installationen, und als *.orchard-stand
@@ -138,16 +145,33 @@ nicht. Bei Bedarf von Hand prüfen:
   ~/.local/bin/orchard-*
   ~/.config/caelestia/hypr-vars.lua, hypr-user.lua, orchard.json, *.vor-orchard
 
-Bewusst stehen geblieben (bei Bedarf selbst entfernen):
-EOF
+Bewusst stehen geblieben (bei Bedarf selbst entfernen):" "
+Orchard has been removed. Log out and back in so that everything starts fresh.
+The backups stay in ~/.local/share/orchard-dots-backup/ – they also hold later states
+(e.g. changes between two installations, and as *.orchard-stand the state an earlier
+live sync had left behind), in case you need them.
+The full backups of ~/.config (komplett-*.tar.gz) stay too; to get back everything from
+before Orchard, run bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh
+(this also works if ~/.local/share/orchard-dots has already been deleted).
+Empty folders such as ~/.config/quickshell or ~/.local/bin may be left over.
+
+Files that only came through the live sync (dev/sync.sh) are unknown to this script.
+Check them by hand if needed:
+  ~/.local/bin/orchard-*
+  ~/.config/caelestia/hypr-vars.lua, hypr-user.lua, orchard.json, *.vor-orchard
+
+Left in place on purpose (remove them yourself if you like):"
 if [ -n "$REPO_PAKETE" ]; then
-  echo "  Pakete:  sudo pacman -Rns $REPO_PAKETE   (nur, wenn du sie sonst nicht brauchst)"
+  msg "  Pakete:  sudo pacman -Rns $REPO_PAKETE   (nur, wenn du sie sonst nicht brauchst)" \
+    "  Packages:   sudo pacman -Rns $REPO_PAKETE   (only if you do not need them otherwise)"
 fi
 if [ -n "$AUR_PAKETE" ]; then
-  if [ -n "$REPO_PAKETE" ]; then printf '           '; else printf '  Pakete:  '; fi
-  echo "yay -Rns $AUR_PAKETE"
+  if [ -n "$REPO_PAKETE" ]; then
+    msg "           yay -Rns $AUR_PAKETE" "              yay -Rns $AUR_PAKETE"
+  else
+    msg "  Pakete:  yay -Rns $AUR_PAKETE" "  Packages:   yay -Rns $AUR_PAKETE"
+  fi
 fi
-cat <<'EOF'
-  Bilder:  rm -rf ~/Pictures/Wallpapers/serpantinum
-  Repo:    rm -rf ~/.local/share/orchard-dots
-EOF
+msg "  Bilder:  rm -rf ~/Pictures/Wallpapers/serpantinum
+  Repo:    rm -rf ~/.local/share/orchard-dots" "  Wallpapers: rm -rf ~/Pictures/Wallpapers/serpantinum
+  Repo:       rm -rf ~/.local/share/orchard-dots"

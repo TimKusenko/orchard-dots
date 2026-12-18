@@ -318,4 +318,20 @@ assert_eq "Kopie: zurückgesetzt" "-- alt hypr" "$(cat "$H/.config/hypr/hyprland
 run_restore "$H" --gibtsnicht
 assert_eq "unbekannte Option: Exit 64" "64" "$RC"
 
+# --- Englisch ---------------------------------------------------------------------------------
+H="$TMP/h-en"
+make_old "$H"
+backup "$H" komplett-ursprung-20261101-080000.tar.gz
+make_new "$H"
+echo y >"$TMP/antwort-y"
+export ORCHARD_LANG=en
+RUN_TTY="$TMP/antwort-y" run_restore "$H"
+assert_eq "en: Exit 0" "0" "$RC"
+assert_eq "en: Frage" "ja" "$(has "$OUT" "Continue? [y/N]")"
+assert_eq "en: Datum" "ja" "$(has "$OUT" "2026-11-01 08:00:00")"
+assert_eq "en: Schlusstext" "ja" "$(has "$OUT" "Done. Log out and back in (or reboot).")"
+assert_eq "en: zurückgesetzt" "-- alt hypr" "$(cat "$H/.config/hypr/hyprland.lua")"
+assert_eq "en: keine deutschen Reste" "" "$(printf '%s\n' "$OUT" | grep -E 'ä|ö|ü|ß|Ä|Ö|Ü|„|Hinweis|Sicherung')"
+export ORCHARD_LANG=de
+
 finish

@@ -2,6 +2,9 @@
 # Gemeinsame Test-Helfer (kompatibel mit bash 3.2).
 FAILS=0
 PASSES=0
+# Die Erwartungen in den Tests sind deutsch, egal welche Sprache das System hat.
+# Sprachtests setzen ORCHARD_LANG selbst oder entfernen es (env -u).
+export ORCHARD_LANG=de
 
 assert_eq() {
   local label="$1" expected="$2" actual="$3"
