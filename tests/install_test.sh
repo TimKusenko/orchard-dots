@@ -11,7 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 # --- Fake-Repo (Checkout) ----------------------------------------------------
 REPO="$TMP/repo"
 mkdir -p "$REPO/dev" "$REPO/packages" "$REPO/shell/modules" "$REPO/overlay/caelestia" "$REPO/home/.local/bin"
-cp "$ROOT/install.sh" "$ROOT/uninstall.sh" "$REPO/" 2>/dev/null
+cp "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/zuruecksetzen.sh" "$REPO/" 2>/dev/null
 cp "$ROOT/dev/sync.sh" "$REPO/dev/"
 cp "$ROOT/home/.local/bin/orchard-wallpapers" "$REPO/home/.local/bin/"
 printf '# Kommentar\nopenssh\n\nrsync   # mit Kommentar\njq\n' >"$REPO/packages/pacman.txt"
@@ -81,6 +81,20 @@ cat >"$STUBS/id" <<'EOF'
 #!/bin/sh
 if [ "$1" = -u ]; then echo "${STUB_UID:-1000}"; else /usr/bin/id "$@"; fi
 EOF
+# tar: protokolliert und ruft das echte tar. STUB_TAR_FAIL → Fehler ohne Archiv,
+# STUB_TAR_LEER → 0-Byte-Archiv mit Exit 0.
+REAL_TAR="$(command -v tar)"
+cat >"$STUBS/tar" <<STUBENDE
+#!/bin/sh
+echo "tar \$*" >>"\$STUB_LOG"
+case "\$1" in
+  -c*)
+    [ -n "\${STUB_TAR_FAIL:-}" ] && { echo "tar: kaputt" >&2; exit 2; }
+    [ -n "\${STUB_TAR_LEER:-}" ] && { : >"\$2"; exit 0; }
+    ;;
+esac
+exec "$REAL_TAR" "\$@"
+STUBENDE
 chmod +x "$STUBS"/*
 
 # Stub-Verzeichnis ohne yay und mit nur den nötigen Systemwerkzeugen (auch auf Arch).
@@ -153,6 +167,8 @@ assert_eq "--dry-run: zeigt Bilderordner" "ja" "$(has "$OUT" "Pictures/Wallpaper
 assert_eq "--dry-run: kein Installieren" "0" "$(log_count "$H" "-S")"
 assert_eq "--dry-run: kein sudo" "0" "$(log_count "$H" "^sudo")"
 assert_eq "--dry-run: kein yay" "0" "$(log_count "$H" "^yay")"
+assert_eq "--dry-run: nennt Vollsicherung" "ja" "$(has "$OUT" "Würde ~/.config komplett sichern nach")"
+assert_eq "--dry-run: kein tar" "0" "$(log_count "$H" "^tar")"
 
 # --- Ohne --ja, Antwort „n“ → Exit 0, nichts geändert --------------------------
 H="$TMP/h-nein"
@@ -209,6 +225,12 @@ assert_eq "--ja: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.config/hypr")
 assert_eq "--ja: --ohne-bilder → kein curl" "0" "$(log_count "$H" "^curl")"
 assert_eq "--ja: Hinweis Neustart" "ja" "$(has "$OUT" "caelestia shell -d")"
 assert_eq "--ja: Hinweis Rückweg" "ja" "$(has "$OUT" "uninstall.sh")"
+komplett() { find "$BK" -mindepth 1 -maxdepth 1 -type f -name 'komplett-*.tar.gz' 2>/dev/null | sort; }
+assert_eq "--ja: genau eine Vollsicherung" "1" "$(komplett | wc -l | tr -d ' ')"
+assert_eq "--ja: Vollsicherung enthält alte hypr-vars.lua" "-- meine vars" \
+  "$(tar -xzOf "$(komplett | head -n1)" .config/caelestia/hypr-vars.lua 2>/dev/null </dev/null)"
+assert_eq "--ja: Hinweis zuruecksetzen.sh" "ja" "$(has "$OUT" "zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)")"
+assert_eq "--ja: Pfad der Vollsicherung genannt" "ja" "$(has "$OUT" "$(komplett | head -n1)")"
 
 # --- Zweiter Lauf → neue Sicherung, keine doppelten Pakete ----------------------
 sleep 1
@@ -246,6 +268,8 @@ assert_eq "uninstall: Caelestia war schon da → kein yay-Hinweis" "nein" "$(has
 assert_eq "uninstall: Hinweis auf Sync-Dateien" "ja" "$(has "$OUT" "  ~/.local/bin/orchard-*")"
 assert_eq "uninstall: Hinweis leere Ordner" "ja" "$(has "$OUT" "Leere Ordner")"
 assert_eq "uninstall: Hinweis spätere Stände" "ja" "$(has "$OUT" "spätere Stände")"
+assert_eq "uninstall: Vollsicherungen bleiben liegen" "2" "$(komplett | wc -l | tr -d ' ')"
+assert_eq "uninstall: nennt zuruecksetzen.sh" "ja" "$(has "$OUT" "zuruecksetzen.sh")"
 run_uninstall "$H"
 assert_eq "uninstall zweimal: Exit 0" "0" "$RC"
 assert_eq "uninstall zweimal: nichts zu tun" "ja" "$(has "$OUT" "Orchard ist nicht installiert – nichts zu tun.")"
@@ -395,11 +419,94 @@ rm -f "$(find "$H/.local/share/orchard-dots-backup" -name .orchard-pakete | sort
 run_uninstall "$H"
 assert_eq "Teil-Liste: kein pacman-Hinweis" "nein" "$(has "$OUT" "pacman -Rns")"
 
+# --- Vollsicherung vor Paketen und caelestia install; zuruecksetzen.sh holt den Stand vorher ---
+H="$TMP/h-komplett"
+mkdir -p "$H/.config/hypr" "$H/.config/fish" "$H/.config/foo/Cache" "$H/.config/BraveSoftware/B" \
+  "$H/.config/Code/CachedData" "$H/.config/Code/User"
+echo "-- altes hyprland" >"$H/.config/hypr/hyprland.lua"
+echo "set x 1" >"$H/.config/fish/config.fish"
+echo "c" >"$H/.config/foo/Cache/c"
+echo "b" >"$H/.config/BraveSoftware/B/b"
+echo "d" >"$H/.config/Code/CachedData/d"
+echo "u" >"$H/.config/Code/User/settings.json"
+echo "alias x=1" >"$H/.bashrc"
+printf 'caelestia-cli\ncaelestia-shell\nopenssh\n' >"$H.pakete" # jq, rsync fehlen → sudo pacman
+vorher_config="$(snapshot "$H/.config")"
+run_install "$H" --ja --ohne-bilder
+assert_eq "komplett: Exit 0" "0" "$RC"
+KB="$H/.local/share/orchard-dots-backup"
+A="$(find "$KB" -maxdepth 1 -name 'komplett-*.tar.gz' | head -n1)"
+assert_file "$A"
+reihe="$(grep -E '^(tar -c|sudo pacman|caelestia install)' "$H.log" | cut -d' ' -f1-2 | tr '\n' ',')"
+assert_eq "komplett: Reihenfolge im Stub-Log" "tar -czf,sudo pacman,caelestia install," "$reihe"
+assert_eq "komplett: Archiv hat hyprland.lua von vorher" "-- altes hyprland" "$(tar -xzOf "$A" .config/hypr/hyprland.lua 2>/dev/null </dev/null)"
+assert_eq "komplett: Archiv hat .bashrc" "alias x=1" "$(tar -xzOf "$A" .bashrc 2>/dev/null </dev/null)"
+inhalt="$(tar -tzf "$A" </dev/null)"
+assert_eq "komplett: */Cache ausgeschlossen" "nein" "$(has "$inhalt" "foo/Cache")"
+assert_eq "komplett: BraveSoftware ausgeschlossen" "nein" "$(has "$inhalt" "BraveSoftware")"
+assert_eq "komplett: Code/CachedData ausgeschlossen" "nein" "$(has "$inhalt" "CachedData")"
+assert_eq "komplett: Code/User drin" "ja" "$(has "$inhalt" ".config/Code/User/settings.json")"
+assert_eq "komplett: Sicherungsordner nicht drin" "nein" "$(has "$inhalt" "orchard-dots-backup")"
+assert_eq "komplett: caelestia install hat hyprland.lua ersetzt" "ja" "$(has "$(cat "$H/.config/hypr/hyprland.lua")" "package.path")"
+OUT="$(PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" STUB_LOG="$H.log" bash "$REPO/zuruecksetzen.sh" --ja 2>&1 </dev/null)"
+RC=$?
+assert_eq "zurücksetzen nach install: Exit 0" "0" "$RC"
+ohne_ausgeschlossen() { printf '%s\n' "$1" | grep -v -e BraveSoftware -e 'foo/Cache' -e CachedData; }
+assert_eq "zurücksetzen nach install: ~/.config wie vor der Installation" \
+  "$(ohne_ausgeschlossen "$vorher_config")" "$(ohne_ausgeschlossen "$(snapshot "$H/.config")")"
+assert_eq "zurücksetzen nach install: .bashrc wie vorher" "alias x=1" "$(cat "$H/.bashrc")"
+assert_eq "zurücksetzen nach install: Browserprofil übernommen" "b" "$(cat "$H/.config/BraveSoftware/B/b" 2>/dev/null)"
+assert_eq "zurücksetzen nach install: Orchard-Stand umbenannt" "1" \
+  "$(find "$H" -mindepth 1 -maxdepth 1 -name '.config.vor-zuruecksetzen-*' | wc -l | tr -d ' ')"
+
+# --- Nach 4 Installationen genau 3 Vollsicherungen; nur dieses Muster wird gelöscht -----
+H="$TMP/h-vier"
+make_home "$H"
+KB="$H/.local/share/orchard-dots-backup"
+mkdir -p "$KB/unter"
+echo alt >"$KB/komplett-20000101-000000.tar.gz"
+echo fremd >"$KB/anders.tar.gz"
+echo fremd >"$KB/unter/komplett-20000101-000000.tar.gz"
+echo fremd >"$KB/komplett-20000101-000000.tar.gz.txt"
+for _ in 1 2 3 4; do run_install "$H" --ja --ohne-bilder; done
+assert_eq "vier: Exit 0" "0" "$RC"
+assert_eq "vier: genau 3 Vollsicherungen" "3" "$(find "$KB" -maxdepth 1 -name 'komplett-*.tar.gz' | wc -l | tr -d ' ')"
+assert_not_file "$KB/komplett-20000101-000000.tar.gz"
+assert_file "$KB/anders.tar.gz"
+assert_file "$KB/unter/komplett-20000101-000000.tar.gz"
+assert_file "$KB/komplett-20000101-000000.tar.gz.txt"
+neueste="$(find "$KB" -maxdepth 1 -name 'komplett-*.tar.gz' | sed 's/\.tar\.gz$//' | sort | tail -n1)"
+assert_eq "vier: neueste ist die vom letzten Lauf" "ja" "$(has "$OUT" "$neueste.tar.gz")"
+assert_eq "vier: keine halbfertigen Archive" "0" "$(find "$KB" -maxdepth 1 -name '*.unfertig' | wc -l | tr -d ' ')"
+run_uninstall "$H"
+assert_eq "vier: uninstall mit Vollsicherungen Exit 0" "0" "$RC"
+assert_eq "vier: uninstall hält Archive nicht für Sicherungsordner" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua" 2>/dev/null)"
+
+# --- Sicherung scheitert oder ist leer → Exit 1, nichts geändert --------------------------
+for art in FAIL LEER; do
+  H="$TMP/h-tar-$art"
+  make_home "$H"
+  : >"$H.pakete" # nichts installiert → würde sudo pacman und yay aufrufen
+  vorher="$(snapshot "$H/.config")"
+  OUT="$(env PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" ORCHARD_ARCH_RELEASE="$ARCH" ORCHARD_TTY="$TMP/kein-tty" \
+    STUB_LOG="$H.log" STUB_INSTALLED="$H.pakete" STUB_GIT_SRC="$REPO" "STUB_TAR_$art=1" \
+    bash "$REPO/install.sh" --ja --ohne-bilder 2>&1 </dev/null)"
+  RC=$?
+  assert_eq "tar $art: Exit 1" "1" "$RC"
+  assert_eq "tar $art: Meldung" "ja" "$(has "$OUT" "Vollsicherung")"
+  assert_eq "tar $art: kein sudo" "0" "$(log_count "$H" "^sudo")"
+  assert_eq "tar $art: kein yay" "0" "$(log_count "$H" "^yay")"
+  assert_eq "tar $art: kein caelestia install" "0" "$(log_count "$H" "^caelestia install")"
+  assert_eq "tar $art: ~/.config unverändert" "$vorher" "$(snapshot "$H/.config")"
+  assert_eq "tar $art: kein Archiv übrig" "0" "$(find "$H/.local/share/orchard-dots-backup" -maxdepth 1 -name 'komplett-*' 2>/dev/null | wc -l | tr -d ' ')"
+done
+
 # --- Ohne Caelestia: yay + caelestia install ----------------------------------------
 H="$TMP/h-neu"
 mkdir -p "$H"
 run_install "$H" --ja
 assert_eq "neu: Exit 0 (Bilder-Fehler ist nicht fatal)" "0" "$RC"
+assert_eq "neu: ohne ~/.config nichts zu sichern" "ja" "$(has "$OUT" "nichts zu sichern")"
 assert_eq "neu: yay installiert Caelestia" "1" "$(log_count "$H" "^yay -S --needed .*caelestia-cli caelestia-shell")"
 assert_eq "neu: caelestia install --noconfirm (wegen --ja)" "1" "$(log_count "$H" "^caelestia install --noconfirm")"
 assert_eq "neu: Bilder versucht (curl)" "ja" "$([ "$(log_count "$H" "^curl")" -gt 0 ] && echo ja || echo nein)"

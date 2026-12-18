@@ -7,6 +7,8 @@
 # Läuft per curl (dann wird das Repo nach ~/.local/share/orchard-dots geklont und das
 # Skript von dort neu gestartet) oder direkt aus einem Checkout.
 # ~/.config/hypr/ wird nie geschrieben – das gehört Caelestia (`caelestia install`).
+# Vor jeder Änderung wird ~/.config komplett gesichert (komplett-<Zeitpunkt>.tar.gz);
+# zuruecksetzen.sh holt diesen Stand zurück.
 #
 # Umgebung (vor allem für Tests):
 #   ORCHARD_TEST_ROOT     Ersatz für $HOME
@@ -46,6 +48,7 @@ REPO_URL="${ORCHARD_REPO_URL:-https://github.com/TimKusenko/orchard-dots.git}"
 ARCH_RELEASE="${ORCHARD_ARCH_RELEASE:-/etc/arch-release}"
 TTY="${ORCHARD_TTY:-/dev/tty}"
 BACKUP_ROOT="$HOME_DIR/.local/share/orchard-dots-backup"
+STAMP="$(date +%Y%m%d-%H%M%S)"
 
 # --- 1. Prüfungen --------------------------------------------------------------
 if [ "$(id -u)" = "0" ]; then
@@ -158,6 +161,7 @@ Danach den Installationsbefehl erneut starten."
 
 if [ "$DRY" -eq 1 ]; then
   if [ "$NEED_YAY" -eq 1 ] && ! command -v yay >/dev/null 2>&1; then echo "Achtung: $YAY_HINT"; fi
+  echo "Würde ~/.config komplett sichern nach $BACKUP_ROOT/komplett-$STAMP.tar.gz"
   echo "Probelauf – nichts geändert"
   exit 0
 fi
@@ -183,6 +187,82 @@ if [ "$JA" -eq 0 ]; then
       exit 0
       ;;
   esac
+fi
+
+# --- 4b. Vollsicherung ---------------------------------------------------------------
+# Vor allem anderen (Pakete, caelestia install, Verteilen): ~/.config und die
+# Shell-Startdateien kommen als komplett-<STAMP>.tar.gz in die Sicherung, Pfade relativ
+# zum Home (tar -C). zuruecksetzen.sh holt genau diesen Stand zurück.
+# Ausgeschlossen, weil groß und für die Einrichtung unwichtig:
+#   .config/chromium, .config/google-chrome, .config/BraveSoftware   Browserprofile
+#                                     (zuruecksetzen.sh übernimmt sie vom jetzigen Stand)
+#   .config/Code/Cache*, .config/Code/CachedData                     VS-Code-Caches
+#   */Cache, */cache                                                 Caches überall
+# Nur Optionen, die GNU tar (Arch) und bsdtar (macOS, Tests) beide kennen.
+KOMPLETT_AUS=(
+  --exclude='.config/chromium'
+  --exclude='.config/google-chrome'
+  --exclude='.config/BraveSoftware'
+  --exclude='.config/Code/Cache*'
+  --exclude='.config/Code/CachedData'
+  --exclude='*/Cache'
+  --exclude='*/cache'
+)
+SICHERN=()
+for f in .config .bashrc .bash_profile .profile .zshrc; do
+  if [ -e "$HOME_DIR/$f" ] || [ -L "$HOME_DIR/$f" ]; then SICHERN+=("$f"); fi
+done
+if [ "${#SICHERN[@]}" -eq 0 ]; then
+  echo "Vollsicherung: ~/.config gibt es noch nicht – nichts zu sichern."
+else
+  mkdir -p "$BACKUP_ROOT" || fehler "Sicherungsordner $BACKUP_ROOT lässt sich nicht anlegen – nichts geändert."
+  KOMPLETT="$BACKUP_ROOT/komplett-$STAMP.tar.gz"
+  n=1
+  while [ -e "$KOMPLETT" ] || [ -e "$KOMPLETT.unfertig" ]; do
+    KOMPLETT="$BACKUP_ROOT/komplett-$STAMP-$n.tar.gz"
+    n=$((n + 1))
+  done
+  # Erst unter anderem Namen schreiben: Ein abgebrochenes Archiv heißt nie komplett-*.tar.gz
+  # und wird von zuruecksetzen.sh nie als „neueste Sicherung“ genommen.
+  UNFERTIG="$KOMPLETT.unfertig"
+  echo "Sichere ~/.config komplett (das kann einen Moment dauern) …"
+  tar_rc=0
+  tar -czf "$UNFERTIG" "${KOMPLETT_AUS[@]}" -C "$HOME_DIR" "${SICHERN[@]}" || tar_rc=$?
+  # GNU tar endet mit 1, wenn sich eine Datei beim Lesen geändert hat („file changed as
+  # we read it“, z. B. Logs laufender Programme). Das Archiv ist dann trotzdem fertig
+  # geschrieben – das ist nur eine Warnung, aber nur, wenn es da ist und sich lesen lässt.
+  # Ab 2 ist es ein echter Fehler (Datei nicht lesbar, Platte voll …).
+  liste=""
+  if [ "$tar_rc" -le 1 ] && [ -s "$UNFERTIG" ] && liste="$(tar -tzf "$UNFERTIG" 2>/dev/null)" && [ -n "$liste" ]; then
+    if [ "$tar_rc" -eq 1 ]; then
+      echo "Hinweis: Einige Dateien haben sich beim Sichern verändert (normal bei laufenden Programmen). Die Sicherung ist trotzdem lesbar."
+    fi
+    mv "$UNFERTIG" "$KOMPLETT" || fehler "Vollsicherung ließ sich nicht ablegen – nichts geändert."
+  else
+    rm -f "$UNFERTIG" # nur das eigene, unbrauchbare Teilarchiv
+    fehler "Vollsicherung von ~/.config fehlgeschlagen (leer oder Fehler) – nichts geändert.
+Prüfe die Meldungen von tar oben. Häufige Ursachen:
+  - Dateien in ~/.config, die root gehören: find ~/.config ! -user \"\$USER\"
+  - Platte voll: df -h ~"
+  fi
+  echo "Vollsicherung: $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
+  echo "Falls etwas kaputtgeht: bash $REPO/zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)"
+
+  # Nur die 3 neuesten Vollsicherungen behalten. Gelöscht werden ausschließlich Dateien
+  # namens komplett-*.tar.gz direkt in $BACKUP_ROOT (keine Ordner, keine Links).
+  # Sortiert wird ohne „.tar.gz“, damit komplett-<STAMP>-1 (gleiche Sekunde, später)
+  # nach komplett-<STAMP> kommt – genauso wie in zuruecksetzen.sh.
+  ALLE=()
+  while IFS= read -r f; do ALLE+=("$f"); done < <(
+    for f in "$BACKUP_ROOT"/komplett-*.tar.gz; do
+      if [ -f "$f" ] && [ ! -L "$f" ]; then echo "${f%.tar.gz}"; fi
+    done | sort
+  )
+  i=0
+  while [ "$i" -lt $((${#ALLE[@]} - 3)) ]; do
+    rm -f "${ALLE[$i]}.tar.gz"
+    i=$((i + 1))
+  done
 fi
 
 # --- 5. Pakete ---------------------------------------------------------------------
@@ -213,7 +293,6 @@ else
 fi
 
 # --- 6. Sicherung ------------------------------------------------------------------
-STAMP="$(date +%Y%m%d-%H%M%S)"
 BK="$BACKUP_ROOT/$STAMP"
 n=1
 while [ -e "$BK" ]; do
@@ -310,4 +389,5 @@ cat <<EOF
 Fertig! Abmelden und neu anmelden – dann startet alles frisch.
 Läuft die Shell noch nicht, starte sie mit: caelestia shell -d
 Rückgängig machen: bash $REPO/uninstall.sh
+Alles auf den Stand vor der Installation: bash $REPO/zuruecksetzen.sh
 EOF

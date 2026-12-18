@@ -2,6 +2,43 @@
 
 Kurzer Test auf dem Acer. Blöcke der Reihe nach ins Terminal kopieren.
 
+## 0. Sicher testen (zuerst lesen)
+
+Zum Abhaken, der Reihe nach:
+
+1. [ ] **Notausgang merken:** Strg+Alt+F3 öffnet die Text-Konsole (dort anmelden wie sonst). Startet Arch gar nicht mehr richtig: im Bootmenü den Ersatzkernel `linux-lts` wählen.
+2. [ ] **Orchard holen** (solange das Repo privat ist, geht es nur mit Anmeldung bei GitHub):
+
+   ```
+   sudo pacman -S --needed github-cli
+   gh auth login
+   gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots
+   ```
+
+3. [ ] **Probelauf** (zeigt nur an, ändert nichts):
+
+   ```
+   bash ~/.local/share/orchard-dots/install.sh --dry-run
+   ```
+
+4. [ ] **Installieren.** Vorher wird `~/.config` automatisch komplett gesichert (nach `~/.local/share/orchard-dots-backup/komplett-<Zeitpunkt>.tar.gz`, die 3 neuesten bleiben):
+
+   ```
+   bash ~/.local/share/orchard-dots/install.sh
+   ```
+
+5. [ ] **Abmelden und wieder anmelden**, dann die Schritte 1–8 unten.
+6. [ ] **Wenn etwas kaputt ist:** Strg+Alt+F3, anmelden, dann:
+
+   ```
+   bash ~/.local/share/orchard-dots/zuruecksetzen.sh
+   reboot
+   ```
+
+   Das holt den kompletten Stand von `~/.config` von vor der Installation zurück. Nichts wird gelöscht: der kaputte Stand liegt danach in `~/.config.vor-zuruecksetzen-<Zeitpunkt>`.
+7. [ ] **Nur die Orchard-Teile entfernen (sanfter):** `bash ~/.local/share/orchard-dots/uninstall.sh`.
+   Unterschied: `uninstall.sh` entfernt nur, was Orchard verteilt hat (Caelestias Einrichtung bleibt). `zuruecksetzen.sh` holt den kompletten alten Stand von `~/.config` zurück, also auch vor `caelestia install`.
+
 ## 1. Neuen Stand holen
 
 Vom Mac aus (im Repo):

@@ -43,6 +43,7 @@ if [ ! -e "$BACKUP_ROOT/.installiert" ]; then
 fi
 
 BACKUPS=()
+# "*/" passt nur auf Ordner: die Vollsicherungen komplett-*.tar.gz (Dateien) sind nie dabei.
 for d in "$BACKUP_ROOT"/*/; do # Glob liefert sortiert, also älteste zuerst
   [ -f "$d.orchard-ziele" ] || continue
   d="${d%/}"
@@ -127,6 +128,8 @@ Orchard ist entfernt. Abmelden und neu anmelden, damit alles frisch startet.
 Die Sicherungen bleiben in ~/.local/share/orchard-dots-backup/ – dort liegen auch
 spätere Stände (z. B. Änderungen zwischen zwei Installationen, und als *.orchard-stand
 der Stand, den ein früherer Live-Sync hinterlassen hatte), falls du sie brauchst.
+Die Vollsicherungen von ~/.config (komplett-*.tar.gz) bleiben auch; den ganzen alten
+Stand holt bash ~/.local/share/orchard-dots/zuruecksetzen.sh zurück.
 Leere Ordner wie ~/.config/quickshell oder ~/.local/bin können übrig bleiben.
 
 Dateien, die nur per Live-Sync vom Mac (dev/sync.sh) kamen, kennt dieser Rückweg
