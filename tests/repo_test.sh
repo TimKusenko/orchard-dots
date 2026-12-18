@@ -67,4 +67,21 @@ else
   assert_eq "README verlinkt die Acer-Checkliste" "ja" "nein"
 fi
 
+for t in wunsch fehler; do
+  F="$ROOT/.github/ISSUE_TEMPLATE/$t.md"
+  assert_file "$F"
+  if grep -q '^labels:' "$F" 2>/dev/null; then
+    assert_eq "Vorlage $t hat labels-Feld" "ja" "ja"
+  else
+    assert_eq "Vorlage $t hat labels-Feld" "ja" "nein"
+  fi
+done
+WS="$ROOT/docs/WUNSCH-SCHLEIFE.md"
+assert_file "$WS"
+if grep -qF "docs/WUNSCH-SCHLEIFE.md" "$ROOT/README.md" 2>/dev/null; then
+  assert_eq "README verlinkt die Wunsch-Schleife" "ja" "ja"
+else
+  assert_eq "README verlinkt die Wunsch-Schleife" "ja" "nein"
+fi
+
 finish

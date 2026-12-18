@@ -10,6 +10,8 @@ Orchard erweitert [Caelestia](https://github.com/caelestia-dots/shell) (Quickshe
 
 Arch Linux und Caelestia Schritt für Schritt einrichten: [docs/ACER-INSTALLATION.md](docs/ACER-INSTALLATION.md).
 
+Wünsche und Fehler laufen über GitHub-Issues: [docs/WUNSCH-SCHLEIFE.md](docs/WUNSCH-SCHLEIFE.md).
+
 ## Aufbau
 
 | Ordner | Inhalt |
