@@ -24,20 +24,23 @@ echo "png-b" >"$FX/sub/inhalt/tief/b.PNG"
 echo "jpg-c" >"$FX/sub/inhalt/c.jpg"
 echo "kein bild" >"$FX/sub/inhalt/liesmich.txt"
 echo "boese" >"$FX/sub/boese.jpg"
+ln -s /etc/hosts "$FX/sub/inhalt/link.jpg"
+mkdir -p "$FX/abs"
+echo "absolut" >"$FX/abs/abs.jpg"
 # -P behält das ".." im Eintragsnamen (bsdtar und GNU tar)
-(cd "$FX/sub/inhalt" && tar -czPf "$FX/rel/wallpapers.tar.gz" ./a.jpg tief/b.PNG c.jpg liesmich.txt ../boese.jpg)
+(cd "$FX/sub/inhalt" && tar -czPf "$FX/rel/wallpapers.tar.gz" ./a.jpg tief/b.PNG c.jpg liesmich.txt link.jpg ../boese.jpg "$FX/abs/abs.jpg")
 tar -tzPf "$FX/rel/wallpapers.tar.gz" | grep -q '\.\./boese.jpg' || echo "WARNUNG: Fixture ohne ../-Eintrag"
 
-make_release() { # make_release <dir> <sha>
+make_release() { # make_release <dir> <sha> [size]
   local d="$1" sha="$2"
   mkdir -p "$d"
   cp "$FX/rel/wallpapers.tar.gz" "$d/wallpapers.tar.gz"
   echo "a.jpg" >"$d/manifest.txt"
   printf '%s  wallpapers.tar.gz\n%s  manifest.txt\n' "$sha" "$(sha_of "$d/manifest.txt")" >"$d/SHA256SUMS"
-  jq -n --arg b "file://$d" '{tag_name:"v-test",assets:[
+  jq -n --arg b "file://$d" --arg sz "${3:-1000}" '{tag_name:"v-test",assets:[
     {name:"manifest.txt",browser_download_url:($b+"/manifest.txt")},
     {name:"SHA256SUMS",browser_download_url:($b+"/SHA256SUMS")},
-    {name:"wallpapers.tar.gz",browser_download_url:($b+"/wallpapers.tar.gz")}]}' >"$d/latest.json"
+    {name:"wallpapers.tar.gz",size:($sz|tonumber),browser_download_url:($b+"/wallpapers.tar.gz")}]}' >"$d/latest.json"
 }
 
 GOOD="$TMP/good"
@@ -45,13 +48,13 @@ make_release "$GOOD" "$(sha_of "$FX/rel/wallpapers.tar.gz")"
 BAD="$TMP/bad"
 make_release "$BAD" "0000000000000000000000000000000000000000000000000000000000000000"
 
-# Eigenes TMPDIR, damit Reste auffallen.
+# Eigenes ORCHARD_TMPDIR, damit Reste auffallen.
 TT="$TMP/tmpdir"
 mkdir -p "$TT"
 run() { # run <api-dir> [args…]; setzt OUT und RC
   local api="$1"
   shift
-  OUT="$(TMPDIR="$TT" ORCHARD_WALLPAPER_API="file://$api/latest.json" bash "$SCRIPT" "$@" 2>&1)"
+  OUT="$(ORCHARD_TMPDIR="$TT" ORCHARD_WALLPAPER_API="file://$api/latest.json" bash "$SCRIPT" "$@" 2>&1)"
   RC=$?
 }
 count() { find "$1" -type f 2>/dev/null | wc -l | tr -d ' '; }
@@ -68,6 +71,9 @@ assert_file "$Z/c.jpg"
 assert_not_file "$Z/liesmich.txt"
 assert_not_file "$TMP/ziel/boese.jpg"
 assert_not_file "$Z/boese.jpg"
+assert_not_file "$Z/link.jpg"
+assert_not_file "$Z/abs.jpg"
+assert_eq "erster Lauf: nur 3 Dateien im Ziel" "3" "$(find "$Z" -mindepth 1 | wc -l | tr -d ' ')"
 assert_not_file "$TMP/boese.jpg"
 case "$OUT" in *"3 neue Bilder in $Z (insgesamt 3)."*) ok=ja ;; *) ok=nein ;; esac
 assert_eq "erster Lauf: Meldung" "ja" "$ok"
@@ -109,13 +115,38 @@ assert_eq "kein Netz: Exit 1" "1" "$RC"
 assert_not_file "$Z4"
 assert_eq "kein Netz: keine temporären Reste" "0" "$(find "$TT" -mindepth 1 | wc -l | tr -d ' ')"
 
+# --- Archiv-Download schlägt fehl (HTTP/Datei fehlt) -------------------------
+NOTAR="$TMP/notar"
+make_release "$NOTAR" "$(sha_of "$FX/rel/wallpapers.tar.gz")"
+rm "$NOTAR/wallpapers.tar.gz"
+Z6="$TMP/ziel6"
+run "$NOTAR" --ziel "$Z6"
+assert_eq "Archiv fehlt: Exit 1" "1" "$RC"
+assert_not_file "$Z6"
+assert_eq "Archiv fehlt: keine temporären Reste" "0" "$(find "$TT" -mindepth 1 | wc -l | tr -d ' ')"
+
+# --- Zu wenig Speicherplatz ---------------------------------------------------
+HUGE="$TMP/huge"
+make_release "$HUGE" "$(sha_of "$FX/rel/wallpapers.tar.gz")" 999999999999999
+Z7="$TMP/ziel7"
+run "$HUGE" --ziel "$Z7"
+assert_eq "wenig Platz: Exit 1" "1" "$RC"
+assert_not_file "$Z7"
+case "$OUT" in *"Speicherplatz"*) ok=ja ;; *) ok=nein ;; esac
+assert_eq "wenig Platz: Meldung" "ja" "$ok"
+
+# --- API-Fehler nennt das Abfragelimit ------------------------------------------
+run "$TMP/gibtsnicht" --ziel "$Z4"
+case "$OUT" in *"Abfragelimit"*) ok=ja ;; *) ok=nein ;; esac
+assert_eq "API-Fehler: Hinweis auf Abfragelimit" "ja" "$ok"
+
 # --- Als root ---------------------------------------------------------------
 FAKEBIN="$TMP/fakebin"
 mkdir -p "$FAKEBIN"
 printf '#!/bin/sh\necho 0\n' >"$FAKEBIN/id"
 chmod +x "$FAKEBIN/id"
 Z5="$TMP/ziel5"
-OUT="$(PATH="$FAKEBIN:$PATH" TMPDIR="$TT" ORCHARD_WALLPAPER_API="file://$GOOD/latest.json" bash "$SCRIPT" --ziel "$Z5" 2>&1)"
+OUT="$(PATH="$FAKEBIN:$PATH" ORCHARD_TMPDIR="$TT" ORCHARD_WALLPAPER_API="file://$GOOD/latest.json" bash "$SCRIPT" --ziel "$Z5" 2>&1)"
 RC=$?
 assert_eq "root: Exit 1" "1" "$RC"
 assert_not_file "$Z5"

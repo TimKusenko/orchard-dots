@@ -58,7 +58,10 @@ else
   fehler "Weder sha256sum noch shasum gefunden – die Prüfsumme kann nicht geprüft werden."
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/orchard-wallpapers.XXXXXX")" || fehler "Temporäres Verzeichnis konnte nicht angelegt werden."
+# Nicht /tmp: dort liegt auf Arch ein RAM-Dateisystem, der Job braucht rund 375 MB.
+base="${ORCHARD_TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/orchard}"
+mkdir -p "$base" || fehler "Cache-Verzeichnis $base konnte nicht angelegt werden."
+WORK="$(mktemp -d "$base/wallpapers.XXXXXX")" || fehler "Temporäres Verzeichnis konnte nicht angelegt werden."
 PARTIAL=""
 cleanup() {
   [ -z "$PARTIAL" ] || rm -f "$PARTIAL"
@@ -69,7 +72,7 @@ trap 'exit 130' INT TERM
 
 echo "Suche das neueste Release …"
 curl -fsSL --retry 2 -o "$WORK/release.json" "$API" ||
-  fehler "Die Release-Informationen konnten nicht geladen werden. Besteht eine Internetverbindung?"
+  fehler "Die Release-Informationen konnten nicht geladen werden. Besteht eine Internetverbindung? Oder das GitHub-Abfragelimit ist erreicht – in einer Stunde erneut versuchen."
 
 asset_url() {
   jq -r --arg n "$1" '[.assets[]? | select(.name == $n) | .browser_download_url][0] // empty' "$WORK/release.json" 2>/dev/null
@@ -78,6 +81,23 @@ TAR_URL="$(asset_url wallpapers.tar.gz)"
 SUMS_URL="$(asset_url SHA256SUMS)"
 [ -n "$TAR_URL" ] && [ -n "$SUMS_URL" ] ||
   fehler "Im Release fehlen wallpapers.tar.gz oder SHA256SUMS."
+
+# Freier Platz im Dateisystem des Ziels (und des Cache): mindestens 2× Archivgröße + 100 MB.
+GROESSE="$(jq -r '[.assets[]? | select(.name == "wallpapers.tar.gz") | .size][0] // 0' "$WORK/release.json" 2>/dev/null || echo 0)"
+case "$GROESSE" in '' | *[!0-9]*) GROESSE=0 ;; esac
+frei_kb() { # frei_kb <pfad>: nächster vorhandener Vorfahre
+  local d="$1"
+  while [ ! -d "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do d="$(dirname "$d")"; done
+  df -Pk "$d" | awk 'NR==2 { print $4 }'
+}
+BRAUCHT_KB=$((GROESSE * 2 / 1024 + 102400))
+for pruef in "$ZIEL" "$base"; do
+  FREI="$(frei_kb "$pruef")"
+  case "$FREI" in '' | *[!0-9]*) FREI=0 ;; esac
+  if [ "$GROESSE" -gt 0 ] && [ "$FREI" -lt "$BRAUCHT_KB" ]; then
+    fehler "Nicht genug freier Speicherplatz bei $pruef: frei $((FREI / 1024)) MB, nötig ca. $((BRAUCHT_KB / 1024)) MB."
+  fi
+done
 
 echo "Lade die Bilder herunter (ca. 190 MB) …"
 curl -fsSL --retry 2 -o "$WORK/SHA256SUMS" "$SUMS_URL" ||
@@ -97,7 +117,10 @@ mkdir "$WORK/entpackt"
 # Nur sichere Einträge entpacken: keine absoluten Pfade, kein "..".
 tar -tzf "$WORK/wallpapers.tar.gz" >"$WORK/alle.txt" 2>/dev/null ||
   fehler "Das Archiv ist beschädigt. Es wurde nichts kopiert."
-grep -Ev '(^|/)\.\.(/|$)|^/' "$WORK/alle.txt" >"$WORK/sicher.txt" || true
+# Symlinks/Hardlinks (Typ l/h im ausführlichen Listing) überspringen, ebenso absolute Pfade, "..", Namen mit "-" am Anfang.
+tar -tvzf "$WORK/wallpapers.tar.gz" 2>/dev/null | cut -c1 >"$WORK/typen.txt" || true
+awk 'NR == FNR { t[FNR] = $0; next } t[FNR] != "l" && t[FNR] != "h" { print }' "$WORK/typen.txt" "$WORK/alle.txt" |
+  grep -Ev '(^|/)\.\.(/|$)|^/|^-' >"$WORK/sicher.txt" || true
 if [ -s "$WORK/sicher.txt" ]; then
   (cd "$WORK/entpackt" && tar -xzf "$WORK/wallpapers.tar.gz" -T "$WORK/sicher.txt") 2>/dev/null ||
     fehler "Das Archiv konnte nicht entpackt werden. Es wurde nichts kopiert."
