@@ -94,14 +94,19 @@ echo '{"meins":1}' >"$E/.config/caelestia/shell.json"
 echo "-- meine vars" >"$E/.config/caelestia/hypr-vars.lua"
 cp "$REPO/overlay/caelestia/hypr-user.lua" "$E/.config/caelestia/hypr-user.lua"
 run_sync "$E" >/dev/null
-assert_eq "shell.json.vor-orchard enthält das Alte" '{"meins":1}' "$(cat "$E/.config/caelestia/shell.json.vor-orchard" 2>/dev/null)"
 assert_eq "hypr-vars.lua.vor-orchard enthält das Alte" "-- meine vars" "$(cat "$E/.config/caelestia/hypr-vars.lua.vor-orchard" 2>/dev/null)"
-assert_eq "shell.json durch Overlay ersetzt" '{"orchard":true}' "$(cat "$E/.config/caelestia/shell.json")"
+assert_eq "hypr-vars.lua durch Overlay ersetzt" "return {}" "$(cat "$E/.config/caelestia/hypr-vars.lua")"
 assert_not_file "$E/.config/caelestia/hypr-user.lua.vor-orchard"
+# shell.json gehört der Nutzer (Nexus schreibt hinein): bleibt, keine Sicherung.
+assert_eq "shell.json: vorhandene Datei bleibt (1. Sync)" '{"meins":1}' "$(cat "$E/.config/caelestia/shell.json")"
+assert_not_file "$E/.config/caelestia/shell.json.vor-orchard"
 # Zweiter Sync überschreibt die Sicherung nicht
+echo "-- zwischendurch" >"$E/.config/caelestia/hypr-vars.lua"
 echo '{"zwischendurch":1}' >"$E/.config/caelestia/shell.json"
 run_sync "$E" >/dev/null
-assert_eq "Sicherung bleibt die erste" '{"meins":1}' "$(cat "$E/.config/caelestia/shell.json.vor-orchard")"
+assert_eq "Sicherung bleibt die erste" "-- meine vars" "$(cat "$E/.config/caelestia/hypr-vars.lua.vor-orchard")"
+assert_eq "shell.json: vorhandene Datei bleibt (späterer Sync)" '{"zwischendurch":1}' "$(cat "$E/.config/caelestia/shell.json")"
+assert_not_file "$E/.config/caelestia/shell.json.vor-orchard"
 
 # --- --dry-run ----------------------------------------------------------
 D="$TMP/trocken"
@@ -123,11 +128,11 @@ assert_eq "--dry-run: Liste enthält shell.qml" "ja" "$ok"
 # --- --dry-run mit abweichendem Ziel: keine Sicherung, keine Marke ---------
 DD="$TMP/trocken-eigen"
 mkdir -p "$DD/.config/caelestia"
-echo '{"meins":1}' >"$DD/.config/caelestia/shell.json"
+echo "-- meine vars" >"$DD/.config/caelestia/hypr-vars.lua"
 run_sync "$DD" --dry-run >/dev/null
-assert_not_file "$DD/.config/caelestia/shell.json.vor-orchard"
+assert_not_file "$DD/.config/caelestia/hypr-vars.lua.vor-orchard"
 assert_not_file "$DD/.config/caelestia/.orchard-erstlauf"
-assert_eq "--dry-run lässt shell.json unverändert" '{"meins":1}' "$(cat "$DD/.config/caelestia/shell.json")"
+assert_eq "--dry-run lässt hypr-vars.lua unverändert" "-- meine vars" "$(cat "$DD/.config/caelestia/hypr-vars.lua")"
 
 # --- Leeres shell/ → Abbruch, Ziel unverändert --------------------------------
 EMPTY="$TMP/repo-leer"

@@ -75,7 +75,11 @@ if [ -z "$REPO" ]; then
   else
     echo "Lade Orchard nach $ORCHARD_HOME …"
     mkdir -p "$(dirname "$ORCHARD_HOME")"
-    git clone "$REPO_URL" "$ORCHARD_HOME" || fehler "Herunterladen von $REPO_URL fehlgeschlagen. Besteht eine Internetverbindung?"
+    git clone "$REPO_URL" "$ORCHARD_HOME" || fehler "Herunterladen von $REPO_URL fehlgeschlagen. Besteht eine Internetverbindung?
+Ist das Repo noch privat, geht es nur mit Anmeldung bei GitHub:
+  sudo pacman -S --needed github-cli
+  gh auth login
+  gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots && bash ~/.local/share/orchard-dots/install.sh"
   fi
   complete_checkout "$ORCHARD_HOME" ||
     fehler "$ORCHARD_HOME ist unvollständig (install.sh, dev/sync.sh oder packages/pacman.txt fehlt)."
@@ -94,6 +98,15 @@ MISSING_AUR=()
 for p in caelestia-cli caelestia-shell; do
   installed "$p" || MISSING_AUR+=("$p")
 done
+
+# des Nutzers Einstellungsdateien (gleiche Liste wie in dev/sync.sh): werden nur angelegt,
+# wenn sie fehlen, und nie überschrieben.
+USER_SETTINGS="shell.json orchard.json"
+is_user_setting() {
+  local u
+  for u in $USER_SETTINGS; do [ "$1" = ".config/caelestia/$u" ] && return 0; done
+  return 1
+}
 
 # Alle Pfade (relativ zum Home), die das Verteilen anlegen oder ersetzen kann –
 # inklusive der Sicherungen und der Erstlauf-Marke von dev/sync.sh.
@@ -124,7 +137,13 @@ fi
 echo
 echo "Ziele (vorhandene werden vorher nach ~/.local/share/orchard-dots-backup/ gesichert):"
 echo "  ~/.config/quickshell/caelestia/"
-while IFS= read -r r; do echo "  ~/.config/caelestia/$r"; done < <(files_in "$REPO/overlay/caelestia")
+while IFS= read -r r; do
+  if is_user_setting ".config/caelestia/$r"; then
+    echo "  ~/.config/caelestia/$r (deine Einstellungen: nur angelegt, wenn sie fehlt)"
+  else
+    echo "  ~/.config/caelestia/$r"
+  fi
+done < <(files_in "$REPO/overlay/caelestia")
 while IFS= read -r r; do echo "  ~/.local/bin/$r"; done < <(files_in "$REPO/home/.local/bin")
 if [ "$OHNE_BILDER" -eq 0 ]; then echo "  ~/Pictures/Wallpapers/serpantinum (Hintergrundbilder, ca. 190 MB)"; fi
 echo "  ~/.config/hypr/ bleibt unberührt."
@@ -204,11 +223,50 @@ done
 mkdir -p "$BK"
 : >"$BK/.orchard-ziele"
 : >"$BK/.orchard-neu"
+# Was dieser Lauf an Paketen installiert hat (für den Hinweis in uninstall.sh).
+if [ "${#MISSING_REPO[@]}" -gt 0 ]; then printf '%s\n' "${MISSING_REPO[@]}"; fi >"$BK/.orchard-pakete"
+if [ "${#MISSING_AUR[@]}" -gt 0 ]; then printf '%s\n' "${MISSING_AUR[@]}"; fi >"$BK/.orchard-aur-pakete"
 # Erste Installation: diese Sicherung ist der Zustand vor Orchard (für uninstall.sh).
-[ -e "$BACKUP_ROOT/.installiert" ] || touch "$BK/.orchard-ursprung"
+ERST=0
+[ -e "$BACKUP_ROOT/.installiert" ] || ERST=1
+[ "$ERST" -eq 1 ] && touch "$BK/.orchard-ursprung"
+# Hat vorher schon ein Sync vom Mac (dev/sync.sh) Orchard verteilt, ist der jetzige
+# Stand nicht mehr der vor Orchard. Dann gilt: <name>.vor-orchard ist das Original
+# von <name>; die Sync-Spuren (Marke, Sicherungen, Shell-Ordner) sind „neu“.
+VORSYNC=0
+[ "$ERST" -eq 1 ] && [ -e "$HOME_DIR/.config/caelestia/.orchard-erstlauf" ] && VORSYNC=1
 while IFS= read -r rel; do
-  echo "$rel" >>"$BK/.orchard-ziele"
   src="$HOME_DIR/$rel"
+  # Vorhandene Einstellungsdatei von der Nutzer: Orchard ändert sie nie, also auch nicht
+  # sichern oder beim Rückweg zurücksetzen.
+  if is_user_setting "$rel" && { [ -e "$src" ] || [ -L "$src" ]; } && [ ! -e "$src.vor-orchard" ]; then
+    # Ausnahme nach einem Sync: gleicht sie der Startdatei aus dem Repo, hat sie
+    # der Sync angelegt – dann gilt sie als neu.
+    if [ "$VORSYNC" -eq 1 ] && [ -f "$src" ] && [ ! -L "$src" ] &&
+      cmp -s "$src" "$REPO/overlay/caelestia/${rel#.config/caelestia/}"; then
+      echo "$rel" >>"$BK/.orchard-ziele"
+      echo "$rel" >>"$BK/.orchard-neu"
+    fi
+    continue
+  fi
+  echo "$rel" >>"$BK/.orchard-ziele"
+  if [ "$VORSYNC" -eq 1 ]; then
+    case "$rel" in
+      *.vor-orchard)
+        if [ -f "$src" ] && [ ! -L "$src" ]; then
+          mkdir -p "$(dirname "$BK/${rel%.vor-orchard}")"
+          rm -rf "${BK:?}/${rel%.vor-orchard}"
+          cp -p "$src" "$BK/${rel%.vor-orchard}" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
+        fi
+        echo "$rel" >>"$BK/.orchard-neu"
+        continue
+        ;;
+      .config/caelestia/.orchard-erstlauf | .config/quickshell/caelestia)
+        echo "$rel" >>"$BK/.orchard-neu"
+        continue
+        ;;
+    esac
+  fi
   if [ -e "$src" ] || [ -L "$src" ]; then
     mkdir -p "$(dirname "$BK/$rel")"
     cp -PpR "$src" "$BK/$rel" || fehler "Sicherung von ~/$rel fehlgeschlagen – nichts geändert."
@@ -237,7 +295,7 @@ echo "Dateien verteilt."
 if [ "$OHNE_BILDER" -eq 0 ]; then
   echo "Lade Hintergrundbilder …"
   if ! HOME="$HOME_DIR" bash "$REPO/home/.local/bin/orchard-wallpapers" --ziel "$HOME_DIR/Pictures/Wallpapers/serpantinum"; then
-    echo "Hinweis: Die Hintergrundbilder konnten nicht geladen werden. Später erneut versuchen mit: orchard-wallpapers"
+    echo "Hinweis: Die Hintergrundbilder konnten nicht geladen werden. Später erneut versuchen mit: ~/.local/bin/orchard-wallpapers"
   fi
 fi
 

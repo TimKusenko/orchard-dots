@@ -5,7 +5,8 @@
 # Stellt die Sicherung aus ~/.local/share/orchard-dots-backup/ wieder her, die vor der
 # ersten Orchard-Installation angelegt wurde (die neueste solche, falls mehrmals
 # installiert und deinstalliert wurde). Was es vorher nicht gab (z. B.
-# ~/.config/quickshell/caelestia/), wird entfernt. Pakete und Bilder bleiben.
+# ~/.config/quickshell/caelestia/), wird entfernt. Pakete und Bilder bleiben; für die
+# Pakete, die install.sh selbst installiert hat, gibt es am Ende einen Vorschlag.
 # ~/.config/hypr/ wird nie angefasst.
 #
 # Umgebung: ORCHARD_TEST_ROOT als Ersatz für $HOME (Tests).
@@ -104,6 +105,20 @@ if [ "$DRY" -eq 1 ]; then
 fi
 rm -f "$BACKUP_ROOT/.installiert"
 
+# Pakete, die install.sh selbst installiert hat (ab dem Startpunkt). Fehlt die Liste
+# in einer Sicherung, ist das unbekannt – dann gibt es keinen Paket-Vorschlag.
+pakete() {
+  local b started=0
+  for b in "${BACKUPS[@]}"; do
+    [ "$b" = "$START" ] && started=1
+    [ "$started" -eq 1 ] || continue
+    [ -f "$BACKUP_ROOT/$b/$1" ] || return 0
+    grep -E '^[A-Za-z0-9@._+-]+$' "$BACKUP_ROOT/$b/$1" || true
+  done | awk '!seen[$0]++' | tr '\n' ' ' | sed 's/ $//'
+}
+REPO_PAKETE="$(pakete .orchard-pakete)"
+AUR_PAKETE="$(pakete .orchard-aur-pakete)"
+
 cat <<'EOF'
 
 Orchard ist entfernt. Abmelden und neu anmelden, damit alles frisch startet.
@@ -111,9 +126,21 @@ Die Sicherungen bleiben in ~/.local/share/orchard-dots-backup/ – dort liegen a
 spätere Stände (z. B. Änderungen zwischen zwei Installationen), falls du sie brauchst.
 Leere Ordner wie ~/.config/quickshell oder ~/.local/bin können übrig bleiben.
 
+Dateien, die nur per Live-Sync vom Mac (dev/sync.sh) kamen, kennt dieser Rückweg
+nicht. Bei Bedarf von Hand prüfen:
+  ~/.local/bin/orchard-*
+  ~/.config/caelestia/hypr-vars.lua, hypr-user.lua, orchard.json, *.vor-orchard
+
 Bewusst stehen geblieben (bei Bedarf selbst entfernen):
-  Pakete:  sudo pacman -Rns jq rsync openssh   (nur, wenn du sie sonst nicht brauchst)
-           yay -Rns caelestia-shell caelestia-cli
+EOF
+if [ -n "$REPO_PAKETE" ]; then
+  echo "  Pakete:  sudo pacman -Rns $REPO_PAKETE   (nur, wenn du sie sonst nicht brauchst)"
+fi
+if [ -n "$AUR_PAKETE" ]; then
+  if [ -n "$REPO_PAKETE" ]; then printf '           '; else printf '  Pakete:  '; fi
+  echo "yay -Rns $AUR_PAKETE"
+fi
+cat <<'EOF'
   Bilder:  rm -rf ~/Pictures/Wallpapers/serpantinum
   Repo:    rm -rf ~/.local/share/orchard-dots
 EOF
