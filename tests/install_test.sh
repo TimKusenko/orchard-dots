@@ -358,6 +358,16 @@ assert_eq "ohne Paketliste: Exit 0" "0" "$RC"
 assert_eq "ohne Paketliste: kein pacman-Hinweis" "nein" "$(has "$OUT" "pacman -Rns")"
 assert_eq "ohne Paketliste: kein yay-Hinweis" "nein" "$(has "$OUT" "yay -Rns")"
 
+# --- Paketliste fehlt nur in einer späteren Sicherung: gar kein Vorschlag ------------
+H="$TMP/h-teil-liste"
+make_home "$H"
+run_install "$H" --ja --ohne-bilder
+sleep 1
+run_install "$H" --ja --ohne-bilder
+rm -f "$(find "$H/.local/share/orchard-dots-backup" -name .orchard-pakete | sort | tail -n1)"
+run_uninstall "$H"
+assert_eq "Teil-Liste: kein pacman-Hinweis" "nein" "$(has "$OUT" "pacman -Rns")"
+
 # --- Ohne Caelestia: yay + caelestia install ----------------------------------------
 H="$TMP/h-neu"
 mkdir -p "$H"

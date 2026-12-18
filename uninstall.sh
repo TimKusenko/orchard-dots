@@ -108,13 +108,15 @@ rm -f "$BACKUP_ROOT/.installiert"
 # Pakete, die install.sh selbst installiert hat (ab dem Startpunkt). Fehlt die Liste
 # in einer Sicherung, ist das unbekannt – dann gibt es keinen Paket-Vorschlag.
 pakete() {
-  local b started=0
+  local b started=0 files=()
   for b in "${BACKUPS[@]}"; do
     [ "$b" = "$START" ] && started=1
     [ "$started" -eq 1 ] || continue
     [ -f "$BACKUP_ROOT/$b/$1" ] || return 0
-    grep -E '^[A-Za-z0-9@._+-]+$' "$BACKUP_ROOT/$b/$1" || true
-  done | awk '!seen[$0]++' | tr '\n' ' ' | sed 's/ $//'
+    files+=("$BACKUP_ROOT/$b/$1")
+  done
+  grep -hE '^[A-Za-z0-9@._+-]+$' "${files[@]}" | awk '!seen[$0]++' | tr '\n' ' ' | sed 's/ $//'
+  return 0
 }
 REPO_PAKETE="$(pakete .orchard-pakete)"
 AUR_PAKETE="$(pakete .orchard-aur-pakete)"
