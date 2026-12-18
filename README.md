@@ -64,7 +64,7 @@ dev/sync.sh --dry-run  # nur anzeigen, was passieren würde
 ```
 
 - `shell/` → `~/.config/quickshell/caelestia/` (mit Löschen; `build/` und `.git*` bleiben außen vor).
-- `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). Dort liegen unsere Anpassungen: `shell.json`, `hypr-vars.lua`, `hypr-user.lua`.
+- `overlay/caelestia/` → `~/.config/caelestia/` (ohne Löschen). Dort liegen unsere Anpassungen: `shell.json`, `hypr-vars.lua`, `hypr-user.lua`, `orchard.json`.
 - Existiert eine abweichende Datei schon, sichert der erste Sync sie einmalig als `<name>.vor-orchard`.
 - Gesichert wird nur beim allerersten Sync; später neu hinzugefügte Overlay-Dateien überschreiben vorhandene Dateien ohne Sicherung.
 - `~/.config/hypr/` wird **nie** angefasst – das gehört Caelestia.
@@ -82,6 +82,18 @@ orchard-wallpapers --ziel ~/Bilder # anderes Ziel
 - Läuft als normaler Benutzer (nie als root); `dev/sync.sh` legt das Skript nach `~/.local/bin/`.
 - Bei Netz- oder Prüfsummenfehler bleibt das Ziel unverändert. Mehrfaches Ausführen lädt nichts doppelt, eigene Bilder bleiben unberührt.
 - Die Bildrechte bleiben bei den Urhebern; die Bilder liegen nie in diesem Repo.
+
+## Desktop-Symbole
+
+Orchard zeigt den Inhalt von `~/Desktop` als Symbole auf dem Hintergrund (Ordner zuerst, alphabetisch). Einfachklick markiert, Doppelklick öffnet mit `xdg-open`. Neue Dateien erscheinen ohne Neustart. Die Symbole liegen im Hintergrundfenster, normale Fenster liegen also immer darüber.
+
+Einstellungen in `~/.config/caelestia/orchard.json` (wird mit `overlay/caelestia/` verteilt):
+
+```json
+{"desktopIcons": {"enabled": true, "path": "~/Desktop", "iconSize": 56, "showHidden": false}}
+```
+
+Fehlt die Datei oder ein Schlüssel, gelten genau diese Werte. `"enabled": false` schaltet die Symbole ab (dann wird nichts geladen). Prüfschritte für den Acer: [`docs/ACER-TEST.md`](docs/ACER-TEST.md).
 
 ## Tests
 

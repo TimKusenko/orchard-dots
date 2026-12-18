@@ -84,4 +84,49 @@ else
   assert_eq "README verlinkt die Wunsch-Schleife" "ja" "nein"
 fi
 
+# Task 7: Desktop-Symbole
+DI="$ROOT/shell/modules/background/DesktopIcons.qml"
+OC="$ROOT/shell/services/OrchardConfig.qml"
+OJ="$ROOT/overlay/caelestia/orchard.json"
+assert_file "$DI"
+assert_file "$OC"
+assert_file "$OJ"
+if grep -q "DesktopIcons" "$ROOT/shell/modules/background/Background.qml" 2>/dev/null; then
+  assert_eq "Background.qml lädt DesktopIcons" "ja" "ja"
+else
+  assert_eq "Background.qml lädt DesktopIcons" "ja" "nein"
+fi
+if command -v jq >/dev/null 2>&1; then
+  assert_eq "orchard.json: gültiges JSON mit 4 Schlüsseln" "enabled iconSize path showHidden" \
+    "$(jq -r '.desktopIcons | keys | join(" ")' "$OJ" 2>/dev/null)"
+  assert_eq "orchard.json: Standardwerte" "true ~/Desktop 56 false" \
+    "$(jq -r '.desktopIcons | "\(.enabled) \(.path) \(.iconSize) \(.showHidden)"' "$OJ" 2>/dev/null)"
+else
+  echo "Hinweis: jq nicht installiert – orchard.json-Prüfung übersprungen"
+fi
+for f in "$DI" "$OC"; do
+  if grep -qF "Orchard-Ergänzung zu Caelestia (GPL-3.0); dieses Repo: AGPL-3.0" "$f" 2>/dev/null; then
+    assert_eq "Lizenz-Kopf in $(basename "$f")" "ja" "ja"
+  else
+    assert_eq "Lizenz-Kopf in $(basename "$f")" "ja" "nein"
+  fi
+done
+if grep -qF "DesktopIcons.qml" "$ROOT/CREDITS.md" 2>/dev/null; then
+  assert_eq "CREDITS nennt die Desktop-Symbole" "ja" "ja"
+else
+  assert_eq "CREDITS nennt die Desktop-Symbole" "ja" "nein"
+fi
+assert_file "$ROOT/docs/ACER-TEST.md"
+if grep -qF "docs/ACER-TEST.md" "$ROOT/README.md" 2>/dev/null; then
+  assert_eq "README verlinkt den Acer-Prüfblock" "ja" "ja"
+else
+  assert_eq "README verlinkt den Acer-Prüfblock" "ja" "nein"
+fi
+if command -v qmllint >/dev/null 2>&1; then
+  qmllint "$DI" "$OC" >/dev/null 2>&1
+  assert_eq "qmllint auf neue QML-Dateien" "0" "$?"
+else
+  echo "Hinweis: qmllint nicht installiert – übersprungen"
+fi
+
 finish

@@ -59,6 +59,21 @@ Variants {
             }
         }
 
+        // Orchard-Ergänzung: Desktop-Symbole über dem Hintergrundbild, unter der Uhr.
+        // Gleicher linker Versatz wie die Uhr, damit nichts unter der Leiste liegt.
+        Loader {
+            id: desktopIconsLoader
+
+            asynchronous: true
+            active: OrchardConfig.desktopIcons.enabled
+
+            anchors.fill: parent
+            anchors.margins: Tokens.padding.extraLargeIncreased
+            anchors.leftMargin: Tokens.padding.extraLargeIncreased + Tokens.sizes.bar.innerWidth + Math.max(Tokens.padding.small, Config.border.thickness)
+
+            sourceComponent: DesktopIcons {}
+        }
+
         Loader {
             id: clockLoader
 

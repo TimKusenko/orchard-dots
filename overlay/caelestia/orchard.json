@@ -1,0 +1,8 @@
+{
+  "desktopIcons": {
+    "enabled": true,
+    "path": "~/Desktop",
+    "iconSize": 56,
+    "showHidden": false
+  }
+}

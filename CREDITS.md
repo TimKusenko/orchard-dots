@@ -8,6 +8,7 @@ Orchard ist unter der AGPL-3.0 lizenziert. Übernommene Teile werden hier mit Re
 - Lizenz: GPL-3.0
 - Übernommen: die komplette Caelestia-Shell **v2.6.0** als `git subtree` in `shell/` (Fork-Basis; Updates mit `dev/upstream-update.sh <tag>`)
 - Das Original-Plugin (AUR `caelestia-shell 2.6.0`) bleibt systemweit installiert; `shell/` überlagert nur die QML-Dateien.
+- Orchard-Ergänzungen in `shell/` (eigener Code, AGPL-3.0, auf Caelestia aufbauend): `shell/modules/background/DesktopIcons.qml`, `shell/services/OrchardConfig.qml` und der Loader in `shell/modules/background/Background.qml`.
 
 ## Serpantinum
 
