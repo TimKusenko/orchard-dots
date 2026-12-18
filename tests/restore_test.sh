@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/tests/lib.sh"
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 REAL_TAR="$(command -v tar)"
 
 # --- Stubs ---------------------------------------------------------------------
@@ -27,7 +27,16 @@ case "\$1" in
 esac
 exec "$REAL_TAR" "\$@"
 EOF
-chmod +x "$STUBS"/* "$KAPUTT"/*
+# Zusätzlich ein mv, das das Zur-Seite-Legen verweigert (dann bleibt nur der Hinweis).
+MVKAPUTT="$TMP/stubs-mv-kaputt"
+mkdir -p "$MVKAPUTT"
+REAL_MV="$(command -v mv)"
+cat >"$MVKAPUTT/mv" <<EOF
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *.entpacken-fehlgeschlagen-*) exit 1 ;; esac; done
+exec "$REAL_MV" "\$@"
+EOF
+chmod +x "$STUBS"/* "$KAPUTT"/* "$MVKAPUTT"/*
 
 run_restore() {
   local h="$1"
@@ -40,7 +49,11 @@ has() { case "$1" in *"$2"*) echo ja ;; *) echo nein ;; esac; }
 snapshot() { (cd "$1" && find . -print | sort && find . -type f -exec cksum {} + | sort); }
 snapshot_ohne_chromium() { (cd "$1" && find . -path ./chromium -prune -o -print | sort && find . -path ./chromium -prune -o -type f -exec cksum {} + | sort); }
 # Alles im Home außer dem Sicherungsordner (der darf sich nicht ändern, wird aber separat geprüft).
-home_state() { (cd "$1" && find . -path ./.local -prune -o -print | sort && find . -path ./.local -prune -o -type f -exec cksum {} + | sort); }
+# Zur Seite gelegtes halbes Entpacken (*.entpacken-fehlgeschlagen-*) zählt nicht mit.
+home_state() {
+  (cd "$1" && find . \( -path ./.local -o -name '*.entpacken-fehlgeschlagen-*' \) -prune -o -print | sort &&
+    find . \( -path ./.local -o -name '*.entpacken-fehlgeschlagen-*' \) -prune -o -type f -exec cksum {} + | sort)
+}
 count() { find "$1" -mindepth 1 -maxdepth 1 -name "$2" 2>/dev/null | wc -l | tr -d ' '; }
 
 # Alter Stand: wird gesichert.
@@ -202,6 +215,104 @@ assert_eq "Rollback: Exit 1" "1" "$RC"
 assert_eq "Rollback: Meldung" "ja" "$(has "$OUT" "zurückgeholt")"
 assert_eq "Rollback: Home wie vorher" "$vorher" "$(home_state "$H")"
 assert_eq "Rollback: kein .config.vor-zuruecksetzen-* übrig" "0" "$(count "$H" '.config.vor-zuruecksetzen-*')"
+
+# --- Rollback mit schreibgeschütztem Ordner im Archiv: nichts wird gelöscht ---------------
+H="$TMP/h-rollback-ro"
+make_old "$H"
+mkdir -p "$H/.config/nurlesen"
+echo fest >"$H/.config/nurlesen/datei"
+chmod 555 "$H/.config/nurlesen"
+backup "$H" komplett-ursprung-20261201-100000.tar.gz
+chmod 755 "$H/.config/nurlesen"
+make_new "$H"
+vorher="$(home_state "$H")"
+RUN_PATH="$KAPUTT:$PATH" run_restore "$H" --ja
+assert_eq "Rollback ro: Exit 1" "1" "$RC"
+assert_eq "Rollback ro: Meldung zurückgeholt" "ja" "$(has "$OUT" "Der vorherige Stand ist zurückgeholt.")"
+assert_eq "Rollback ro: Home wie vorher" "$vorher" "$(home_state "$H")"
+HALB="$(find "$H" -mindepth 1 -maxdepth 1 -name '.config.entpacken-fehlgeschlagen-*' | head -n1)"
+assert_eq "Rollback ro: Halbfertiges zur Seite gelegt (nicht gelöscht)" "fest" "$(cat "$HALB/nurlesen/datei" 2>/dev/null)"
+
+# --- Rollback, wenn das Zur-Seite-Legen scheitert: alter Stand bleibt, mv-Befehl steht da ---
+H="$TMP/h-rollback-mv"
+make_old "$H"
+backup "$H" komplett-ursprung-20261201-100000.tar.gz
+make_new "$H"
+RUN_PATH="$MVKAPUTT:$KAPUTT:$PATH" run_restore "$H" --ja
+assert_eq "Rollback mv: Exit 1" "1" "$RC"
+assert_eq "Rollback mv: mv-Befehl genannt" "ja" "$(has "$OUT" "mv ~/.config.vor-zuruecksetzen-")"
+ALT="$(find "$H" -mindepth 1 -maxdepth 1 -name '.config.vor-zuruecksetzen-*' | head -n1)"
+assert_eq "Rollback mv: alter Stand sicher im umbenannten Ordner" "-- neu caelestia" "$(cat "$ALT/hypr/hyprland.lua" 2>/dev/null)"
+
+# --- Ursprung ist Standard, --neueste nimmt die neueste normale, Liste mit Markierung -----
+H="$TMP/h-ursprung"
+make_old "$H"
+echo "-- ursprung" >"$H/.config/hypr/hyprland.lua"
+backup "$H" komplett-ursprung-20261101-080000.tar.gz
+echo "-- normal alt" >"$H/.config/hypr/hyprland.lua"
+backup "$H" komplett-20261201-100000.tar.gz
+echo "-- normal neu" >"$H/.config/hypr/hyprland.lua"
+backup "$H" komplett-20261202-100000.tar.gz
+# Umbenannte oder fremde Namen: nie gewählt (komplett-test sortiert nach den Zahlen).
+cp "$H/.local/share/orchard-dots-backup/komplett-20261201-100000.tar.gz" "$H/.local/share/orchard-dots-backup/komplett-test.tar.gz"
+cp "$H/.local/share/orchard-dots-backup/komplett-20261201-100000.tar.gz" "$H/.local/share/orchard-dots-backup/komplett-ursprung-zz.tar.gz"
+cp "$H/.local/share/orchard-dots-backup/komplett-20261201-100000.tar.gz" "$H/.local/share/orchard-dots-backup/komplett-20991231-235959-x.tar.gz"
+make_new "$H"
+run_restore "$H" --dry-run
+assert_eq "Ursprung: Plan listet Ursprung" "ja" "$(has "$OUT" "komplett-ursprung-20261101-080000.tar.gz  (Ursprung, Stand vor Orchard, vom 01.11.2026 08:00:00 Uhr")"
+assert_eq "Ursprung: Plan listet normale" "ja" "$(has "$OUT" "komplett-20261201-100000.tar.gz  (normal")"
+assert_eq "Ursprung: Ursprung markiert" "ja" "$(printf '%s
+' "$OUT" | grep 'komplett-ursprung-20261101' | grep -q 'wird verwendet' && echo ja || echo nein)"
+assert_eq "Ursprung: fremde Namen nicht gelistet" "nein" "$(has "$OUT" "komplett-test")"
+run_restore "$H" --ja
+assert_eq "Ursprung: Exit 0" "0" "$RC"
+assert_eq "Ursprung: ohne Angabe der Ursprung" "-- ursprung" "$(cat "$H/.config/hypr/hyprland.lua")"
+assert_eq "Ursprung: Hinweis Login-Shell" "ja" "$(has "$OUT" "chsh -s /bin/bash")"
+run_restore "$H" --ja --neueste
+assert_eq "--neueste: Exit 0" "0" "$RC"
+assert_eq "--neueste: neueste normale (nicht komplett-test)" "-- normal neu" "$(cat "$H/.config/hypr/hyprland.lua")"
+run_restore "$H" --ja --latest
+assert_eq "--latest: wie --neueste" "-- normal neu" "$(cat "$H/.config/hypr/hyprland.lua")"
+run_restore "$H" --ja --neueste "$H/.local/share/orchard-dots-backup/komplett-20261201-100000.tar.gz"
+assert_eq "--neueste + DATEI: Exit 64" "64" "$RC"
+assert_file "$H/.local/share/orchard-dots-backup/komplett-test.tar.gz"
+
+# --- Ohne Ursprung: neueste normale mit Hinweis; --neueste ohne normale → Exit 1 ----------
+H="$TMP/h-nur-ursprung"
+make_old "$H"
+backup "$H" komplett-ursprung-20261101-080000.tar.gz
+run_restore "$H" --ja --neueste
+assert_eq "--neueste ohne normale: Exit 1" "1" "$RC"
+H="$TMP/h-nur-test"
+make_old "$H"
+backup "$H" komplett-test.tar.gz
+run_restore "$H" --ja
+assert_eq "nur komplett-test: keine Sicherung, Exit 1" "1" "$RC"
+assert_eq "nur komplett-test: Meldung" "ja" "$(has "$OUT" "Keine Vollsicherung")"
+
+# --- Browserprofil kommt aus der Sicherung: jetziges bleibt im alten Ordner, mit Hinweis ---
+H="$TMP/h-browser"
+make_old "$H"
+mkdir -p "$H/.config/chromium"
+echo "aus sicherung" >"$H/.config/chromium/x"
+backup "$H" komplett-ursprung-20261101-080000.tar.gz
+make_new "$H"
+run_restore "$H" --ja
+assert_eq "Browser doppelt: Exit 0" "0" "$RC"
+assert_eq "Browser doppelt: Hinweis mit Pfad" "ja" "$(has "$OUT" "Dein jetziges Profil ist in ~/.config.vor-zuruecksetzen-")"
+assert_eq "Browser doppelt: jetziges Profil nicht verloren" "lesezeichen" "$(cat "$H"/.config.vor-zuruecksetzen-*/chromium/Default/Bookmarks 2>/dev/null)"
+
+# --- Läuft als Kopie außerhalb des Repos ----------------------------------------------------
+H="$TMP/h-kopie"
+make_old "$H"
+backup "$H" komplett-ursprung-20261101-080000.tar.gz
+make_new "$H"
+cp "$ROOT/zuruecksetzen.sh" "$H/.local/share/orchard-dots-backup/zuruecksetzen.sh"
+OUT="$(cd / && PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" ORCHARD_TTY="$TMP/kein-tty" \
+  bash "$H/.local/share/orchard-dots-backup/zuruecksetzen.sh" --ja 2>&1 </dev/null)"
+RC=$?
+assert_eq "Kopie: Exit 0" "0" "$RC"
+assert_eq "Kopie: zurückgesetzt" "-- alt hypr" "$(cat "$H/.config/hypr/hyprland.lua")"
 
 # --- Unbekannte Option ---------------------------------------------------------------------
 run_restore "$H" --gibtsnicht

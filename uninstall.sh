@@ -128,8 +128,9 @@ Orchard ist entfernt. Abmelden und neu anmelden, damit alles frisch startet.
 Die Sicherungen bleiben in ~/.local/share/orchard-dots-backup/ – dort liegen auch
 spätere Stände (z. B. Änderungen zwischen zwei Installationen, und als *.orchard-stand
 der Stand, den ein früherer Live-Sync hinterlassen hatte), falls du sie brauchst.
-Die Vollsicherungen von ~/.config (komplett-*.tar.gz) bleiben auch; den ganzen alten
-Stand holt bash ~/.local/share/orchard-dots/zuruecksetzen.sh zurück.
+Die Vollsicherungen von ~/.config (komplett-*.tar.gz) bleiben auch; den ganzen Stand
+von vor Orchard holt bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh zurück
+(das geht auch, wenn ~/.local/share/orchard-dots schon gelöscht ist).
 Leere Ordner wie ~/.config/quickshell oder ~/.local/bin können übrig bleiben.
 
 Dateien, die nur per Live-Sync vom Mac (dev/sync.sh) kamen, kennt dieser Rückweg

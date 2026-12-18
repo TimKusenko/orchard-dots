@@ -37,7 +37,7 @@ Das `install.sh` vor der Option gehört dazu: Bei `bash -c "…"` ist das erste 
 
 Rückgängig machen: `bash ~/.local/share/orchard-dots/uninstall.sh` (stellt die Sicherung von vor Orchard wieder her; Pakete und Bilder bleiben).
 
-Vor jeder Änderung sichert der Installer außerdem `~/.config` komplett (`~/.local/share/orchard-dots-backup/komplett-<Zeitpunkt>.tar.gz`). Geht etwas kaputt, holt `bash ~/.local/share/orchard-dots/zuruecksetzen.sh` diesen Stand zurück – auch aus der Text-Konsole (Strg+Alt+F3). Schritt für Schritt: [docs/ACER-TEST.md, Abschnitt 0](docs/ACER-TEST.md#0-sicher-testen-zuerst-lesen).
+Vor jeder Änderung sichert der Installer außerdem `~/.config` und die Shell-Startdateien komplett nach `~/.local/share/orchard-dots-backup/`. Die erste Sicherung (`komplett-ursprung-<Zeitpunkt>.tar.gz`, Stand vor Orchard) wird nie gelöscht. Geht etwas kaputt, holt `bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` diesen Stand zurück – auch aus der Text-Konsole (Strg+Alt+F3); Pakete, `~/.local/share` und die Login-Shell bleiben dabei (Login-Shell zurück: `chsh -s /bin/bash`). Schritt für Schritt: [docs/ACER-TEST.md, Abschnitt 0](docs/ACER-TEST.md#0-sicher-testen-zuerst-lesen).
 
 Orchard erweitert [Caelestia](https://github.com/caelestia-dots/shell) (Quickshell-Shell für Hyprland) um Teile von [Serpantinum](https://github.com/ilyamiro/serpantinum) und einen Apple-/iOS-/macOS-Look – sparsam genug für einen alten Laptop (i3, 4 Kerne, 8 GB RAM).
 

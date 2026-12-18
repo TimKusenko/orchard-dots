@@ -6,7 +6,13 @@ Kurzer Test auf dem Acer. Blöcke der Reihe nach ins Terminal kopieren.
 
 Zum Abhaken, der Reihe nach:
 
-1. [ ] **Notausgang merken:** Strg+Alt+F3 öffnet die Text-Konsole (dort anmelden wie sonst). Startet Arch gar nicht mehr richtig: im Bootmenü den Ersatzkernel `linux-lts` wählen.
+1. [ ] **Notausgang merken:** Strg+Alt+F3 öffnet die Text-Konsole (dort anmelden wie sonst). Startet Arch gar nicht mehr richtig, hilft der Ersatzkernel `linux-lts` im Bootmenü. Prüfen, ob er installiert ist:
+
+   ```
+   pacman -Q linux-lts
+   ```
+
+   Steht dort „wurde nicht gefunden“ / „was not found“, diesen Punkt einfach überspringen. (Nachrüsten ginge mit `sudo pacman -S linux-lts`, braucht danach aber noch einen eigenen Booteintrag – für den Test nicht nötig, die Text-Konsole reicht.)
 2. [ ] **Orchard holen** (solange das Repo privat ist, geht es nur mit Anmeldung bei GitHub):
 
    ```
@@ -21,21 +27,23 @@ Zum Abhaken, der Reihe nach:
    bash ~/.local/share/orchard-dots/install.sh --dry-run
    ```
 
-4. [ ] **Installieren.** Vorher wird `~/.config` automatisch komplett gesichert (nach `~/.local/share/orchard-dots-backup/komplett-<Zeitpunkt>.tar.gz`, die 3 neuesten bleiben):
+4. [ ] **Browser schließen, dann installieren.** Vorher wird `~/.config` automatisch komplett gesichert. Die allererste Sicherung heißt `komplett-ursprung-<Zeitpunkt>.tar.gz` (Stand vor Orchard) und wird nie gelöscht; von den späteren (`komplett-<Zeitpunkt>.tar.gz`) bleiben die 3 neuesten. Alle liegen in `~/.local/share/orchard-dots-backup/`, zusammen mit einer Kopie von `zuruecksetzen.sh`:
 
    ```
    bash ~/.local/share/orchard-dots/install.sh
    ```
 
 5. [ ] **Abmelden und wieder anmelden**, dann die Schritte 1–8 unten.
-6. [ ] **Wenn etwas kaputt ist:** Strg+Alt+F3, anmelden, dann:
+6. [ ] **Wenn etwas kaputt ist:** Browser schließen (falls offen), Strg+Alt+F3, anmelden, dann:
 
    ```
-   bash ~/.local/share/orchard-dots/zuruecksetzen.sh
+   bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh
    reboot
    ```
 
-   Das holt den kompletten Stand von `~/.config` von vor der Installation zurück. Nichts wird gelöscht: der kaputte Stand liegt danach in `~/.config.vor-zuruecksetzen-<Zeitpunkt>`.
+   Das holt den Stand von vor Orchard (den Ursprung) zurück. Vorher zeigt es alle Sicherungen und markiert die verwendete; `--dry-run` zeigt nur an. Den Stand vor der letzten Installation statt des Ursprungs holt `… zuruecksetzen.sh --neueste`. Nichts wird gelöscht: der kaputte Stand liegt danach in `~/.config.vor-zuruecksetzen-<Zeitpunkt>`.
+
+   Zurückgesetzt werden nur `~/.config` und die Shell-Startdateien (`~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`). Pakete, `~/.local/share` und die Login-Shell bleiben. Die Login-Shell zurück auf bash: `chsh -s /bin/bash`.
 7. [ ] **Nur die Orchard-Teile entfernen (sanfter):** `bash ~/.local/share/orchard-dots/uninstall.sh`.
    Unterschied: `uninstall.sh` entfernt nur, was Orchard verteilt hat (Caelestias Einrichtung bleibt). `zuruecksetzen.sh` holt den kompletten alten Stand von `~/.config` zurück, also auch vor `caelestia install`.
 

@@ -167,7 +167,7 @@ assert_eq "--dry-run: zeigt Bilderordner" "ja" "$(has "$OUT" "Pictures/Wallpaper
 assert_eq "--dry-run: kein Installieren" "0" "$(log_count "$H" "-S")"
 assert_eq "--dry-run: kein sudo" "0" "$(log_count "$H" "^sudo")"
 assert_eq "--dry-run: kein yay" "0" "$(log_count "$H" "^yay")"
-assert_eq "--dry-run: nennt Vollsicherung" "ja" "$(has "$OUT" "Würde ~/.config komplett sichern nach")"
+assert_eq "--dry-run: nennt Vollsicherung (Ursprung)" "ja" "$(has "$OUT" "Würde ~/.config komplett sichern nach $H/.local/share/orchard-dots-backup/komplett-ursprung-")"
 assert_eq "--dry-run: kein tar" "0" "$(log_count "$H" "^tar")"
 
 # --- Ohne --ja, Antwort „n“ → Exit 0, nichts geändert --------------------------
@@ -231,6 +231,11 @@ assert_eq "--ja: Vollsicherung enthält alte hypr-vars.lua" "-- meine vars" \
   "$(tar -xzOf "$(komplett | head -n1)" .config/caelestia/hypr-vars.lua 2>/dev/null </dev/null)"
 assert_eq "--ja: Hinweis zuruecksetzen.sh" "ja" "$(has "$OUT" "zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)")"
 assert_eq "--ja: Pfad der Vollsicherung genannt" "ja" "$(has "$OUT" "$(komplett | head -n1)")"
+assert_eq "--ja: erste Vollsicherung ist der Ursprung" "ja" "$(komplett | head -n1 | grep -q '/komplett-ursprung-[0-9]\{8\}-[0-9]\{6\}\.tar\.gz$' && echo ja || echo nein)"
+assert_file "$BK/zuruecksetzen.sh"
+assert_eq "--ja: Notausgang-Kopie gleich dem Repo-Skript" "ja" "$(cmp -s "$BK/zuruecksetzen.sh" "$REPO/zuruecksetzen.sh" && echo ja || echo nein)"
+assert_eq "--ja: Hinweis auf Notausgang im Sicherungsordner" "ja" "$(has "$OUT" "bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh")"
+assert_eq "--ja: Hinweis Login-Shell" "ja" "$(has "$OUT" "chsh -s /bin/bash")"
 
 # --- Zweiter Lauf → neue Sicherung, keine doppelten Pakete ----------------------
 sleep 1
@@ -239,6 +244,8 @@ echo '{"zwischendurch":1}' >"$H/.config/caelestia/shell.json"
 run_install "$H" --ja --ohne-bilder
 assert_eq "zweiter Lauf: Exit 0" "0" "$RC"
 assert_eq "zweiter Lauf: zwei Sicherungen" "2" "$(backups | wc -l | tr -d ' ')"
+assert_eq "zweiter Lauf: normale Vollsicherung neben dem Ursprung" "1 1" \
+  "$(find "$BK" -maxdepth 1 -name 'komplett-ursprung-*.tar.gz' | wc -l | tr -d ' ') $(find "$BK" -maxdepth 1 -name 'komplett-[0-9]*.tar.gz' | wc -l | tr -d ' ')"
 second="$(backups | tail -n1)"
 assert_eq "zweiter Lauf: Sicherung enthält Zwischenstand" "-- zwischendurch" "$(cat "$BK/$second/.config/caelestia/hypr-vars.lua" 2>/dev/null)"
 assert_eq "zweiter Lauf: shell.json bleibt" '{"zwischendurch":1}' "$(cat "$H/.config/caelestia/shell.json")"
@@ -269,7 +276,7 @@ assert_eq "uninstall: Hinweis auf Sync-Dateien" "ja" "$(has "$OUT" "  ~/.local/b
 assert_eq "uninstall: Hinweis leere Ordner" "ja" "$(has "$OUT" "Leere Ordner")"
 assert_eq "uninstall: Hinweis spätere Stände" "ja" "$(has "$OUT" "spätere Stände")"
 assert_eq "uninstall: Vollsicherungen bleiben liegen" "2" "$(komplett | wc -l | tr -d ' ')"
-assert_eq "uninstall: nennt zuruecksetzen.sh" "ja" "$(has "$OUT" "zuruecksetzen.sh")"
+assert_eq "uninstall: nennt Notausgang im Sicherungsordner" "ja" "$(has "$OUT" "bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh")"
 run_uninstall "$H"
 assert_eq "uninstall zweimal: Exit 0" "0" "$RC"
 assert_eq "uninstall zweimal: nichts zu tun" "ja" "$(has "$OUT" "Orchard ist nicht installiert – nichts zu tun.")"
@@ -448,7 +455,8 @@ assert_eq "komplett: Code/CachedData ausgeschlossen" "nein" "$(has "$inhalt" "Ca
 assert_eq "komplett: Code/User drin" "ja" "$(has "$inhalt" ".config/Code/User/settings.json")"
 assert_eq "komplett: Sicherungsordner nicht drin" "nein" "$(has "$inhalt" "orchard-dots-backup")"
 assert_eq "komplett: caelestia install hat hyprland.lua ersetzt" "ja" "$(has "$(cat "$H/.config/hypr/hyprland.lua")" "package.path")"
-OUT="$(PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" STUB_LOG="$H.log" bash "$REPO/zuruecksetzen.sh" --ja 2>&1 </dev/null)"
+# Aus der Kopie im Sicherungsordner, wie im Notfall.
+OUT="$(cd / && PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" STUB_LOG="$H.log" bash "$KB/zuruecksetzen.sh" --ja 2>&1 </dev/null)"
 RC=$?
 assert_eq "zurücksetzen nach install: Exit 0" "0" "$RC"
 ohne_ausgeschlossen() { printf '%s\n' "$1" | grep -v -e BraveSoftware -e 'foo/Cache' -e CachedData; }
@@ -468,19 +476,51 @@ echo alt >"$KB/komplett-20000101-000000.tar.gz"
 echo fremd >"$KB/anders.tar.gz"
 echo fremd >"$KB/unter/komplett-20000101-000000.tar.gz"
 echo fremd >"$KB/komplett-20000101-000000.tar.gz.txt"
-for _ in 1 2 3 4; do run_install "$H" --ja --ohne-bilder; done
+echo fremd >"$KB/komplett-test.tar.gz"
+echo fremd >"$KB/komplett-ursprung-test.tar.gz"
+echo fremd >"$KB/komplett-20000101-000000-x.tar.gz"
+echo fremd >"$KB/komplett-2000
+0101-000000.tar.gz"
+for _ in 1 2 3 4 5; do run_install "$H" --ja --ohne-bilder; done
 assert_eq "vier: Exit 0" "0" "$RC"
-assert_eq "vier: genau 3 Vollsicherungen" "3" "$(find "$KB" -maxdepth 1 -name 'komplett-*.tar.gz' | wc -l | tr -d ' ')"
+assert_eq "vier: genau 3 normale Vollsicherungen" "3" "$(find "$KB" -maxdepth 1 -name 'komplett-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*[0-9].tar.gz' | wc -l | tr -d ' ')"
+assert_eq "vier: der Ursprung bleibt" "1" "$(find "$KB" -maxdepth 1 -name 'komplett-ursprung-[0-9]*[0-9].tar.gz' | wc -l | tr -d ' ')"
 assert_not_file "$KB/komplett-20000101-000000.tar.gz"
+assert_file "$KB/komplett-test.tar.gz"
+assert_file "$KB/komplett-ursprung-test.tar.gz"
+assert_file "$KB/komplett-20000101-000000-x.tar.gz"
+assert_file "$KB/komplett-2000
+0101-000000.tar.gz"
 assert_file "$KB/anders.tar.gz"
 assert_file "$KB/unter/komplett-20000101-000000.tar.gz"
 assert_file "$KB/komplett-20000101-000000.tar.gz.txt"
-neueste="$(find "$KB" -maxdepth 1 -name 'komplett-*.tar.gz' | sed 's/\.tar\.gz$//' | sort | tail -n1)"
+neueste="$(find "$KB" -maxdepth 1 -name 'komplett-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*[0-9].tar.gz' | sed 's/\.tar\.gz$//' | LC_ALL=C sort | tail -n1)"
 assert_eq "vier: neueste ist die vom letzten Lauf" "ja" "$(has "$OUT" "$neueste.tar.gz")"
 assert_eq "vier: keine halbfertigen Archive" "0" "$(find "$KB" -maxdepth 1 -name '*.unfertig' | wc -l | tr -d ' ')"
 run_uninstall "$H"
 assert_eq "vier: uninstall mit Vollsicherungen Exit 0" "0" "$RC"
 assert_eq "vier: uninstall hält Archive nicht für Sicherungsordner" "-- meine vars" "$(cat "$H/.config/caelestia/hypr-vars.lua" 2>/dev/null)"
+
+# --- ~/.config ist ein Link → Abbruch vor jeder Änderung; Ordner-Links werden genannt ---
+H="$TMP/h-config-link"
+mkdir -p "$H" "$TMP/echte-config/hypr"
+echo x >"$TMP/echte-config/hypr/hyprland.lua"
+ln -s "$TMP/echte-config" "$H/.config"
+printf 'caelestia-cli\ncaelestia-shell\n' >"$H.pakete"
+run_install "$H" --ja --ohne-bilder
+assert_eq "config-Link: Exit 1" "1" "$RC"
+assert_eq "config-Link: Meldung" "ja" "$(has "$OUT" "Ordner ~/.config ist ein Link")"
+assert_eq "config-Link: kein sudo" "0" "$(log_count "$H" "^sudo")"
+assert_eq "config-Link: kein tar" "0" "$(log_count "$H" "^tar")"
+assert_not_file "$H/.local"
+H="$TMP/h-ordner-link"
+make_home "$H"
+mkdir -p "$TMP/nvim-echt"
+ln -s "$TMP/nvim-echt" "$H/.config/nvim"
+run_install "$H" --ja --ohne-bilder
+assert_eq "Ordner-Link: Exit 0" "0" "$RC"
+assert_eq "Ordner-Link: Hinweis mit Liste" "ja" "$(has "$OUT" "  ~/.config/nvim")"
+assert_eq "Ordner-Link: Link bleibt" "$TMP/nvim-echt" "$(readlink "$H/.config/nvim")"
 
 # --- Sicherung scheitert oder ist leer → Exit 1, nichts geändert --------------------------
 for art in FAIL LEER; do

@@ -7,8 +7,9 @@
 # Läuft per curl (dann wird das Repo nach ~/.local/share/orchard-dots geklont und das
 # Skript von dort neu gestartet) oder direkt aus einem Checkout.
 # ~/.config/hypr/ wird nie geschrieben – das gehört Caelestia (`caelestia install`).
-# Vor jeder Änderung wird ~/.config komplett gesichert (komplett-<Zeitpunkt>.tar.gz);
-# zuruecksetzen.sh holt diesen Stand zurück.
+# Vor jeder Änderung wird ~/.config komplett gesichert (die erste als
+# komplett-ursprung-<Zeitpunkt>.tar.gz, die nie gelöscht wird); zuruecksetzen.sh holt den
+# Stand zurück und liegt dafür auch in ~/.local/share/orchard-dots-backup/.
 #
 # Umgebung (vor allem für Tests):
 #   ORCHARD_TEST_ROOT     Ersatz für $HOME
@@ -49,6 +50,39 @@ ARCH_RELEASE="${ORCHARD_ARCH_RELEASE:-/etc/arch-release}"
 TTY="${ORCHARD_TTY:-/dev/tty}"
 BACKUP_ROOT="$HOME_DIR/.local/share/orchard-dots-backup"
 STAMP="$(date +%Y%m%d-%H%M%S)"
+
+# Vollsicherungen (gleiche Regeln in zuruecksetzen.sh): Es zählen nur reguläre Dateien
+# direkt in $BACKUP_ROOT mit genau dem Namen <art>JJJJMMTT-HHMMSS[-N].tar.gz, art ist
+# „komplett-ursprung-“ oder „komplett-“. Alles andere (umbenannt, Zeilenumbruch im
+# Namen …) wird übersprungen, also nie gewählt und nie gelöscht.
+stempel_ok() {
+  case "$1" in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;;
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*) ;;
+    *) return 1 ;;
+  esac
+  case "${1:16}" in
+    "" | *[!0-9]*) return 1 ;;
+  esac
+  return 0
+}
+# komplett_liste <art>: passende Dateinamen (ohne Pfad), älteste zuerst. Sortiert wird
+# ohne „.tar.gz“, damit <STAMP>-1 (gleiche Sekunde, später) nach <STAMP> kommt.
+komplett_liste() {
+  local f name rest
+  for f in "$BACKUP_ROOT/$1"*.tar.gz; do
+    if [ ! -f "$f" ] || [ -L "$f" ]; then continue; fi
+    name="${f##*/}"
+    rest="${name#"$1"}"
+    stempel_ok "${rest%.tar.gz}" || continue
+    printf '%s\n' "${name%.tar.gz}"
+  done | LC_ALL=C sort | sed 's/$/.tar.gz/'
+}
+# Die allererste Vollsicherung (noch nie installiert, noch kein Ursprung) ist der Ursprung.
+KOMPLETT_ART="komplett-"
+if [ ! -e "$BACKUP_ROOT/.installiert" ] && [ -z "$(komplett_liste komplett-ursprung-)" ]; then
+  KOMPLETT_ART="komplett-ursprung-"
+fi
 
 # --- 1. Prüfungen --------------------------------------------------------------
 if [ "$(id -u)" = "0" ]; then
@@ -161,7 +195,7 @@ Danach den Installationsbefehl erneut starten."
 
 if [ "$DRY" -eq 1 ]; then
   if [ "$NEED_YAY" -eq 1 ] && ! command -v yay >/dev/null 2>&1; then echo "Achtung: $YAY_HINT"; fi
-  echo "Würde ~/.config komplett sichern nach $BACKUP_ROOT/komplett-$STAMP.tar.gz"
+  echo "Würde ~/.config komplett sichern nach $BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz"
   echo "Probelauf – nichts geändert"
   exit 0
 fi
@@ -191,8 +225,10 @@ fi
 
 # --- 4b. Vollsicherung ---------------------------------------------------------------
 # Vor allem anderen (Pakete, caelestia install, Verteilen): ~/.config und die
-# Shell-Startdateien kommen als komplett-<STAMP>.tar.gz in die Sicherung, Pfade relativ
-# zum Home (tar -C). zuruecksetzen.sh holt genau diesen Stand zurück.
+# Shell-Startdateien kommen als Archiv in die Sicherung, Pfade relativ zum Home (tar -C).
+# Die allererste heißt komplett-ursprung-<STAMP>.tar.gz (Stand vor Orchard) und wird nie
+# gelöscht; spätere heißen komplett-<STAMP>.tar.gz, davon bleiben die 3 neuesten.
+# zuruecksetzen.sh holt ohne Angabe den Ursprung zurück.
 # Ausgeschlossen, weil groß und für die Einrichtung unwichtig:
 #   .config/chromium, .config/google-chrome, .config/BraveSoftware   Browserprofile
 #                                     (zuruecksetzen.sh übernimmt sie vom jetzigen Stand)
@@ -208,6 +244,9 @@ KOMPLETT_AUS=(
   --exclude='*/Cache'
   --exclude='*/cache'
 )
+if [ -L "$HOME_DIR/.config" ]; then
+  fehler "Der Ordner ~/.config ist ein Link (auf $(readlink "$HOME_DIR/.config")). Die Vollsicherung würde nur den Link sichern, nicht den Inhalt – abgebrochen, nichts geändert."
+fi
 SICHERN=()
 for f in .config .bashrc .bash_profile .profile .zshrc; do
   if [ -e "$HOME_DIR/$f" ] || [ -L "$HOME_DIR/$f" ]; then SICHERN+=("$f"); fi
@@ -215,15 +254,25 @@ done
 if [ "${#SICHERN[@]}" -eq 0 ]; then
   echo "Vollsicherung: ~/.config gibt es noch nicht – nichts zu sichern."
 else
+  # Ordner in ~/.config, die Links sind: gesichert wird nur der Link, nicht der Inhalt.
+  LINKS=""
+  if [ -d "$HOME_DIR/.config" ]; then
+    LINKS="$(cd "$HOME_DIR" && find .config -mindepth 1 -maxdepth 2 -type l -exec test -d {} \; -print 2>/dev/null | sort)"
+  fi
+  if [ -n "$LINKS" ]; then
+    echo "Hinweis: Diese Ordner in ~/.config sind Links. Gesichert wird nur der Link, nicht der Inhalt:"
+    printf '%s\n' "$LINKS" | sed 's|^|  ~/|'
+  fi
+
   mkdir -p "$BACKUP_ROOT" || fehler "Sicherungsordner $BACKUP_ROOT lässt sich nicht anlegen – nichts geändert."
-  KOMPLETT="$BACKUP_ROOT/komplett-$STAMP.tar.gz"
+  KOMPLETT="$BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz"
   n=1
-  while [ -e "$KOMPLETT" ] || [ -e "$KOMPLETT.unfertig" ]; do
-    KOMPLETT="$BACKUP_ROOT/komplett-$STAMP-$n.tar.gz"
+  while [ -e "$KOMPLETT" ] || [ -L "$KOMPLETT" ] || [ -e "$KOMPLETT.unfertig" ]; do
+    KOMPLETT="$BACKUP_ROOT/$KOMPLETT_ART$STAMP-$n.tar.gz"
     n=$((n + 1))
   done
-  # Erst unter anderem Namen schreiben: Ein abgebrochenes Archiv heißt nie komplett-*.tar.gz
-  # und wird von zuruecksetzen.sh nie als „neueste Sicherung“ genommen.
+  # Erst unter anderem Namen schreiben: Ein abgebrochenes Archiv hat nie den Namen einer
+  # Vollsicherung und wird von zuruecksetzen.sh nie genommen.
   UNFERTIG="$KOMPLETT.unfertig"
   echo "Sichere ~/.config komplett (das kann einen Moment dauern) …"
   tar_rc=0
@@ -245,22 +294,29 @@ Prüfe die Meldungen von tar oben. Häufige Ursachen:
   - Dateien in ~/.config, die root gehören: find ~/.config ! -user \"\$USER\"
   - Platte voll: df -h ~"
   fi
-  echo "Vollsicherung: $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
-  echo "Falls etwas kaputtgeht: bash $REPO/zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)"
+  # Notausgang neben die Sicherungen legen (jedes Mal neu): Er funktioniert auch, wenn
+  # ~/.local/share/orchard-dots gelöscht wurde, und braucht keine Repo-Dateien.
+  if ! cp "$REPO/zuruecksetzen.sh" "$BACKUP_ROOT/zuruecksetzen.sh.neu" ||
+    ! mv "$BACKUP_ROOT/zuruecksetzen.sh.neu" "$BACKUP_ROOT/zuruecksetzen.sh"; then
+    rm -f "$BACKUP_ROOT/zuruecksetzen.sh.neu"
+    fehler "zuruecksetzen.sh ließ sich nicht nach $BACKUP_ROOT kopieren – abgebrochen (nur die Sicherung wurde angelegt)."
+  fi
+  chmod 755 "$BACKUP_ROOT/zuruecksetzen.sh" 2>/dev/null || true
+  if [ "$KOMPLETT_ART" = "komplett-ursprung-" ]; then
+    echo "Vollsicherung (Stand vor Orchard, wird nie gelöscht): $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
+  else
+    echo "Vollsicherung: $KOMPLETT ($(du -h "$KOMPLETT" | cut -f1))"
+  fi
+  echo "Falls etwas kaputtgeht: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh (geht auch in der Text-Konsole, Strg+Alt+F3)"
 
-  # Nur die 3 neuesten Vollsicherungen behalten. Gelöscht werden ausschließlich Dateien
-  # namens komplett-*.tar.gz direkt in $BACKUP_ROOT (keine Ordner, keine Links).
-  # Sortiert wird ohne „.tar.gz“, damit komplett-<STAMP>-1 (gleiche Sekunde, später)
-  # nach komplett-<STAMP> kommt – genauso wie in zuruecksetzen.sh.
+  # Von den normalen Vollsicherungen nur die 3 neuesten behalten. Gelöscht werden
+  # ausschließlich reguläre Dateien mit genau dem Namen komplett-JJJJMMTT-HHMMSS[-N].tar.gz
+  # direkt in $BACKUP_ROOT – nie der Ursprung, nie die gerade angelegte.
   ALLE=()
-  while IFS= read -r f; do ALLE+=("$f"); done < <(
-    for f in "$BACKUP_ROOT"/komplett-*.tar.gz; do
-      if [ -f "$f" ] && [ ! -L "$f" ]; then echo "${f%.tar.gz}"; fi
-    done | sort
-  )
+  while IFS= read -r f; do ALLE+=("$f"); done < <(komplett_liste "komplett-")
   i=0
   while [ "$i" -lt $((${#ALLE[@]} - 3)) ]; do
-    rm -f "${ALLE[$i]}.tar.gz"
+    if [ "$BACKUP_ROOT/${ALLE[$i]}" != "$KOMPLETT" ]; then rm -f "$BACKUP_ROOT/${ALLE[$i]}"; fi
     i=$((i + 1))
   done
 fi
@@ -388,6 +444,8 @@ cat <<EOF
 
 Fertig! Abmelden und neu anmelden – dann startet alles frisch.
 Läuft die Shell noch nicht, starte sie mit: caelestia shell -d
-Rückgängig machen: bash $REPO/uninstall.sh
-Alles auf den Stand vor der Installation: bash $REPO/zuruecksetzen.sh
+Nur die Orchard-Teile entfernen: bash $REPO/uninstall.sh
+Alles auf den Stand vor Orchard: bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh
+  (das betrifft ~/.config und ~/.bashrc, ~/.bash_profile, ~/.profile, ~/.zshrc; Pakete,
+  ~/.local/share und die Login-Shell bleiben – die Login-Shell zurück: chsh -s /bin/bash)
 EOF
