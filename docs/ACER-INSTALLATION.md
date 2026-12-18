@@ -160,6 +160,16 @@ Es erscheint eine Zeile wie `yay v…` (mit deiner Versionsnummer).
 
 Caelestia ist die Desktop-Umgebung (Hyprland + Quickshell). Die Anleitung von Caelestia: erst die CLI aus dem AUR installieren, dann `caelestia install`.
 
+**Einfachster Weg – ein Befehl für Caelestia und Orchard zusammen:**
+
+```
+$ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
+```
+
+Der Befehl zeigt erst, was er tun wird, und fragt „Fortfahren? [j/N]“. Mit `j` installiert er die fehlenden Pakete, `caelestia-cli` und `caelestia-shell` per `yay` und startet `caelestia install` (siehe unten). Danach verteilt er Orchard und lädt die Hintergrundbilder. Vorhandene Dateien sichert er nach `~/.local/share/orchard-dots-backup/`. Rückweg: `bash ~/.local/share/orchard-dots/uninstall.sh`. Nur schauen, ohne etwas zu ändern: hinten ` install.sh --dry-run` anhängen.
+
+Die Prüfungen unten gelten genauso. Wer lieber Schritt für Schritt vorgeht, macht es von Hand:
+
 **Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`. Der Schritt lädt viele Pakete und braucht sicher Netz. Plane viel Zeit ein und **sei geduldig**: `quickshell-git` wird gebaut und das dauert auf dem i3 lange (ein bis zwei Stunden sind möglich). Das ist normal, der Bildschirm sieht dabei oft lange gleich aus.
 
 - [ ] CLI installieren:

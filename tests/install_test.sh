@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# Prüft install.sh und uninstall.sh gegen ein Fake-Home (ORCHARD_TEST_ROOT),
+# ein kleines Fake-Repo und Stub-Befehle (pacman, yay, sudo, caelestia, git, curl, id).
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+. "$ROOT/tests/lib.sh"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# --- Fake-Repo (Checkout) ----------------------------------------------------
+REPO="$TMP/repo"
+mkdir -p "$REPO/dev" "$REPO/packages" "$REPO/shell/modules" "$REPO/overlay/caelestia" "$REPO/home/.local/bin"
+cp "$ROOT/install.sh" "$ROOT/uninstall.sh" "$REPO/" 2>/dev/null
+cp "$ROOT/dev/sync.sh" "$REPO/dev/"
+cp "$ROOT/home/.local/bin/orchard-wallpapers" "$REPO/home/.local/bin/"
+printf '# Kommentar\nopenssh\n\nrsync   # mit Kommentar\njq\n' >"$REPO/packages/pacman.txt"
+echo "// shell" >"$REPO/shell/shell.qml"
+echo "// modul" >"$REPO/shell/modules/a.qml"
+echo '{"orchard":true}' >"$REPO/overlay/caelestia/shell.json"
+echo "return {}" >"$REPO/overlay/caelestia/hypr-vars.lua"
+echo "-- user" >"$REPO/overlay/caelestia/hypr-user.lua"
+echo '{"desktop":true}' >"$REPO/overlay/caelestia/orchard.json"
+
+ARCH="$TMP/arch-release"
+touch "$ARCH"
+
+# --- Stubs -------------------------------------------------------------------
+STUBS="$TMP/stubs"
+mkdir -p "$STUBS"
+cat >"$STUBS/pacman" <<'EOF'
+#!/bin/sh
+echo "pacman $*" >>"$STUB_LOG"
+case "$1" in
+  -Q)
+    shift
+    for p in "$@"; do grep -qx "$p" "$STUB_INSTALLED" 2>/dev/null || exit 1; done
+    exit 0
+    ;;
+  -S)
+    shift
+    for p in "$@"; do
+      case "$p" in -*) ;; *) grep -qx "$p" "$STUB_INSTALLED" 2>/dev/null || echo "$p" >>"$STUB_INSTALLED" ;; esac
+    done
+    ;;
+esac
+exit 0
+EOF
+cp "$STUBS/pacman" "$STUBS/yay"
+sed -i.bak 's/^echo "pacman/echo "yay/' "$STUBS/yay" && rm -f "$STUBS/yay.bak"
+cat >"$STUBS/sudo" <<'EOF'
+#!/bin/sh
+echo "sudo $*" >>"$STUB_LOG"
+exec "$@"
+EOF
+cat >"$STUBS/caelestia" <<'EOF'
+#!/bin/sh
+echo "caelestia $*" >>"$STUB_LOG"
+if [ "$1" = install ]; then
+  mkdir -p "$ORCHARD_TEST_ROOT/.config/hypr"
+  echo 'package.path = home .. "/.config/caelestia/?.lua"' >"$ORCHARD_TEST_ROOT/.config/hypr/hyprland.lua"
+fi
+exit 0
+EOF
+cat >"$STUBS/git" <<'EOF'
+#!/bin/sh
+echo "git $*" >>"$STUB_LOG"
+if [ "$1" = clone ]; then
+  for last in "$@"; do :; done
+  cp -R "$STUB_GIT_SRC" "$last" && mkdir -p "$last/.git"
+fi
+exit 0
+EOF
+cat >"$STUBS/curl" <<'EOF'
+#!/bin/sh
+echo "curl $*" >>"$STUB_LOG"
+exit 22
+EOF
+cat >"$STUBS/id" <<'EOF'
+#!/bin/sh
+if [ "$1" = -u ]; then echo "${STUB_UID:-1000}"; else /usr/bin/id "$@"; fi
+EOF
+chmod +x "$STUBS"/*
+
+# Stub-Verzeichnis ohne yay und mit nur den nötigen Systemwerkzeugen (auch auf Arch).
+NOYAY="$TMP/stubs-ohne-yay"
+mkdir -p "$NOYAY"
+for s in pacman sudo caelestia git curl id; do ln -s "$STUBS/$s" "$NOYAY/$s"; done
+for tool in bash sh cat grep sed mkdir cp rm date find sort dirname basename mv tr cut ls cksum rsync touch head wc; do
+  p="$(command -v "$tool")" && ln -s "$p" "$NOYAY/$tool"
+done
+
+# run <home> <args…>; setzt OUT und RC. Weitere Umgebung per Variablen davor.
+run_install() {
+  local h="$1"
+  shift
+  OUT="$(PATH="${RUN_PATH:-$STUBS:$PATH}" ORCHARD_TEST_ROOT="$h" ORCHARD_ARCH_RELEASE="${RUN_ARCH:-$ARCH}" \
+    ORCHARD_TTY="${RUN_TTY:-$TMP/kein-tty}" STUB_LOG="$h.log" STUB_INSTALLED="$h.pakete" \
+    STUB_UID="${RUN_UID:-1000}" STUB_GIT_SRC="$REPO" bash "${RUN_SCRIPT:-$REPO/install.sh}" "$@" 2>&1 </dev/null)"
+  RC=$?
+}
+run_uninstall() {
+  local h="$1"
+  shift
+  OUT="$(PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$h" STUB_LOG="$h.log" bash "$REPO/uninstall.sh" "$@" 2>&1 </dev/null)"
+  RC=$?
+}
+has() { case "$1" in *"$2"*) echo ja ;; *) echo nein ;; esac; }
+snapshot() { (cd "$1" && find . -print | sort && find . -type f -exec cksum {} + | sort); }
+log_count() { if [ -f "$1.log" ]; then grep -c -- "$2" "$1.log" || true; else echo 0; fi; }
+
+# Grundzustand: Caelestia schon eingerichtet, eigene shell.json.
+make_home() {
+  local h="$1"
+  mkdir -p "$h/.config/hypr" "$h/.config/caelestia/monitors"
+  echo 'require("hypr-vars") -- /.config/caelestia/' >"$h/.config/hypr/hyprland.lua"
+  echo '{"meins":1}' >"$h/.config/caelestia/shell.json"
+  echo '{"state":1}' >"$h/.config/caelestia/monitors/x.json"
+  printf 'caelestia-cli\ncaelestia-shell\nopenssh\n' >"$h.pakete"
+}
+
+# --- root → Exit 1 ------------------------------------------------------------
+H="$TMP/h-root"
+make_home "$H"
+RUN_UID=0 run_install "$H" --ja
+assert_eq "root: Exit 1" "1" "$RC"
+assert_eq "root: Meldung" "ja" "$(has "$OUT" "nicht als root")"
+assert_eq "root: nichts installiert" "0" "$(log_count "$H" "-S")"
+
+# --- Kein Arch → Exit 1 ------------------------------------------------------
+H="$TMP/h-arch"
+make_home "$H"
+RUN_ARCH="$TMP/gibtsnicht" run_install "$H" --ja
+assert_eq "kein Arch: Exit 1" "1" "$RC"
+assert_eq "kein Arch: Meldung" "ja" "$(has "$OUT" "nur für Arch Linux")"
+
+# --- --dry-run ----------------------------------------------------------------
+H="$TMP/h-dry"
+make_home "$H"
+vorher="$(snapshot "$H")"
+run_install "$H" --dry-run
+assert_eq "--dry-run: Exit 0" "0" "$RC"
+assert_eq "--dry-run: Dateibaum unverändert" "$vorher" "$(snapshot "$H")"
+assert_eq "--dry-run: Meldung" "ja" "$(has "$OUT" "Probelauf – nichts geändert")"
+assert_eq "--dry-run: zeigt fehlendes Paket jq" "ja" "$(has "$OUT" "jq")"
+assert_eq "--dry-run: zeigt fehlendes Paket rsync" "ja" "$(has "$OUT" "rsync")"
+assert_eq "--dry-run: installiertes openssh nicht als fehlend" "nein" "$(has "$OUT" "openssh")"
+assert_eq "--dry-run: zeigt Zielpfad quickshell" "ja" "$(has "$OUT" ".config/quickshell/caelestia/")"
+assert_eq "--dry-run: zeigt orchard.json" "ja" "$(has "$OUT" ".config/caelestia/orchard.json")"
+assert_eq "--dry-run: zeigt Bilderordner" "ja" "$(has "$OUT" "Pictures/Wallpapers/serpantinum")"
+assert_eq "--dry-run: kein Installieren" "0" "$(log_count "$H" "-S")"
+assert_eq "--dry-run: kein sudo" "0" "$(log_count "$H" "^sudo")"
+assert_eq "--dry-run: kein yay" "0" "$(log_count "$H" "^yay")"
+
+# --- Ohne --ja, Antwort „n“ → Exit 0, nichts geändert --------------------------
+H="$TMP/h-nein"
+make_home "$H"
+echo n >"$TMP/antwort-n"
+vorher="$(snapshot "$H")"
+RUN_TTY="$TMP/antwort-n" run_install "$H"
+assert_eq "Antwort n: Exit 0" "0" "$RC"
+assert_eq "Antwort n: Frage gestellt" "ja" "$(has "$OUT" "Fortfahren? [j/N]")"
+assert_eq "Antwort n: Dateibaum unverändert" "$vorher" "$(snapshot "$H")"
+assert_eq "Antwort n: nichts installiert" "0" "$(log_count "$H" "-S")"
+
+# --- Ohne --ja und ohne Terminal → sicherer Abbruch --------------------------
+H="$TMP/h-kein-tty"
+make_home "$H"
+vorher="$(snapshot "$H")"
+run_install "$H"
+assert_eq "kein Terminal: Exit 1" "1" "$RC"
+assert_eq "kein Terminal: Hinweis auf --ja" "ja" "$(has "$OUT" "--ja")"
+assert_eq "kein Terminal: Dateibaum unverändert" "$vorher" "$(snapshot "$H")"
+
+# --- Antwort „j“ per Terminal → installiert -----------------------------------
+H="$TMP/h-ja"
+make_home "$H"
+echo j >"$TMP/antwort-j"
+RUN_TTY="$TMP/antwort-j" run_install "$H" --ohne-bilder
+assert_eq "Antwort j: Exit 0" "0" "$RC"
+assert_eq "Antwort j: Overlay angekommen" '{"orchard":true}' "$(cat "$H/.config/caelestia/shell.json")"
+
+# --- --ja mit eigener shell.json → Sicherung, dann Overlay ---------------------
+H="$TMP/h-voll"
+make_home "$H"
+hypr_vorher="$(snapshot "$H/.config/hypr")"
+run_install "$H" --ja --ohne-bilder
+assert_eq "--ja: Exit 0" "0" "$RC"
+BK="$H/.local/share/orchard-dots-backup"
+backups() { find "$BK" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's|.*/||' | sort; }
+first="$(backups | head -n1)"
+assert_eq "--ja: genau eine Sicherung" "1" "$(backups | wc -l | tr -d ' ')"
+assert_eq "--ja: Sicherung enthält alte shell.json" '{"meins":1}' "$(cat "$BK/$first/.config/caelestia/shell.json" 2>/dev/null)"
+assert_eq "--ja: Overlay shell.json am Ziel" '{"orchard":true}' "$(cat "$H/.config/caelestia/shell.json")"
+assert_file "$H/.config/caelestia/orchard.json"
+assert_file "$H/.config/quickshell/caelestia/shell.qml"
+assert_file "$H/.local/bin/orchard-wallpapers"
+assert_eq "--ja: monitors/ unberührt" '{"state":1}' "$(cat "$H/.config/caelestia/monitors/x.json")"
+assert_eq "--ja: fehlende Pakete per sudo pacman --needed" "1" "$(log_count "$H" "^sudo pacman -S --needed .*jq")"
+assert_eq "--ja: openssh nicht erneut" "0" "$(log_count "$H" "^sudo pacman -S.*openssh")"
+assert_eq "--ja: yay nie mit sudo" "0" "$(log_count "$H" "^sudo yay")"
+assert_eq "--ja: Caelestia vorhanden → kein yay" "0" "$(log_count "$H" "^yay")"
+assert_eq "--ja: hypr von Caelestia → kein caelestia install" "0" "$(log_count "$H" "^caelestia install")"
+assert_eq "--ja: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.config/hypr")"
+assert_eq "--ja: --ohne-bilder → kein curl" "0" "$(log_count "$H" "^curl")"
+assert_eq "--ja: Hinweis Neustart" "ja" "$(has "$OUT" "caelestia shell -d")"
+assert_eq "--ja: Hinweis Rückweg" "ja" "$(has "$OUT" "uninstall.sh")"
+
+# --- Zweiter Lauf → neue Sicherung, keine doppelten Pakete ----------------------
+sleep 1
+echo '{"zwischendurch":1}' >"$H/.config/caelestia/shell.json"
+run_install "$H" --ja --ohne-bilder
+assert_eq "zweiter Lauf: Exit 0" "0" "$RC"
+assert_eq "zweiter Lauf: zwei Sicherungen" "2" "$(backups | wc -l | tr -d ' ')"
+second="$(backups | tail -n1)"
+assert_eq "zweiter Lauf: Sicherung enthält Zwischenstand" '{"zwischendurch":1}' "$(cat "$BK/$second/.config/caelestia/shell.json" 2>/dev/null)"
+assert_eq "zweiter Lauf: jq nur einmal installiert" "1" "$(log_count "$H" "^pacman -S .*jq")"
+assert_eq "zweiter Lauf: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.config/hypr")"
+
+# --- uninstall.sh → Zustand vor Orchard ------------------------------------------
+run_uninstall "$H" --dry-run
+assert_eq "uninstall --dry-run: Exit 0" "0" "$RC"
+assert_eq "uninstall --dry-run: nichts geändert" '{"orchard":true}' "$(cat "$H/.config/caelestia/shell.json")"
+run_uninstall "$H"
+assert_eq "uninstall: Exit 0" "0" "$RC"
+assert_eq "uninstall: alte shell.json wieder da" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
+assert_not_file "$H/.config/quickshell/caelestia"
+assert_not_file "$H/.config/caelestia/orchard.json"
+assert_not_file "$H/.config/caelestia/hypr-vars.lua"
+assert_not_file "$H/.config/caelestia/shell.json.vor-orchard"
+assert_not_file "$H/.config/caelestia/.orchard-erstlauf"
+assert_not_file "$H/.local/bin/orchard-wallpapers"
+assert_eq "uninstall: monitors/ unberührt" '{"state":1}' "$(cat "$H/.config/caelestia/monitors/x.json")"
+assert_eq "uninstall: hypr/ unberührt" "$hypr_vorher" "$(snapshot "$H/.config/hypr")"
+assert_eq "uninstall: Hinweis Pakete" "ja" "$(has "$OUT" "pacman -Rns")"
+
+# --- Vorher vorhandenes quickshell/caelestia bleibt nach uninstall ---------------
+H="$TMP/h-qs"
+make_home "$H"
+mkdir -p "$H/.config/quickshell/caelestia"
+echo alt >"$H/.config/quickshell/caelestia/shell.qml"
+run_install "$H" --ja --ohne-bilder
+assert_eq "qs vorhanden: ersetzt" "// shell" "$(cat "$H/.config/quickshell/caelestia/shell.qml")"
+run_uninstall "$H"
+assert_eq "qs vorhanden: nach uninstall wieder alt" "alt" "$(cat "$H/.config/quickshell/caelestia/shell.qml" 2>/dev/null)"
+assert_not_file "$H/.config/quickshell/caelestia/modules"
+
+# --- Ohne Caelestia: yay + caelestia install ----------------------------------------
+H="$TMP/h-neu"
+mkdir -p "$H"
+run_install "$H" --ja
+assert_eq "neu: Exit 0 (Bilder-Fehler ist nicht fatal)" "0" "$RC"
+assert_eq "neu: yay installiert Caelestia" "1" "$(log_count "$H" "^yay -S --needed .*caelestia-cli caelestia-shell")"
+assert_eq "neu: caelestia install aufgerufen" "1" "$(log_count "$H" "^caelestia install")"
+assert_eq "neu: Bilder versucht (curl)" "ja" "$([ "$(log_count "$H" "^curl")" -gt 0 ] && echo ja || echo nein)"
+assert_eq "neu: Hinweis Bilder später" "ja" "$(has "$OUT" "orchard-wallpapers")"
+
+# --- Fehlendes yay → Exit 1 mit Hinweis, nichts geändert ---------------------------
+H="$TMP/h-noyay"
+mkdir -p "$H"
+RUN_PATH="$NOYAY" run_install "$H" --ja
+assert_eq "ohne yay: Exit 1" "1" "$RC"
+assert_eq "ohne yay: Hinweis" "ja" "$(has "$OUT" "yay fehlt")"
+assert_eq "ohne yay: nichts installiert" "0" "$(log_count "$H" "-S")"
+assert_not_file "$H/.config"
+
+# --- Per curl (kein Checkout): klonen und von dort neu starten ------------------------
+H="$TMP/h-curl"
+make_home "$H"
+RUN_SCRIPT="$TMP/nirgends/install.sh"
+mkdir -p "$TMP/nirgends"
+OUT="$(cd "$TMP" && PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" ORCHARD_ARCH_RELEASE="$ARCH" ORCHARD_TTY="$TMP/kein-tty" \
+  STUB_LOG="$H.log" STUB_INSTALLED="$H.pakete" STUB_GIT_SRC="$REPO" \
+  bash -c "$(cat "$REPO/install.sh")" install.sh --dry-run 2>&1 </dev/null)"
+RC=$?
+assert_eq "curl: Exit 0" "0" "$RC"
+assert_eq "curl: geklont" "1" "$(log_count "$H" "^git clone https://github.com/TimKusenko/orchard-dots.git")"
+assert_file "$H/.local/share/orchard-dots/install.sh"
+assert_eq "curl: Probelauf aus dem Klon" "ja" "$(has "$OUT" "Probelauf – nichts geändert")"
+OUT="$(cd "$TMP" && PATH="$STUBS:$PATH" ORCHARD_TEST_ROOT="$H" ORCHARD_ARCH_RELEASE="$ARCH" ORCHARD_TTY="$TMP/kein-tty" \
+  STUB_LOG="$H.log" STUB_INSTALLED="$H.pakete" STUB_GIT_SRC="$REPO" \
+  bash -c "$(cat "$REPO/install.sh")" install.sh --dry-run 2>&1 </dev/null)"
+assert_eq "curl zweimal: pull statt clone" "1" "$(log_count "$H" "pull --ff-only")"
+assert_eq "curl zweimal: kein zweiter clone" "1" "$(log_count "$H" "^git clone")"
+
+finish

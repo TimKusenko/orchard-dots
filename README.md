@@ -1,5 +1,29 @@
 # Orchard
 
+## Installation
+
+Auf einem laufenden Arch Linux (mit `yay`) im Terminal als normaler Benutzer:
+
+```
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
+```
+
+Der Befehl
+
+- lädt Orchard nach `~/.local/share/orchard-dots` (oder aktualisiert es dort),
+- zeigt vorher, welche Pakete und Dateien betroffen sind, und fragt „Fortfahren? [j/N]“,
+- installiert fehlende Pakete (`sudo pacman`, Caelestia per `yay`) und richtet Caelestia mit `caelestia install` ein, falls das noch nicht passiert ist,
+- sichert vorhandene Dateien nach `~/.local/share/orchard-dots-backup/<Zeitpunkt>/` und verteilt dann Shell, Einstellungen und Werkzeuge (`~/.config/hypr/` bleibt unberührt),
+- lädt die Serpantinum-Hintergrundbilder nach `~/Pictures/Wallpapers/serpantinum`.
+
+Optionen (hinten anhängen, z. B. `bash -c "$(curl …)" install.sh --dry-run`):
+
+- `--dry-run` – nur anzeigen, was passieren würde (nichts ändern),
+- `--ohne-bilder` – Hintergrundbilder überspringen,
+- `--ja` – nicht nachfragen.
+
+Rückgängig machen: `bash ~/.local/share/orchard-dots/uninstall.sh` (stellt die Sicherung von vor Orchard wieder her; Pakete und Bilder bleiben).
+
 Orchard erweitert [Caelestia](https://github.com/caelestia-dots/shell) (Quickshell-Shell für Hyprland) um Teile von [Serpantinum](https://github.com/ilyamiro/serpantinum) und einen Apple-/iOS-/macOS-Look – sparsam genug für einen alten Laptop (i3, 4 Kerne, 8 GB RAM).
 
 **Weg A:** Wir bauen keine eigene Hyprland-/QML-Schicht mehr, sondern erweitern Caelestia. `~/.config/hypr/` gehört Caelestia; Orchard schreibt dort nie.
