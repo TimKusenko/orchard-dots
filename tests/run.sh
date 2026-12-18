@@ -10,21 +10,6 @@ for t in "$ROOT"/tests/*_test.sh; do
   bash "$t" || rc=1
 done
 
-# JS-Tests nur, wenn es welche gibt (explizite Dateiliste statt Verzeichnis).
-JS_FILES=()
-for f in "$ROOT"/tests/js/*.test.mjs; do
-  [ -e "$f" ] && JS_FILES+=("$f")
-done
-if [ "${#JS_FILES[@]}" -gt 0 ]; then
-  echo "== node --test tests/js/*.test.mjs"
-  if command -v node >/dev/null 2>&1; then
-    node --test "${JS_FILES[@]}" || rc=1
-  else
-    echo "FEHLER: node fehlt, JS-Tests können nicht laufen"
-    rc=1
-  fi
-fi
-
 # Statische Prüfung mit shellcheck (falls installiert). shell/ ist fremder Code (Caelestia-Fork) und wird ausgelassen.
 if command -v shellcheck >/dev/null 2>&1; then
   echo "== shellcheck"

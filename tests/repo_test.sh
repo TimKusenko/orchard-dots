@@ -8,7 +8,7 @@ assert_file "$ROOT/LICENSE"
 assert_file "$ROOT/README.md"
 assert_file "$ROOT/CREDITS.md"
 assert_file "$ROOT/packages/pacman.txt"
-assert_file "$ROOT/packages/aur.txt"
+assert_not_file "$ROOT/packages/aur.txt" # AUR-Pakete installiert install.sh direkt (caelestia-cli, caelestia-shell)
 
 if [ -f "$ROOT/LICENSE" ] && grep -q "GNU AFFERO GENERAL PUBLIC LICENSE" "$ROOT/LICENSE"; then
   assert_eq "LICENSE ist AGPL" "ja" "ja"
@@ -18,11 +18,8 @@ fi
 
 strip() { sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$1" 2>/dev/null; }
 
-for f in pacman aur; do
-  p="$ROOT/packages/$f.txt"
-  dups="$(strip "$p" | sort | uniq -d | tr '\n' ' ')"
-  assert_eq "keine Duplikate in $f.txt" "" "$dups"
-done
+dups="$(strip "$ROOT/packages/pacman.txt" | sort | uniq -d | tr '\n' ' ')"
+assert_eq "keine Duplikate in pacman.txt" "" "$dups"
 
 pk="$(strip "$ROOT/packages/pacman.txt")"
 for need in openssh rsync jq; do

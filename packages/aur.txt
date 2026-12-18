@@ -1,3 +1,0 @@
-# Orchard – AUR-Pakete (ein Paket pro Zeile)
-# Hinweis: Findet `pacman -Si quickshell` auf dem Acer nichts,
-# wandert `quickshell` von pacman.txt hierher.
