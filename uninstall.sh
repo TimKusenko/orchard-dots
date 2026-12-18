@@ -73,11 +73,16 @@ plan() {
   for b in "${BACKUPS[@]}"; do
     [ "$b" = "$START" ] && started=1
     [ "$started" -eq 1 ] || continue
-    while IFS= read -r rel; do printf '%s\t%s\n' "$rel" "$b"; done <"$BACKUP_ROOT/$b/.orchard-ziele"
+    while IFS= read -r rel; do
+      case "$rel" in *[![:space:]]*) printf '%s\t%s\n' "$rel" "$b" ;; esac # leere Zeilen überspringen
+    done <"$BACKUP_ROOT/$b/.orchard-ziele"
   done | awk -F'\t' '!seen[$1]++'
 }
 
 while IFS="$(printf '\t')" read -r rel b; do
+  [ -n "$rel" ] && [ -n "$b" ] || continue
+  case "$b" in */* | . | ..) continue ;; esac # nur direkte Unterordner der Sicherung
+  [ -d "$BACKUP_ROOT/$b" ] || continue
   safe_rel "$rel" || continue
   src="$BACKUP_ROOT/$b/$rel"
   if [ -e "$src" ] || [ -L "$src" ]; then

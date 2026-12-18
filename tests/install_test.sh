@@ -275,6 +275,22 @@ assert_file "$H/.config/hypr/hyprland.lua"
 assert_eq "safe_rel: shell.json zurück" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
 assert_file "$H/.config/caelestia/monitors/x.json"
 
+# --- Leerzeile in .orchard-ziele: normale Wiederherstellung, kein Sicherungsordner im Home --
+top_level() { find "$1" -mindepth 1 -maxdepth 1 | sort; }
+H="$TMP/h-leer"
+make_home "$H"
+run_install "$H" --ja --ohne-bilder
+for b in "$H/.local/share/orchard-dots-backup"/*/; do printf '\n   \n' >>"$b.orchard-ziele"; done
+vorher_top="$(top_level "$H")"
+run_uninstall "$H"
+assert_eq "Leerzeile: Exit 0" "0" "$RC"
+assert_eq "Leerzeile: shell.json zurück" '{"meins":1}' "$(cat "$H/.config/caelestia/shell.json" 2>/dev/null)"
+assert_eq "Leerzeile: keine neuen Einträge im Home" "$vorher_top" "$(top_level "$H")"
+for b in "$H/.local/share/orchard-dots-backup"/*/; do
+  b="${b%/}"
+  assert_not_file "$H/${b##*/}"
+done
+
 # --- Symlink als Shell-Ordner: Linkziel überlebt install und uninstall ----------------
 H="$TMP/h-link"
 make_home "$H"
