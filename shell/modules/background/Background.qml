@@ -74,6 +74,9 @@ Variants {
             anchors.margins: Tokens.padding.extraLargeIncreased
             anchors.leftMargin: Tokens.padding.extraLargeIncreased + Tokens.sizes.bar.innerWidth + Math.max(Tokens.padding.small, Config.border.thickness)
 
+            anchors.topMargin: Tokens.padding.extraLargeIncreased + OrchardConfig.topBarSpace
+            anchors.bottomMargin: Tokens.padding.extraLargeIncreased + OrchardConfig.dockSpace
+
             source: Qt.resolvedUrl("DesktopIcons.qml")
         }
 
@@ -85,6 +88,8 @@ Variants {
 
             anchors.margins: Tokens.padding.extraLargeIncreased
             anchors.leftMargin: Tokens.padding.extraLargeIncreased + Tokens.sizes.bar.innerWidth + Math.max(Tokens.padding.small, Config.border.thickness)
+            anchors.topMargin: Tokens.padding.extraLargeIncreased + OrchardConfig.topBarSpace
+            anchors.bottomMargin: Tokens.padding.extraLargeIncreased + OrchardConfig.dockSpace
 
             state: Config.background.desktopClock.position
             states: [

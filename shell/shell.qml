@@ -50,6 +50,29 @@ ShellRoot {
         sourceComponent: Lock {}
     }
 
+    // Orchard-Ergänzungen. Bewusst per `source`: Ein Fehler darin setzt nur den jeweiligen
+    // Loader auf Loader.Error, Caelestia läuft weiter.
+    Loader {
+        active: OrchardConfig.topBar.enabled
+        source: Qt.resolvedUrl("modules/orchard/TopBar.qml")
+        onStatusChanged: OrchardConfig.topBarReady = status === Loader.Ready
+    }
+
+    Loader {
+        active: OrchardConfig.dock.enabled
+        source: Qt.resolvedUrl("modules/orchard/Dock.qml")
+        onStatusChanged: OrchardConfig.dockReady = status === Loader.Ready
+    }
+
+    Loader {
+        active: OrchardConfig.carouselOpen
+        source: Qt.resolvedUrl("modules/orchard/Carousel.qml")
+    }
+
+    Loader {
+        source: Qt.resolvedUrl("modules/orchard/OrchardShortcuts.qml")
+    }
+
     // Daemons
     Shortcuts {}
     BatteryMonitor {}

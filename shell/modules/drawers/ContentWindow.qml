@@ -69,6 +69,9 @@ StyledWindow {
     anchors.left: true
     anchors.right: true
 
+    // Orchard-Ergänzung: Rahmen und Schubladen beginnen unter der Menüleiste
+    margins.top: hasFullscreen ? 0 : OrchardConfig.topBarSpace
+
     Behavior on fsTransitionProg {
         Anim {}
     }

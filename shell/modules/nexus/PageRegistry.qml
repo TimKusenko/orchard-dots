@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Caelestia.I18n
+import qs.services
 
 QtObject {
     id: root
@@ -89,6 +90,14 @@ QtObject {
             icon: "info",
             description: Tr.tr("System information, credits"),
             category: "about"
+        },
+
+        // Orchard-Ergänzung; am Ende, weil andere Stellen Seiten über ihre Nummer öffnen
+        {
+            label: "Orchard",
+            icon: "nutrition",
+            description: OrchardConfig.t("Menüleiste, Dock, Bildwechsel, Serpantinum", "Menu bar, dock, transitions, Serpantinum"),
+            category: "orchard"
         },
     ]
 }

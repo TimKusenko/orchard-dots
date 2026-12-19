@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Caelestia.Config
 import qs.components.containers
+import qs.services
 import qs.modules.bar as Bar
 
 Scope {
@@ -17,8 +18,10 @@ Scope {
         exclusiveZone: root.bar.exclusiveZone
     }
 
+    // Orchard-Ergänzung: oben Platz für die Menüleiste, unten für das Dock
     ExclusionZone {
         anchors.top: true
+        exclusiveZone: contentItem.Config.border.thickness + OrchardConfig.topBarSpace
     }
 
     ExclusionZone {
@@ -27,6 +30,7 @@ Scope {
 
     ExclusionZone {
         anchors.bottom: true
+        exclusiveZone: contentItem.Config.border.thickness + OrchardConfig.dockSpace
     }
 
     component ExclusionZone: StyledWindow {

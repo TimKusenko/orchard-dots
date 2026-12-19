@@ -186,6 +186,21 @@ QtObject {
                     AboutPage {}
                 }
             }
+        },
+
+        // Orchard-Ergänzung: per setSource, damit ein Fehler darin nur diese Seite trifft
+        Component {
+            StackPage {
+                Component {
+                    Loader {
+                        required property NexusState nState
+
+                        Component.onCompleted: setSource(Qt.resolvedUrl("pages/OrchardPage.qml"), {
+                            nState
+                        })
+                    }
+                }
+            }
         }
     ]
 

@@ -19,6 +19,20 @@ Item {
         return Shaders[transition] ?? Shaders.crossfade;
     }
 
+    // Orchard-Ergänzung: Übergänge aus Serpantinum. -1 = Caelestias eigener Übergang
+    // (Einstellung background.wallpaperTransition in shell.json).
+    property int orchardType: -1
+    property vector4d orchardParams: Qt.vector4d(0, 0, 0, 0)
+
+    function pickOrchardTransition(): void {
+        const names = OrchardConfig.transitions;
+        const name = OrchardConfig.wallpaper.transition;
+        const type = name === "random" ? Math.floor(Math.random() * names.length) : names.indexOf(name);
+        // x: waagrecht/senkrecht, beim Sechseck die Größe; y: Richtung; z: Zufall
+        orchardParams = Qt.vector4d(type === 8 ? 80 : Math.round(Math.random()), Math.floor(Math.random() * 4), Math.random() * 10, 0);
+        orchardType = type;
+    }
+
     property string source: Wallpapers.current
     property bool playing: true
     property ShaderEffectSource currentCapture: capture1
@@ -34,6 +48,9 @@ Item {
             currentCapture.sourceItem = live;
         }
 
+        if (transitionProgress >= 1) // nie mitten im Übergang wechseln, sonst springt das Bild
+            pickOrchardTransition();
+
         currentCapture.visible = true;
         currentCapture.scheduleUpdate();
     }
@@ -44,7 +61,7 @@ Item {
         id: transitionAnim
 
         running: false
-        duration: root.shader.duration * Tokens.anim.durations.scale
+        duration: (root.orchardType >= 0 ? OrchardConfig.wallpaper.duration : root.shader.duration) * Tokens.anim.durations.scale
         easing: root.shader.easing
         to: 1
     }
@@ -104,10 +121,15 @@ Item {
         property Item from
         property Item to: live
         property real progress: root.transitionProgress
+        property real transitionType: root.orchardType
+        property vector2d itemSize: Qt.vector2d(width, height)
+        property vector2d origin: Qt.vector2d(0.5, 0.5)
+        property vector4d params: root.orchardParams
+        property vector4d tint: Qt.vector4d(0, 0, 0, 0)
 
         anchors.fill: parent
         visible: root.transitionProgress < 1
         vertexShader: Shaders.passthrough
-        fragmentShader: root.shader.url
+        fragmentShader: root.orchardType >= 0 ? Qt.resolvedUrl("../../assets/shaders/orchard-transition.frag.qsb") : root.shader.url
     }
 }
