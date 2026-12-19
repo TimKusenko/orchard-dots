@@ -1,6 +1,6 @@
-# Arch Linux und Caelestia von Grund auf installieren
+# Arch Linux und Orchard von Grund auf installieren
 
-Diese Checkliste führt dich Schritt für Schritt durch eine Neuinstallation auf einem 64-Bit-PC oder -Laptop mit UEFI. Am Ende laufen Arch Linux, Caelestia und Orchard. Läuft bei dir schon Arch, reicht der Befehl aus der [README](../README.de.md).
+Diese Checkliste führt dich Schritt für Schritt durch eine Neuinstallation auf einem 64-Bit-PC oder -Laptop mit UEFI. Am Ende laufen Arch Linux und Orchard. Läuft bei dir schon Arch, reicht der Befehl aus der [README](../README.de.md).
 
 *This guide is in German. In English, see the [ArchWiki installation guide](https://wiki.archlinux.org/title/Installation_guide) and the [README](../README.md).*
 
@@ -90,7 +90,7 @@ Du siehst drei Antwortzeilen mit `time=…` und `0% packet loss`. Bei `Name or s
 - [ ] **Hostname:** z. B. `mein-pc`.
 - [ ] **Root-Passwort:** setzen und merken (ein leeres Root-Passwort sperrt das Root-Konto, dann gehst du nur mit `sudo`).
 - [ ] **Nutzerkonto:** deinen Nutzernamen anlegen und **als Administrator (sudo)** markieren.
-- [ ] **Profil:** „Minimal" (Typ: Minimal). Keinen Desktop und keinen Display-Manager wählen, das macht Caelestia später.
+- [ ] **Profil:** „Minimal" (Typ: Minimal). Keinen Desktop und keinen Display-Manager wählen, das macht Orchard später.
 - [ ] **Audio:** `pipewire`.
 - [ ] **Netzwerk:** `NetworkManager`. Die Option heißt in der Regel „Use NetworkManager" und gilt auch fürs WLAN.
 - [ ] **Zusätzliche Pakete** („Write additional packages to install"), mit Leerzeichen getrennt:
@@ -132,200 +132,36 @@ Der LTS-Kernel muss einmal nachweislich laufen, **bevor** du darauf angewiesen b
 
 ---
 
-## 5. AUR-Helfer `yay` installieren
+## 5. Orchard installieren
 
-Das AUR ist die Nutzer-Paketsammlung von Arch. `yay` holt Pakete von dort. Es wird als **normaler Nutzer** gebaut, **nie** mit `sudo` davor (nur `makepkg` fragt selbst nach deinem Passwort).
-
-**Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`.
-
-- [ ] Befehle (aus der yay-Anleitung):
+- [ ] Als normaler Nutzer anmelden, Netz prüfen (`$ ping -c 3 archlinux.org`) und starten:
   ```
-  $ sudo pacman -S --needed git base-devel
-  $ git clone https://aur.archlinux.org/yay.git
-  $ cd yay
-  $ makepkg -si
-  $ cd ..
+  $ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
   ```
-  Das Bauen dauert auf älteren Rechnern ein paar Minuten. Bei Rückfragen mit `Enter` bestätigen.
+- [ ] Der Befehl zeigt zuerst, was er tun wird, und fragt „Loslegen?“. Mit `j` geht es los. Alles kommt als fertiges Paket aus den Arch-Repos, es wird nichts selbst gebaut.
+- [ ] Am Ende „Jetzt neu starten?“ mit `j` beantworten.
 
-**So prüfst du, ob es geklappt hat:**
+Nur schauen, ohne etwas zu ändern: dieselbe Zeile mit ` install.sh --dry-run` am Ende.
 
-```
-$ yay --version
-```
-
-Es erscheint eine Zeile wie `yay v…` (mit deiner Versionsnummer).
+**So prüfst du, ob es geklappt hat:** Nach dem Neustart kommt der Login-Bildschirm, danach der Desktop mit Leiste, Dock und Hintergrundbild. Im Terminal (`Super + Enter`) zeigt `$ orchard-pruefen` lauter Haken. Genauer prüfst du mit [testing.md](testing.md).
 
 ---
 
-## 6. Caelestia installieren
-
-Caelestia ist die Desktop-Umgebung (Hyprland + Quickshell). Die Anleitung von Caelestia: erst die CLI aus dem AUR installieren, dann `caelestia install`.
-
-**Einfachster Weg – ein Befehl für Caelestia und Orchard zusammen:**
-
-```
-$ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
-```
-
-Der Befehl zeigt erst, was er tun wird, und fragt „Fortfahren? [j/N]“. Mit `j` installiert er die fehlenden Pakete, `caelestia-cli` und `caelestia-shell` per `yay` und startet `caelestia install` (siehe unten). Danach verteilt er Orchard, wendet den Stil `apple` an, bietet Programme zur Auswahl an und lädt die Hintergrundbilder. Vorher sichert er `~/.config` nach `~/.local/share/orchard-dots-backup/`.
-
-**Danach einmal im Desktop** (nicht in der Text-Konsole) `~/.local/bin/orchard-style apple` ausführen: Erst dann bekommen die Fensterrahmen die neuen Farben.
-
-Rückweg: `bash ~/.local/share/orchard-dots/uninstall.sh`.
-
-Nur schauen (Probelauf; lädt nur Orchard selbst nach `~/.local/share/orchard-dots`, sonst ändert sich nichts):
-
-```
-$ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)" install.sh --dry-run
-```
-
-Das `install.sh` vor `--dry-run` gehört dazu: Bei `bash -c "…"` ist das erste Wort danach nur der Name des Skripts, erst danach kommen die Optionen. Ohne `install.sh` würde `--dry-run` verschluckt. Genauso ohne Hintergrundbilder: `… install.sh --ohne-bilder`. Liegt Orchard schon auf dem Rechner, hängst du die Option direkt an: `bash ~/.local/share/orchard-dots/install.sh --dry-run`.
-
-Die Prüfungen unten gelten genauso. Wer lieber Schritt für Schritt vorgeht, macht es von Hand:
-
-**Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`. Der Schritt lädt viele Pakete und braucht sicher Netz. Plane viel Zeit ein und **sei geduldig**: `quickshell-git` wird gebaut und das dauert auf älteren Rechnern lange (ein bis zwei Stunden sind möglich). Das ist normal, der Bildschirm sieht dabei oft lange gleich aus.
-
-- [ ] CLI installieren:
-  ```
-  $ yay -S caelestia-cli
-  ```
-- [ ] Caelestia einrichten:
-  ```
-  $ caelestia install
-  ```
-  Die Installation bringt **Hyprland**, **Quickshell** und `caelestia-shell` mit. Du musst sie nicht einzeln installieren. Bei Rückfragen („Back up the config directory?", optionale Komponenten) ist die **Standardantwort** richtig (Enter). Warnungen zu `hyprctl reload` oder `caelestia shell`, weil du in der TTY und nicht im Desktop bist, sind **harmlos**.
-
-**So prüfst du, ob es geklappt hat:**
-
-```
-$ pacman -Q caelestia-shell
-```
-
-Erwartet: `caelestia-shell 2.6.0-…`. **Bei einer anderen Version:** Orchard baut auf Caelestia 2.6.0 auf und passt dann vielleicht nicht. Bitte vor der Orchard-Installation ein [Issue](https://github.com/TimKusenko/orchard-dots/issues) mit der genauen Ausgabe öffnen.
-
-Außerdem existieren jetzt die Ordner `~/.config/hypr/` und `~/.config/caelestia/`:
-
-```
-$ ls ~/.config/hypr ~/.config/caelestia
-```
-
-Danach Orchard mit dem Befehl aus der README installieren.
-
-**Wichtig:** Dateien in `~/.config/hypr/` fasst du **nie** an, sie gehören Caelestia. `shell.json`, `orchard.json`, `hypr-vars.lua` und `hypr-user.lua` in `~/.config/caelestia/` gehören dir: Installer und Live-Sync legen sie nur an, wenn sie fehlen. Mehr dazu in der README unter „Anpassen“.
-
----
-
-## 7. Anmeldebildschirm: `greetd` + `tuigreet`
-
-Caelestia bringt keinen Anmeldebildschirm mit. Die Caelestia-Anleitung empfiehlt `greetd` mit `tuigreet`. Beides kommt aus den offiziellen Arch-Paketen.
-
-**Netz-Prüfung vorab:** `$ ping -c 3 archlinux.org`.
-
-- [ ] **Erst testen, dann aktivieren.** Starte den Desktop einmal ohne Anmeldebildschirm aus der TTY (Textanmeldung):
-  ```
-  $ start-hyprland
-  ```
-  Du solltest den Caelestia-Desktop sehen. Zurück zur TTY kommst du mit `Strg+Alt+Entf` (öffnet das Sitzungsmenü, dort Abmelden/Logout wählen). `Strg+Alt+F3` wechselt außerdem jederzeit in eine Text-Konsole. Klappt es nicht, probiere `$ Hyprland` und lies die Fehlermeldung. Gehe erst weiter, wenn der Desktop erscheint.
-- [ ] Installieren:
-  ```
-  $ sudo pacman -S greetd greetd-tuigreet
-  ```
-- [ ] Konfiguration öffnen:
-  ```
-  $ sudo nano /etc/greetd/config.toml
-  ```
-  Im Abschnitt `[default_session]` ersetzt du die Zeile `command = …` durch die folgende. Die Zeile `user = "greeter"` bleibt stehen. Der Abschnitt sieht dann so aus (nimm `Hyprland` statt `start-hyprland`, falls nur das im Test klappte):
-  ```
-  [default_session]
-  command = "tuigreet --time --remember --cmd start-hyprland"
-  user = "greeter"
-  ```
-  Speichern in `nano`: `Strg+O`, `Enter`, dann `Strg+X`.
-- [ ] Anmeldebildschirm beim Start aktivieren:
-  ```
-  $ sudo systemctl enable greetd.service
-  ```
-- [ ] Neu starten: `$ reboot`.
-
-**So prüfst du, ob es geklappt hat:** Nach dem Boot erscheint der `tuigreet`-Bildschirm mit Nutzernamen-Abfrage. Nach der Anmeldung startet der Caelestia-Desktop mit Leiste und Hintergrundbild.
-
-Kommt nur ein schwarzer Bildschirm oder der Anmeldebildschirm sofort wieder: Notfall, Schritt 10 (Weg zurück zur Textanmeldung).
-
----
-
-## 8. SSH für den Live-Sync einrichten (nur zum Mitentwickeln)
-
-Nur nötig, wenn du an Orchard mitentwickelst und Dateien von einem anderen Rechner direkt auf diesen schicken willst (`dev/sync.sh`). Sonst weiter mit Schritt 9.
-
-**Netz-Prüfung vorab:** Beide Rechner müssen **im selben Netz** sein.
-
-**Auf dem Zielrechner (Arch):**
-
-- [ ] SSH-Dienst starten und dauerhaft aktivieren:
-  ```
-  $ sudo systemctl enable --now sshd
-  ```
-- [ ] IP-Adresse herausfinden:
-  ```
-  $ ip -4 a
-  ```
-  Suche beim WLAN-Gerät (meist `wlan0` oder `wlp…`) die Zeile `inet 192.168.x.x/24`. Die Zahlen vor dem `/24` sind die IP.
-
-**Auf dem Entwicklungsrechner:**
-
-- [ ] Schlüssel hinterlegen (falls du noch keinen hast, vorher `$ ssh-keygen -t ed25519`). Ersetze Nutzer und IP:
-  ```
-  $ ssh-copy-id DEIN-NUTZER@192.168.x.x
-  ```
-  Beim allerersten Mal fragt SSH hier, ob du dem Rechner traust: `yes` tippen. Dann das Passwort deines Nutzers auf dem Zielrechner.
-- [ ] In `~/.ssh/config` (Datei anlegen, falls sie fehlt) diesen Block ergänzen:
-  ```
-  Host mein-pc
-    HostName 192.168.x.x
-    User DEIN-NUTZER
-  ```
-  Eine feste IP erreichst du über die Router-Einstellungen („DHCP-Reservierung"). Sonst ändert sie sich gelegentlich, und du trägst die neue IP ein.
-
-**So prüfst du, ob es geklappt hat:** Auf dem Entwicklungsrechner:
-
-```
-$ ssh mein-pc true && echo OK
-```
-
-Es erscheint `OK` ohne Passwort-Abfrage. Der Live-Sync läuft dann im Repo mit `ORCHARD_TARGET=mein-pc: dev/sync.sh`.
-
----
-
-## 9. Versionen prüfen
-
-- [ ] In einem Terminal (in Caelestia öffnest du es mit der Terminal-Taste, Standard `Super + T`; sonst über den Launcher mit `Super`) diese Ausgaben holen:
-  ```
-  $ pacman -Q hyprland quickshell-git caelestia-shell caelestia-cli
-  $ uname -r
-  $ free -h
-  ```
-- [ ] Wenn du Orchard genauer prüfen willst: [testing.md](testing.md).
-
-**So prüfst du, ob es geklappt hat:** Die Ausgabe zeigt vier Pakete (`quickshell-git` ist das Quickshell, das Caelestia braucht) mit Versionen. Erwartet sind `hyprland 0.57.x` und `caelestia-shell 2.6.0`. `caelestia-cli` steht aktuell bei `1.1.4` (Stand Dezember 2026). Weicht `caelestia-shell` ab, siehe Schritt 6. Bei Fehlern gehören diese Ausgaben mit ins Issue.
-
----
-
-## 10. Notfall
+## 6. Notfall
 
 - **Der normale Kernel startet nicht:** Im Boot-Menü den Eintrag mit `linux-lts` wählen (beim Start Leertaste oder Pfeiltasten drücken, falls das Menü nicht erscheint).
 - **Schwarzer Bildschirm oder Desktop startet nicht:** Mit `Strg+Alt+F3` in eine Text-Konsole (TTY) wechseln, dort anmelden. Zurück zum Desktop mit `Strg+Alt+F1` (oder `F2`).
-- **Hyprland zeigt einen Fehler an:** Öffne in Caelestia ein Terminal (`Super + T`) und tippe `$ hyprctl configerrors`. Aus der TTY (`Strg+Alt+F3`) geht es mit `$ hyprctl -i 0 configerrors`. Alternativ: Lies die **Fehlerleiste oben** im Bild; dort stehen meist Datei und Zeile.
-- **Du hast an `~/.config/caelestia/` etwas geändert und nichts geht mehr:** In der TTY die Datei umbenennen, z. B. `$ mv ~/.config/caelestia/hypr-user.lua ~/.config/caelestia/hypr-user.lua.kaputt`, dann `$ reboot`. Den ganzen Stand vor Orchard holt `$ bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` zurück.
+- **Hyprland zeigt einen Fehler an:** `Strg+Alt+T` öffnet auch ohne Oberfläche ein Terminal. Dort `$ hyprctl configerrors` tippen, aus der TTY `$ hyprctl -i 0 configerrors`.
+- **Du hast etwas geändert und nichts geht mehr:** In der TTY die eigene Datei umbenennen, z. B. `$ mv ~/.config/orchard ~/.config/orchard.kaputt`, dann `$ reboot`. Den Stand vor Orchard holt `$ bash ~/.local/share/orchard-dots-backup/uninstall.sh` zurück.
 - **Kein Netz mehr:** Siehe Schritt 2 (LAN-Kabel oder USB-Tethering), für das installierte System `nmcli` aus Schritt 3.
-- **Der Anmeldebildschirm (`greetd`) macht Probleme:** In die TTY wechseln (`Strg+Alt+F3`), anmelden und `$ sudo systemctl disable greetd`, dann `$ reboot`. Danach landest du wieder in der Textanmeldung.
+- **Der Login-Bildschirm macht Probleme:** In der TTY `$ sudo touch /etc/orchard-login/text` tippen, dann `$ reboot`. Danach kommt der einfache Text-Login.
 - **Gar nichts geht:** Mach ein Foto der Fehlermeldung und öffne ein [Issue](https://github.com/TimKusenko/orchard-dots/issues).
 
 ---
 
 ## Quellen
 
-Die Befehle für Arch und Caelestia stammen aus diesen offiziellen Quellen (abgerufen am 2026-12-17):
+Die Befehle für Arch stammen aus diesen offiziellen Quellen (abgerufen am 2026-12-17):
 
 - ArchWiki, Installationsanleitung: <https://wiki.archlinux.org/title/Installation_guide> (Boot-Modus-Prüfung, `loadkeys`, `rfkill`, `ping`, Secure Boot)
 - ArchWiki, archinstall: <https://wiki.archlinux.org/title/Archinstall> (zusätzliche Pakete, Profile, Root-Passwort)
@@ -333,8 +169,5 @@ Die Befehle für Arch und Caelestia stammen aus diesen offiziellen Quellen (abge
 - ArchWiki, USB-Stick (macOS `dd`): <https://wiki.archlinux.org/title/USB_flash_installation_medium>
 - ArchWiki, zram: <https://wiki.archlinux.org/title/Zram> (Standardgröße: halber RAM, höchstens 4 GiB)
 - ArchWiki, greetd: <https://wiki.archlinux.org/title/Greetd> (`command = "tuigreet --cmd …"`)
-- Caelestia dots, README: <https://raw.githubusercontent.com/caelestia-dots/caelestia/main/README.md> (`caelestia install`, `greetd` mit `tuigreet`, `~/.config/hypr/` nie ändern)
-- Caelestia CLI, README: <https://raw.githubusercontent.com/caelestia-dots/cli/main/README.md> (`caelestia-cli` im AUR)
-- yay: <https://github.com/Jguer/yay> (Installation per `makepkg -si`)
 - tuigreet: <https://github.com/tuigreet/tuigreet> (Optionen `--time`, `--remember`, `--cmd`, Paket `greetd-tuigreet`)
 - Hyprland 0.57.2, hyprctl-Handbuch: <https://raw.githubusercontent.com/hyprwm/Hyprland/v0.57.2/docs/hyprctl.1.rst> (unvollständig; `hyprctl configerrors` existiert trotzdem in 0.57.2, belegt durch `hyprctl/src/Strings.hpp` und `src/ipc/s1/Commands.cpp`)
