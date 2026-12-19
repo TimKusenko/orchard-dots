@@ -23,7 +23,7 @@ Singleton {
 
     ColorQuantizer {
         source: wurzel.quelle
-        depth: 3
+        depth: 4
         rescaleSize: 64
         onColorsChanged: {
             if (colors.length === 0)
@@ -40,7 +40,7 @@ Singleton {
             }
             Optik.bildHell = hell;
             if (beste)
-                Optik.ausBild = punkte > 0.12 ? beste : Einstellungen.wert("optik.akzentFarbe", "#5b8def");
+                Optik.ausBild = punkte > 0.04 ? beste : Einstellungen.wert("optik.akzentFarbe", "#5b8def");
         }
     }
 }

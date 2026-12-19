@@ -4,7 +4,8 @@
 
 Orchard ist ein kompletter Desktop für Arch Linux: eine eigene Oberfläche, von Grund auf mit [Quickshell](https://quickshell.org) geschrieben, auf [Hyprland](https://hypr.land). Er soll ruhig aussehen, schnell reagieren und auch auf alten Laptops gut laufen.
 
-<!-- BILDER -->
+<p align="center"><img src="docs/bilder/desktop.jpg" alt="Desktop mit Schnellzugriff" width="49%"> <img src="docs/bilder/suche.jpg" alt="Suche" width="49%"></p>
+<p align="center"><img src="docs/bilder/einstellungen.jpg" alt="Einstellungen" width="49%"> <img src="docs/bilder/sperre.jpg" alt="Sperre" width="49%"></p>
 
 ## Was dabei ist
 
@@ -79,7 +80,7 @@ Die Einstellungen stehen in `~/.config/orchard/einstellungen.json`. Du kannst di
 
 ## Stand
 
-<!-- STATUS -->
+Neu und noch jung. Installation, Umstieg, Login, Sperre und alle Flächen sind in einer virtuellen Maschine mit aktuellem Arch getestet. WLAN, Bluetooth, Akku, Helligkeit, Ton und Schlafen brauchen echte Geräte und sind noch nicht geprüft. In der virtuellen Maschine belegt das ganze System nach dem Anmelden rund 600 MB Arbeitsspeicher.
 
 Als Nächstes geplant: eine Übersicht mit Widgets, eine Ansicht aller Programme, ein eigener Dateimanager, ein Assistent und ein Blick auf die eigenen Server.
 

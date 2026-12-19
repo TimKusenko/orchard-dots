@@ -50,17 +50,10 @@ Item {
             ShaderEffectSource {
                 id: quelle
                 sourceItem: klein
-                live: false
+                live: true // zeichnet nur neu, wenn sich das Bild ändert
                 smooth: true
                 textureSize: Qt.size(64, 36)
                 visible: false
-            }
-            Connections {
-                target: klein
-                function onStatusChanged() {
-                    if (klein.status === Image.Ready)
-                        quelle.scheduleUpdate();
-                }
             }
             ShaderEffect {
                 anchors.fill: parent
