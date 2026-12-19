@@ -1,0 +1,85 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+import qs.dienste
+
+// Alle Einstellungen als Liste. Eine neue Einstellung braucht nur eine Zeile hier und eine Vorgabe in standard.json.
+// art: schalter, regler (von, bis, schritt, einheit), wahl (werte: [[wert, de, en], …]), text, farbe, tasten, bilder, netz, geraete, info
+Singleton {
+    readonly property var liste: [
+        { id: "aussehen", symbol: "palette", de: "Aussehen", en: "Appearance", gruppe: "optik", punkte: [
+            { w: "optik.modus", art: "wahl", de: "Modus", en: "Mode", werte: [["dunkel", "Dunkel", "Dark"], ["hell", "Hell", "Light"]] },
+            { w: "optik.stufe", art: "wahl", de: "Optik", en: "Surfaces", hde: "Schlicht ist am sparsamsten. Glas bricht das Hintergrundbild am Rand. Glas Plus zeigt zusätzlich die Fenster dahinter weichgezeichnet und braucht die meiste Leistung.", hen: "Plain uses the least power. Glass bends the wallpaper at the edges. Glass Plus also blurs the windows behind and needs the most power.", werte: [["schlicht", "Schlicht", "Plain"], ["weich", "Weich", "Soft"], ["glas", "Glas", "Glass"], ["glasplus", "Glas Plus", "Glass Plus"]] },
+            { w: "optik.akzent", art: "wahl", de: "Akzentfarbe", en: "Accent colour", werte: [["auto", "Aus dem Bild", "From the wallpaper"], ["fest", "Fest", "Fixed"]] },
+            { w: "optik.akzentFarbe", art: "farbe", de: "Feste Farbe", en: "Fixed colour" },
+            { w: "optik.rundung", art: "regler", de: "Rundung", en: "Roundness", von: 0, bis: 36, schritt: 1, einheit: "px" },
+            { w: "optik.schrift", art: "text", de: "Schriftart", en: "Font" },
+            { w: "optik.schriftGroesse", art: "regler", de: "Schriftgröße", en: "Font size", von: 10, bis: 20, schritt: 1, einheit: "px" },
+            { w: "sprache", art: "wahl", de: "Sprache", en: "Language", werte: [["auto", "Wie das System", "Same as system"], ["de", "Deutsch", "Deutsch"], ["en", "English", "English"]] }] },
+        { id: "bewegung", symbol: "animation", de: "Bewegung", en: "Motion", gruppe: "bewegung", punkte: [
+            { w: "bewegung.tempo", art: "regler", de: "Tempo", en: "Speed", hde: "0 schaltet alle Animationen aus.", hen: "0 turns all animations off.", von: 0, bis: 3, schritt: 0.25, einheit: "×" }] },
+        { id: "bild", symbol: "wallpaper", de: "Hintergrundbild", en: "Wallpaper", gruppe: "bild", punkte: [
+            { art: "bilder", de: "Bild wählen", en: "Choose image" },
+            { w: "bild.ordner", art: "text", de: "Ordner", en: "Folder" },
+            { w: "bild.uebergang", art: "wahl", de: "Übergang", en: "Transition", werte: [["zufall", "Zufall", "Random"], ["keiner", "Keiner", "None"], ["ueberblenden", "Überblenden", "Fade"], ["teilen", "Teilen", "Split"], ["kreis", "Kreis", "Circle"], ["wischen", "Wischen", "Wipe"], ["farbe", "Farbe", "Paint"], ["welle", "Welle", "Wave"], ["streifen", "Streifen", "Blinds"], ["uhr", "Uhr", "Clock"], ["waben", "Waben", "Hexagons"], ["tinte", "Tinte", "Ink"]] },
+            { w: "bild.dauer", art: "regler", de: "Dauer", en: "Duration", von: 200, bis: 3000, schritt: 100, einheit: "ms" }] },
+        { id: "leiste", symbol: "toolbar", de: "Leiste", en: "Top bar", gruppe: "leiste", punkte: [
+            { w: "leiste.an", art: "schalter", de: "Anzeigen", en: "Show" },
+            { w: "leiste.hoehe", art: "regler", de: "Höhe", en: "Height", von: 24, bis: 56, schritt: 1, einheit: "px" },
+            { w: "leiste.arbeitsflaechen", art: "regler", de: "Arbeitsflächen", en: "Workspaces", von: 1, bis: 10, schritt: 1, einheit: "" },
+            { w: "leiste.titel", art: "schalter", de: "Name des Programms", en: "App name" },
+            { w: "leiste.datum", art: "schalter", de: "Datum", en: "Date" },
+            { w: "leiste.sekunden", art: "schalter", de: "Sekunden", en: "Seconds" },
+            { w: "leiste.tray", art: "schalter", de: "Symbole von Programmen", en: "App indicators" },
+            { w: "leiste.akkuProzent", art: "schalter", de: "Akku in Prozent", en: "Battery percentage" }] },
+        { id: "dock", symbol: "dock_to_bottom", de: "Dock", en: "Dock", gruppe: "dock", punkte: [
+            { w: "dock.an", art: "schalter", de: "Anzeigen", en: "Show" },
+            { w: "dock.groesse", art: "regler", de: "Größe", en: "Size", von: 28, bis: 80, schritt: 2, einheit: "px" },
+            { w: "dock.vergroessern", art: "schalter", de: "Beim Überfahren vergrößern", en: "Magnify on hover" },
+            { w: "dock.faktor", art: "regler", de: "Vergrößerung", en: "Magnification", von: 1, bis: 2, schritt: 0.1, einheit: "×" },
+            { w: "dock.automatischAusblenden", art: "schalter", de: "Automatisch ausblenden", en: "Hide automatically" }] },
+        { id: "schnellzugriff", symbol: "tune", de: "Schnellzugriff", en: "Quick access", gruppe: "schnellzugriff", punkte: [
+            { w: "schnellzugriff.wlan", art: "schalter", de: "WLAN", en: "Wi-Fi" },
+            { w: "schnellzugriff.bluetooth", art: "schalter", de: "Bluetooth", en: "Bluetooth" },
+            { w: "schnellzugriff.ruhe", art: "schalter", de: "Nicht stören", en: "Do not disturb" },
+            { w: "schnellzugriff.nachtlicht", art: "schalter", de: "Nachtlicht", en: "Night light" },
+            { w: "schnellzugriff.wach", art: "schalter", de: "Wach bleiben", en: "Keep awake" },
+            { w: "schnellzugriff.musik", art: "schalter", de: "Musik", en: "Music" },
+            { w: "anzeige.an", art: "schalter", de: "Anzeige bei Lautstärke und Helligkeit", en: "Volume and brightness display" }] },
+        { id: "suche", symbol: "search", de: "Suche", en: "Search", gruppe: "suche", punkte: [
+            { w: "suche.an", art: "schalter", de: "Suche benutzen", en: "Use search" },
+            { w: "suche.treffer", art: "regler", de: "Programme in der Liste", en: "Apps in the list", von: 3, bis: 20, schritt: 1, einheit: "" },
+            { w: "suche.dateien", art: "schalter", de: "Dateien", en: "Files" },
+            { w: "suche.rechnen", art: "schalter", de: "Rechnen", en: "Calculator" },
+            { w: "suche.emojis", art: "schalter", de: "Emojis mit :", en: "Emojis with :" }] },
+        { id: "mitteilungen", symbol: "notifications", de: "Mitteilungen", en: "Notifications", gruppe: "mitteilungen", punkte: [
+            { w: "mitteilungen.an", art: "schalter", de: "Einblenden", en: "Show pop-ups" },
+            { w: "mitteilungen.ruhe", art: "schalter", de: "Nicht stören", en: "Do not disturb" },
+            { w: "mitteilungen.dauer", art: "regler", de: "Dauer", en: "Duration", von: 2000, bis: 15000, schritt: 500, einheit: "ms" },
+            { w: "mitteilungen.verlauf", art: "regler", de: "Im Verlauf behalten", en: "Keep in history", von: 5, bis: 100, schritt: 5, einheit: "" }] },
+        { id: "sperre", symbol: "lock", de: "Sperre und Energie", en: "Lock and power", gruppe: "sperre", punkte: [
+            { w: "sperre.an", art: "schalter", de: "Sperre benutzen", en: "Use the lock screen" },
+            { w: "sperre.nachMinuten", art: "regler", de: "Sperren nach", en: "Lock after", hde: "0 = nie", hen: "0 = never", von: 0, bis: 60, schritt: 1, einheit: "min" },
+            { w: "sperre.beimZuklappen", art: "schalter", de: "Vor dem Schlafen sperren", en: "Lock before sleep" },
+            { w: "sperre.musik", art: "schalter", de: "Musik auf der Sperre", en: "Music on the lock screen" },
+            { w: "energie.bildschirmAusMinuten", art: "regler", de: "Bildschirm aus nach", en: "Screen off after", von: 0, bis: 60, schritt: 1, einheit: "min" },
+            { w: "energie.schlafMinuten", art: "regler", de: "Schlafen nach", en: "Sleep after", von: 0, bis: 120, schritt: 5, einheit: "min" },
+            { w: "energie.schlafNurAkku", art: "schalter", de: "Nur im Akkubetrieb schlafen", en: "Sleep on battery only" },
+            { w: "energie.nachtWaerme", art: "regler", de: "Farbe des Nachtlichts", en: "Night light colour", von: 2500, bis: 6000, schritt: 100, einheit: "K" }] },
+        { id: "tasten", symbol: "keyboard", de: "Tasten", en: "Keyboard shortcuts", gruppe: "", punkte: [{ art: "tasten", de: "Tasten", en: "Keyboard shortcuts" }] },
+        { id: "ueber", symbol: "info", de: "Über Orchard", en: "About Orchard", gruppe: "", punkte: [{ art: "info", de: "Über Orchard", en: "About Orchard" }] }
+    ]
+
+    function suche(frage) {
+        const f = frage.trim().toLowerCase();
+        if (f === "")
+            return [];
+        const l = [];
+        for (const s of liste)
+            for (const p of s.punkte)
+                if ([p.de, p.en, p.hde, p.hen, s.de, s.en].some(t => t && t.toLowerCase().includes(f)))
+                    l.push(p);
+        return l;
+    }
+}

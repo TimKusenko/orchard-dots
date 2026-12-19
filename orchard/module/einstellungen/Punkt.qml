@@ -1,0 +1,249 @@
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import qs.dienste
+import qs.bausteine
+
+// Eine Zeile in den Einstellungen.
+Karte {
+    id: wurzel
+
+    property var p: ({})
+    readonly property var wert: p.w ? Einstellungen.wert(p.w) : undefined
+    readonly property string titel: Sprache.t(p.de ?? "", p.en ?? "")
+
+    implicitHeight: spalte.implicitHeight + 24
+
+    ColumnLayout {
+        id: spalte
+        anchors {
+            left: parent.left
+            right: parent.right
+            verticalCenter: parent.verticalCenter
+            margins: 14
+        }
+        spacing: 8
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: wurzel.p.art !== "tasten" && wurzel.p.art !== "info"
+            spacing: 12
+            Schrift {
+                Layout.fillWidth: true
+                text: wurzel.titel
+            }
+            Loader {
+                sourceComponent: wurzel.p.art === "schalter" ? schalter : wurzel.p.art === "regler" ? regler : wurzel.p.art === "text" || wurzel.p.art === "farbe" ? feld : wurzel.p.art === "bilder" ? bilder : null
+            }
+        }
+        Schrift {
+            visible: text !== ""
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            leise: true
+            groesse: Optik.klein
+            text: Sprache.t(wurzel.p.hde ?? "", wurzel.p.hen ?? "")
+        }
+        Loader {
+            Layout.fillWidth: true
+            active: ["wahl", "tasten", "info"].indexOf(wurzel.p.art) >= 0
+            visible: active
+            sourceComponent: wurzel.p.art === "wahl" ? wahl : wurzel.p.art === "tasten" ? tasten : info
+        }
+    }
+
+    Component {
+        id: schalter
+        Schalter {
+            an: wurzel.wert === true
+            name: wurzel.titel
+            onUmgeschaltet: neu => Einstellungen.setze(wurzel.p.w, neu)
+        }
+    }
+    Component {
+        id: regler
+        RowLayout {
+            spacing: 10
+            Regler {
+                id: r
+                readonly property real spanne: wurzel.p.bis - wurzel.p.von
+                Layout.preferredWidth: 230
+                Layout.preferredHeight: 22
+                name: wurzel.titel
+                wert: (wurzel.wert - wurzel.p.von) / spanne
+                schritt: wurzel.p.schritt / spanne
+                onBewegt: v => {
+                    const n = wurzel.p.von + Math.round(v * spanne / wurzel.p.schritt) * wurzel.p.schritt;
+                    const g = Number(Math.min(wurzel.p.bis, n).toFixed(2));
+                    if (g !== wurzel.wert)
+                        Einstellungen.setze(wurzel.p.w, g);
+                }
+            }
+            Schrift {
+                Layout.preferredWidth: 66
+                horizontalAlignment: Text.AlignRight
+                leise: true
+                text: wurzel.wert + (wurzel.p.einheit ? " " + wurzel.p.einheit : "")
+            }
+        }
+    }
+    Component {
+        id: feld
+        RowLayout {
+            spacing: 8
+            Rectangle {
+                visible: wurzel.p.art === "farbe"
+                Layout.preferredWidth: 28
+                Layout.preferredHeight: 28
+                radius: 14
+                color: wurzel.p.art === "farbe" ? wurzel.wert : "transparent"
+                border.width: 1
+                border.color: Optik.linie
+            }
+            Suchfeld {
+                id: eingabe
+                Layout.preferredWidth: wurzel.p.art === "farbe" ? 130 : 270
+                symbol: wurzel.p.art === "farbe" ? "colorize" : "edit"
+                hinweis: wurzel.titel
+                text: wurzel.wert ?? ""
+                function nimm() {
+                    const t = text.trim();
+                    if (t === wurzel.wert)
+                        return;
+                    if (t === "" || wurzel.p.art === "farbe" && !/^#[0-9a-fA-F]{6}$/.test(t))
+                        text = wurzel.wert;
+                    else
+                        Einstellungen.setze(wurzel.p.w, t);
+                }
+                onAngenommen: nimm()
+                feld.onActiveFocusChanged: if (!feld.activeFocus)
+                    nimm()
+            }
+        }
+    }
+    Component {
+        id: bilder
+        Knopf {
+            symbol: "wallpaper"
+            text: Sprache.t("Galerie öffnen", "Open gallery")
+            onGedrueckt: Flaechen.oeffne("bilder")
+        }
+    }
+    Component {
+        id: wahl
+        Flow {
+            spacing: 6
+            Repeater {
+                model: wurzel.p.werte
+                Knopf {
+                    required property var modelData
+                    text: Sprache.t(modelData[1], modelData[2])
+                    aktiv: wurzel.wert === modelData[0]
+                    onGedrueckt: Einstellungen.setze(wurzel.p.w, modelData[0])
+                }
+            }
+        }
+    }
+    Component {
+        id: tasten
+        ColumnLayout {
+            id: tastenListe
+            property string nimmtAuf: ""
+            spacing: 4
+            Schrift {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                leise: true
+                text: Sprache.t("Auf eine Taste klicken und die neue Kombination drücken. Esc bricht ab, Rücktaste schaltet sie aus. Super ist die Windows-Taste. Eigene Befehle gehören in ~/.config/orchard/eigene.lua.", "Click a shortcut and press the new keys. Esc cancels, Backspace turns it off. Super is the Windows key. Your own commands go into ~/.config/orchard/eigene.lua.")
+            }
+            Repeater {
+                model: Tasten.liste
+                RowLayout {
+                    id: zeile
+                    required property var modelData
+                    readonly property string id_: modelData.id
+                    readonly property var doppelt: Tasten.doppelt(id_)
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Schrift {
+                        Layout.fillWidth: true
+                        text: Sprache.t(zeile.modelData.de, zeile.modelData.en)
+                    }
+                    Schrift {
+                        visible: zeile.doppelt !== null
+                        color: Optik.warnung
+                        groesse: Optik.klein
+                        text: Sprache.t("doppelt", "used twice")
+                    }
+                    Knopf {
+                        id: taste
+                        readonly property bool nimmt: tastenListe.nimmtAuf === zeile.id_
+                        Layout.preferredWidth: 210
+                        aktiv: nimmt
+                        text: nimmt ? Sprache.t("Tasten drücken …", "Press keys …") : Tasten.taste(zeile.id_) || Sprache.t("aus", "off")
+                        onGedrueckt: {
+                            tastenListe.nimmtAuf = zeile.id_;
+                            taste.forceActiveFocus();
+                        }
+                        onActiveFocusChanged: if (!activeFocus && nimmt)
+                            tastenListe.nimmtAuf = ""
+                        Keys.priority: Keys.BeforeItem
+                        Keys.onPressed: e => {
+                            if (!nimmt)
+                                return;
+                            e.accepted = true;
+                            if (e.key === Qt.Key_Escape)
+                                tastenListe.nimmtAuf = "";
+                            else if (e.key === Qt.Key_Backspace && e.modifiers === Qt.NoModifier) {
+                                Tasten.setze(zeile.id_, "");
+                                tastenListe.nimmtAuf = "";
+                            } else {
+                                const t = Kombination.ausTaste(e);
+                                if (t !== "") {
+                                    Tasten.setze(zeile.id_, t);
+                                    tastenListe.nimmtAuf = "";
+                                }
+                            }
+                        }
+                    }
+                    Knopf {
+                        flach: true
+                        symbol: "undo"
+                        opacity: Tasten.eigene[zeile.id_] !== undefined ? 1 : 0
+                        enabled: opacity > 0
+                        Accessible.name: Sprache.t("Vorgabe", "Default")
+                        onGedrueckt: Tasten.setze(zeile.id_, null)
+                    }
+                }
+            }
+        }
+    }
+    Component {
+        id: info
+        ColumnLayout {
+            spacing: 6
+            Schrift {
+                text: "Orchard"
+                groesse: 26
+                font.weight: Font.Bold
+            }
+            Schrift {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                leise: true
+                text: Sprache.t("Eigene Oberfläche für Arch Linux und Hyprland, gebaut mit Quickshell. Freie Software unter der AGPL-3.0. Herkunft und Lizenzen stehen in CREDITS.md.", "A desktop shell for Arch Linux and Hyprland, built with Quickshell. Free software under the AGPL-3.0. Sources and licences are listed in CREDITS.md.")
+            }
+            Schrift {
+                leise: true
+                text: "github.com/TimKusenko/orchard-dots"
+            }
+            Schrift {
+                visible: Einstellungen.fehler !== ""
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Optik.warnung
+                text: Sprache.t("einstellungen.json ist fehlerhaft: ", "einstellungen.json has an error: ") + Einstellungen.fehler
+            }
+        }
+    }
+}

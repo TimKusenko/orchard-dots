@@ -1,0 +1,145 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+import Quickshell.Services.Pam
+import qs.dienste
+
+// Bildschirmsperre über das Wayland-Protokoll: Stürzt die Shell ab, bleibt der Bildschirm gesperrt.
+// Eine Marke auf der Platte sorgt dafür, dass die neu gestartete Shell sofort wieder sperrt.
+Scope {
+    id: wurzel
+
+    property string eingabe: ""
+    property string meldung: ""
+    property bool prueft: pam.active
+    property int fehlversuche: 0
+    signal falsch
+
+    function sperren() {
+        if (sperre.locked || !Einstellungen.wert("sperre.an", true))
+            return;
+        eingabe = "";
+        meldung = "";
+        Flaechen.schliesse();
+        marke.setText(Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || "1");
+        sperre.locked = true;
+    }
+    function pruefe() {
+        if (pam.active || eingabe === "")
+            return;
+        meldung = "";
+        if (!pam.start())
+            meldung = Sprache.t("Anmeldung nicht möglich.", "Cannot check the password.");
+    }
+
+    FileView {
+        id: marke
+        path: Einstellungen.zustandOrdner + "/gesperrt"
+        blockLoading: true
+        blockWrites: true
+        atomicWrites: true
+        printErrors: false
+        // Nur dieselbe Hyprland-Sitzung: Nach einem Neustart des Rechners ist man schon angemeldet.
+        Component.onCompleted: {
+            const t = (text() || "").trim();
+            if (t !== "" && t === Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
+                sperre.locked = true;
+        }
+    }
+    Connections {
+        target: Energie
+        function onSperreGewuenscht() {
+            wurzel.sperren();
+        }
+    }
+    IpcHandler {
+        target: "sperre"
+        function sperren(): void {
+            wurzel.sperren();
+        }
+        function gesperrt(): bool {
+            return sperre.locked;
+        }
+    }
+
+    PamContext {
+        id: pam
+        config: "orchard"
+        configDirectory: Quickshell.shellPath("pam")
+        onPamMessage: if (responseRequired) {
+            respond(wurzel.eingabe);
+        }
+        onCompleted: ergebnis => {
+            wurzel.eingabe = "";
+            if (ergebnis === PamResult.Success) {
+                wurzel.fehlversuche = 0;
+                marke.setText("");
+                sperre.locked = false;
+                return;
+            }
+            wurzel.fehlversuche++;
+            wurzel.meldung = ergebnis === PamResult.MaxTries ? Sprache.t("Zu viele Versuche. Kurz warten.", "Too many tries. Please wait.") : Sprache.t("Falsches Passwort", "Wrong password");
+            wurzel.falsch();
+        }
+    }
+
+    WlSessionLock {
+        id: sperre
+        WlSessionLockSurface {
+            id: flaeche
+            color: Optik.grund
+            Sperrbild {
+                anchors.fill: parent
+                eingabe: wurzel.eingabe
+                meldung: wurzel.meldung
+                beschaeftigt: wurzel.prueft
+                name: Quickshell.env("USER") || ""
+                onGetippt: t => wurzel.eingabe = t
+                onFertig: wurzel.pruefe()
+                Connections {
+                    target: wurzel
+                    function onFalsch() {
+                        parent.wackle();
+                    }
+                }
+            }
+        }
+    }
+
+    // Nach Zeit sperren, Bildschirm aus, schlafen.
+    IdleMonitor {
+        readonly property real minuten: Einstellungen.wert("sperre.nachMinuten", 10)
+        enabled: minuten > 0 && !Energie.wach
+        timeout: Math.max(1, minuten) * 60
+        respectInhibitors: true
+        onIsIdleChanged: if (isIdle)
+            wurzel.sperren()
+    }
+    IdleMonitor {
+        readonly property real minuten: Einstellungen.wert("energie.bildschirmAusMinuten", 12)
+        enabled: minuten > 0 && !Energie.wach
+        timeout: Math.max(1, minuten) * 60
+        respectInhibitors: true
+        onIsIdleChanged: Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.dpms({ action = \"" + (isIdle ? "off" : "on") + "\" })"])
+    }
+    IdleMonitor {
+        readonly property real minuten: Einstellungen.wert("energie.schlafMinuten", 30)
+        enabled: minuten > 0 && !Energie.wach && Akku.da && (!Akku.amNetz || !Einstellungen.wert("energie.schlafNurAkku", true))
+        timeout: Math.max(1, minuten) * 60
+        respectInhibitors: true
+        onIsIdleChanged: if (isIdle)
+            Energie.tue("schlafen")
+    }
+    // Vor dem Schlafen (auch beim Zuklappen) sperren: hält den Schlaf kurz auf, bis die Sperre steht.
+    Process {
+        running: Einstellungen.wert("sperre.beimZuklappen", true)
+        command: ["orchard-vor-dem-schlafen"]
+        stdout: SplitParser {
+            onRead: zeile => {
+                if (zeile === "schlaf")
+                    wurzel.sperren();
+            }
+        }
+    }
+}

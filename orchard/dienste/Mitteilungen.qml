@@ -1,0 +1,47 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+import Quickshell.Services.Notifications
+
+// Nimmt Mitteilungen an. neu = gerade eingeblendet, verlauf = alles, was noch nicht weggeräumt ist.
+Singleton {
+    id: wurzel
+
+    readonly property bool ruhe: Einstellungen.wert("mitteilungen.ruhe", false)
+    readonly property var verlauf: server.trackedNotifications.values.slice().reverse()
+    property var neu: []
+
+    function verbirg(m) {
+        neu = neu.filter(n => n !== m);
+        // Flüchtige gehören nicht in den Verlauf.
+        if (m && m.transient)
+            m.expire();
+    }
+    function raeumeAuf() {
+        for (const m of server.trackedNotifications.values.slice())
+            m.dismiss();
+    }
+
+    NotificationServer {
+        id: server
+        keepOnReload: true
+        bodySupported: true
+        bodyMarkupSupported: false
+        bodyHyperlinksSupported: false
+        actionsSupported: true
+        imageSupported: true
+        persistenceSupported: true
+        onNotification: m => {
+            m.tracked = true;
+            m.closed.connect(() => wurzel.neu = wurzel.neu.filter(n => n !== m));
+            const dringend = m.urgency === NotificationUrgency.Critical;
+            if (Einstellungen.wert("mitteilungen.an", true) && (!wurzel.ruhe || dringend))
+                wurzel.neu = [m].concat(wurzel.neu).slice(0, 4);
+            const alle = server.trackedNotifications.values;
+            const grenze = Math.max(5, Einstellungen.wert("mitteilungen.verlauf", 50));
+            for (let i = 0; i < alle.length - grenze; i++)
+                alle[i].expire();
+        }
+    }
+}

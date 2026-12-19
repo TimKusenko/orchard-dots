@@ -1,16 +1,83 @@
 //@ pragma UseQApplication
 //@ pragma Env QT_QUICK_CONTROLS_STYLE=Basic
-//@ pragma Env QSG_RENDER_LOOP=threaded
 import QtQuick
 import Quickshell
 import qs.dienste
 import qs.module.hintergrund
+import qs.module.leiste
+import qs.module.dock
+import qs.module.schnellzugriff
+import qs.module.suche
+import qs.module.bilder
+import qs.module.ausschalten
+import qs.module.anzeige
+import qs.module.mitteilungen
+import qs.module.sperre
+import qs.module.polkit
+import qs.module.einstellungen
 
+// Jede Fläche hängt an ihrem Schalter: aus heißt, sie wird gar nicht geladen.
 ShellRoot {
-    settings.watchFiles: true
+    readonly property var hypr: Hypr // lädt den Dienst, der Hyprlands Werte schreibt
 
     Variants {
         model: Quickshell.screens
         Hintergrund {}
     }
+    Variants {
+        model: Einstellungen.wert("leiste.an", true) ? Quickshell.screens : []
+        Leiste {}
+    }
+    Variants {
+        model: Einstellungen.wert("dock.an", true) ? Quickshell.screens : []
+        Dock {}
+    }
+    component Teil: LazyLoader {
+        property string name
+        property bool an: true
+        // Beim ersten Öffnen laden, danach behalten: öffnet sofort und kostet vorher nichts.
+        property bool gebraucht: false
+        active: an && gebraucht
+    }
+    Connections {
+        target: Flaechen
+        function onOffenChanged() {
+            for (const t of [suche, schnell, bilder, aus])
+                if (t.name === Flaechen.offen)
+                    t.gebraucht = true;
+        }
+    }
+    Teil {
+        id: suche
+        name: "suche"
+        an: Einstellungen.wert("suche.an", true)
+        Suche {}
+    }
+    Teil {
+        id: schnell
+        name: "schnellzugriff"
+        an: Einstellungen.wert("schnellzugriff.an", true)
+        Schnellzugriff {}
+    }
+    Teil {
+        id: bilder
+        name: "bilder"
+        Bilder {}
+    }
+    Teil {
+        id: aus
+        name: "ausschalten"
+        Ausschalten {}
+    }
+    LazyLoader {
+        active: Flaechen.offen === "einstellungen"
+        Einstellungsfenster {}
+    }
+    LazyLoader {
+        active: Einstellungen.wert("anzeige.an", true)
+        Anzeige {}
+    }
+    Einblendungen {}
+    Sperre {}
+    Polkit {}
 }

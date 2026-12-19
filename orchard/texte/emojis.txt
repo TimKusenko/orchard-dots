@@ -1,0 +1,1665 @@
+# Erzeugt aus den Zeichennamen von Unicode, deutsche Wörter ergänzt.
+😀 grinning face Gesicht grinsen
+😁 grinning face with smiling eyes Gesicht lächelnd Augen grinsen
+😂 face with tears of joy Gesicht lachen Tränen
+😃 smiling face with open mouth Gesicht lächelnd
+😄 smiling face with open mouth and smiling eyes Gesicht lächelnd Augen
+😅 smiling face with open mouth and cold sweat Gesicht lächelnd
+😆 smiling face with open mouth and tightly-closed eyes Gesicht lächelnd Augen
+😇 smiling face with halo Gesicht lächelnd
+😈 smiling face with horns Gesicht lächelnd
+😉 winking face Gesicht
+😊 smiling face with smiling eyes Gesicht lächelnd Augen
+😋 face savouring delicious food Gesicht
+😌 relieved face Gesicht
+😍 smiling face with heart-shaped eyes Gesicht Herz lächelnd Augen
+😎 smiling face with sunglasses Gesicht lächelnd Sonne
+😏 smirking face Gesicht
+😐 neutral face Gesicht
+😑 expressionless face Gesicht
+😒 unamused face Gesicht
+😓 face with cold sweat Gesicht
+😔 pensive face Gesicht
+😕 confused face Gesicht
+😖 confounded face Gesicht
+😗 kissing face Gesicht Kuss
+😘 face throwing a kiss Gesicht Kuss
+😙 kissing face with smiling eyes Gesicht lächelnd Augen Kuss
+😚 kissing face with closed eyes Gesicht Augen Kuss
+😛 face with stuck-out tongue Gesicht
+😜 face with stuck-out tongue and winking eye Gesicht
+😝 face with stuck-out tongue and tightly-closed eyes Gesicht Augen
+😞 disappointed face Gesicht
+😟 worried face Gesicht
+😠 angry face Gesicht wütend
+😡 pouting face Gesicht
+😢 crying face Gesicht weinend
+😣 persevering face Gesicht
+😤 face with look of triumph Gesicht
+😥 disappointed but relieved face Gesicht
+😦 frowning face with open mouth Gesicht
+😧 anguished face Gesicht
+😨 fearful face Gesicht
+😩 weary face Gesicht
+😪 sleepy face Gesicht
+😫 tired face Gesicht
+😬 grimacing face Gesicht
+😭 loudly crying face Gesicht weinend
+😮 face with open mouth Gesicht
+😯 hushed face Gesicht
+😰 face with open mouth and cold sweat Gesicht
+😱 face screaming in fear Gesicht
+😲 astonished face Gesicht
+😳 flushed face Gesicht
+😴 sleeping face Gesicht schlafen
+😵 dizzy face Gesicht
+😶 face without mouth Gesicht
+😷 face with medical mask Gesicht
+😸 grinning cat face with smiling eyes Gesicht lächelnd Katze Augen grinsen
+😹 cat face with tears of joy Gesicht Katze lachen Tränen
+😺 smiling cat face with open mouth Gesicht lächelnd Katze
+😻 smiling cat face with heart-shaped eyes Gesicht Herz lächelnd Katze Augen
+😼 cat face with wry smile Gesicht Katze
+😽 kissing cat face with closed eyes Gesicht Katze Augen Kuss
+😾 pouting cat face Gesicht Katze
+😿 crying cat face Gesicht weinend Katze
+🙀 weary cat face Gesicht Katze
+🙁 slightly frowning face Gesicht
+🙂 slightly smiling face Gesicht lächelnd
+🙃 upside-down face Gesicht
+🙄 face with rolling eyes Gesicht Augen
+🙅 face with no good gesture Gesicht
+🙆 face with ok gesture Gesicht
+🙇 person bowing deeply
+🙈 see-no-evil monkey Schlüssel
+🙉 hear-no-evil monkey Schlüssel
+🙊 speak-no-evil monkey Schlüssel
+🙋 happy person raising one hand Hand
+🙌 person raising both hands in celebration Hand
+🙍 person frowning
+🙎 person with pouting face Gesicht
+🙏 person with folded hands Hand danke bitte beten
+🤀 circled cross formee with four dots
+🤁 circled cross formee with two dots
+🤂 circled cross formee
+🤃 left half circle with four dots
+🤄 left half circle with three dots
+🤅 left half circle with two dots
+🤆 left half circle with dot
+🤇 left half circle
+🤈 downward facing hook
+🤉 downward facing notched hook
+🤊 downward facing hook with dot
+🤋 downward facing notched hook with dot
+🤌 pinched fingers
+🤍 white heart Herz
+🤎 brown heart Herz
+🤏 pinching hand Hand
+🤐 zipper-mouth face Gesicht
+🤑 money-mouth face Gesicht Geld
+🤒 face with thermometer Gesicht
+🤓 nerd face Gesicht
+🤔 thinking face Gesicht nachdenken
+🤕 face with head-bandage Gesicht
+🤖 robot face Gesicht Roboter
+🤗 hugging face Gesicht
+🤘 sign of the horns
+🤙 call me hand Hand
+🤚 raised back of hand Hand
+🤛 left-facing fist
+🤜 right-facing fist
+🤝 handshake Hand
+🤞 hand with index and middle fingers crossed Hand
+🤟 i love you hand sign Hand
+🤠 face with cowboy hat Gesicht
+🤡 clown face Gesicht
+🤢 nauseated face Gesicht
+🤣 rolling on the floor laughing
+🤤 drooling face Gesicht
+🤥 lying face Gesicht
+🤦 face palm Gesicht
+🤧 sneezing face Gesicht
+🤨 face with one eyebrow raised Gesicht
+🤩 grinning face with star eyes Gesicht Stern Augen grinsen
+🤪 grinning face with one large and one small eye Gesicht grinsen
+🤫 face with finger covering closed lips Gesicht
+🤬 serious face with symbols covering mouth Gesicht
+🤭 smiling face with smiling eyes and hand covering mouth Gesicht lächelnd Hand Augen
+🤮 face with open mouth vomiting Gesicht
+🤯 shocked face with exploding head Gesicht
+🤰 pregnant woman
+🤱 breast-feeding
+🤲 palms up together
+🤳 selfie
+🤴 prince
+🤵 man in tuxedo
+🤶 mother christmas
+🤷 shrug
+🤸 person doing cartwheel Auto
+🤹 juggling
+🤺 fencer
+🤻 modern pentathlon
+🤼 wrestlers
+🤽 water polo
+🤾 handball Hand
+🤿 diving mask
+🥀 wilted flower Blume
+🥁 drum with drumsticks
+🥂 clinking glasses
+🥃 tumbler glass
+🥄 spoon
+🥅 goal net
+🥆 rifle
+🥇 first place medal
+🥈 second place medal
+🥉 third place medal
+🥊 boxing glove
+🥋 martial arts uniform
+🥌 curling stone
+🥍 lacrosse stick and ball
+🥎 softball
+🥏 flying disc
+🥐 croissant
+🥑 avocado
+🥒 cucumber
+🥓 bacon
+🥔 potato
+🥕 carrot Auto
+🥖 baguette bread
+🥗 green salad
+🥘 shallow pan of food
+🥙 stuffed flatbread
+🥚 egg
+🥛 glass of milk
+🥜 peanuts
+🥝 kiwifruit
+🥞 pancakes Kuchen
+🥟 dumpling
+🥠 fortune cookie
+🥡 takeout box
+🥢 chopsticks
+🥣 bowl with spoon
+🥤 cup with straw
+🥥 coconut
+🥦 broccoli
+🥧 pie
+🥨 pretzel
+🥩 cut of meat
+🥪 sandwich
+🥫 canned food
+🥬 leafy green
+🥭 mango
+🥮 moon cake Mond Kuchen
+🥯 bagel
+🥰 smiling face with smiling eyes and three hearts Gesicht Herz lächelnd Augen
+🥱 yawning face Gesicht
+🥲 smiling face with tear Gesicht lächelnd
+🥳 face with party horn and party hat Gesicht Party Feier
+🥴 face with uneven eyes and wavy mouth Gesicht Augen
+🥵 overheated face Gesicht
+🥶 freezing face Gesicht
+🥷 ninja
+🥸 disguised face Gesicht
+🥹 face holding back tears Gesicht
+🥺 face with pleading eyes Gesicht Augen
+🥻 sari
+🥼 lab coat
+🥽 goggles
+🥾 hiking boot
+🥿 flat shoe
+🦀 crab
+🦁 lion face Gesicht
+🦂 scorpion
+🦃 turkey Schlüssel
+🦄 unicorn face Gesicht
+🦅 eagle
+🦆 duck
+🦇 bat
+🦈 shark
+🦉 owl
+🦊 fox face Gesicht
+🦋 butterfly
+🦌 deer
+🦍 gorilla
+🦎 lizard
+🦏 rhinoceros
+🦐 shrimp
+🦑 squid
+🦒 giraffe face Gesicht
+🦓 zebra face Gesicht
+🦔 hedgehog
+🦕 sauropod
+🦖 t-rex
+🦗 cricket
+🦘 kangaroo
+🦙 llama
+🦚 peacock
+🦛 hippopotamus
+🦜 parrot
+🦝 raccoon
+🦞 lobster
+🦟 mosquito
+🦠 microbe
+🦡 badger
+🦢 swan
+🦣 mammoth
+🦤 dodo
+🦥 sloth
+🦦 otter
+🦧 orangutan
+🦨 skunk
+🦩 flamingo
+🦪 oyster
+🦫 beaver
+🦬 bison
+🦭 seal
+🦮 guide dog Hund
+🦯 probing cane
+🦰 emoji component red hair
+🦱 emoji component curly hair
+🦲 emoji component bald
+🦳 emoji component white hair
+🦴 bone
+🦵 leg
+🦶 foot
+🦷 tooth
+🦸 superhero
+🦹 supervillain
+🦺 safety vest
+🦻 ear with hearing aid
+🦼 motorized wheelchair
+🦽 manual wheelchair
+🦾 mechanical arm
+🦿 mechanical leg
+🧀 cheese wedge
+🧁 cupcake Kuchen
+🧂 salt shaker
+🧃 beverage box
+🧄 garlic
+🧅 onion
+🧆 falafel
+🧇 waffle
+🧈 butter
+🧉 mate drink
+🧊 ice cube
+🧋 bubble tea
+🧌 troll
+🧍 standing person
+🧎 kneeling person
+🧏 deaf person
+🧐 face with monocle Gesicht
+🧑 adult
+🧒 child
+🧓 older adult
+🧔 bearded person
+🧕 person with headscarf Auto
+🧖 person in steamy room
+🧗 person climbing
+🧘 person in lotus position
+🧙 mage
+🧚 fairy
+🧛 vampire
+🧜 merperson
+🧝 elf
+🧞 genie
+🧟 zombie
+🧠 brain Regen
+🧡 orange heart Herz
+🧢 billed cap
+🧣 scarf Auto
+🧤 gloves
+🧥 coat
+🧦 socks
+🧧 red gift envelope Geschenk
+🧨 firecracker Feuer
+🧩 jigsaw puzzle piece
+🧪 test tube
+🧫 petri dish
+🧬 dna double helix
+🧭 compass
+🧮 abacus
+🧯 fire extinguisher Feuer
+🧰 toolbox
+🧱 brick
+🧲 magnet
+🧳 luggage
+🧴 lotion bottle
+🧵 spool of thread
+🧶 ball of yarn
+🧷 safety pin
+🧸 teddy bear
+🧹 broom
+🧺 basket
+🧻 roll of paper
+🧼 bar of soap
+🧽 sponge
+🧾 receipt
+🧿 nazar amulet
+🌀 cyclone
+🌁 foggy
+🌂 closed umbrella
+🌃 night with stars Stern
+🌄 sunrise over mountains Sonne
+🌅 sunrise Sonne
+🌆 cityscape at dusk
+🌇 sunset over buildings Sonne
+🌈 rainbow Regen
+🌉 bridge at night
+🌊 water wave
+🌋 volcano
+🌌 milky way
+🌍 earth globe europe-africa
+🌎 earth globe americas
+🌏 earth globe asia-australia
+🌐 globe with meridians
+🌑 new moon symbol Mond
+🌒 waxing crescent moon symbol Mond
+🌓 first quarter moon symbol Mond
+🌔 waxing gibbous moon symbol Mond
+🌕 full moon symbol Mond
+🌖 waning gibbous moon symbol Mond
+🌗 last quarter moon symbol Mond
+🌘 waning crescent moon symbol Mond
+🌙 crescent moon Mond
+🌚 new moon with face Gesicht Mond
+🌛 first quarter moon with face Gesicht Mond
+🌜 last quarter moon with face Gesicht Mond
+🌝 full moon with face Gesicht Mond
+🌞 sun with face Gesicht Sonne
+🌟 glowing star Stern
+🌠 shooting star Stern
+🌡 thermometer
+🌢 black droplet
+🌣 white sun Sonne
+🌤 white sun with small cloud Sonne
+🌥 white sun behind cloud Sonne
+🌦 white sun behind cloud with rain Sonne Regen
+🌧 cloud with rain Regen
+🌨 cloud with snow Schnee
+🌩 cloud with lightning Blitz
+🌪 cloud with tornado
+🌫 fog
+🌬 wind blowing face Gesicht
+🌭 hot dog Hund
+🌮 taco
+🌯 burrito
+🌰 chestnut
+🌱 seedling
+🌲 evergreen tree Baum
+🌳 deciduous tree Baum
+🌴 palm tree Baum
+🌵 cactus
+🌶 hot pepper
+🌷 tulip
+🌸 cherry blossom
+🌹 rose
+🌺 hibiscus
+🌻 sunflower Sonne Blume
+🌼 blossom
+🌽 ear of maize
+🌾 ear of rice
+🌿 herb
+🍀 four leaf clover
+🍁 maple leaf
+🍂 fallen leaf
+🍃 leaf fluttering in wind
+🍄 mushroom
+🍅 tomato
+🍆 aubergine
+🍇 grapes
+🍈 melon
+🍉 watermelon
+🍊 tangerine
+🍋 lemon
+🍌 banana
+🍍 pineapple Apfel
+🍎 red apple Apfel
+🍏 green apple Apfel
+🍐 pear
+🍑 peach
+🍒 cherries
+🍓 strawberry
+🍔 hamburger
+🍕 slice of pizza Pizza
+🍖 meat on bone
+🍗 poultry leg
+🍘 rice cracker
+🍙 rice ball
+🍚 cooked rice
+🍛 curry and rice
+🍜 steaming bowl
+🍝 spaghetti
+🍞 bread
+🍟 french fries
+🍠 roasted sweet potato
+🍡 dango
+🍢 oden
+🍣 sushi
+🍤 fried shrimp
+🍥 fish cake with swirl design Fisch Kuchen
+🍦 soft ice cream
+🍧 shaved ice
+🍨 ice cream
+🍩 doughnut
+🍪 cookie
+🍫 chocolate bar
+🍬 candy
+🍭 lollipop
+🍮 custard Stern
+🍯 honey pot
+🍰 shortcake Kuchen
+🍱 bento box
+🍲 pot of food
+🍳 cooking
+🍴 fork and knife
+🍵 teacup without handle Hand
+🍶 sake bottle and cup
+🍷 wine glass
+🍸 cocktail glass
+🍹 tropical drink
+🍺 beer mug Bier
+🍻 clinking beer mugs Bier
+🍼 baby bottle
+🍽 fork and knife with plate
+🍾 bottle with popping cork
+🍿 popcorn
+🎀 ribbon
+🎁 wrapped present Geschenk
+🎂 birthday cake Kuchen
+🎃 jack-o-lantern
+🎄 christmas tree Baum
+🎅 father christmas
+🎆 fireworks Feuer
+🎇 firework sparkler Feuer
+🎈 balloon
+🎉 party popper Party Feier
+🎊 confetti ball
+🎋 tanabata tree Baum
+🎌 crossed flags
+🎍 pine decoration
+🎎 japanese dolls
+🎏 carp streamer Auto
+🎐 wind chime
+🎑 moon viewing ceremony Mond
+🎒 school satchel
+🎓 graduation cap
+🎔 heart with tip on the left Herz
+🎕 bouquet of flowers Blume
+🎖 military medal
+🎗 reminder ribbon
+🎘 musical keyboard with jacks Musik Musik Schlüssel
+🎙 studio microphone Telefon
+🎚 level slider
+🎛 control knobs
+🎜 beamed ascending musical notes Musik Musik
+🎝 beamed descending musical notes Musik Musik
+🎞 film frames
+🎟 admission tickets
+🎠 carousel horse Auto
+🎡 ferris wheel
+🎢 roller coaster
+🎣 fishing pole and fish Fisch
+🎤 microphone Telefon
+🎥 movie camera
+🎦 cinema
+🎧 headphone Telefon
+🎨 artist palette
+🎩 top hat
+🎪 circus tent
+🎫 ticket
+🎬 clapper board
+🎭 performing arts
+🎮 video game
+🎯 direct hit
+🎰 slot machine
+🎱 billiards
+🎲 game die
+🎳 bowling
+🎴 flower playing cards Blume Auto
+🎵 musical note Musik Musik
+🎶 multiple musical notes Musik Musik
+🎷 saxophone Telefon
+🎸 guitar
+🎹 musical keyboard Musik Musik Schlüssel
+🎺 trumpet
+🎻 violin
+🎼 musical score Musik Musik
+🎽 running shirt with sash
+🎾 tennis racquet and ball
+🎿 ski and ski boot
+🏀 basketball and hoop
+🏁 chequered flag
+🏂 snowboarder Schnee
+🏃 runner
+🏄 surfer
+🏅 sports medal
+🏆 trophy
+🏇 horse racing
+🏈 american football
+🏉 rugby football
+🏊 swimmer
+🏋 weight lifter
+🏌 golfer
+🏍 racing motorcycle
+🏎 racing car Auto
+🏏 cricket bat and ball
+🏐 volleyball
+🏑 field hockey stick and ball Schlüssel
+🏒 ice hockey stick and puck Schlüssel
+🏓 table tennis paddle and ball
+🏔 snow capped mountain Schnee
+🏕 camping
+🏖 beach with umbrella
+🏗 building construction
+🏘 house buildings Haus
+🏙 cityscape
+🏚 derelict house building Haus
+🏛 classical building
+🏜 desert
+🏝 desert island
+🏞 national park
+🏟 stadium
+🏠 house building Haus
+🏡 house with garden Haus
+🏢 office building
+🏣 japanese post office
+🏤 european post office
+🏥 hospital
+🏦 bank
+🏧 automated teller machine
+🏨 hotel
+🏩 love hotel
+🏪 convenience store
+🏫 school
+🏬 department store
+🏭 factory
+🏮 izakaya lantern
+🏯 japanese castle
+🏰 european castle
+🏱 white pennant
+🏲 black pennant
+🏳 waving white flag
+🏴 waving black flag
+🏵 rosette
+🏶 black rosette
+🏷 label
+🏸 badminton racquet and shuttlecock
+🏹 bow and arrow
+🏺 amphora
+🐀 rat
+🐁 mouse
+🐂 ox
+🐃 water buffalo
+🐄 cow
+🐅 tiger
+🐆 leopard
+🐇 rabbit
+🐈 cat Katze
+🐉 dragon
+🐊 crocodile
+🐋 whale
+🐌 snail
+🐍 snake
+🐎 horse
+🐏 ram
+🐐 goat
+🐑 sheep
+🐒 monkey Schlüssel
+🐓 rooster
+🐔 chicken
+🐕 dog Hund
+🐖 pig
+🐗 boar
+🐘 elephant
+🐙 octopus
+🐚 spiral shell
+🐛 bug
+🐜 ant
+🐝 honeybee
+🐞 lady beetle
+🐟 fish Fisch
+🐠 tropical fish Fisch
+🐡 blowfish Fisch
+🐢 turtle
+🐣 hatching chick
+🐤 baby chick
+🐥 front-facing baby chick
+🐦 bird Vogel
+🐧 penguin
+🐨 koala
+🐩 poodle
+🐪 dromedary camel
+🐫 bactrian camel
+🐬 dolphin
+🐭 mouse face Gesicht
+🐮 cow face Gesicht
+🐯 tiger face Gesicht
+🐰 rabbit face Gesicht
+🐱 cat face Gesicht Katze
+🐲 dragon face Gesicht
+🐳 spouting whale
+🐴 horse face Gesicht
+🐵 monkey face Gesicht Schlüssel
+🐶 dog face Gesicht Hund
+🐷 pig face Gesicht
+🐸 frog face Gesicht
+🐹 hamster face Gesicht
+🐺 wolf face Gesicht
+🐻 bear face Gesicht
+🐼 panda face Gesicht
+🐽 pig nose
+🐾 paw prints
+🐿 chipmunk
+👀 eyes Augen
+👁 eye
+👂 ear
+👃 nose
+👄 mouth
+👅 tongue
+👆 white up pointing backhand index Hand
+👇 white down pointing backhand index Hand
+👈 white left pointing backhand index Hand
+👉 white right pointing backhand index Hand
+👊 fisted hand sign Hand
+👋 waving hand sign Hand winken hallo
+👌 ok hand sign Hand
+👍 thumbs up sign Daumen hoch
+👎 thumbs down sign Daumen runter
+👏 clapping hands sign Hand klatschen
+👐 open hands sign Hand
+👑 crown
+👒 womans hat
+👓 eyeglasses
+👔 necktie
+👕 t-shirt
+👖 jeans
+👗 dress
+👘 kimono
+👙 bikini
+👚 womans clothes
+👛 purse
+👜 handbag Hand
+👝 pouch
+👞 mans shoe
+👟 athletic shoe
+👠 high-heeled shoe
+👡 womans sandal
+👢 womans boots
+👣 footprints
+👤 bust in silhouette
+👥 busts in silhouette
+👦 boy
+👧 girl
+👨 man
+👩 woman
+👪 family
+👫 man and woman holding hands Hand
+👬 two men holding hands Hand
+👭 two women holding hands Hand
+👮 police officer
+👯 woman with bunny ears
+👰 bride with veil
+👱 person with blond hair
+👲 man with gua pi mao
+👳 man with turban
+👴 older man
+👵 older woman
+👶 baby
+👷 construction worker
+👸 princess
+👹 japanese ogre
+👺 japanese goblin
+👻 ghost Geist
+👼 baby angel
+👽 extraterrestrial alien
+👾 alien monster
+👿 imp
+💀 skull Totenkopf
+💁 information desk person
+💂 guardsman
+💃 dancer
+💄 lipstick
+💅 nail polish
+💆 face massage Gesicht
+💇 haircut
+💈 barber pole
+💉 syringe
+💊 pill
+💋 kiss mark Kuss
+💌 love letter
+💍 ring
+💎 gem stone
+💏 kiss Kuss
+💐 bouquet
+💑 couple with heart Herz
+💒 wedding
+💓 beating heart Herz
+💔 broken heart Herz
+💕 two hearts Herz
+💖 sparkling heart Herz
+💗 growing heart Herz
+💘 heart with arrow Herz
+💙 blue heart Herz
+💚 green heart Herz
+💛 yellow heart Herz
+💜 purple heart Herz
+💝 heart with ribbon Herz
+💞 revolving hearts Herz
+💟 heart decoration Herz
+💠 diamond shape with a dot inside
+💡 electric light bulb Idee Lampe
+💢 anger symbol
+💣 bomb
+💤 sleeping symbol schlafen
+💥 collision symbol
+💦 splashing sweat symbol
+💧 droplet
+💨 dash symbol
+💩 pile of poo
+💪 flexed biceps Muskel stark
+💫 dizzy symbol
+💬 speech balloon
+💭 thought balloon
+💮 white flower Blume
+💯 hundred points symbol
+💰 money bag Geld
+💱 currency exchange
+💲 heavy dollar sign
+💳 credit card Auto
+💴 banknote with yen sign
+💵 banknote with dollar sign
+💶 banknote with euro sign
+💷 banknote with pound sign
+💸 money with wings Geld
+💹 chart with upwards trend and yen sign
+💺 seat
+💻 personal computer Computer
+💼 briefcase
+💽 minidisc
+💾 floppy disk
+💿 optical disc
+📀 dvd
+📁 file folder
+📂 open file folder
+📃 page with curl
+📄 page facing up
+📅 calendar
+📆 tear-off calendar
+📇 card index Auto
+📈 chart with upwards trend
+📉 chart with downwards trend
+📊 bar chart
+📋 clipboard
+📌 pushpin
+📍 round pushpin
+📎 paperclip
+📏 straight ruler
+📐 triangular ruler
+📑 bookmark tabs Buch
+📒 ledger
+📓 notebook Buch
+📔 notebook with decorative cover Buch
+📕 closed book Buch
+📖 open book Buch
+📗 green book Buch
+📘 blue book Buch
+📙 orange book Buch
+📚 books Buch
+📛 name badge
+📜 scroll
+📝 memo
+📞 telephone receiver Telefon
+📟 pager
+📠 fax machine
+📡 satellite antenna
+📢 public address loudspeaker
+📣 cheering megaphone Telefon
+📤 outbox tray
+📥 inbox tray
+📦 package
+📧 e-mail symbol
+📨 incoming envelope
+📩 envelope with downwards arrow above
+📪 closed mailbox with lowered flag
+📫 closed mailbox with raised flag
+📬 open mailbox with raised flag
+📭 open mailbox with lowered flag
+📮 postbox
+📯 postal horn
+📰 newspaper
+📱 mobile phone Telefon
+📲 mobile phone with rightwards arrow at left Telefon
+📳 vibration mode
+📴 mobile phone off Telefon
+📵 no mobile phones Telefon
+📶 antenna with bars
+📷 camera
+📸 camera with flash
+📹 video camera
+📺 television
+📻 radio
+📼 videocassette
+📽 film projector
+📾 portable stereo
+📿 prayer beads
+🔀 twisted rightwards arrows
+🔁 clockwise rightwards and leftwards open circle arrows Schloss Uhr
+🔂 clockwise rightwards and leftwards open circle arrows with circled one overlay Schloss Uhr
+🔃 clockwise downwards and upwards open circle arrows Schloss Uhr
+🔄 anticlockwise downwards and upwards open circle arrows Schloss Uhr
+🔅 low brightness symbol
+🔆 high brightness symbol
+🔇 speaker with cancellation stroke
+🔈 speaker
+🔉 speaker with one sound wave
+🔊 speaker with three sound waves
+🔋 battery
+🔌 electric plug
+🔍 left-pointing magnifying glass
+🔎 right-pointing magnifying glass
+🔏 lock with ink pen Schloss
+🔐 closed lock with key Schlüssel Schloss
+🔑 key Schlüssel
+🔒 lock Schloss
+🔓 open lock Schloss
+🔔 bell
+🔕 bell with cancellation stroke
+🔖 bookmark Buch
+🔗 link symbol
+🔘 radio button
+🔙 back with leftwards arrow above
+🔚 end with leftwards arrow above
+🔛 on with exclamation mark with left right arrow above
+🔜 soon with rightwards arrow above
+🔝 top with upwards arrow above
+🔞 no one under eighteen symbol
+🔟 keycap ten Schlüssel
+🔥 fire Feuer
+🔦 electric torch
+🔧 wrench
+🔨 hammer
+🔩 nut and bolt
+🔪 hocho
+🔫 pistol
+🔬 microscope
+🔭 telescope
+🔮 crystal ball
+🔯 six pointed star with middle dot Stern
+🔱 trident emblem
+🔲 black square button
+🔳 white square button
+🔴 large red circle
+🔵 large blue circle
+🔶 large orange diamond
+🔷 large blue diamond
+🔸 small orange diamond
+🔹 small blue diamond
+🔺 up-pointing red triangle
+🔻 down-pointing red triangle
+🔼 up-pointing small red triangle
+🔽 down-pointing small red triangle
+🔾 lower right shadowed white circle
+🔿 upper right shadowed white circle
+🕀 circled cross pommee
+🕁 cross pommee with half-circle below
+🕂 cross pommee
+🕃 notched left semicircle with three dots
+🕄 notched right semicircle with three dots
+🕆 white latin cross
+🕇 heavy latin cross
+🕈 celtic cross
+🕉 om symbol
+🕊 dove of peace
+🕋 kaaba
+🕌 mosque
+🕍 synagogue
+🕎 menorah with nine branches
+🕏 bowl of hygieia
+🕐 clock face one oclock Gesicht Schloss Uhr
+🕑 clock face two oclock Gesicht Schloss Uhr
+🕒 clock face three oclock Gesicht Schloss Uhr
+🕓 clock face four oclock Gesicht Schloss Uhr
+🕔 clock face five oclock Gesicht Schloss Uhr
+🕕 clock face six oclock Gesicht Schloss Uhr
+🕖 clock face seven oclock Gesicht Schloss Uhr
+🕗 clock face eight oclock Gesicht Schloss Uhr
+🕘 clock face nine oclock Gesicht Schloss Uhr
+🕙 clock face ten oclock Gesicht Schloss Uhr
+🕚 clock face eleven oclock Gesicht Schloss Uhr
+🕛 clock face twelve oclock Gesicht Schloss Uhr
+🕜 clock face one-thirty Gesicht Schloss Uhr
+🕝 clock face two-thirty Gesicht Schloss Uhr
+🕞 clock face three-thirty Gesicht Schloss Uhr
+🕟 clock face four-thirty Gesicht Schloss Uhr
+🕠 clock face five-thirty Gesicht Schloss Uhr
+🕡 clock face six-thirty Gesicht Schloss Uhr
+🕢 clock face seven-thirty Gesicht Schloss Uhr
+🕣 clock face eight-thirty Gesicht Schloss Uhr
+🕤 clock face nine-thirty Gesicht Schloss Uhr
+🕥 clock face ten-thirty Gesicht Schloss Uhr
+🕦 clock face eleven-thirty Gesicht Schloss Uhr
+🕧 clock face twelve-thirty Gesicht Schloss Uhr
+🕨 right speaker
+🕩 right speaker with one sound wave
+🕪 right speaker with three sound waves
+🕫 bullhorn
+🕬 bullhorn with sound waves
+🕭 ringing bell
+🕮 book Buch
+🕯 candle
+🕰 mantelpiece clock Schloss Uhr
+🕱 black skull and crossbones Totenkopf
+🕲 no piracy
+🕳 hole
+🕴 man in business suit levitating
+🕵 sleuth or spy
+🕶 dark sunglasses Sonne
+🕷 spider
+🕸 spider web
+🕹 joystick
+🕺 man dancing
+🕻 left hand telephone receiver Hand Telefon
+🕼 telephone receiver with page Telefon
+🕽 right hand telephone receiver Hand Telefon
+🕾 white touchtone telephone Telefon
+🕿 black touchtone telephone Telefon
+🖀 telephone on top of modem Telefon
+🖁 clamshell mobile phone Telefon
+🖂 back of envelope
+🖃 stamped envelope
+🖄 envelope with lightning Blitz
+🖅 flying envelope
+🖆 pen over stamped envelope
+🖇 linked paperclips
+🖈 black pushpin
+🖉 lower left pencil
+🖊 lower left ballpoint pen
+🖋 lower left fountain pen
+🖌 lower left paintbrush
+🖍 lower left crayon
+🖎 left writing hand Hand
+🖏 turned ok hand sign Hand
+🖐 raised hand with fingers splayed Hand
+🖑 reversed raised hand with fingers splayed Hand
+🖒 reversed thumbs up sign Daumen hoch
+🖓 reversed thumbs down sign Daumen runter
+🖔 reversed victory hand Hand
+🖕 reversed hand with middle finger extended Hand
+🖖 raised hand with part between middle and ring fingers Hand
+🖗 white down pointing left hand index Hand
+🖘 sideways white left pointing index
+🖙 sideways white right pointing index
+🖚 sideways black left pointing index
+🖛 sideways black right pointing index
+🖜 black left pointing backhand index Hand
+🖝 black right pointing backhand index Hand
+🖞 sideways white up pointing index
+🖟 sideways white down pointing index
+🖠 sideways black up pointing index
+🖡 sideways black down pointing index
+🖢 black up pointing backhand index Hand
+🖣 black down pointing backhand index Hand
+🖤 black heart Herz
+🖥 desktop computer Computer
+🖦 keyboard and mouse Schlüssel
+🖧 three networked computers Computer
+🖨 printer
+🖩 pocket calculator
+🖪 black hard shell floppy disk
+🖫 white hard shell floppy disk
+🖬 soft shell floppy disk
+🖭 tape cartridge Auto
+🖮 wired keyboard Schlüssel
+🖯 one button mouse
+🖰 two button mouse
+🖱 three button mouse
+🖲 trackball
+🖳 old personal computer Computer
+🖴 hard disk
+🖵 screen
+🖶 printer icon
+🖷 fax icon
+🖸 optical disc icon
+🖹 document with text
+🖺 document with text and picture
+🖻 document with picture
+🖼 frame with picture
+🖽 frame with tiles
+🖾 frame with an x
+🖿 black folder
+🗀 folder
+🗁 open folder
+🗂 card index dividers Auto
+🗃 card file box Auto
+🗄 file cabinet
+🗅 empty note
+🗆 empty note page
+🗇 empty note pad
+🗈 note
+🗉 note page
+🗊 note pad
+🗋 empty document
+🗌 empty page
+🗍 empty pages
+🗎 document
+🗏 page
+🗐 pages
+🗑 wastebasket
+🗒 spiral note pad
+🗓 spiral calendar pad
+🗔 desktop window
+🗕 minimize
+🗖 maximize
+🗗 overlap
+🗘 clockwise right and left semicircle arrows Schloss Uhr
+🗙 cancellation x
+🗚 increase font size symbol
+🗛 decrease font size symbol
+🗜 compression
+🗝 old key Schlüssel
+🗞 rolled-up newspaper
+🗟 page with circled text
+🗠 stock chart
+🗡 dagger knife
+🗢 lips
+🗣 speaking head in silhouette
+🗤 three rays above
+🗥 three rays below
+🗦 three rays left
+🗧 three rays right
+🗨 left speech bubble
+🗩 right speech bubble
+🗪 two speech bubbles
+🗫 three speech bubbles
+🗬 left thought bubble
+🗭 right thought bubble
+🗮 left anger bubble
+🗯 right anger bubble
+🗰 mood bubble
+🗱 lightning mood bubble Blitz
+🗲 lightning mood Blitz
+🗳 ballot box with ballot
+🗴 ballot script x
+🗵 ballot box with script x
+🗶 ballot bold script x
+🗷 ballot box with bold script x
+🗸 light check mark Haken
+🗹 ballot box with bold check
+🗺 world map
+🗻 mount fuji
+🗼 tokyo tower
+🗽 statue of liberty
+🗾 silhouette of japan
+🗿 moyai
+🚀 rocket Rakete
+🚁 helicopter
+🚂 steam locomotive
+🚃 railway car Auto
+🚄 high-speed train Regen
+🚅 high-speed train with bullet nose Regen
+🚆 train Regen
+🚇 metro
+🚈 light rail
+🚉 station
+🚊 tram
+🚋 tram car Auto
+🚌 bus
+🚍 oncoming bus
+🚎 trolleybus
+🚏 bus stop
+🚐 minibus
+🚑 ambulance
+🚒 fire engine Feuer
+🚓 police car Auto
+🚔 oncoming police car Auto
+🚕 taxi
+🚖 oncoming taxi
+🚗 automobile Auto
+🚘 oncoming automobile Auto
+🚙 recreational vehicle
+🚚 delivery truck
+🚛 articulated lorry
+🚜 tractor
+🚝 monorail
+🚞 mountain railway
+🚟 suspension railway
+🚠 mountain cableway
+🚡 aerial tramway
+🚢 ship
+🚣 rowboat
+🚤 speedboat
+🚥 horizontal traffic light
+🚦 vertical traffic light
+🚧 construction sign
+🚨 police cars revolving light Auto
+🚩 triangular flag on post
+🚪 door
+🚫 no entry sign
+🚬 smoking symbol
+🚭 no smoking symbol
+🚮 put litter in its place symbol
+🚯 do not litter symbol
+🚰 potable water symbol
+🚱 non-potable water symbol
+🚲 bicycle
+🚳 no bicycles
+🚴 bicyclist
+🚵 mountain bicyclist
+🚶 pedestrian
+🚷 no pedestrians
+🚸 children crossing
+🚹 mens symbol
+🚺 womens symbol
+🚻 restroom
+🚼 baby symbol
+🚽 toilet
+🚾 water closet
+🚿 shower
+🛀 bath
+🛁 bathtub
+🛂 passport control
+🛃 customs
+🛄 baggage claim
+🛅 left luggage
+☀️ black sun with rays Sonne
+☁️ cloud
+☂️ umbrella
+☃️ snowman Schnee
+☄️ comet
+★️ black star Stern
+☆️ white star Stern
+☇️ lightning Blitz
+☈️ thunderstorm
+☉️ sun Sonne
+☊️ ascending node
+☋️ descending node
+☌️ conjunction
+☍️ opposition
+☎️ black telephone Telefon
+☏️ white telephone Telefon
+☐️ ballot box
+☑️ ballot box with check
+☒️ ballot box with x
+☓️ saltire
+☔️ umbrella with rain drops Regen
+☕️ hot beverage Kaffee Tee
+☖️ white shogi piece
+☗️ black shogi piece
+☘️ shamrock
+☙️ reversed rotated floral heart bullet Herz
+☚️ black left pointing index
+☛️ black right pointing index
+☜️ white left pointing index
+☝️ white up pointing index
+☞️ white right pointing index
+☟️ white down pointing index
+☠️ skull and crossbones Totenkopf
+☡️ caution sign
+☢️ radioactive sign
+☣️ biohazard sign
+☤️ caduceus
+☥️ ankh
+☦️ orthodox cross
+☧️ chi rho
+☨️ cross of lorraine Regen
+☩️ cross of jerusalem
+☪️ star and crescent Stern
+☫️ farsi symbol
+☬️ adi shakti
+☭️ hammer and sickle
+☮️ peace symbol
+☯️ yin yang
+☸️ wheel of dharma
+☹️ white frowning face Gesicht
+☺️ white smiling face Gesicht lächelnd
+☻️ black smiling face Gesicht lächelnd
+☼️ white sun with rays Sonne
+☽️ first quarter moon Mond
+☾️ last quarter moon Mond
+☿️ mercury
+♀️ female sign
+♁️ earth
+♂️ male sign
+♃️ jupiter
+♄️ saturn
+♅️ uranus
+♆️ neptune
+♇️ pluto
+♈️ aries
+♉️ taurus
+♊️ gemini
+♋️ cancer
+♌️ leo
+♍️ virgo
+♎️ libra
+♏️ scorpius
+♐️ sagittarius
+♑️ capricorn
+♒️ aquarius
+♓️ pisces
+♠️ black spade suit
+♡️ white heart suit Herz
+♢️ white diamond suit
+♣️ black club suit
+♤️ white spade suit
+♥️ black heart suit Herz
+♦️ black diamond suit
+♧️ white club suit
+♨️ hot springs
+♩️ quarter note
+♪️ eighth note
+♫️ beamed eighth notes
+♬️ beamed sixteenth notes
+♭️ music flat sign Musik
+♮️ music natural sign Musik
+♯️ music sharp sign Musik
+♰️ west syriac cross
+♱️ east syriac cross
+♲️ universal recycling symbol
+♻️ black universal recycling symbol
+♼️ recycled paper symbol
+♽️ partially-recycled paper symbol
+♾️ permanent paper sign
+♿️ wheelchair symbol
+⚀️ die face-1 Gesicht
+⚁️ die face-2 Gesicht
+⚂️ die face-3 Gesicht
+⚃️ die face-4 Gesicht
+⚄️ die face-5 Gesicht
+⚅️ die face-6 Gesicht
+⚆️ white circle with dot right
+⚇️ white circle with two dots
+⚈️ black circle with white dot right
+⚉️ black circle with two white dots
+⚊️ monogram for yang
+⚋️ monogram for yin
+⚌️ digram for greater yang
+⚍️ digram for lesser yin
+⚎️ digram for lesser yang
+⚏️ digram for greater yin
+⚐️ white flag
+⚑️ black flag
+⚒️ hammer and pick
+⚓️ anchor
+⚔️ crossed swords
+⚕️ staff of aesculapius
+⚖️ scales
+⚗️ alembic
+⚘️ flower Blume
+⚙️ gear
+⚚️ staff of hermes
+⚛️ atom symbol
+⚜️ fleur-de-lis
+⚝️ outlined white star Stern
+⚞️ three lines converging right
+⚟️ three lines converging left
+⚠️ warning sign Warnung
+⚡️ high voltage sign
+⚢️ doubled female sign
+⚣️ doubled male sign
+⚤️ interlocked female and male sign Schloss
+⚥️ male and female sign
+⚦️ male with stroke sign
+⚧️ male with stroke and male and female sign
+⚨️ vertical male with stroke sign
+⚩️ horizontal male with stroke sign
+⚪️ medium white circle
+⚫️ medium black circle
+⚬️ medium small white circle
+⚭️ marriage symbol
+⚮️ divorce symbol
+⚯️ unmarried partnership symbol
+⚰️ coffin
+⚱️ funeral urn
+⚲️ neuter
+⚳️ ceres
+⚴️ pallas
+⚵️ juno
+⚶️ vesta
+⚷️ chiron
+⚸️ black moon lilith Mond
+⚹️ sextile
+⚺️ semisextile
+⚻️ quincunx
+⚼️ sesquiquadrate
+⚽️ soccer ball
+⚾️ baseball
+⚿️ squared key Schlüssel
+⛀️ white draughts man
+⛁️ white draughts king
+⛂️ black draughts man
+⛃️ black draughts king
+⛄️ snowman without snow Schnee
+⛅️ sun behind cloud Sonne
+⛆️ rain Regen
+⛇️ black snowman Schnee
+⛈️ thunder cloud and rain Regen
+⛉️ turned white shogi piece
+⛊️ turned black shogi piece
+⛋️ white diamond in square
+⛌️ crossing lanes
+⛍️ disabled car Auto
+⛎️ ophiuchus
+⛏️ pick
+⛐️ car sliding Auto
+⛑️ helmet with white cross
+⛒️ circled crossing lanes
+⛓️ chains
+⛔️ no entry
+⛕️ alternate one-way left way traffic
+⛖️ black two-way left way traffic
+⛗️ white two-way left way traffic
+⛘️ black left lane merge
+⛙️ white left lane merge
+⛚️ drive slow sign
+⛛️ heavy white down-pointing triangle
+⛜️ left closed entry
+⛝️ squared saltire
+⛞️ falling diagonal in white circle in black square
+⛟️ black truck
+⛠️ restricted left entry-1
+⛡️ restricted left entry-2
+⛣️ heavy circle with stroke and two dots above
+⛤️ pentagram
+⛥️ right-handed interlaced pentagram Hand
+⛦️ left-handed interlaced pentagram Hand
+⛧️ inverted pentagram
+⛨️ black cross on shield
+⛩️ shinto shrine
+⛪️ church
+⛫️ castle
+⛬️ historic site
+⛭️ gear without hub
+⛮️ gear with handles Hand
+⛰️ mountain
+⛱️ umbrella on ground
+⛲️ fountain
+⛳️ flag in hole
+⛴️ ferry
+⛵️ sailboat
+⛶️ square four corners
+⛷️ skier
+⛸️ ice skate
+⛹️ person with ball
+⛺️ tent
+⛻️ japanese bank symbol
+⛼️ headstone graveyard symbol
+⛽️ fuel pump
+⛾️ cup on black square
+⛿️ white flag with horizontal middle black stripe
+✀️ black safety scissors
+✁️ upper blade scissors
+✂️ black scissors
+✃️ lower blade scissors
+✄️ white scissors
+✅️ white heavy check mark Haken
+✆️ telephone location sign Katze Telefon
+✇️ tape drive
+✈️ airplane
+✉️ envelope
+✊️ raised fist
+✋️ raised hand Hand
+✌️ victory hand Hand
+✍️ writing hand Hand
+✎️ lower right pencil
+✏️ pencil
+✐️ upper right pencil
+✑️ white nib
+✒️ black nib
+✓️ check mark Haken
+✔️ heavy check mark Haken
+✕️ multiplication x Katze
+✖️ heavy multiplication x Katze
+✗️ ballot x
+✘️ heavy ballot x
+✙️ outlined greek cross
+✚️ heavy greek cross
+✛️ open centre cross
+✜️ heavy open centre cross
+✝️ latin cross
+✞️ shadowed white latin cross
+✟️ outlined latin cross
+✠️ maltese cross
+✡️ star of david Stern
+✢️ four teardrop-spoked asterisk
+✣️ four balloon-spoked asterisk
+✤️ heavy four balloon-spoked asterisk
+✥️ four club-spoked asterisk
+✦️ black four pointed star Stern
+✧️ white four pointed star Stern
+✨️ sparkles
+✩️ stress outlined white star Stern
+✪️ circled white star Stern
+✫️ open centre black star Stern
+✬️ black centre white star Stern
+✭️ outlined black star Stern
+✮️ heavy outlined black star Stern
+✯️ pinwheel star Stern
+✰️ shadowed white star Stern
+✱️ heavy asterisk
+✲️ open centre asterisk
+✳️ eight spoked asterisk
+✴️ eight pointed black star Stern
+✵️ eight pointed pinwheel star Stern
+✶️ six pointed black star Stern
+✷️ eight pointed rectilinear black star Stern
+✸️ heavy eight pointed rectilinear black star Stern
+✹️ twelve pointed black star Stern
+✺️ sixteen pointed asterisk
+✻️ teardrop-spoked asterisk
+✼️ open centre teardrop-spoked asterisk
+✽️ heavy teardrop-spoked asterisk
+✾️ six petalled black and white florette
+✿️ black florette
+❀️ white florette
+❁️ eight petalled outlined black florette
+❂️ circled open centre eight pointed star Stern
+❃️ heavy teardrop-spoked pinwheel asterisk
+❄️ snowflake Schnee
+❅️ tight trifoliate snowflake Schnee
+❆️ heavy chevron snowflake Schnee
+❇️ sparkle
+❈️ heavy sparkle
+❉️ balloon-spoked asterisk
+❊️ eight teardrop-spoked propeller asterisk
+❋️ heavy eight teardrop-spoked propeller asterisk
+❌️ cross mark Kreuz
+❍️ shadowed white circle
+❎️ negative squared cross mark Kreuz
+❏️ lower right drop-shadowed white square
+❐️ upper right drop-shadowed white square
+❑️ lower right shadowed white square
+❒️ upper right shadowed white square
+❓️ black question mark ornament
+❔️ white question mark ornament
+❕️ white exclamation mark ornament
+❖️ black diamond minus white x
+❗️ heavy exclamation mark symbol
+❘️ light vertical bar
+❙️ medium vertical bar
+❚️ heavy vertical bar
+❛️ heavy single turned comma quotation mark ornament
+❜️ heavy single comma quotation mark ornament
+❝️ heavy double turned comma quotation mark ornament
+❞️ heavy double comma quotation mark ornament
+❟️ heavy low single comma quotation mark ornament
+❠️ heavy low double comma quotation mark ornament
+❡️ curved stem paragraph sign ornament
+❢️ heavy exclamation mark ornament
+❣️ heavy heart exclamation mark ornament Herz
+❤️ heavy black heart Herz
+❥️ rotated heavy black heart bullet Herz
+❦️ floral heart Herz
+❧️ rotated floral heart bullet Herz
+❨️ medium left parenthesis ornament
+❩️ medium right parenthesis ornament
+❪️ medium flattened left parenthesis ornament
+❫️ medium flattened right parenthesis ornament
+❬️ medium left-pointing angle bracket ornament
+❭️ medium right-pointing angle bracket ornament
+❮️ heavy left-pointing angle quotation mark ornament
+❯️ heavy right-pointing angle quotation mark ornament
+❰️ heavy left-pointing angle bracket ornament
+❱️ heavy right-pointing angle bracket ornament
+❲️ light left tortoise shell bracket ornament
+❳️ light right tortoise shell bracket ornament
+❴️ medium left curly bracket ornament
+❵️ medium right curly bracket ornament
+➔️ heavy wide-headed rightwards arrow
+➕️ heavy plus sign
+➖️ heavy minus sign
+➗️ heavy division sign
+➘️ heavy south east arrow
+➙️ heavy rightwards arrow
+➚️ heavy north east arrow
+➛️ drafting point rightwards arrow
+➜️ heavy round-tipped rightwards arrow
+➝️ triangle-headed rightwards arrow
+➞️ heavy triangle-headed rightwards arrow
+➟️ dashed triangle-headed rightwards arrow
+➠️ heavy dashed triangle-headed rightwards arrow
+➡️ black rightwards arrow
+➢️ three-d top-lighted rightwards arrowhead
+➣️ three-d bottom-lighted rightwards arrowhead
+➤️ black rightwards arrowhead
+➥️ heavy black curved downwards and rightwards arrow
+➦️ heavy black curved upwards and rightwards arrow
+➧️ squat black rightwards arrow
+➨️ heavy concave-pointed black rightwards arrow
+➩️ right-shaded white rightwards arrow
+➪️ left-shaded white rightwards arrow
+➫️ back-tilted shadowed white rightwards arrow
+➬️ front-tilted shadowed white rightwards arrow
+➭️ heavy lower right-shadowed white rightwards arrow
+➮️ heavy upper right-shadowed white rightwards arrow
+➯️ notched lower right-shadowed white rightwards arrow
+➰️ curly loop
+➱️ notched upper right-shadowed white rightwards arrow
+➲️ circled heavy white rightwards arrow
+➳️ white-feathered rightwards arrow
+➴️ black-feathered south east arrow
+➵️ black-feathered rightwards arrow
+➶️ black-feathered north east arrow
+➷️ heavy black-feathered south east arrow
+➸️ heavy black-feathered rightwards arrow
+➹️ heavy black-feathered north east arrow
+➺️ teardrop-barbed rightwards arrow
+➻️ heavy teardrop-shanked rightwards arrow
+➼️ wedge-tailed rightwards arrow
+➽️ heavy wedge-tailed rightwards arrow
+➾️ open-outlined rightwards arrow
+➿️ double curly loop
+🩰 ballet shoes
+🩱 one-piece swimsuit
+🩲 briefs
+🩳 shorts
+🩴 thong sandal
+🩵 light blue heart Herz
+🩶 grey heart Herz
+🩷 pink heart Herz
+🩸 drop of blood
+🩹 adhesive bandage
+🩺 stethoscope
+🩻 x-ray
+🩼 crutch
+🪀 yo-yo
+🪁 kite
+🪂 parachute
+🪃 boomerang
+🪄 magic wand
+🪅 pinata
+🪆 nesting dolls
+🪇 maracas
+🪈 flute
+🪉 harp
+🪏 shovel
+🪐 ringed planet
+🪑 chair
+🪒 razor
+🪓 axe
+🪔 diya lamp
+🪕 banjo
+🪖 military helmet
+🪗 accordion
+🪘 long drum
+🪙 coin
+🪚 carpentry saw Auto
+🪛 screwdriver
+🪜 ladder
+🪝 hook
+🪞 mirror
+🪟 window
+🪠 plunger
+🪡 sewing needle
+🪢 knot
+🪣 bucket
+🪤 mouse trap
+🪥 toothbrush
+🪦 headstone
+🪧 placard Auto
+🪨 rock
+🪩 mirror ball
+🪪 identification card Katze Auto
+🪫 low battery
+🪬 hamsa
+🪭 folding hand fan Hand
+🪮 hair pick
+🪯 khanda Hand
+🪰 fly
+🪱 worm
+🪲 beetle
+🪳 cockroach
+🪴 potted plant
+🪵 wood
+🪶 feather
+🪷 lotus
+🪸 coral
+🪹 empty nest
+🪺 nest with eggs
+🪻 hyacinth
+🪼 jellyfish Fisch
+🪽 wing
+🪾 leafless tree Baum
+🪿 goose
+🫀 anatomical heart Herz
+🫁 lungs
+🫂 people hugging
+🫃 pregnant man
+🫄 pregnant person
+🫅 person with crown
+🫆 fingerprint
+🫎 moose
+🫏 donkey Schlüssel
+🫐 blueberries
+🫑 bell pepper
+🫒 olive
+🫓 flatbread
+🫔 tamale
+🫕 fondue
+🫖 teapot
+🫗 pouring liquid
+🫘 beans
+🫙 jar
+🫚 ginger root
+🫛 pea pod
+🫜 root vegetable
+🫟 splatter
+🫠 melting face Gesicht
+🫡 saluting face Gesicht
+🫢 face with open eyes and hand over mouth Gesicht Hand Augen
+🫣 face with peeking eye Gesicht
+🫤 face with diagonal mouth Gesicht
+🫥 dotted line face Gesicht
+🫦 biting lip
+🫧 bubbles
+🫨 shaking face Gesicht
+🫩 face with bags under eyes Gesicht Augen
+🫰 hand with index finger and thumb crossed Hand
+🫱 rightwards hand Hand
+🫲 leftwards hand Hand
+🫳 palm down hand Hand
+🫴 palm up hand Hand
+🫵 index pointing at the viewer
+🫶 heart hands Herz Hand
+🫷 leftwards pushing hand Hand
+🫸 rightwards pushing hand Hand

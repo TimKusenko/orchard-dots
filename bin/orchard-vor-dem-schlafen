@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Gibt „schlaf“ aus, kurz bevor der Rechner einschläft, und hält den Schlaf dafür bis zu
+# 1,5 Sekunden auf. So steht die Sperre, bevor der Bildschirm ausgeht. Läuft, solange die Shell läuft.
+set -uo pipefail
+
+halten() { # hält den Schlaf auf, bis dieser Prozess endet
+  exec systemd-inhibit --what=sleep --who=Orchard --why="Sperren / lock" --mode=delay sleep infinity
+}
+halten &
+halter=$!
+trap 'kill "$halter" 2>/dev/null' EXIT
+
+gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1 |
+  while IFS= read -r zeile; do
+    case "$zeile" in
+      *PrepareForSleep*true*)
+        echo schlaf
+        sleep 1.5
+        kill "$halter" 2>/dev/null
+        ;;
+      *PrepareForSleep*false*)
+        halten &
+        halter=$!
+        ;;
+    esac
+  done
