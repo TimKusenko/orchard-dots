@@ -1,6 +1,42 @@
-# Orchard – zusätzliche Pakete aus den offiziellen Arch-Repos (ein Paket pro Zeile)
-# Nur, was Caelestia nicht mitbringt (inter-font: Schrift für den Stil apple). Den Rest installiert `caelestia install`.
-openssh
-rsync
+# Orchard – Pakete aus den offiziellen Arch-Repos (ein Paket pro Zeile). Aus dem AUR kommt nichts.
+# Desktop
+hyprland
+quickshell
+qt6-svg
+qt6-wayland
+xdg-desktop-portal-hyprland
+xdg-desktop-portal-gtk
+xdg-utils
+hyprsunset
+polkit
+# Login
+greetd
+greetd-tuigreet
+# Ton, Netz, Bluetooth, Akku
+pipewire
+pipewire-alsa
+pipewire-pulse
+wireplumber
+networkmanager
+bluez
+bluez-utils
+upower
+brightnessctl
+# Werkzeuge der Shell
+wl-clipboard
+grim
+slurp
+libnotify
+curl
+git
 jq
+# Programme
+kitty
+thunar
+# Schriften und Symbole
 inter-font
+ttf-material-symbols-variable
+ttf-jetbrains-mono-nerd
+noto-fonts
+noto-fonts-emoji
+papirus-icon-theme

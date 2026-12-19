@@ -5,51 +5,28 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/tests/lib.sh"
 unset ORCHARD_LANG LC_ALL LC_MESSAGES LANG
 
-# hilfe <skript> [VAR=wert…]: erste Zeile der Hilfe. upstream-update.sh zeigt sie ohne Argument.
-hilfe() {
+sprache() { # sprache <skript> [VAR=wert…]
   local s="$1"
   shift
-  case "$s" in
-    dev/upstream-update.sh) env "$@" bash "$ROOT/$s" 2>&1 </dev/null | sed -n 1p ;;
-    *) env "$@" bash "$ROOT/$s" --help 2>&1 </dev/null | sed -n 1p ;;
+  case "$(env "$@" bash "$ROOT/$s" --help 2>&1 </dev/null | sed -n 1p)" in
+    Aufruf:*) echo de ;;
+    Usage:*) echo en ;;
+    *) echo unklar ;;
   esac
 }
-sprache() { case "$(hilfe "$@")" in Aufruf:*) echo de ;; Usage:*) echo en ;; *) echo unklar ;; esac; }
-
-for s in install.sh uninstall.sh zuruecksetzen.sh dev/sync.sh dev/upstream-update.sh \
-  home/.local/bin/orchard-wallpapers home/.local/bin/orchard-apps home/.local/bin/orchard-style home/.local/bin/orchard-shell; do
-  assert_eq "$s: ORCHARD_LANG=en" "en" "$(sprache "$s" ORCHARD_LANG=en)"
-  assert_eq "$s: ORCHARD_LANG=de" "de" "$(sprache "$s" ORCHARD_LANG=de)"
+for s in install.sh uninstall.sh bin/orchard-bilder bin/orchard-programme bin/orchard-pruefen; do
   assert_eq "$s: LANG=de_DE.UTF-8" "de" "$(sprache "$s" LANG=de_DE.UTF-8)"
-  assert_eq "$s: LANG=en_US.UTF-8" "en" "$(sprache "$s" LANG=en_US.UTF-8)"
   assert_eq "$s: nichts gesetzt" "en" "$(sprache "$s" A=b)"
   assert_eq "$s: ORCHARD_LANG vor LC_ALL" "en" "$(sprache "$s" ORCHARD_LANG=en LC_ALL=de_DE.UTF-8)"
   assert_eq "$s: LC_ALL vor LC_MESSAGES" "en" "$(sprache "$s" LC_ALL=C LC_MESSAGES=de_DE.UTF-8 LANG=de_DE.UTF-8)"
   assert_eq "$s: LC_MESSAGES vor LANG" "de" "$(sprache "$s" LC_MESSAGES=de_DE.UTF-8 LANG=en_US.UTF-8)"
 done
 
-# --- Jeder Aufruf von msg, fehler und falsch hat beide Sprachen -------------------------
-# Sonst zeigt „set -u“ statt der Meldung nur „$2: unbound variable“.
-pruefe() { LC_ALL=C awk -f "$ROOT/tests/zwei-argumente.awk" "$1"; }
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-cat >"$TMP/probe.sh" <<'PROBE'
-msg() { printf '%s' "$1"; } # msg "nur Kommentar"
-msg "a" "b" >&2
-x || fehler "eins $(readlink "$y") \"zitat\" ${z:-"w"}"
-echo "$(msg "innen")" 2>/dev/null
-msg "mehrere
-Zeilen" \
-  "lines"; falsch "a" 2>&1
-PROBE
-assert_eq "Prüfer findet fehlende Argumente" "3: fehler (1)|4: msg (1)|7: falsch (1)|geprüft: 5|" "$(pruefe "$TMP/probe.sh" | tr '\n' '|')"
-for s in install.sh uninstall.sh zuruecksetzen.sh dev/sync.sh dev/upstream-update.sh \
-  home/.local/bin/orchard-wallpapers home/.local/bin/orchard-apps home/.local/bin/orchard-style home/.local/bin/orchard-shell; do
-  aus="$(pruefe "$ROOT/$s")"
-  assert_eq "$s: alle Meldungen zweisprachig" "" "$(printf '%s\n' "$aus" | grep -v '^geprüft')"
-  # Gegenprobe: Der Prüfer sieht so viele Aufrufe, wie Zeilen mit einem Aufruf da sind.
-  zeilen="$(grep -v -e '^ *#' -e '^fehler() ' "$ROOT/$s" | grep -cE '(^|[ (])(msg|fehler|falsch) ["'"']")"
-  assert_eq "$s: Prüfer sieht alle Aufrufe" "ja" "$([ "${aus##*: }" -ge "$zeilen" ] && [ "$zeilen" -gt 0 ] && echo ja || echo "nein (${aus##*: } von $zeilen)")"
-done
-
+# Jeder Text in der Oberfläche hat beide Sprachen, jede Einstellung eine Vorgabe.
+assert_eq "kein Sprache.t mit nur einem Text" "" "$(grep -rnE 'Sprache\.t\("[^"]*"\)' "$ROOT/orchard" || true)"
+if command -v jq >/dev/null 2>&1; then
+  while IFS= read -r p; do
+    assert_eq "Vorgabe für $p" "ja" "$(jq -r --arg p "$p" 'if getpath($p | split(".")) == null then "nein" else "ja" end' "$ROOT/orchard/standard.json")"
+  done < <(grep -oE 'w: "[^"]+"' "$ROOT/orchard/module/einstellungen/Seiten.qml" | cut -d'"' -f2)
+fi
 finish

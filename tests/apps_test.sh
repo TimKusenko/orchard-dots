@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Prüft home/.local/bin/orchard-apps und packages/apps.txt mit Stub-Befehlen
+# Prüft bin/orchard-programme und packages/apps.txt mit Stub-Befehlen
 # (pacman, yay, sudo, id). Es wird nie etwas wirklich installiert.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=tests/lib.sh
 . "$ROOT/tests/lib.sh"
-SCRIPT="$ROOT/home/.local/bin/orchard-apps"
+SCRIPT="$ROOT/bin/orchard-programme"
 LISTE="$ROOT/packages/apps.txt"
 
 TMP="$(mktemp -d)"
@@ -65,7 +65,7 @@ assert_eq "apps.txt: jede Zeile gültig" "" \
 assert_eq "apps.txt: keine doppelte id" "" "$(printf '%s\n' "$zeilen" | cut -d'|' -f2 | sort | uniq -d)"
 assert_eq "apps.txt: AUR-Pakete" "google-chrome brave-bin visual-studio-code-bin" \
   "$(printf '%s\n' "$zeilen" | awk -F'|' '$4 == "aur" { print $5 }' | tr '\n' ' ' | sed 's/ $//')"
-assert_eq "orchard-apps ist ausführbar" "ja" "$([ -x "$SCRIPT" ] && echo ja || echo nein)"
+assert_eq "orchard-programme ist ausführbar" "ja" "$([ -x "$SCRIPT" ] && echo ja || echo nein)"
 
 # --- --apps ----------------------------------------------------------------------------
 run --apps chrome,firefox
@@ -201,13 +201,13 @@ assert_eq "en: unbekannte id" "ja" "$(has "$OUT" "Unknown app: gibtsnicht")"
 
 # --- Findet apps.txt: installiert in ~/.local/bin, über ORCHARD_REPO, sonst klare Meldung --------
 mkdir -p "$H/.local/bin"
-cp "$SCRIPT" "$H/.local/bin/orchard-apps" 2>/dev/null
-RUN_SCRIPT="$H/.local/bin/orchard-apps" run --liste
+cp "$SCRIPT" "$H/.local/bin/orchard-programme" 2>/dev/null
+RUN_SCRIPT="$H/.local/bin/orchard-programme" run --liste
 assert_eq "installiert, Liste fehlt: Exit 1" "1" "$RC"
 assert_eq "installiert, Liste fehlt: nennt den Pfad" "ja" "$(has "$OUT" "$H/.local/share/orchard-dots/packages/apps.txt")"
 mkdir -p "$H/.local/share/orchard-dots/packages" "$TMP/repo/packages"
 cp "$LISTE" "$H/.local/share/orchard-dots/packages/" 2>/dev/null
-RUN_SCRIPT="$H/.local/bin/orchard-apps" run --liste
+RUN_SCRIPT="$H/.local/bin/orchard-programme" run --liste
 assert_eq "installiert: Liste aus ~/.local/share/orchard-dots" "$deutsch" "$OUT"
 # Kaputte Zeilen werden übersprungen, die letzte Zeile darf ohne Zeilenumbruch enden.
 printf '# k\n\nA|eins|Eins|repo|paket-eins\nA|boese|Böse|repo|--overwrite\nA|quelle|Q|flatpak|q\nA|kurz\nB|zwei|Zwei|aur|paket-zwei' >"$TMP/repo/packages/apps.txt"
@@ -222,7 +222,7 @@ run --apps firefox --yes
 assert_eq "--yes wie --ja" "0 1" "$RC $(installs | grep -c -- '--noconfirm')"
 for L in de en; do
   OUT="$(ORCHARD_LANG=$L bash "$SCRIPT" --help)"
-  assert_eq "orchard-apps --help ($L) nennt beide Namen" "ja ja" "$(has "$OUT" "--ja") $(has "$OUT" "--yes")"
+  assert_eq "orchard-programme --help ($L) nennt beide Namen" "ja ja" "$(has "$OUT" "--ja") $(has "$OUT" "--yes")"
 done
 
 finish

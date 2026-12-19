@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Prüft home/.local/bin/orchard-wallpapers gegen ein Fake-Release mit file://-URLs.
+# Prüft bin/orchard-bilder gegen ein Fake-Release mit file://-URLs.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=tests/lib.sh
 . "$ROOT/tests/lib.sh"
-SCRIPT="$ROOT/home/.local/bin/orchard-wallpapers"
+SCRIPT="$ROOT/bin/orchard-bilder"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -173,7 +173,7 @@ assert_eq "--target ohne Ordner: Exit 2" "2" "$RC"
 for L in de en; do
   OUT="$(ORCHARD_LANG=$L bash "$SCRIPT" --help)"
   case "$OUT" in *--ziel*--target* | *--target*--ziel*) ok=ja ;; *) ok=nein ;; esac
-  assert_eq "orchard-wallpapers --help ($L) nennt beide Namen" "ja" "$ok"
+  assert_eq "orchard-bilder --help ($L) nennt beide Namen" "ja" "$ok"
 done
 
 finish

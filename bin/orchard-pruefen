@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# orchard-pruefen – zeigt, ob alles von Orchard da ist und läuft. Ändert nichts.
+# Exit: 0 = alles gut, 1 = etwas fehlt.
+set -uo pipefail
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+case "${1:-}" in
+  -h | --help)
+    msg "Aufruf: orchard-pruefen – zeigt, ob alles von Orchard da ist und läuft." "Usage: orchard-pruefen – shows whether all parts of Orchard are in place and running."
+    exit 0
+    ;;
+esac
+W="${ORCHARD_WURZEL:-}"
+KONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+rc=0
+ja() { printf '  \033[32m✓\033[0m %s\n' "$(msg "$1" "$2")"; }
+nein() { # nein "deutsch" "english"
+  printf '  \033[31m✗\033[0m %s\n' "$(msg "$1" "$2")"
+  rc=1
+}
+info() { printf '  – %s\n' "$(msg "$1" "$2")"; }
+
+msg "Orchard" "Orchard"
+fehlt=""
+for p in hyprland quickshell greetd greetd-tuigreet pipewire wireplumber ttf-material-symbols-variable inter-font; do
+  pacman -Qq "$p" >/dev/null 2>&1 || fehlt="$fehlt $p"
+done
+if [ -z "$fehlt" ]; then ja "Pakete sind da" "Packages are installed"; else nein "Es fehlen Pakete:$fehlt" "Missing packages:$fehlt"; fi
+if [ -f "$KONF/quickshell/orchard/shell.qml" ]; then ja "Oberfläche ist da" "Shell is in place"; else nein "Die Oberfläche fehlt ($KONF/quickshell/orchard)" "The shell is missing ($KONF/quickshell/orchard)"; fi
+if grep -qs '^-- Orchard – Hyprland-Einrichtung' "$KONF/hypr/hyprland.lua"; then
+  ja "Hyprland nutzt Orchard" "Hyprland uses Orchard"
+else
+  nein "Hyprland nutzt Orchard nicht ($KONF/hypr/hyprland.lua)" "Hyprland does not use Orchard ($KONF/hypr/hyprland.lua)"
+fi
+if [ -f "$KONF/orchard/einstellungen.json" ] && ! jq -e . "$KONF/orchard/einstellungen.json" >/dev/null 2>&1; then
+  nein "einstellungen.json ist fehlerhaft" "einstellungen.json has an error"
+fi
+bilder="$(find "$HOME/Pictures/Wallpapers" -type f \( -name '*.jpg' -o -name '*.png' -o -name '*.webp' \) 2>/dev/null | wc -l | tr -d ' ')"
+if [ "$bilder" -gt 0 ]; then ja "$bilder Hintergrundbilder" "$bilder wallpapers"; else info "Keine Bildersammlung. Laden mit: orchard-bilder" "No wallpaper collection. Get it with: orchard-bilder"; fi
+
+dm="$(readlink "$W/etc/systemd/system/display-manager.service" 2>/dev/null)"
+case "${dm##*/}" in
+  greetd.service)
+    if [ -x "$W/usr/share/orchard-login/orchard-login" ] && grep -qs orchard-login "$W/etc/greetd/config.toml"; then
+      ja "Login-Bildschirm ist eingeschaltet" "Login screen is enabled"
+    else
+      nein "greetd läuft ohne Orchards Login" "greetd runs without Orchard's login"
+    fi
+    ;;
+  "") nein "Kein Login-Bildschirm eingeschaltet" "No login screen enabled" ;;
+  *) info "Login über ${dm##*/}" "Login through ${dm##*/}" ;;
+esac
+alt=""
+for p in caelestia-shell caelestia-cli caelestia-meta quickshell-git; do
+  pacman -Qq "$p" >/dev/null 2>&1 && alt="$alt $p"
+done
+[ -e "$KONF/caelestia" ] && alt="$alt ~/.config/caelestia"
+if [ -n "$alt" ]; then nein "Vom alten Desktop ist noch da:$alt" "Left over from the old desktop:$alt"; fi
+
+if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+  if qs -c orchard ipc show >/dev/null 2>&1; then ja "Die Oberfläche läuft" "The shell is running"; else nein "Die Oberfläche läuft nicht. Protokoll: ~/.local/state/orchard/shell.log" "The shell is not running. Log: ~/.local/state/orchard/shell.log"; fi
+  fehler="$(hyprctl configerrors 2>/dev/null | grep -v '^no errors$' | head -5)"
+  if [ -n "$fehler" ]; then nein "Hyprland meldet: $fehler" "Hyprland reports: $fehler"; fi
+fi
+exit "$rc"

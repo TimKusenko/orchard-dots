@@ -21,17 +21,10 @@ for i in "${!pids[@]}"; do
   cat "$AUS/${namen[$i]}"
 done
 
-# Statische Prüfung mit shellcheck (falls installiert). shell/ ist fremder Code (Caelestia-Fork) und wird ausgelassen.
+# Statische Prüfung mit shellcheck (falls installiert).
 if command -v shellcheck >/dev/null 2>&1; then
   echo "== shellcheck"
-  SC_FILES=()
-  while IFS= read -r -d '' f; do
-    SC_FILES+=("$f")
-  done < <(find "$ROOT" \( -name .git -o -name node_modules -o -name .superpowers -o -path "$ROOT/shell" \) -prune -o \
-    \( -name '*.sh' -o -path "$ROOT/home/.local/bin/*" \) -type f -print0)
-  if [ "${#SC_FILES[@]}" -gt 0 ]; then
-    shellcheck -x "${SC_FILES[@]}" || rc=1
-  fi
+  shellcheck -x ./*.sh bin/* login/orchard-login login/oberflaeche tests/*.sh dev/*.sh dev/vm/*.sh dev/vm/gast/*.sh || rc=1
 else
   echo "Hinweis: shellcheck nicht installiert – übersprungen"
 fi

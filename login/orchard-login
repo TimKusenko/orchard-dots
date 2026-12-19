@@ -6,7 +6,7 @@ set -u
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 export XDG_RUNTIME_DIR
-export XDG_CONFIG_HOME=/etc/orchard-login XDG_STATE_HOME=/var/lib/orchard-login
+export XDG_CONFIG_HOME=/var/lib/orchard-aussehen XDG_STATE_HOME=/var/lib/orchard-login
 export XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache" XDG_DATA_HOME="$XDG_RUNTIME_DIR/data"
 export ORCHARD_LOGIN_MARKE="$XDG_RUNTIME_DIR/orchard-login"
 # Sprache des Systems; greetd selbst gibt sie nicht weiter.

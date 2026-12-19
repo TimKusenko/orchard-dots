@@ -18,7 +18,9 @@ import qs.module.einstellungen
 
 // Jede Fläche hängt an ihrem Schalter: aus heißt, sie wird gar nicht geladen.
 ShellRoot {
-    readonly property var hypr: Hypr // lädt den Dienst, der Hyprlands Werte schreibt
+    // Beide Dienste arbeiten nur im Hintergrund; hier werden sie geladen.
+    readonly property var hypr: Hypr
+    readonly property var login: Login
 
     Variants {
         model: Quickshell.screens

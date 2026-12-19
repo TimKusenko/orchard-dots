@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# orchard-bilder – lädt die Bildersammlung (ilyamiro/shell-wallpapers, siehe CREDITS.md).
+# Die Bilder liegen nie im Repo; sie werden nur geprüft und auf das Gerät kopiert.
+set -euo pipefail
+
+# Sprache: ORCHARD_LANG (de|en), sonst LC_ALL, LC_MESSAGES, LANG. msg "deutsch" "english"
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+
+API="${ORCHARD_WALLPAPER_API:-https://api.github.com/repos/ilyamiro/shell-wallpapers/releases/latest}"
+ZIEL="${HOME}/Pictures/Wallpapers/Orchard"
+
+usage() {
+  msg "Aufruf: orchard-bilder [--ziel VERZEICHNIS]
+
+Lädt die Bildersammlung (ca. 190 MB), prüft die Prüfsumme
+und kopiert nur neue Bilder nach ~/Pictures/Wallpapers/Orchard.
+
+  --ziel VERZEICHNIS  anderer Ordner (auch --target)" "Usage: orchard-bilder [--target FOLDER]
+
+Downloads the wallpaper collection (about 190 MB), verifies the checksum
+and copies only new images to ~/Pictures/Wallpapers/Orchard.
+
+  --target FOLDER  another folder (also --ziel)"
+}
+
+fehler() { # fehler "deutsch" "english"
+  msg "Fehler: $1" "Error: $2" >&2
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ziel | --target)
+      [ $# -ge 2 ] || {
+        msg "Fehler: --ziel braucht ein Verzeichnis." "Error: --target needs a folder." >&2
+        exit 2
+      }
+      ZIEL="$2"
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      msg "Fehler: unbekannte Option: $1" "Error: unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [ "$(id -u)" = "0" ]; then
+  fehler "Dieses Skript darf nicht als root laufen. Bitte als normaler Benutzer starten." \
+    "This script must not run as root. Please start it as a normal user."
+fi
+
+for tool in curl jq tar; do
+  command -v "$tool" >/dev/null 2>&1 || fehler "Das Werkzeug '$tool' fehlt. Bitte installieren." \
+    "The tool '$tool' is missing. Please install it."
+done
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else
+  fehler "Weder sha256sum noch shasum gefunden – die Prüfsumme kann nicht geprüft werden." \
+    "Neither sha256sum nor shasum found – the checksum cannot be verified."
+fi
+
+# Nicht /tmp: dort liegt auf Arch ein RAM-Dateisystem, der Job braucht rund 375 MB.
+base="${ORCHARD_TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/orchard}"
+mkdir -p "$base" || fehler "Cache-Verzeichnis $base konnte nicht angelegt werden." \
+  "The cache folder $base could not be created."
+WORK="$(mktemp -d "$base/wallpapers.XXXXXX")" || fehler "Temporäres Verzeichnis konnte nicht angelegt werden." \
+  "A temporary folder could not be created."
+PARTIAL=""
+cleanup() {
+  [ -z "$PARTIAL" ] || rm -f "$PARTIAL"
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+msg "Suche das neueste Release …" "Looking for the latest release …"
+curl -fsSL --retry 2 -o "$WORK/release.json" "$API" ||
+  fehler "Die Release-Informationen konnten nicht geladen werden. Besteht eine Internetverbindung? Oder das GitHub-Abfragelimit ist erreicht – in einer Stunde erneut versuchen." \
+    "The release information could not be loaded. Is there an internet connection? Or the GitHub rate limit has been reached – try again in an hour."
+
+asset_url() {
+  jq -r --arg n "$1" '[.assets[]? | select(.name == $n) | .browser_download_url][0] // empty' "$WORK/release.json" 2>/dev/null
+}
+TAR_URL="$(asset_url wallpapers.tar.gz)"
+SUMS_URL="$(asset_url SHA256SUMS)"
+[ -n "$TAR_URL" ] && [ -n "$SUMS_URL" ] ||
+  fehler "Im Release fehlen wallpapers.tar.gz oder SHA256SUMS." \
+    "The release lacks wallpapers.tar.gz or SHA256SUMS."
+
+# Freier Platz im Dateisystem des Ziels (und des Cache): mindestens 2× Archivgröße + 100 MB.
+GROESSE="$(jq -r '[.assets[]? | select(.name == "wallpapers.tar.gz") | .size][0] // 0' "$WORK/release.json" 2>/dev/null || echo 0)"
+case "$GROESSE" in '' | *[!0-9]*) GROESSE=0 ;; esac
+frei_kb() { # frei_kb <pfad>: nächster vorhandener Vorfahre
+  local d="$1"
+  while [ ! -d "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do d="$(dirname "$d")"; done
+  df -Pk "$d" | awk 'NR==2 { print $4 }'
+}
+BRAUCHT_KB=$((GROESSE * 2 / 1024 + 102400))
+for pruef in "$ZIEL" "$base"; do
+  FREI="$(frei_kb "$pruef")"
+  case "$FREI" in '' | *[!0-9]*) FREI=0 ;; esac
+  if [ "$GROESSE" -gt 0 ] && [ "$FREI" -lt "$BRAUCHT_KB" ]; then
+    fehler "Nicht genug freier Speicherplatz bei $pruef: frei $((FREI / 1024)) MB, nötig ca. $((BRAUCHT_KB / 1024)) MB." \
+      "Not enough free disk space at $pruef: $((FREI / 1024)) MB free, about $((BRAUCHT_KB / 1024)) MB needed."
+  fi
+done
+
+msg "Lade die Bilder herunter (ca. 190 MB) …" "Downloading the images (about 190 MB) …"
+curl -fsSL --retry 2 -o "$WORK/SHA256SUMS" "$SUMS_URL" ||
+  fehler "SHA256SUMS konnte nicht geladen werden." \
+    "SHA256SUMS could not be downloaded."
+curl -fSL --retry 2 -o "$WORK/wallpapers.tar.gz" "$TAR_URL" ||
+  fehler "Der Download von wallpapers.tar.gz ist fehlgeschlagen." \
+    "Downloading wallpapers.tar.gz failed."
+
+msg "Prüfe die Prüfsumme …" "Verifying the checksum …"
+SOLL="$(awk '$2 == "wallpapers.tar.gz" || $2 == "*wallpapers.tar.gz" { print $1; exit }' "$WORK/SHA256SUMS")"
+[ -n "$SOLL" ] || fehler "In SHA256SUMS steht keine Prüfsumme für wallpapers.tar.gz." \
+  "SHA256SUMS has no checksum for wallpapers.tar.gz."
+IST="$(sha_of "$WORK/wallpapers.tar.gz")"
+[ "$SOLL" = "$IST" ] ||
+  fehler "Die Prüfsumme stimmt nicht (erwartet $SOLL, erhalten $IST). Es wurde nichts kopiert." \
+    "The checksum does not match (expected $SOLL, got $IST). Nothing was copied."
+
+msg "Entpacke …" "Unpacking …"
+mkdir "$WORK/entpackt"
+# Nur sichere Einträge entpacken: keine absoluten Pfade, kein "..".
+tar -tzf "$WORK/wallpapers.tar.gz" >"$WORK/alle.txt" 2>/dev/null ||
+  fehler "Das Archiv ist beschädigt. Es wurde nichts kopiert." \
+    "The archive is damaged. Nothing was copied."
+# Symlinks/Hardlinks (Typ l/h im ausführlichen Listing) überspringen, ebenso absolute Pfade, "..", Namen mit "-" am Anfang.
+tar -tvzf "$WORK/wallpapers.tar.gz" 2>/dev/null | cut -c1 >"$WORK/typen.txt" || true
+awk 'NR == FNR { t[FNR] = $0; next } t[FNR] != "l" && t[FNR] != "h" { print }' "$WORK/typen.txt" "$WORK/alle.txt" |
+  grep -Ev '(^|/)\.\.(/|$)|^/|^-' >"$WORK/sicher.txt" || true
+if [ -s "$WORK/sicher.txt" ]; then
+  (cd "$WORK/entpackt" && tar -xzf "$WORK/wallpapers.tar.gz" -T "$WORK/sicher.txt") 2>/dev/null ||
+    fehler "Das Archiv konnte nicht entpackt werden. Es wurde nichts kopiert." \
+      "The archive could not be unpacked. Nothing was copied."
+fi
+
+# Bilder in beliebiger Tiefe, nur reguläre Dateien (keine Symlinks/Geräte), nach Dateiname.
+find "$WORK/entpackt" -type f -print >"$WORK/dateien.txt"
+mkdir -p "$ZIEL" || fehler "Zielverzeichnis $ZIEL konnte nicht angelegt werden." \
+  "The target folder $ZIEL could not be created."
+
+NEU=0
+while IFS= read -r datei; do
+  name="${datei##*/}"
+  case "$name" in
+    .* | -* | *..*) continue ;;
+  esac
+  ext="$(printf '%s' "${name##*.}" | tr '[:upper:]' '[:lower:]')"
+  case "$ext" in
+    jpg | jpeg | png | webp | gif) ;;
+    *) continue ;;
+  esac
+  if [ -e "$ZIEL/$name" ] || [ -L "$ZIEL/$name" ]; then
+    continue
+  fi
+  PARTIAL="$ZIEL/.orchard-bilder.$$.tmp"
+  cp -- "$datei" "$PARTIAL" || fehler "Kopieren nach $ZIEL ist fehlgeschlagen." \
+    "Copying to $ZIEL failed."
+  mv -- "$PARTIAL" "$ZIEL/$name"
+  PARTIAL=""
+  NEU=$((NEU + 1))
+done <"$WORK/dateien.txt"
+
+GESAMT=0
+for f in "$ZIEL"/*; do
+  [ -f "$f" ] && GESAMT=$((GESAMT + 1))
+done
+
+msg "$NEU neue Bilder in $ZIEL (insgesamt $GESAMT)." "$NEU new images in $ZIEL ($GESAMT in total)."
