@@ -48,8 +48,18 @@ case "$1" in
 esac
 exit 0
 EOF
-cp "$STUBS/pacman" "$STUBS/yay"
-sed -i.bak 's/^echo "pacman/echo "yay/' "$STUBS/yay" && rm -f "$STUBS/yay.bak"
+# yay: STUB_YAY_FEHLT="<Paket>:<n>" lässt die ersten n Versuche mit diesem Paket scheitern.
+{
+  cat <<'EOF'
+#!/bin/sh
+echo "yay $*" >>"$STUB_LOG"
+p="${STUB_YAY_FEHLT%%:*}"
+case " $* " in
+  *" ${p:-nie} "*) [ "$(grep -c "^yay .*$p" "$STUB_LOG")" -gt "${STUB_YAY_FEHLT#*:}" ] || exit "${STUB_YAY_RC:-1}" ;;
+esac
+EOF
+  sed '1,2d' "$STUBS/pacman"
+} >"$STUBS/yay"
 cat >"$STUBS/sudo" <<'EOF'
 #!/bin/sh
 echo "sudo $*" >>"$STUB_LOG"
@@ -124,7 +134,7 @@ run_install() {
   shift
   OUT="$(PATH="${RUN_PATH:-$STUBS:$PATH}" ORCHARD_TEST_ROOT="$h" ORCHARD_ARCH_RELEASE="${RUN_ARCH:-$ARCH}" \
     ORCHARD_TTY="${RUN_TTY:-$TMP/kein-tty}" STUB_LOG="$h.log" STUB_INSTALLED="$h.pakete" \
-    STUB_UID="${RUN_UID:-1000}" STUB_GIT_SRC="$REPO" bash "${RUN_SCRIPT:-$REPO/install.sh}" "$@" 2>&1 </dev/null)"
+    STUB_UID="${RUN_UID:-1000}" STUB_GIT_SRC="$REPO" ORCHARD_PAUSE=0 bash "${RUN_SCRIPT:-$REPO/install.sh}" "$@" 2>&1 </dev/null)"
   RC=$?
 }
 run_uninstall() {
@@ -643,7 +653,7 @@ KB="$H/.local/share/orchard-dots-backup"
 assert_eq "neu: Ursprung enthält nur ein leeres ~/.config" ".config/" "$(tar -tzf "$KB"/komplett-ursprung-*.tar.gz 2>/dev/null </dev/null)"
 assert_file "$KB/zuruecksetzen.sh"
 assert_eq "neu: yay installiert Caelestia" "1" "$(log_count "$H" "^yay -S --needed .*caelestia-cli caelestia-shell")"
-assert_eq "neu: caelestia install --noconfirm (wegen --ja)" "1" "$(log_count "$H" "^caelestia install --noconfirm")"
+assert_eq "neu: caelestia install --noconfirm (wegen --ja)" "1" "$(log_count "$H" "^caelestia install --enable-components= --noconfirm$")"
 assert_eq "neu: Bilder versucht (curl)" "ja" "$([ "$(log_count "$H" "^curl")" -gt 0 ] && echo ja || echo nein)"
 assert_eq "neu: Hinweis Bilder später" "ja" "$(has "$OUT" "erneut versuchen mit: ~/.local/bin/orchard-wallpapers")"
 run_uninstall "$H"
@@ -1239,6 +1249,28 @@ H="$TMP/h-abbruch-en"
 mkdir -p "$H"
 STUB_CAELESTIA_FAIL=1 ORCHARD_LANG=en run_install "$H" --yes --no-wallpapers
 assert_eq "Abbruch: englische Meldung" "ja" "$(has "$OUT" "Start the installer again")"
+
+# --- Downloads, die abbrechen: bis zu drei Versuche ---------------------------------------------------
+H="$TMP/h-nochmal"
+mkdir -p "$H"
+STUB_YAY_FEHLT=darkly-bin:2 run_install "$H" --ja --ohne-bilder
+assert_eq "AUR bricht zweimal ab: Exit 0, drei Versuche" "0 3" "$RC $(log_count "$H" "^yay .*darkly-bin")"
+assert_eq "AUR bricht zweimal ab: Meldung" "ja" "$(has "$OUT" "Versuch 3 von 3")"
+H="$TMP/h-nochmal-zusatz"
+mkdir -p "$H"
+STUB_YAY_FEHLT=qtengine:9 run_install "$H" --ja --ohne-bilder
+assert_eq "AUR-Zusatzpaket fehlt: Caelestia wird trotzdem eingerichtet" "0 3 1 ja" \
+  "$RC $(log_count "$H" "^yay .*qtengine") $(log_count "$H" "^caelestia install") $(has "$OUT" "qtengine ließ sich nicht installieren")"
+H="$TMP/h-nochmal-shell"
+mkdir -p "$H"
+STUB_YAY_FEHLT=caelestia-shell:9 run_install "$H" --ja --ohne-bilder
+assert_eq "Caelestia nicht ladbar: Exit 1 nach drei Versuchen" "1 3 0" \
+  "$RC $(log_count "$H" "^yay .*caelestia-shell") $(log_count "$H" "^caelestia install")"
+H="$TMP/h-strgc"
+mkdir -p "$H"
+STUB_YAY_FEHLT=darkly-bin:9 STUB_YAY_RC=130 run_install "$H" --ja --ohne-bilder
+assert_eq "Strg+C: sofort Schluss" "130 1 0" \
+  "$RC $(log_count "$H" "^yay .*darkly-bin") $(log_count "$H" "^caelestia install")"
 
 # --- Rechte: Sicherungen nur für den Nutzer, verteilte Dateien wie immer ------------------------------
 rechte() { find "$1" -prune -perm "$2" | wc -l | tr -d ' '; } # 1 = genau diese Rechte

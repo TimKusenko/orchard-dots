@@ -500,20 +500,36 @@ done
 # --- 5. Pakete ---------------------------------------------------------------------
 NOCONFIRM=()
 [ "$JA" -eq 1 ] && NOCONFIRM=(--noconfirm)
+# wiederhole <Befehl …>: bei schlechter Verbindung (gerade beim AUR) bis zu dreimal versuchen.
+# Fertig geladene Pakete bleiben im Zwischenspeicher. Strg+C (130) beendet sofort.
+wiederhole() {
+  local versuch=1 rc
+  while :; do
+    rc=0
+    "$@" || rc=$?
+    if [ "$rc" -eq 0 ] || [ "$rc" -eq 130 ] || [ "$versuch" -ge 3 ]; then return "$rc"; fi
+    versuch=$((versuch + 1))
+    msg "Das hat nicht geklappt. Versuch $versuch von 3 in ${ORCHARD_PAUSE:-15} Sekunden (Strg+C bricht ab) …" \
+      "That did not work. Attempt $versuch of 3 in ${ORCHARD_PAUSE:-15} seconds (Ctrl+C cancels) …"
+    sleep "${ORCHARD_PAUSE:-15}"
+  done
+}
 if [ "${#MISSING_REPO[@]}" -gt 0 ]; then
   msg "Installiere ${MISSING_REPO[*]} (sudo fragt nach deinem Passwort) …" "Installing ${MISSING_REPO[*]} (sudo asks for your password) …"
-  sudo pacman -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} "${MISSING_REPO[@]}" ||
+  wiederhole sudo pacman -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} "${MISSING_REPO[@]}" ||
     fehler "Paketinstallation fehlgeschlagen." "Installing the packages failed."
 fi
 if [ "$NEED_YAY" -eq 1 ]; then
   msg "Installiere Caelestia aus dem AUR (das kann auf älteren Rechnern lange dauern) …" "Installing Caelestia from the AUR (this can take long on older machines) …"
-  yay -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} caelestia-cli caelestia-shell ||
+  wiederhole yay -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} caelestia-cli caelestia-shell ||
     fehler "Installation von Caelestia fehlgeschlagen." "Installing Caelestia failed."
 fi
 
 # Caelestias hyprland.lua bindet ~/.config/caelestia/ ein (package.path, hypr-vars.lua).
-CAELESTIA_OPTS=()
-[ "$JA" -eq 1 ] && CAELESTIA_OPTS=(--noconfirm)
+# Die leere Liste heißt: keine Zusatzprogramme, und Caelestia fragt nicht danach. Programme
+# bietet Orchard am Ende selbst an.
+CAELESTIA_OPTS=(--enable-components=)
+[ "$JA" -eq 1 ] && CAELESTIA_OPTS+=(--noconfirm)
 # Die Marke steht, solange caelestia install nicht bis zum Ende lief. hyprland.lua allein
 # sagt das nicht: Sie kann auch nach einem Abbruch schon da sein.
 HYPR_CONF="$HOME_DIR/.config/hypr/hyprland.lua"
@@ -551,6 +567,15 @@ else
     msg "Beim letzten Mal lief caelestia install nicht bis zum Ende – es wird wiederholt." \
       "Last time caelestia install did not finish – it is run again."
   fi
+  # Caelestia lädt alle Pakete in einem Zug: Bricht ein AUR-Download ab, scheitert alles.
+  # Deshalb kommen die AUR-Pakete vorher einzeln dran. Klappt es nicht, versucht es Caelestia.
+  msg "Lade die AUR-Pakete für Caelestia …" "Getting the AUR packages for Caelestia …"
+  for p in darkly-bin qtengine papirus-folders; do
+    rc=0
+    wiederhole yay -S --needed ${NOCONFIRM[@]+"${NOCONFIRM[@]}"} "$p" || rc=$?
+    [ "$rc" -ne 130 ] || exit 130
+    [ "$rc" -eq 0 ] || msg "Hinweis: $p ließ sich nicht installieren." "Note: $p could not be installed."
+  done
   firefox_sichern
   : >"$LAEUFT" || fehler "$LAEUFT lässt sich nicht anlegen – caelestia install wurde nicht gestartet." \
     "$LAEUFT cannot be created – caelestia install was not started."
