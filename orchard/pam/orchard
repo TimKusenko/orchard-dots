@@ -1,2 +1,4 @@
 #%PAM-1.0
-auth include system-auth
+# Ganze Pfade: Sonst sucht PAM system-auth in diesem Ordner, und kein Passwort stimmt.
+auth     include  /etc/pam.d/system-auth
+account  include  /etc/pam.d/system-auth

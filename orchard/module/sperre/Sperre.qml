@@ -91,6 +91,7 @@ Scope {
             id: flaeche
             color: Optik.grund
             Sperrbild {
+                id: bild
                 anchors.fill: parent
                 eingabe: wurzel.eingabe
                 meldung: wurzel.meldung
@@ -101,7 +102,7 @@ Scope {
                 Connections {
                     target: wurzel
                     function onFalsch() {
-                        parent.wackle();
+                        bild.wackle();
                     }
                 }
             }
