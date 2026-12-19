@@ -231,7 +231,8 @@ if [ "$STIL" = standard ]; then
   if [ -n "$EIGENE$FRUEHER" ]; then
     a="$ABLAGE/stil-$(date +%Y%m%d-%H%M%S)"
     while [ -e "$a" ]; do a="$a-1"; done
-    mkdir -p "$a" || fehler "$a lässt sich nicht anlegen – nichts geändert." "$a cannot be created – nothing changed."
+    # Sicherungen sind nur für den Nutzer lesbar (wie in install.sh).
+    { mkdir -p "${ABLAGE%/*}" && (umask 077 && mkdir -p "$a"); } || fehler "$a lässt sich nicht anlegen – nichts geändert." "$a cannot be created – nothing changed."
     for n in $EIGENE $FRUEHER; do
       z="$MERK/eigene/$n"
       [ -e "$z" ] || z="$(ziel "$n")"

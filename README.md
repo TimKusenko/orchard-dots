@@ -67,7 +67,7 @@ Afterwards log out and back in. If you installed from a text console, run `~/.lo
 1. It shows the packages and files involved and asks `Continue? [y/N]`.
 2. It backs up `~/.config` and your shell startup files (`~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`) as an archive in `~/.local/share/orchard-dots-backup/`.
 3. It installs missing packages: `openssh`, `rsync`, `jq` and `inter-font` with `sudo pacman`, `caelestia-cli` and `caelestia-shell` with `yay`.
-4. It runs `caelestia install` if Caelestia is not set up yet.
+4. It runs `caelestia install` if Caelestia is not set up yet or the last attempt was interrupted. This also installs and themes Firefox.
 5. It copies the shell, the settings and the tools to `~/.config/quickshell/caelestia/`, `~/.config/caelestia/` and `~/.local/bin/`. Files it replaces are backed up once more.
 6. It applies the `apple` style the first time.
 7. It offers the app picker. Enter means no apps.
@@ -76,9 +76,11 @@ Afterwards log out and back in. If you installed from a text console, run `~/.lo
 About the backups:
 
 - The first one (`komplett-ursprung-<time>.tar.gz`) holds the state before Orchard and is never deleted. Of the later ones (`komplett-<time>.tar.gz`) the three newest stay.
-- Profiles of Chromium, Google Chrome and Brave in `~/.config` and cache folders are left out because of their size. A reset keeps your current browser profiles.
+- Profiles of Chromium, Google Chrome, Brave and Firefox in `~/.config` and cache folders are left out because of their size. Newer Firefox versions keep new profiles in `~/.config/mozilla`. A reset keeps your current browser profiles. If an older backup does contain one, the reset restores it and tells you where your current one is.
+- `caelestia install` replaces `user.js` and `chrome/userChrome.css` in your Firefox profiles. The installer first copies yours to `firefox-<time>/` in the backup folder. A reset does not put them back by itself; copy them back by hand.
+- `caelestia install` also keeps its own copy of `~/.config` in `~/.config.bak`. Orchard does not remove it. It can be large and contain browser profiles.
 - If `~/.config` is a link, the installer stops. For linked folders inside it, only the link is backed up, and the installer lists them.
-- The archives can contain private data from your settings. Do not share them.
+- The backups can contain private data from your settings. Only your user can read the backup folder. Do not share its content.
 
 ### Options
 
@@ -87,7 +89,7 @@ About the backups:
 | `--dry-run` | only show what would happen |
 | `--yes` | do not ask for confirmation; installs apps only together with `--apps` |
 | `--no-wallpapers` | skip the wallpapers |
-| `--apps firefox,chrome` | install these apps without the menu |
+| `--apps firefox,chrome` | install these apps without the menu; stops before any change if a name is unknown |
 | `--no-apps` | do not offer any apps |
 | `--style apple` | apply the style even if it is already active or was turned off |
 | `--no-style` | do not change the look |
@@ -197,7 +199,7 @@ This updates Orchard, not your packages. Caelestia's packages are updated by `ya
 | Remove Orchard, keep Caelestia | `bash ~/.local/share/orchard-dots/uninstall.sh` |
 | Bring back all of `~/.config` from before Orchard | `bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` |
 
-**`uninstall.sh`** restores the files that Orchard replaced and removes the ones it added. If you changed one of the settings files it removes, your version is kept in `~/.local/share/orchard-dots-backup/entfernt-<time>/`. Packages, wallpapers and backups stay. `--dry-run` only shows the steps.
+**`uninstall.sh`** restores the files that Orchard replaced and removes the ones it added. If a settings file, the shell folder or a tool in `~/.local/bin/` differs from Orchard's version, it is kept in `~/.local/share/orchard-dots-backup/entfernt-<time>/`. Packages, wallpapers and backups stay. `--dry-run` only shows the steps.
 
 **`zuruecksetzen.sh`** ("reset") is the emergency exit. It also works in the text console (Ctrl+Alt+F3) and without the Orchard folder. Close your browser first.
 

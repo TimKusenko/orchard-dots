@@ -10,7 +10,8 @@
 # ~/.config/hypr/ wird nie angefasst.
 # Ist ein Stil aktiv, macht zuerst „orchard-style standard“ dessen Änderungen an den
 # Einstellungen und Farben rückgängig; erst danach wird entfernt.
-# Einstellungsdateien mit eigenen Änderungen kommen vorher nach
+# Was nicht (mehr) Orchards Fassung ist – Einstellungsdateien, der Shell-Ordner, die
+# Werkzeuge in ~/.local/bin –, kommt vorher nach
 # ~/.local/share/orchard-dots-backup/entfernt-<Zeitpunkt>/.
 #
 # Umgebung: ORCHARD_TEST_ROOT als Ersatz für $HOME (Tests), ORCHARD_LANG (de|en).
@@ -101,20 +102,62 @@ frueher() { # frueher <datei>: Ist sie genau eine frühere Fassung der Startdate
   return 1
 }
 
-# eigenes_retten <rel> <sicherung>: Wird gleich eine Einstellungsdatei entfernt oder ersetzt,
-# die der Nutzer geändert hat, kommt seine Fassung vorher in die Ablage.
+# gleich <a> <b>: gleicher Inhalt? Links zählen nach ihrem Ziel, Ordner samt Unterordnern.
+# Weitere Angaben gehen an diff. Im Zweifel (Fehler, diff fehlt) heißt es: nicht gleich.
+gleich() {
+  local a="$1" b="$2"
+  shift 2
+  if [ -L "$a" ] || [ -L "$b" ]; then
+    [ -L "$a" ] && [ -L "$b" ] && [ "$(readlink "$a")" = "$(readlink "$b")" ]
+  else
+    diff -rq "$@" "$a" "$b" >/dev/null 2>&1
+  fi
+}
+# anderes_retten <rel> <sicherung>: dasselbe wie eigenes_retten für alle übrigen Ziele.
+# Verglichen wird mit dem, was dev/sync.sh verteilt, und mit der Sicherung.
+anderes_retten() {
+  local jetzt="$HOME_DIR/$1" n="${1##*/}" repo="" ohne=()
+  if [ ! -e "$jetzt" ] && [ ! -L "$jetzt" ]; then return 0; fi
+  case "$1" in
+    .config/caelestia/.orchard-erstlauf | .config/caelestia/.orchard-stil | .local/share/orchard-style) return 0 ;; # nur Orchards Merker
+    .config/quickshell/caelestia)
+      repo="$REPO/shell"
+      ohne=(-x '.git*' -x build -x .DS_Store) # das lässt auch dev/sync.sh aus
+      ;;
+    .config/caelestia/*.vor-orchard) repo="${2%.vor-orchard}" ;; # Kopie des Originals
+    .config/caelestia/*)
+      n="${1#.config/caelestia/}"
+      repo="$REPO/overlay/caelestia/$n"
+      ;;
+    .local/bin/*) repo="$REPO/home/$1" ;;
+  esac
+  if gleich "$jetzt" "$2"; then return 0; fi
+  if [ -n "$repo" ] && gleich "$jetzt" "$repo" ${ohne[@]+"${ohne[@]}"}; then return 0; fi
+  msg "  anders als Orchards Fassung, aufgehoben in $ABLAGE: $n" "  differs from Orchard's version, kept in $ABLAGE: $n"
+  [ "$DRY" -eq 0 ] || return 0
+  if (umask 077 && mkdir -p "$(dirname "$ABLAGE/$n")") && mv "$jetzt" "$ABLAGE/$n"; then return 0; fi
+  fehler "Verschieben von ~/$1 nach $ABLAGE fehlgeschlagen – abgebrochen. Nach dem Beheben uninstall.sh erneut starten." \
+    "Moving ~/$1 to $ABLAGE failed – cancelled. Fix this, then run uninstall.sh again."
+}
+
+# eigenes_retten <rel> <sicherung>: Wird gleich etwas entfernt oder ersetzt, das der Nutzer
+# geändert hat, kommt seine Fassung vorher in die Ablage.
 ABLAGE="$BACKUP_ROOT/entfernt-$(date +%Y%m%d-%H%M%S)"
 while [ -e "$ABLAGE" ]; do ABLAGE="$ABLAGE-1"; done
 eigenes_retten() {
   local n="${1#.config/caelestia/}" jetzt="$HOME_DIR/$1" davor="$HOME_DIR/.config/caelestia/.orchard-stil/vorher"
-  case "$n" in shell.json | orchard.json | hypr-vars.lua | hypr-user.lua) ;; *) return 0 ;; esac
+  case "$n" in shell.json | orchard.json | hypr-vars.lua | hypr-user.lua) ;; *)
+    anderes_retten "$1" "$2"
+    return 0
+    ;;
+  esac
   # Nur im Probelauf ist der Stil hier noch aktiv: Dann zählt der Stand davor.
   if [ -e "$davor/$n.fehlte" ]; then return 0; fi
   if [ -e "$davor/$n" ]; then jetzt="$davor/$n"; fi
   if [ ! -f "$jetzt" ] || frueher "$jetzt" || cmp -s "$jetzt" "$REPO/overlay/caelestia/$n" || cmp -s "$jetzt" "$2"; then return 0; fi
   msg "  von dir geändert, aufgehoben in $ABLAGE: $n" "  changed by you, kept in $ABLAGE: $n"
   [ "$DRY" -eq 0 ] || return 0
-  if mkdir -p "$ABLAGE" && cp -p "$jetzt" "$ABLAGE/$n"; then return 0; fi
+  if (umask 077 && mkdir -p "$ABLAGE") && cp -p "$jetzt" "$ABLAGE/$n"; then return 0; fi
   fehler "$n lässt sich nicht nach $ABLAGE sichern – abgebrochen. Nach dem Beheben uninstall.sh erneut starten." \
     "$n cannot be saved to $ABLAGE – cancelled. Fix this, then run uninstall.sh again."
 }

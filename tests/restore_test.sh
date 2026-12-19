@@ -302,6 +302,29 @@ assert_eq "Browser doppelt: Exit 0" "0" "$RC"
 assert_eq "Browser doppelt: Hinweis mit Pfad" "ja" "$(has "$OUT" "Dein jetziges Profil ist in ~/.config.vor-zuruecksetzen-")"
 assert_eq "Browser doppelt: jetziges Profil nicht verloren" "lesezeichen" "$(cat "$H"/.config.vor-zuruecksetzen-*/chromium/Default/Bookmarks 2>/dev/null)"
 
+# --- Firefox in ~/.config/mozilla: jetziges Profil bleibt, ältere Archive mit Profil auch ---
+H="$TMP/h-mozilla"
+make_old "$H"
+backup "$H" komplett-ursprung-20261101-080000.tar.gz
+make_new "$H"
+mkdir -p "$H/.config/mozilla/firefox"
+echo "jetzt" >"$H/.config/mozilla/firefox/profiles.ini"
+run_restore "$H" --ja
+assert_eq "Firefox: jetziges Profil übernommen" "0 jetzt" "$RC $(cat "$H/.config/mozilla/firefox/profiles.ini" 2>/dev/null)"
+H="$TMP/h-mozilla-alt"
+make_old "$H"
+mkdir -p "$H/.config/mozilla/firefox"
+echo "archiv" >"$H/.config/mozilla/firefox/profiles.ini"
+backup "$H" komplett-ursprung-20261101-080000.tar.gz
+make_new "$H"
+echo "jetzt" >"$H/.config/mozilla/firefox/profiles.ini"
+run_restore "$H" --dry-run
+assert_eq "Firefox im Archiv: Plan nennt es" "ja" "$(has "$OUT" "mozilla steht in dieser Sicherung")"
+run_restore "$H" --ja
+assert_eq "Firefox im Archiv: beide Profile da" "archiv jetzt" \
+  "$(cat "$H/.config/mozilla/firefox/profiles.ini") $(cat "$H"/.config.vor-zuruecksetzen-*/mozilla/firefox/profiles.ini)"
+assert_eq "Firefox im Archiv: Hinweis mit Pfad" "ja" "$(has "$OUT" "/.config/mozilla kam aus der Sicherung. Dein jetziges Profil ist in ~/.config.vor-zuruecksetzen-")"
+
 # --- Läuft als Kopie außerhalb des Repos ----------------------------------------------------
 H="$TMP/h-kopie"
 make_old "$H"

@@ -11,6 +11,9 @@
 # Vor jeder Änderung wird ~/.config komplett gesichert (die erste als
 # komplett-ursprung-<Zeitpunkt>.tar.gz, die nie gelöscht wird); zuruecksetzen.sh holt den
 # Stand zurück und liegt dafür auch in ~/.local/share/orchard-dots-backup/.
+# Browserprofile in ~/.config (auch Firefox in ~/.config/mozilla) sind nicht dabei. Vor
+# `caelestia install` kommen user.js und userChrome.css aus den Firefox-Profilen nach
+# firefox-<Zeitpunkt>/ im selben Ordner; zuruecksetzen.sh legt sie nicht selbst zurück.
 #
 # Nach dem Verteilen kann man Programme auswählen (home/.local/bin/orchard-apps):
 #   --apps firefox,chrome   ohne Menü; --keine-apps (oder --no-apps) überspringt das.
@@ -217,6 +220,19 @@ if [ -z "$STIL" ] && [ "$KEIN_STIL" -eq 0 ] && [ ! -e "$STIL_MERK/stil" ] && [ !
   STIL=apple # auch, wenn ein früherer Lauf unterbrochen wurde: „stil“ entsteht erst am Ende
 fi
 
+# Unbekannte Programme gleich melden, nicht erst nach der ganzen Installation. Geprüft wird
+# mit orchard-apps selbst; dessen Hinweis nennt einen Befehl, den es hier noch nicht gibt.
+if [ -n "$APPS" ]; then
+  apps_rc=0
+  apps_aus="$(HOME="$HOME_DIR" ORCHARD_REPO="$REPO" bash "$REPO/home/.local/bin/orchard-apps" --apps "$APPS" --dry-run 2>&1)" || apps_rc=$?
+  if [ "$apps_rc" -eq 2 ]; then
+    printf '%s\n' "$apps_aus" | grep -E '^(Unbekanntes Programm|Unknown app): ' >&2 || true
+    msg "Nichts geändert. Alle Programme zeigt: bash $REPO/home/.local/bin/orchard-apps --liste" \
+      "Nothing changed. To see all apps: bash $REPO/home/.local/bin/orchard-apps --list" >&2
+    exit 2
+  fi
+fi
+
 installed() { pacman -Q "$1" >/dev/null 2>&1; }
 
 MISSING_REPO=()
@@ -363,7 +379,8 @@ fi
 # gelöscht; spätere heißen komplett-<STAMP>.tar.gz, davon bleiben die 3 neuesten.
 # zuruecksetzen.sh holt ohne Angabe den Ursprung zurück.
 # Ausgeschlossen, weil groß und für die Einrichtung unwichtig:
-#   .config/chromium, .config/google-chrome, .config/BraveSoftware   Browserprofile
+#   .config/chromium, .config/google-chrome, .config/BraveSoftware,
+#   .config/mozilla (neuere Firefox-Versionen)                       Browserprofile
 #                                     (zuruecksetzen.sh übernimmt sie vom jetzigen Stand)
 #   .config/Code/Cache*, .config/Code/CachedData                     VS-Code-Caches
 #   */Cache, */cache                                                 Caches überall
@@ -372,6 +389,7 @@ KOMPLETT_AUS=(
   --exclude='.config/chromium'
   --exclude='.config/google-chrome'
   --exclude='.config/BraveSoftware'
+  --exclude='.config/mozilla'
   --exclude='.config/Code/Cache*'
   --exclude='.config/Code/CachedData'
   --exclude='*/Cache'
@@ -408,8 +426,13 @@ if [ -n "$LINKS" ]; then
   printf '%s\n' "$LINKS" | sed 's|^|  ~/|'
 fi
 
-mkdir -p "$BACKUP_ROOT" || fehler "Sicherungsordner $BACKUP_ROOT lässt sich nicht anlegen – nichts geändert." \
+# Sicherungen können Privates enthalten: Ordner und Archive sind nur für den Nutzer lesbar.
+# umask gilt nur in den Klammern, damit alles andere seine normalen Rechte bekommt.
+{ mkdir -p "${BACKUP_ROOT%/*}" && (umask 077 && mkdir -p "$BACKUP_ROOT"); } || fehler "Sicherungsordner $BACKUP_ROOT lässt sich nicht anlegen – nichts geändert." \
   "The backup folder $BACKUP_ROOT cannot be created – nothing changed."
+chmod 700 "$BACKUP_ROOT" || # frühere Versionen legten ihn für alle lesbar an
+  msg "Hinweis: Die Rechte von $BACKUP_ROOT ließen sich nicht einschränken; andere Benutzer können die Sicherungen eventuell lesen." \
+    "Note: The permissions of $BACKUP_ROOT could not be restricted; other users may be able to read the backups."
 KOMPLETT="$BACKUP_ROOT/$KOMPLETT_ART$STAMP.tar.gz"
 n=1
 while [ -e "$KOMPLETT" ] || [ -L "$KOMPLETT" ] || [ -e "$KOMPLETT.unfertig" ]; do
@@ -421,7 +444,7 @@ done
 UNFERTIG="$KOMPLETT.unfertig"
 msg "Sichere ~/.config komplett (das kann einen Moment dauern) …" "Backing up all of ~/.config (this can take a moment) …"
 tar_rc=0
-tar -czf "$UNFERTIG" "${KOMPLETT_AUS[@]}" -C "$HOME_DIR" "${SICHERN[@]}" || tar_rc=$?
+(umask 077 && exec tar -czf "$UNFERTIG" "${KOMPLETT_AUS[@]}" -C "$HOME_DIR" "${SICHERN[@]}") || tar_rc=$?
 # GNU tar endet mit 1, wenn sich eine Datei beim Lesen geändert hat („file changed as
 # we read it“, z. B. Logs laufender Programme). Das Archiv ist dann trotzdem fertig
 # geschrieben – das ist nur eine Warnung, aber nur, wenn es da ist und sich lesen lässt.
@@ -497,19 +520,54 @@ fi
 # Caelestias hyprland.lua bindet ~/.config/caelestia/ ein (package.path, hypr-vars.lua).
 CAELESTIA_OPTS=()
 [ "$JA" -eq 1 ] && CAELESTIA_OPTS=(--noconfirm)
+# Die Marke steht, solange caelestia install nicht bis zum Ende lief. hyprland.lua allein
+# sagt das nicht: Sie kann auch nach einem Abbruch schon da sein.
 HYPR_CONF="$HOME_DIR/.config/hypr/hyprland.lua"
-if [ -f "$HYPR_CONF" ] && grep -qi caelestia "$HYPR_CONF"; then
+LAEUFT="$BACKUP_ROOT/.caelestia-laeuft"
+caelestia_fehler() {
+  fehler "caelestia install fehlgeschlagen. Prüfe die Meldungen oben. Starte den Installer erneut; er führt caelestia install dann noch einmal aus." \
+    "caelestia install failed. Check the messages above. Start the installer again; it will then run caelestia install once more."
+}
+# caelestia install ersetzt in Firefox-Profilen user.js und chrome/userChrome.css. Beide
+# liegen außerhalb der Vollsicherung und kommen deshalb vorher nach firefox-<Zeitpunkt>/.
+# Die Dots schreiben bisher nur nach ~/.mozilla/firefox/*.default*; ~/.config/mozilla ist
+# der Ort neuerer Firefox-Versionen und wird vorsorglich mitgenommen.
+firefox_sichern() {
+  local ziel="$BACKUP_ROOT/firefox-$STAMP" n=1 f rel da=0
+  while [ -e "$ziel" ]; do
+    ziel="$BACKUP_ROOT/firefox-$STAMP-$n"
+    n=$((n + 1))
+  done
+  for f in "$HOME_DIR"/.mozilla/firefox/*.default*/user.js "$HOME_DIR"/.mozilla/firefox/*.default*/chrome/userChrome.css \
+    "$HOME_DIR"/.config/mozilla/firefox/*.default*/user.js "$HOME_DIR"/.config/mozilla/firefox/*.default*/chrome/userChrome.css; do
+    if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+    rel="${f#"$HOME_DIR"/}"
+    (umask 077 && mkdir -p "$(dirname "$ziel/$rel")" && cp -PpR "$f" "$ziel/$rel") ||
+      fehler "Die Datei ~/$rel lässt sich nicht nach $ziel sichern. caelestia install würde sie ersetzen und wurde deshalb nicht gestartet." \
+        "The file ~/$rel cannot be saved to $ziel. caelestia install would replace it, so that step was not started."
+    da=1
+  done
+  [ "$da" -eq 0 ] || msg "Firefox-Dateien (user.js, userChrome.css) gesichert, weil caelestia install sie ersetzt: $ziel" \
+    "Firefox files (user.js, userChrome.css) saved because caelestia install replaces them: $ziel"
+}
+if [ ! -e "$LAEUFT" ] && [ -f "$HYPR_CONF" ] && grep -qi caelestia "$HYPR_CONF"; then
   msg "Caelestia ist schon eingerichtet (~/.config/hypr/hyprland.lua)." "Caelestia is already set up (~/.config/hypr/hyprland.lua)."
 else
+  if [ -e "$LAEUFT" ]; then
+    msg "Beim letzten Mal lief caelestia install nicht bis zum Ende – es wird wiederholt." \
+      "Last time caelestia install did not finish – it is run again."
+  fi
+  firefox_sichern
+  : >"$LAEUFT" || fehler "$LAEUFT lässt sich nicht anlegen – caelestia install wurde nicht gestartet." \
+    "$LAEUFT cannot be created – caelestia install was not started."
   msg "Richte Caelestia ein: caelestia install. Bei Rückfragen ist die Standardantwort (Enter) richtig." \
     "Setting up Caelestia: caelestia install. If it asks, the default answer (Enter) is right."
   if { : <"$TTY"; } 2>/dev/null; then
-    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} <"$TTY" ||
-      fehler "caelestia install fehlgeschlagen." "caelestia install failed."
+    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} <"$TTY" || caelestia_fehler
   else
-    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} ||
-      fehler "caelestia install fehlgeschlagen." "caelestia install failed."
+    caelestia install ${CAELESTIA_OPTS[@]+"${CAELESTIA_OPTS[@]}"} || caelestia_fehler
   fi
+  rm -f "$LAEUFT" || true # bleibt sie liegen, läuft caelestia install nur noch einmal
 fi
 
 # --- 6. Sicherung ------------------------------------------------------------------
@@ -519,7 +577,7 @@ while [ -e "$BK" ]; do
   BK="$BACKUP_ROOT/$STAMP-$n"
   n=$((n + 1))
 done
-mkdir -p "$BK"
+(umask 077 && mkdir -p "$BK")
 : >"$BK/.orchard-ziele"
 : >"$BK/.orchard-neu"
 # Was dieser Lauf an Paketen installiert hat (für den Hinweis in uninstall.sh).

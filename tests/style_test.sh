@@ -216,6 +216,7 @@ jq '.danach = 1' "$H/$C/shell.json" >"$H/x" && mv "$H/x" "$H/$C/shell.json"
 stil "$H" standard
 assert_eq "Änderung nach apple: Stand davor zurück" "$vorher" "$(stand "$H")"
 assert_eq "Änderung nach apple: liegt in der Ablage" "1" "$(cat "$H"/.local/share/orchard-dots-backup/stil-*/shell.json | jq .danach)"
+assert_eq "Änderung nach apple: Ablage nur für den Nutzer lesbar" "2" "$(find "$H/.local/share/orchard-dots-backup" -maxdepth 1 -type d -perm 700 | wc -l | tr -d ' ')"
 assert_eq "Änderung nach apple: Ablage wird genannt" "ja" "$(has "$OUT" "orchard-dots-backup/stil-")"
 
 # --- eigene Änderung, dann noch einmal apple: nichts geht still verloren ---

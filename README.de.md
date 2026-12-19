@@ -67,7 +67,7 @@ Danach abmelden und neu anmelden. Lief die Installation in der Text-Konsole, fü
 1. Er zeigt, welche Pakete und Dateien betroffen sind, und fragt `Fortfahren? [j/N]`.
 2. Er sichert `~/.config` und deine Shell-Startdateien (`~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`) als Archiv in `~/.local/share/orchard-dots-backup/`.
 3. Er installiert fehlende Pakete: `openssh`, `rsync`, `jq` und `inter-font` mit `sudo pacman`, `caelestia-cli` und `caelestia-shell` mit `yay`.
-4. Er startet `caelestia install`, falls Caelestia noch nicht eingerichtet ist.
+4. Er startet `caelestia install`, falls Caelestia noch nicht eingerichtet ist oder der letzte Versuch abgebrochen wurde. Das installiert auch Firefox und passt sein Aussehen an.
 5. Er kopiert Shell, Einstellungen und Werkzeuge nach `~/.config/quickshell/caelestia/`, `~/.config/caelestia/` und `~/.local/bin/`. Dateien, die er ersetzt, sichert er vorher noch einmal einzeln.
 6. Er wendet beim ersten Mal den Stil `apple` an.
 7. Er bietet die Programm-Auswahl an. Enter heißt: keine Programme.
@@ -76,9 +76,11 @@ Danach abmelden und neu anmelden. Lief die Installation in der Text-Konsole, fü
 Zu den Sicherungen:
 
 - Die erste (`komplett-ursprung-<Zeitpunkt>.tar.gz`) enthält den Stand vor Orchard und wird nie gelöscht. Von den späteren (`komplett-<Zeitpunkt>.tar.gz`) bleiben die drei neuesten.
-- Profile von Chromium, Google Chrome und Brave in `~/.config` sowie Cache-Ordner fehlen darin, weil sie groß sind. Beim Zurücksetzen bleiben deine aktuellen Browserprofile erhalten.
+- Profile von Chromium, Google Chrome, Brave und Firefox in `~/.config` sowie Cache-Ordner fehlen darin, weil sie groß sind. Neuere Firefox-Versionen legen neue Profile in `~/.config/mozilla` an. Beim Zurücksetzen bleiben deine aktuellen Browserprofile erhalten. Enthält eine ältere Sicherung doch eines, kommt es zurück, und das Skript nennt den Ort deines aktuellen.
+- `caelestia install` ersetzt `user.js` und `chrome/userChrome.css` in deinen Firefox-Profilen. Der Installer kopiert deine vorher nach `firefox-<Zeitpunkt>/` im Sicherungsordner. Beim Zurücksetzen kommen sie nicht von selbst zurück; kopiere sie von Hand.
+- `caelestia install` legt außerdem eine eigene Kopie von `~/.config` in `~/.config.bak` an. Orchard entfernt sie nicht. Sie kann groß sein und Browserprofile enthalten.
 - Ist `~/.config` ein Link, bricht der Installer ab. Von verlinkten Ordnern darin wird nur der Link gesichert; der Installer zählt sie auf.
-- Die Archive können Privates aus deinen Einstellungen enthalten. Gib sie nicht weiter.
+- Die Sicherungen können Privates aus deinen Einstellungen enthalten. Nur dein Benutzer kann den Sicherungsordner lesen. Gib den Inhalt nicht weiter.
 
 ### Optionen
 
@@ -87,7 +89,7 @@ Zu den Sicherungen:
 | `--dry-run` | nur anzeigen, was passieren würde |
 | `--ja` | nicht nachfragen; installiert Programme dann nur zusammen mit `--apps` |
 | `--ohne-bilder` | Hintergrundbilder überspringen |
-| `--apps firefox,chrome` | diese Programme ohne Menü installieren |
+| `--apps firefox,chrome` | diese Programme ohne Menü installieren; bricht vor jeder Änderung ab, wenn ein Name unbekannt ist |
 | `--keine-apps` | keine Programme anbieten |
 | `--stil apple` | den Stil anwenden, auch wenn er schon aktiv ist oder abgewählt wurde |
 | `--kein-stil` | Aussehen nicht ändern |
@@ -199,7 +201,7 @@ Das aktualisiert Orchard, nicht deine Pakete. Die Pakete von Caelestia aktualisi
 | Orchard entfernen, Caelestia behalten | `bash ~/.local/share/orchard-dots/uninstall.sh` |
 | Ganz `~/.config` von vor Orchard zurückholen | `bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` |
 
-**`uninstall.sh`** stellt die Dateien wieder her, die Orchard ersetzt hat, und entfernt die, die dazugekommen sind. Hast du eine der Einstellungsdateien geändert, die es entfernt, bleibt deine Fassung in `~/.local/share/orchard-dots-backup/entfernt-<Zeitpunkt>/`. Pakete, Hintergrundbilder und Sicherungen bleiben. `--dry-run` zeigt nur die Schritte.
+**`uninstall.sh`** stellt die Dateien wieder her, die Orchard ersetzt hat, und entfernt die, die dazugekommen sind. Weicht eine Einstellungsdatei, der Shell-Ordner oder ein Werkzeug in `~/.local/bin/` von Orchards Fassung ab, wird es in `~/.local/share/orchard-dots-backup/entfernt-<Zeitpunkt>/` aufgehoben. Pakete, Hintergrundbilder und Sicherungen bleiben. `--dry-run` zeigt nur die Schritte.
 
 **`zuruecksetzen.sh`** ist der Notausgang. Es läuft auch in der Text-Konsole (Strg+Alt+F3) und ohne den Orchard-Ordner. Schließe vorher deinen Browser.
 

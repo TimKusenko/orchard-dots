@@ -18,8 +18,10 @@
 # ~/.config.vor-zuruecksetzen-<Zeitpunkt>, ebenso die rc-Dateien, soweit sie in der
 # Sicherung stehen), dann wird die Sicherung nach ~ entpackt. Scheitert das Entpacken,
 # wird das Halbfertige zur Seite gelegt (*.entpacken-fehlgeschlagen-<Zeitpunkt>) und der
-# vorherige Stand zurückbenannt. Browserprofile sind nicht in der Sicherung (siehe
-# install.sh) und werden vom jetzigen Stand übernommen.
+# vorherige Stand zurückbenannt. Browserprofile (auch Firefox in ~/.config/mozilla) sind
+# nicht in der Sicherung (siehe install.sh) und werden vom jetzigen Stand übernommen.
+# Enthält eine ältere Sicherung doch eines, kommt es zurück; das jetzige Profil bleibt dann
+# in ~/.config.vor-zuruecksetzen-<Zeitpunkt>, mit Hinweis.
 #
 # Umgebung (vor allem für Tests):
 #   ORCHARD_LANG        de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
@@ -88,7 +90,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 # Was eine Vollsicherung enthalten darf (wie in install.sh) …
 ERLAUBT=".config .bashrc .bash_profile .profile .zshrc"
 # … und was install.sh bewusst auslässt, aber nicht verloren gehen soll.
-BROWSER="chromium google-chrome BraveSoftware"
+BROWSER="chromium google-chrome BraveSoftware mozilla"
 
 # Vollsicherungen (gleiche Regeln wie in install.sh): Es zählen nur reguläre Dateien
 # direkt in $BACKUP_ROOT mit genau dem Namen <art>JJJJMMTT-HHMMSS[-N].tar.gz, art ist
@@ -235,8 +237,17 @@ done
 msg "  Die Sicherung wird nach ~ entpackt ($OBEN)." "  The backup is unpacked to ~ ($OBEN)."
 case " $OBEN " in
   *" .config "*)
-    msg "  Browserprofile ($BROWSER) sind nicht in der Sicherung; sie werden vom jetzigen Stand übernommen." \
-      "  Browser profiles ($BROWSER) are not in the backup; they are kept from the current state."
+    ohne=""
+    for b in $BROWSER; do
+      if grep -qE "^(\./)?\.config/$b(/|\$)" <<<"$liste"; then
+        msg "  $b steht in dieser Sicherung und kommt von dort; ein jetziges Profil bleibt in ~/.config$NACH/$b." \
+          "  $b is in this backup and comes from there; a current profile stays in ~/.config$NACH/$b."
+      else
+        ohne="${ohne:+$ohne }$b"
+      fi
+    done
+    [ -z "$ohne" ] || msg "  Browserprofile ($ohne) sind nicht in der Sicherung; sie werden vom jetzigen Stand übernommen." \
+      "  Browser profiles ($ohne) are not in the backup; they are kept from the current state."
     ;;
   *) msg "  ~/.config ist nicht in dieser Sicherung und bleibt, wie es ist." "  ~/.config is not in this backup and stays as it is." ;;
 esac
