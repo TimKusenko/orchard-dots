@@ -262,6 +262,8 @@ if [ -n "$AUR_PAKETE" ]; then
 fi
 msg "  Bilder:  rm -rf ~/Pictures/Wallpapers/serpantinum
   Repo:    rm -rf ~/.local/share/orchard-dots
+  Serpantinum, falls geladen: rm -rf ~/.local/share/orchard-serpantinum
   Mit orchard-apps installierte Programme bleiben ebenfalls." "  Wallpapers: rm -rf ~/Pictures/Wallpapers/serpantinum
   Repo:       rm -rf ~/.local/share/orchard-dots
+  Serpantinum, if downloaded: rm -rf ~/.local/share/orchard-serpantinum
   Apps installed with orchard-apps stay as well."

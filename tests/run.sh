@@ -4,10 +4,21 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 rc=0
 
+# Alle Testdateien laufen gleichzeitig, jede in eigenen Temp-Ordnern; die Ausgabe kommt danach geordnet.
+AUS="$(mktemp -d)"
+trap 'rm -rf "$AUS"' EXIT
+pids=()
+namen=()
 for t in "$ROOT"/tests/*_test.sh; do
-  [ -e "$t" ] || continue
-  echo "== $(basename "$t")"
-  bash "$t" || rc=1
+  n="$(basename "$t")"
+  bash "$t" >"$AUS/$n" 2>&1 &
+  pids+=("$!")
+  namen+=("$n")
+done
+for i in "${!pids[@]}"; do
+  wait "${pids[$i]}" || rc=1
+  echo "== ${namen[$i]}"
+  cat "$AUS/${namen[$i]}"
 done
 
 # Statische Prüfung mit shellcheck (falls installiert). shell/ ist fremder Code (Caelestia-Fork) und wird ausgelassen.

@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# orchard-shell – wechselt zwischen Orchard (Caelestia) und dem originalen Serpantinum.
+# Es läuft immer nur eine der beiden Oberflächen. Serpantinum (ilyamiro, AGPL-3.0) wird beim
+# ersten Mal geladen und geprüft; es liegt nicht im Repo. Sein eigenes Installationsprogramm
+# läuft nie, ~/.config/hypr bleibt unberührt: Die Tasten gelten nur bis zum Zurückwechseln.
+set -euo pipefail
+
+# Sprache: ORCHARD_LANG (de|en), sonst LC_ALL, LC_MESSAGES, LANG. msg "deutsch" "english"
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+
+# Feste Version. Wer sie anhebt, muss auch die Prüfsummen der Hilfsprogramme erneuern.
+VERSION="${ORCHARD_SERP_VERSION:-v2.7.4}"
+COMMIT="${ORCHARD_SERP_COMMIT:-1ef8f80b86c7c11413aaea291e3cceaefe6d51bf}"
+BASIS="${ORCHARD_SERP_BASIS:-https://github.com/ilyamiro}"
+HELFER="${ORCHARD_SERP_HELFER:-core 0.12.0 a9e4824c72742fef992517d269eff292c9d26f1e7f9f45dee49203b3a9985d3a
+audio 0.4.2 f7088df94572338631697394c255360ac0e2b3254e984011c0627334ccc9bbd1
+gamma 0.7.1 55e52fcb891f26c33795d7c84a8f8cb3a609f78a2682fc0ccbc0c1d6ca6baf7f}"
+PAKETE="git curl jq zbar tesseract tesseract-data-eng wl-clipboard qt6-multimedia ddcutil matugen \
+imagemagick file ffmpeg fastfetch grim playerctl satty gpu-screen-recorder wf-recorder adw-gtk-theme \
+ttf-iosevka-nerd python pciutils"
+
+ZIEL="${XDG_DATA_HOME:-$HOME/.local/share}/orchard-serpantinum" # TopBar.qml sucht hier .fertig
+BAUM="$ZIEL/serpantinum"
+TASTEN="$ZIEL/tasten.lua"
+MERK="${XDG_STATE_HOME:-$HOME/.local/state}/orchard"
+LOG="$MERK/serpantinum.log"
+SERP_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/serpantinum/settings.json"
+SEKUNDEN="${ORCHARD_WARTEN:-6}" # so lange muss Serpantinum laufen, bevor der Wechsel gilt
+
+usage() {
+  msg "Aufruf: orchard-shell BEFEHL
+
+  serpantinum   zu Serpantinum wechseln (lädt es beim ersten Mal, fragt vorher)
+  caelestia     zurück zu Orchard (auch: orchard). In Serpantinum: Super+Strg+Alt+O
+  status        zeigt, welche Oberfläche gewählt ist
+  entfernen     löscht das geladene Serpantinum wieder (auch: remove)
+
+  --ja          beim Laden nicht nachfragen (auch: --yes)
+
+Die Wahl gilt auch nach dem nächsten Anmelden. Startet Serpantinum nicht,
+kommt von selbst wieder Orchard." "Usage: orchard-shell COMMAND
+
+  serpantinum   switch to Serpantinum (downloads it the first time, asks before)
+  caelestia     back to Orchard (also: orchard). Inside Serpantinum: Super+Ctrl+Alt+O
+  status        shows which desktop shell is selected
+  remove        deletes the downloaded Serpantinum again (also: entfernen)
+
+  --yes         do not ask before downloading (also: --ja)
+
+The choice also applies after the next login. If Serpantinum does not start,
+Orchard comes back by itself."
+}
+
+fehler() { # fehler "deutsch" "english"
+  msg "Fehler: $1" "Error: $2" >&2
+  # Aus dem Menü gestartet gibt es kein Terminal, dann als Benachrichtigung.
+  if [ ! -t 2 ] && command -v notify-send >/dev/null 2>&1; then
+    notify-send -a Orchard "Orchard" "$(msg "$1" "$2")" 2>/dev/null || true
+  fi
+  exit 1
+}
+
+BEFEHL=""
+JA=0
+for a in "$@"; do
+  case "$a" in
+    --ja | --yes) JA=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    serpantinum | caelestia | orchard | status | entfernen | remove | boot)
+      [ -z "$BEFEHL" ] || {
+        usage >&2
+        exit 2
+      }
+      BEFEHL="$a"
+      ;;
+    *)
+      msg "Fehler: unbekannte Angabe: $a" "Error: unknown argument: $a" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+[ -n "$BEFEHL" ] || {
+  usage >&2
+  exit 2
+}
+
+if [ "$(id -u)" = "0" ]; then
+  fehler "Dieses Skript darf nicht als root laufen. Bitte als normaler Benutzer starten." \
+    "This script must not run as root. Please start it as a normal user."
+fi
+
+sha_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+merke() { # merke caelestia|serpantinum
+  mkdir -p "$MERK"
+  printf '%s\n' "$1" >"$MERK/shell"
+}
+gewaehlt() { cat "$MERK/shell" 2>/dev/null || echo caelestia; }
+eingerichtet() { [ "$(cat "$ZIEL/.fertig" 2>/dev/null)" = "$COMMIT" ]; }
+im_desktop() { [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ]; }
+serp() { # serp <programm> [args…] – mit Serpantinums Hilfsprogrammen im Suchpfad
+  (
+    unset SERPANTINUM_DIR MAIN_QML
+    PATH="$ZIEL/helfer:$BAUM/bin:$PATH"
+    exec "$@"
+  )
+}
+laeuft() { [ -x "$BAUM/bin/serpantinumd" ] && serp serpantinumd status >/dev/null 2>&1; }
+
+# --- Einrichten ------------------------------------------------------------------------
+lade() ( # eigene Subshell, damit das Aufräumen immer läuft
+  neu="$ZIEL.neu"
+  rm -rf "$neu"
+  trap 'rm -rf "$neu"' EXIT
+  mkdir -p "$neu/helfer" "$neu/tmp"
+
+  msg "Lade Serpantinum $VERSION …" "Downloading Serpantinum $VERSION …"
+  git clone -q -c advice.detachedHead=false --filter=blob:none --no-checkout --depth 1 \
+    --branch "$VERSION" "$BASIS/serpantinum" "$neu/serpantinum" \
+    2> >(grep -v "is not a commit" >&2) || exit 1 # harmloser Hinweis von git bei signierten Tags
+  ist="$(git -C "$neu/serpantinum" rev-parse HEAD)" || exit 1
+  if [ "$ist" != "$COMMIT" ]; then
+    msg "Serpantinum $VERSION hat einen anderen Stand als erwartet ($ist)." \
+      "Serpantinum $VERSION is not at the expected commit ($ist)." >&2
+    exit 1
+  fi
+  git -C "$neu/serpantinum" sparse-checkout set --no-cone /bin/ /src/ /compositors/hyprland/ \
+    /config/serpantinum/ /version.txt /LICENSE.md || exit 1
+  git -C "$neu/serpantinum" checkout -q || exit 1
+  # Kennzeichen von Serpantinum selbst: schaltet sein Update ab, das sonst sein
+  # Installationsprogramm starten könnte. Neue Versionen kommen mit Orchard.
+  echo pacman >"$neu/serpantinum/package-managed"
+
+  while read -r name ver sha; do
+    msg "Lade serpantinum-$name $ver …" "Downloading serpantinum-$name $ver …"
+    datei="serpantinum-$name-$ver-x86_64-linux.tar.gz"
+    curl -fsSL --retry 3 -o "$neu/tmp/$datei" \
+      "$BASIS/serpantinum-$name/releases/download/v$ver/$datei" </dev/null || exit 1
+    if [ "$(sha_of "$neu/tmp/$datei")" != "$sha" ]; then
+      msg "Die Prüfsumme von $datei stimmt nicht." "The checksum of $datei does not match." >&2
+      exit 1
+    fi
+    mkdir -p "$neu/tmp/$name"
+    tar -xzf "$neu/tmp/$datei" -C "$neu/tmp/$name" || exit 1
+    bin="$(find "$neu/tmp/$name" -type f -path "*/usr/bin/serpantinum-$name")"
+    [ -n "$bin" ] || exit 1
+    mv "$bin" "$neu/helfer/" && chmod 755 "$neu/helfer/serpantinum-$name" || exit 1
+  done <<<"$HELFER"
+
+  rm -rf "$neu/tmp"
+  echo "$COMMIT" >"$neu/.fertig"
+  rm -rf "$ZIEL"
+  mv "$neu" "$ZIEL" || exit 1
+)
+
+einrichten() {
+  local arch fehlt antwort
+  arch="$(uname -m)"
+  [ "$arch" = x86_64 ] || fehler "Serpantinums Hilfsprogramme gibt es hier nur für x86_64, nicht für $arch." \
+    "Serpantinum's helper programs are only available for x86_64 here, not for $arch."
+  # shellcheck disable=SC2086 # Paketliste soll in Wörter zerfallen
+  fehlt="$(pacman -T $PAKETE 2>/dev/null | tr '\n' ' ')" || true
+  msg "Serpantinum einrichten: rund 100 MB laden, rund 280 MB auf der Platte." \
+    "Setting up Serpantinum: about 100 MB to download, about 280 MB on disk."
+  [ -z "$fehlt" ] || msg "Dazu kommen diese Pakete: $fehlt" "These packages are added: $fehlt"
+  msg "Gut zu wissen: Das Wetter in Serpantinum fragt den ungefähren Standort über die IP-Adresse ab." \
+    "Good to know: the weather in Serpantinum looks up your approximate location from your IP address."
+  if [ "$JA" = 0 ]; then
+    [ -t 0 ] || fehler "Zum Einrichten bitte im Terminal starten: orchard-shell serpantinum" \
+      "Please run this in a terminal to set it up: orchard-shell serpantinum"
+    if [ "$L" = de ]; then printf 'Jetzt einrichten? [J/n] '; else printf 'Set up now? [Y/n] '; fi
+    read -r antwort || antwort=n
+    case "$antwort" in
+      "" | [jJyY]*) ;;
+      *)
+        msg "Nichts geändert." "Nothing changed."
+        exit 0
+        ;;
+    esac
+  fi
+  if [ -n "$fehlt" ]; then
+    # shellcheck disable=SC2086
+    sudo pacman -S --needed $fehlt || fehler "Die Pakete ließen sich nicht installieren. Oft hilft vorher: sudo pacman -Syu" \
+      "The packages could not be installed. This often helps first: sudo pacman -Syu"
+  fi
+  lade || fehler "Serpantinum konnte nicht geladen werden; es wurde nichts umgestellt. Bitte später noch einmal versuchen." \
+    "Serpantinum could not be downloaded; nothing was switched. Please try again later."
+}
+
+# Erste Einstellungen, nur wenn es noch keine gibt. Andere Programme färbt weiter Caelestia
+# (theme.apps leer), sonst überschrieben sich beide gegenseitig.
+einstellungen() {
+  [ ! -e "$SERP_CONF" ] || return 0
+  mkdir -p "$(dirname "$SERP_CONF")"
+  jq --arg w "$HOME/Pictures/Wallpapers/serpantinum" --arg l "$L" \
+    '.wallpaperDir = $w | .general.language = $l | .general.autoUpdate = false | .theme.apps = [] | del(.display.monitors)' \
+    "$BAUM/config/serpantinum/settings.json" >"$SERP_CONF.neu"
+  mv "$SERP_CONF.neu" "$SERP_CONF"
+}
+
+# Serpantinums Tasten aus seiner eigenen Datei, mit vollem Pfad und mit Orchards Programmen.
+tasten() {
+  local selbst
+  selbst="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  case "$ZIEL$selbst" in
+    *[!A-Za-z0-9/._-]*) fehler "Der Pfad $ZIEL oder $selbst enthält Sonderzeichen, damit lassen sich die Tasten nicht setzen." \
+      "The path $ZIEL or $selbst contains special characters, so the keybinds cannot be set." ;;
+  esac
+  cat >"$ZIEL/aufruf" <<ENDE
+#!/usr/bin/env bash
+unset SERPANTINUM_DIR MAIN_QML
+PATH="$ZIEL/helfer:$BAUM/bin:\$PATH" exec serpantinum "\$@"
+ENDE
+  chmod 755 "$ZIEL/aufruf"
+  {
+    echo "-- Erzeugt von orchard-shell aus Serpantinums keybinds.lua (AGPL-3.0)"
+    sed -e 's|^local mainMod = .*|local mainMod = "SUPER"|' \
+      -e 's|^local terminal = .*|local terminal = "foot"|' \
+      -e '/^hl\.gesture(/d' \
+      -e "s|exec_cmd(\"serpantinum |exec_cmd(\"$ZIEL/aufruf |" \
+      -e 's|exec_cmd("ski")|exec_cmd("thunar")|' \
+      "$BAUM/compositors/hyprland/config/keybinds.lua"
+    echo "hl.bind(\"SUPER + CTRL + ALT + O\", hl.dsp.exec_cmd(\"$selbst caelestia\"))"
+  } >"$TASTEN"
+}
+
+# --- Wechseln --------------------------------------------------------------------------
+starte_caelestia() { # vorher merken, sonst riefe Caelestia beim Start wieder „boot“ auf
+  merke caelestia
+  hyprctl reload >/dev/null 2>&1 || true # holt Caelestias Tasten zurück
+  caelestia shell -d >/dev/null 2>&1 7>&-
+}
+
+starte_serpantinum() {
+  local i
+  caelestia shell -k >/dev/null 2>&1 || true
+  if ! laeuft; then
+    # nohup und eigene Sitzung: läuft weiter, wenn das Terminal zugeht. 7>&-: Die Sperre
+    # unten darf nicht an Serpantinum hängen bleiben, sonst ginge der Rückweg nicht.
+    (
+      unset SERPANTINUM_DIR MAIN_QML
+      PATH="$ZIEL/helfer:$BAUM/bin:$PATH"
+      serpantinum-core start </dev/null >"$LOG" 2>&1 7>&- || true
+      if command -v setsid >/dev/null 2>&1; then
+        setsid nohup serpantinumd start </dev/null >>"$LOG" 2>&1 7>&- &
+      else
+        nohup serpantinumd start </dev/null >>"$LOG" 2>&1 7>&- &
+      fi
+    )
+  fi
+  i=0
+  while [ "$i" -lt "$SEKUNDEN" ]; do
+    sleep 1
+    i=$((i + 1))
+    laeuft || return 1
+  done
+  hyprctl eval "hl.unbind(\"all\"); dofile(\"$TASTEN\")" >>"$LOG" 2>&1 || return 1
+  merke serpantinum
+}
+
+wechsle() {
+  # Alles vorbereiten, solange Caelestia noch läuft.
+  mkdir -p "$MERK"
+  einstellungen
+  tasten
+  if starte_serpantinum; then
+    msg "Serpantinum läuft. Zurück zu Orchard: Super+Strg+Alt+O oder orchard-shell caelestia" \
+      "Serpantinum is running. Back to Orchard: Super+Ctrl+Alt+O or orchard-shell caelestia"
+    return 0
+  fi
+  serp serpantinumd stop >/dev/null 2>&1 || true
+  starte_caelestia || true
+  fehler "Serpantinum ist nicht gestartet, Orchard läuft wieder. Einzelheiten: $LOG" \
+    "Serpantinum did not start, Orchard is running again. Details: $LOG"
+}
+
+zurueck() {
+  if [ -x "$BAUM/bin/serpantinumd" ]; then serp serpantinumd stop >/dev/null 2>&1 || true; fi
+  if im_desktop; then
+    starte_caelestia || fehler "Caelestia ließ sich nicht starten. Bitte ab- und wieder anmelden." \
+      "Caelestia could not be started. Please log out and back in."
+    msg "Orchard läuft wieder." "Orchard is running again."
+  else
+    merke caelestia
+    msg "Orchard ist wieder gewählt. Es startet beim nächsten Anmelden." \
+      "Orchard is selected again. It starts at the next login."
+  fi
+}
+
+# Ein Doppelklick im Menü soll nicht zweimal gleichzeitig wechseln.
+if [ "$BEFEHL" != status ] && command -v flock >/dev/null 2>&1; then
+  mkdir -p "$MERK"
+  exec 7>"$MERK/wechsel.lock"
+  flock -n 7 || fehler "Es läuft schon ein Wechsel." "A switch is already in progress."
+fi
+
+case "$BEFEHL" in
+  status)
+    msg "Gewählt: $(gewaehlt)" "Selected: $(gewaehlt)"
+    if eingerichtet; then
+      msg "Serpantinum $VERSION ist eingerichtet." "Serpantinum $VERSION is set up."
+    else
+      msg "Serpantinum ist nicht eingerichtet." "Serpantinum is not set up."
+    fi
+    ;;
+  serpantinum)
+    im_desktop || fehler "Bitte im laufenden Desktop starten, nicht in der Textkonsole." \
+      "Please run this inside the desktop, not on the text console."
+    if ! eingerichtet; then
+      if laeuft; then serp serpantinumd stop >/dev/null 2>&1 || true; fi
+      einrichten
+    fi
+    wechsle
+    ;;
+  boot) # beim Anmelden, aufgerufen von OrchardShortcuts.qml
+    [ "$(gewaehlt)" = serpantinum ] || exit 0
+    if ! im_desktop || ! eingerichtet; then
+      merke caelestia
+      exit 0
+    fi
+    wechsle
+    ;;
+  caelestia | orchard) zurueck ;;
+  entfernen | remove)
+    if [ "$(gewaehlt)" = serpantinum ] || laeuft; then zurueck; fi
+    rm -rf "$ZIEL" "$ZIEL.neu"
+    msg "Serpantinum ist gelöscht. Deine Einstellungen liegen noch in $(dirname "$SERP_CONF"), die Pakete bleiben installiert." \
+      "Serpantinum is deleted. Your settings are still in $(dirname "$SERP_CONF"), the packages stay installed."
+    ;;
+esac

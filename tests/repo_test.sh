@@ -67,7 +67,7 @@ for r in README.md README.de.md; do
   for ziel in docs/arch-installation.md docs/testing.md CONTRIBUTING.md CREDITS.md LICENSE; do
     assert_eq "$r verlinkt $ziel" "ja" "$(nennt "$ROOT/$r" "($ziel)")"
   done
-  for wort in orchard-style orchard-apps orchard-wallpapers uninstall.sh zuruecksetzen.sh; do
+  for wort in orchard-style orchard-apps orchard-wallpapers orchard-shell uninstall.sh zuruecksetzen.sh; do
     assert_eq "$r nennt $wort" "ja" "$(nennt "$ROOT/$r" "$wort")"
   done
 done
@@ -95,7 +95,23 @@ if grep -qF 'source: Qt.resolvedUrl("DesktopIcons.qml")' "$ROOT/shell/modules/ba
 else
   assert_eq "Background.qml lädt DesktopIcons per source (Fehler bleibt im Loader)" "ja" "nein"
 fi
+# Eigene QML-Dateien von Orchard (DesktopIcons, Leiste, Dock, Karussell, Einstellungsseite)
+NEU=("$DI" "$OC" "$ROOT/shell/modules/nexus/pages/OrchardPage.qml" "$ROOT"/shell/modules/orchard/*.qml)
+assert_eq "eigene QML-Dateien vorhanden" "ja" "$([ "${#NEU[@]}" -ge 9 ] && echo ja || echo "nein (${#NEU[@]})")"
+for m in TopBar Dock Carousel OrchardShortcuts; do
+  assert_eq "shell.qml lädt $m per Loader (Fehler bleibt im Loader)" "ja" "$(nennt "$ROOT/shell/shell.qml" "Qt.resolvedUrl(\"modules/orchard/$m.qml\")")"
+done
+SH="$ROOT/shell/assets/shaders/orchard-transition.frag"
+assert_file "$SH"
+assert_file "$SH.qsb"
+assert_eq "Übergangs-Shader nennt Serpantinum" "ja" "$(nennt "$SH" "Serpantinum")"
 if command -v jq >/dev/null 2>&1; then
+  # Die Vorgaben stehen in orchard.json und in OrchardConfig.qml; jeder Schlüssel muss dort vorkommen.
+  fehlend=""
+  while IFS= read -r k; do
+    grep -qE "property [A-Za-z<>]+ $k(:|\$)" "$OC" || grep -qE "(^|[^A-Za-z])$k *:" "$OC" || fehlend="$fehlend $k"
+  done < <(jq -r 'to_entries[] | .key, (.value | keys[])' "$OJ")
+  assert_eq "orchard.json: nur Schlüssel, die OrchardConfig.qml kennt" "" "$fehlend"
   assert_eq "orchard.json: gültiges JSON mit 4 Schlüsseln" "enabled iconSize path showHidden" \
     "$(jq -r '.desktopIcons | keys | join(" ")' "$OJ" 2>/dev/null)"
   assert_eq "orchard.json: Standardwerte" "true ~/Desktop 56 false" \
@@ -103,7 +119,7 @@ if command -v jq >/dev/null 2>&1; then
 else
   echo "Hinweis: jq nicht installiert – orchard.json-Prüfung übersprungen"
 fi
-for f in "$DI" "$OC"; do
+for f in "${NEU[@]}"; do
   if grep -qF "Orchard-Ergänzung zu Caelestia (GPL-3.0); dieses Repo: AGPL-3.0" "$f" 2>/dev/null; then
     assert_eq "Lizenz-Kopf in $(basename "$f")" "ja" "ja"
   else
@@ -118,8 +134,8 @@ fi
 assert_eq "styles/: keine Apple-Schriften, -Bilder oder -Symbole" "" \
   "$(find "$ROOT/styles" -type f ! -name '*.json' ! -name '*.lua' ! -name '*.txt' ! -name '.DS_Store'; grep -rliE 'SF Pro|SF Mono|San Francisco|New York' "$ROOT/styles")"
 if command -v qmllint >/dev/null 2>&1; then
-  qmllint "$DI" "$OC" >/dev/null 2>&1
-  assert_eq "qmllint auf neue QML-Dateien" "0" "$?"
+  # Quickshell und Caelestia fehlen außerhalb von Arch, deshalb zählen nur Syntaxfehler.
+  assert_eq "qmllint: keine Syntaxfehler in eigenen QML-Dateien" "" "$(qmllint "${NEU[@]}" 2>&1 | grep -iE '\[syntax|^Error')"
 else
   echo "Hinweis: qmllint nicht installiert – übersprungen"
 fi
@@ -174,6 +190,7 @@ EIGENE=()
 while IFS= read -r -d '' f; do
   case "$f" in
     shell/modules/background/Background.qml | shell/modules/background/DesktopIcons.qml | shell/services/OrchardConfig.qml) ;;
+    shell/modules/orchard/* | shell/modules/nexus/pages/OrchardPage.qml | shell/assets/shaders/orchard-transition.frag) ;;
     shell/*) continue ;;
   esac
   if [ -f "$ROOT/$f" ]; then EIGENE+=("$ROOT/$f"); fi

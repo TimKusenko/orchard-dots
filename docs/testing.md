@@ -189,3 +189,28 @@ Zurück:
 ```
 
 - [ ] Alles sieht aus wie vor dem Stil (Schrift, Farben, Fenster). Danach wieder `orchard-style apple`, falls er gefällt.
+
+## 10. Menüleiste, Dock, Karussell
+
+- [ ] Oben liegt die Menüleiste, links ist Caelestias Leiste weg. Fenster und Desktop-Symbole beginnen darunter.
+- [ ] Das Frucht-Symbol öffnet das Menü, ein zweiter Klick schließt es. Jeder Menüpunkt tut, was er sagt.
+- [ ] Die Symbole rechts öffnen Caelestias Bereiche. Auch wenn gerade einer offen ist, reagiert die Leiste auf Klicks.
+- [ ] Dock: Symbole vergrößern sich ohne Ruckeln unter der Maus. Klick startet oder holt nach vorne, Rechtsklick öffnet das Menü direkt über dem Symbol.
+- [ ] Im Vollbild (Video) sind Leiste und Dock weg.
+- [ ] Einstellungen → Orchard: jeden Schalter einmal umlegen, es wirkt sofort und bleibt nach dem Abmelden.
+- [ ] Karussell: blättern, tippen, Eingabe. Der Übergang läuft flüssig. Einstellung „Zufällig“ mehrmals ausprobieren.
+
+## 11. Serpantinum
+
+```
+~/.local/bin/orchard-shell serpantinum
+```
+
+- [ ] Es fragt nach, lädt, und danach erscheint Serpantinum statt Orchard. Keine zweite Leiste.
+- [ ] Super+D (Launcher), Super+H (Einstellungen), Super+Eingabe (Terminal), Lautstärke- und Helligkeitstasten gehen.
+- [ ] Super+L sperrt, und das eigene Passwort entsperrt wieder. **Vorher** wissen, wie man mit Strg+Alt+F3 in die Text-Konsole kommt.
+- [ ] Super+Strg+Alt+O bringt Orchard mit allen gewohnten Tasten zurück.
+- [ ] Mit Serpantinum ab- und wieder anmelden: Serpantinum kommt wieder.
+- [ ] RAM in beiden vergleichen (Abschnitt 2).
+
+Klappt etwas nicht: `cat ~/.local/state/orchard/serpantinum.log`

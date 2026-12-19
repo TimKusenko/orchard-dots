@@ -7,8 +7,8 @@ Copyright (C) 2026 TimKusenko. Orchard is licensed under the AGPL-3.0, see [LICE
 - Source: https://github.com/caelestia-dots/shell
 - Licence: GPL-3.0, text in `shell/LICENSE`
 - Included: the shell **v2.6.0**, without four of its images, as a `git subtree` in `shell/`. Its C++ plugin is installed separately by the AUR package `caelestia-shell`.
-- Changed by Orchard: `shell/modules/background/Background.qml` loads the desktop icons. The file stays under the GPL-3.0.
-- Added by Orchard under the AGPL-3.0: `shell/modules/background/DesktopIcons.qml` and `shell/services/OrchardConfig.qml`. Section 13 of both licences allows this combination.
+- Changed by Orchard, still under the GPL-3.0: `shell/shell.qml`, `shell/components/widgets/WallpaperImpl.qml` and, in `shell/modules/`, `background/Background.qml`, `drawers/ContentWindow.qml`, `drawers/Exclusions.qml`, `nexus/PageRegistry.qml` and `nexus/PageCompRegistry.qml`. They load Orchard's parts, leave room for them and play the wallpaper transitions.
+- Added by Orchard under the AGPL-3.0: `shell/modules/orchard/` (menu bar, dock, carousel, menus), `shell/modules/nexus/pages/OrchardPage.qml`, `shell/modules/background/DesktopIcons.qml`, `shell/services/OrchardConfig.qml` and `shell/assets/shaders/`. Section 13 of both licences allows this combination.
 
 The Caelestia shell itself contains these third-party parts:
 
@@ -27,11 +27,12 @@ Four images in `shell/assets/` are **not** from Caelestia: `wallpaper.webp`, `bo
 - Licence: GPL-3.0
 - Included: the names of the colour keys in `tests/farbschema-schluessel.txt`, without colour values. The colours in `styles/apple/schemes/` are Orchard's own.
 
-## Serpantinum (no files included yet)
+## Serpantinum (one shader adapted, the shell is downloaded)
 
 - Source: https://github.com/ilyamiro/serpantinum
 - Licence: AGPL-3.0
-- Included: nothing so far. Parts of it are planned, see the roadmap in the README.
+- Included: `shell/assets/shaders/orchard-transition.frag` (and its compiled `.qsb`) is adapted from Serpantinum's `wallpaper_transition.frag`. The wallpaper carousel in `shell/modules/orchard/Carousel.qml` follows the idea of its wallpaper picker, with its own code.
+- Downloaded, never included: `orchard-shell` fetches Serpantinum **v2.7.4** and its helper programs [serpantinum-core](https://github.com/ilyamiro/serpantinum-core) 0.12.0, [serpantinum-audio](https://github.com/ilyamiro/serpantinum-audio) 0.4.2 and [serpantinum-gamma](https://github.com/ilyamiro/serpantinum-gamma) 0.7.1 (all AGPL-3.0) from their GitHub pages, and checks the commit and the SHA-256 checksums.
 
 ## Serpantinum wallpapers (downloaded, never included)
 

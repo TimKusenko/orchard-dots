@@ -17,7 +17,7 @@ hilfe() {
 sprache() { case "$(hilfe "$@")" in Aufruf:*) echo de ;; Usage:*) echo en ;; *) echo unklar ;; esac; }
 
 for s in install.sh uninstall.sh zuruecksetzen.sh dev/sync.sh dev/upstream-update.sh \
-  home/.local/bin/orchard-wallpapers home/.local/bin/orchard-apps home/.local/bin/orchard-style; do
+  home/.local/bin/orchard-wallpapers home/.local/bin/orchard-apps home/.local/bin/orchard-style home/.local/bin/orchard-shell; do
   assert_eq "$s: ORCHARD_LANG=en" "en" "$(sprache "$s" ORCHARD_LANG=en)"
   assert_eq "$s: ORCHARD_LANG=de" "de" "$(sprache "$s" ORCHARD_LANG=de)"
   assert_eq "$s: LANG=de_DE.UTF-8" "de" "$(sprache "$s" LANG=de_DE.UTF-8)"
@@ -44,7 +44,7 @@ Zeilen" \
 PROBE
 assert_eq "Prüfer findet fehlende Argumente" "3: fehler (1)|4: msg (1)|7: falsch (1)|geprüft: 5|" "$(pruefe "$TMP/probe.sh" | tr '\n' '|')"
 for s in install.sh uninstall.sh zuruecksetzen.sh dev/sync.sh dev/upstream-update.sh \
-  home/.local/bin/orchard-wallpapers home/.local/bin/orchard-apps home/.local/bin/orchard-style; do
+  home/.local/bin/orchard-wallpapers home/.local/bin/orchard-apps home/.local/bin/orchard-style home/.local/bin/orchard-shell; do
   aus="$(pruefe "$ROOT/$s")"
   assert_eq "$s: alle Meldungen zweisprachig" "" "$(printf '%s\n' "$aus" | grep -v '^geprüft')"
   # Gegenprobe: Der Prüfer sieht so viele Aufrufe, wie Zeilen mit einem Aufruf da sind.

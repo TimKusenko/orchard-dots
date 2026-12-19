@@ -72,6 +72,7 @@
     "rounding": 22
   },
   "bar": {
+    "persistent": false,
     "clock": {
       "showDate": true
     }

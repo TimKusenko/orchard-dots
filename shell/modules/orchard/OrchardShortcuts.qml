@@ -1,7 +1,7 @@
 // Orchard-Ergänzung zu Caelestia (GPL-3.0); dieses Repo: AGPL-3.0
 // Tastenkürzel und Befehle für die Orchard-Module. Beim Anmelden startet es außerdem
 // Serpantinum, wenn das zuletzt mit orchard-shell gewählt wurde.
-//   hl.bind("SUPER + B", hl.dsp.global("caelestia:orchardWallpapers"))
+//   hl.bind("SUPER + CTRL + W", hl.dsp.global("caelestia:orchardWallpapers"))
 //   caelestia shell orchard wallpapers
 import QtQuick
 import Quickshell

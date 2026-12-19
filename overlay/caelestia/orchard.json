@@ -4,5 +4,31 @@
     "path": "~/Desktop",
     "iconSize": 56,
     "showHidden": false
+  },
+  "topBar": {
+    "enabled": true,
+    "height": 30,
+    "showTitle": true,
+    "showWorkspaces": true,
+    "showTray": true,
+    "showSeconds": false
+  },
+  "dock": {
+    "enabled": true,
+    "iconSize": 44,
+    "magnification": true,
+    "autoHide": false,
+    "showRunning": true,
+    "pinned": [
+      "thunar",
+      "firefox",
+      "google-chrome",
+      "chromium",
+      "foot"
+    ]
+  },
+  "wallpaper": {
+    "transition": "circle",
+    "duration": 900
   }
 }

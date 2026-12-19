@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Orchard ist eine Desktop-Einrichtung (Dotfiles) für Arch Linux mit [Hyprland](https://hypr.land). Es baut auf der [Caelestia-Shell](https://github.com/caelestia-dots/shell) auf und ergänzt einen ruhigen, an macOS angelehnten Stil, Desktop-Symbole, eine Programm-Auswahl und Skripte zum Sichern und Zurücksetzen.
+Orchard ist eine Desktop-Einrichtung (Dotfiles) für Arch Linux mit [Hyprland](https://hypr.land). Es baut auf der [Caelestia-Shell](https://github.com/caelestia-dots/shell) auf und ergänzt einen ruhigen, an macOS angelehnten Stil, eine Menüleiste, ein Dock, Desktop-Symbole, eine Programm-Auswahl und Skripte zum Sichern und Zurücksetzen.
 
 ## Stand
 
@@ -13,12 +13,17 @@ Bekannte Grenzen:
 - Das Apple-Farbschema nutzt als Schema-Namen einen absoluten Pfad. Das ist bei der Caelestia-CLI nicht dokumentiert, eine spätere Version könnte es also kaputt machen.
 - Nach einer Installation aus der Text-Konsole bekommen die Fensterrahmen die neuen Farben erst, wenn du im Desktop einmal `~/.local/bin/orchard-style apple` ausführst.
 - Das Deinstallieren stellt Dateien, die die Caelestia-CLI selbst erzeugt (etwa Farben für GTK, Qt und Terminals), nicht Byte für Byte wieder her.
+- Menüleiste, Dock, Karussell und der Wechsel zu Serpantinum sind bisher nur mit Attrappen ausprobiert, nie in einem laufenden Hyprland.
 - Screenshots gibt es noch nicht.
 
 ## Funktionen
 
 - **Caelestia als Grundlage:** ein Fork der Caelestia-Shell v2.6.0 mit Leiste, Launcher, Dashboard und Einstellungen.
 - **Apple-Stil:** Schrift Inter, runde Ecken, Glas, Animationen ohne Überschwingen, helle und dunkle Farben, drei Leistungsstufen.
+- **Menüleiste und Dock:** oben eine Leiste mit Menü, Fenstertitel, Arbeitsflächen, Programmsymbolen und Uhr, unten ein Dock mit Vergrößerung.
+- **Bilder-Karussell:** Hintergrundbilder im Vollbild durchblättern, mit Übergängen nach dem Vorbild von Serpantinum.
+- **Serpantinum auf Wunsch:** `orchard-shell` wechselt zur originalen Serpantinum-Oberfläche und zurück.
+- **Einstellungsseite:** „Orchard“ im Einstellungsfenster, für Leiste, Dock, Übergänge und Symbole.
 - **Desktop-Symbole:** der Inhalt von `~/Desktop` auf dem Hintergrundbild.
 - **Programm-Auswahl:** aus 19 Programmen wählen und alle auf einmal installieren.
 - **Hintergrundbilder:** lädt die Serpantinum-Sammlung und prüft ihre Prüfsumme.
@@ -120,6 +125,43 @@ Nimm `sparsam` auf älteren Rechnern oder wenn Animationen ruckeln.
 - Ein neues Hintergrundbild ändert die Apple-Farben nicht. Farben passend zum Bild: `caelestia scheme set -n dynamic`.
 - Andere Farbschemata kannst du im Launcher wählen. `apple` steht dort nicht in der Liste; zurück geht es mit `orchard-style apple`.
 
+## Menüleiste, Dock und Einstellungen
+
+- **Menüleiste:** Das Frucht-Symbol links öffnet ein Menü mit Einstellungen, allen Programmen, Hintergrundbild, Sperren und Abmelden. Die Symbole rechts öffnen Caelestias Bereiche. Scrollen auf dem Lautsprecher ändert die Lautstärke.
+- **Dock:** Ein Klick startet das Programm oder holt sein Fenster nach vorne. Ein Rechtsklick heftet es an oder löst es und schließt Fenster. Nicht installierte Programme erscheinen nicht.
+- **Einstellungen:** im Menü „Systemeinstellungen …“ wählen, dann die Seite „Orchard“. Änderungen gelten sofort und stehen in `~/.config/caelestia/orchard.json`.
+
+```json
+{
+  "desktopIcons": {"enabled": true, "path": "~/Desktop", "iconSize": 56, "showHidden": false},
+  "topBar": {"enabled": true, "height": 30, "showTitle": true, "showWorkspaces": true, "showTray": true, "showSeconds": false},
+  "dock": {"enabled": true, "iconSize": 44, "magnification": true, "autoHide": false, "showRunning": true, "pinned": ["thunar", "firefox", "google-chrome", "chromium", "foot"]},
+  "wallpaper": {"transition": "circle", "duration": 900}
+}
+```
+
+Das sind die Standardwerte, sie gelten auch für fehlende Schlüssel. `transition` kann `caelestia`, `random`, `fade`, `split`, `circle`, `wipe`, `paint`, `wave`, `blinds`, `clock`, `hexagon` oder `ink` sein.
+
+Der Apple-Stil blendet Caelestias Leiste links aus, weil die Menüleiste sie ersetzt. Siehst du nach einem Update noch beide, schalte sie auf der Einstellungsseite aus („Caelestias Leiste links“).
+
+## Serpantinum
+
+```
+~/.local/bin/orchard-shell serpantinum   # zu Serpantinum wechseln
+~/.local/bin/orchard-shell caelestia     # zurück zu Orchard
+~/.local/bin/orchard-shell status
+~/.local/bin/orchard-shell entfernen     # den Download löschen
+```
+
+Damit läuft das originale [Serpantinum](https://github.com/ilyamiro/serpantinum) v2.7.4 mit eigener Leiste, Dock, Launcher, Widgets, Sperrbildschirm, Einstellungen und Tasten **anstelle von** Caelestia. Es läuft immer nur eine der beiden Oberflächen, das spart Speicher. Derselbe Punkt steht auch im Menü der Menüleiste.
+
+- Beim ersten Mal fragt es nach und lädt dann rund 100 MB (rund 280 MB auf der Platte) und fehlende Pakete aus den Arch-Quellen. Die Version ist fest, ihre Prüfsummen werden geprüft. Serpantinums eigenes Installations- und Update-Programm läuft nie. Nötig ist ein x86_64-Rechner.
+- **Zurück zu Orchard: Super+Strg+Alt+O.** Aus der Text-Konsole geht auch `orchard-shell caelestia`.
+- Die Wahl bleibt nach dem nächsten Anmelden. Startet Serpantinum nicht, kommt von selbst wieder Orchard. Das Protokoll ist `~/.local/state/orchard/serpantinum.log`.
+- Als Terminal dient dort `foot`, als Dateimanager `thunar`. Super+H öffnet Serpantinums Einstellungen, Super+D seinen Launcher. Seine Einstellungen liegen in `~/.config/serpantinum/` und werden nie überschrieben.
+- `~/.config/hypr/` bleibt unberührt. Serpantinums Tasten gelten nur, bis du zurückwechselst oder Hyprland seine Konfiguration neu lädt. Sind sie weg, noch einmal `orchard-shell serpantinum` ausführen.
+- Das Wetter in Serpantinum fragt deinen ungefähren Standort über die IP-Adresse ab.
+
 ## Programme
 
 `orchard-apps` zeigt ein Menü mit Browsern, Chat-, Medien-, Büro- und anderen Programmen und installiert deine Auswahl. Pakete aus den Arch-Repos kommen per `sudo pacman`, Pakete aus dem AUR per `yay`.
@@ -142,19 +184,19 @@ Mit `--ja` fragen pacman und yay nicht nach. Die Liste steht in `packages/apps.t
 ~/.local/bin/orchard-wallpapers --ziel ~/Bilder  # anderer Ordner
 ```
 
-Deine eigenen Bilder bleiben, wie sie sind. Die Sammlung hat keine Lizenz. Deshalb liegt sie nie in diesem Repo, und die Rechte bleiben bei den Urhebern. Ein Bild auswählen: im Launcher `>wallpaper` tippen.
+Deine eigenen Bilder bleiben, wie sie sind. Die Sammlung hat keine Lizenz. Deshalb liegt sie nie in diesem Repo, und die Rechte bleiben bei den Urhebern. Ein Bild auswählen: das Karussell im Menü oder Dock öffnen oder im Launcher `>wallpaper` tippen.
+
+Im Karussell blättern die Pfeiltasten oder das Mausrad, Tippen sucht nach dem Namen, Eingabe übernimmt, Esc schließt. Für eine eigene Taste diese Zeile in `~/.config/caelestia/hypr-user.lua` eintragen:
+
+```lua
+hl.bind("SUPER + CTRL + W", hl.dsp.global("caelestia:orchardWallpapers"))
+```
 
 ## Desktop-Symbole
 
 Orchard zeigt den Inhalt von `~/Desktop` auf dem Hintergrundbild des ersten Bildschirms, Ordner zuerst. Ein Klick markiert, ein Doppelklick öffnet die Datei mit `xdg-open`. Neue Dateien erscheinen ohne Neustart. Fenster liegen immer über den Symbolen.
 
-Die Einstellungen stehen in `~/.config/caelestia/orchard.json`:
-
-```json
-{"desktopIcons": {"enabled": true, "path": "~/Desktop", "iconSize": 56, "showHidden": false}}
-```
-
-Das sind auch die Standardwerte, falls die Datei oder ein Schlüssel fehlt. `iconSize` geht von 16 bis 256. `"enabled": false` schaltet die Symbole ab.
+Die Einstellungen stehen auf der Seite „Orchard“ und unter `desktopIcons` in der [`orchard.json`](#menüleiste-dock-und-einstellungen). `iconSize` geht von 16 bis 256. `"enabled": false` schaltet die Symbole ab.
 
 ## Anpassen
 
@@ -163,7 +205,7 @@ Das sind auch die Standardwerte, falls die Datei oder ein Schlüssel fehlt. `ico
 | `~/.config/caelestia/shell.json` | Einstellungen der Shell; ihr Einstellungsfenster schreibt auch hierhin | bleibt |
 | `~/.config/caelestia/shell-tokens.json` | Maße und Animationskurven, vom Stil angelegt | bleibt |
 | `~/.config/caelestia/hypr-vars.lua` | Hyprland-Werte wie Abstände, Ecken, Weichzeichner und Schatten | bleibt |
-| `~/.config/caelestia/orchard.json` | Desktop-Symbole | bleibt |
+| `~/.config/caelestia/orchard.json` | Menüleiste, Dock, Übergänge, Desktop-Symbole | bleibt |
 | `~/.config/caelestia/hypr-user.lua` | deine eigenen Hyprland-Anweisungen | bleibt |
 | `~/.config/quickshell/caelestia/` | Code der Shell | **wird ersetzt** |
 | `~/.config/hypr/` | gehört Caelestia, nicht bearbeiten | Orchard schreibt dort nicht |
@@ -188,6 +230,7 @@ Das aktualisiert Orchard, nicht deine Pakete. Die Pakete von Caelestia aktualisi
 |------|--------|
 | Nur den Stil zurücknehmen | `~/.local/bin/orchard-style standard` |
 | Orchard entfernen, Caelestia behalten | `bash ~/.local/share/orchard-dots/uninstall.sh` |
+| Serpantinum löschen | `~/.local/bin/orchard-shell entfernen` (vor `uninstall.sh`) |
 | Ganz `~/.config` von vor Orchard zurückholen | `bash ~/.local/share/orchard-dots-backup/zuruecksetzen.sh` |
 
 **`uninstall.sh`** stellt die Dateien wieder her, die Orchard ersetzt hat, und entfernt die, die dazugekommen sind. Weicht eine Einstellungsdatei, der Shell-Ordner oder ein Werkzeug in `~/.local/bin/` von Orchards Fassung ab, wird es in `~/.local/share/orchard-dots-backup/entfernt-<Zeitpunkt>/` aufgehoben. Pakete, Hintergrundbilder und Sicherungen bleiben. `--dry-run` zeigt nur die Schritte.
@@ -204,6 +247,7 @@ Das aktualisiert Orchard, nicht deine Pakete. Die Pakete von Caelestia aktualisi
 |---------|-----------|
 | Schwarzer Bildschirm oder der Desktop startet nicht | Strg+Alt+F3, anmelden, `zuruecksetzen.sh` wie oben ausführen, dann `reboot` |
 | Die Shell läuft nicht | `caelestia shell -d` |
+| Serpantinum erscheint nicht | `~/.local/bin/orchard-shell caelestia`, auch aus der Text-Konsole |
 | Etwas sieht falsch aus | `caelestia shell -l \| tail -n 50` zeigt das Log der Shell, `hyprctl configerrors` Fehler in den Hyprland-Einstellungen |
 | Fensterrahmen haben die alten Farben | im Desktop `~/.local/bin/orchard-style apple` ausführen |
 | Animationen ruckeln | `~/.local/bin/orchard-style apple --leistung sparsam` |
@@ -223,7 +267,7 @@ Ideen, Fehlerberichte und Tests auf echter Hardware sind willkommen. [CONTRIBUTI
 | `shell/` | Fork der Caelestia-Shell (`git subtree`, v2.6.0) |
 | `overlay/` | Dateien für `~/.config/caelestia/` |
 | `styles/` | Stile für `orchard-style` |
-| `home/.local/bin/` | die Werkzeuge `orchard-apps`, `orchard-style` und `orchard-wallpapers` |
+| `home/.local/bin/` | die Werkzeuge `orchard-apps`, `orchard-shell`, `orchard-style` und `orchard-wallpapers` |
 | `packages/` | Paketliste und Programmliste |
 | `dev/` | Live-Sync und Upstream-Update |
 | `docs/` | Arch-Installation und Prüfliste |
@@ -233,9 +277,7 @@ Ideen, Fehlerberichte und Tests auf echter Hardware sind willkommen. [CONTRIBUTI
 
 Geplant, noch nicht vorhanden:
 
-- Bilderkarussell und Übergänge aus Serpantinum
-- obere Leiste und Dock im macOS-Stil
-- eine eigene Einstellungs-App für Orchard
+- Bildschirmfotos und Korrekturen aus den ersten Tests auf echter Hardware
 
 ## Lizenz und Credits
 
