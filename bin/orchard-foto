@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# orchard-foto bereich|ganz – Bildschirmfoto nach ~/Pictures/Screenshots und in die Zwischenablage.
+set -euo pipefail
+ordner="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")/Screenshots"
+mkdir -p "$ordner"
+ziel="$ordner/$(date +%Y-%m-%d_%H-%M-%S).png"
+case "${1:-bereich}" in
+  bereich)
+    bereich="$(slurp -d)" || exit 0 # mit Esc abgebrochen
+    grim -g "$bereich" "$ziel"
+    ;;
+  ganz) grim "$ziel" ;;
+  *)
+    echo "orchard-foto bereich|ganz" >&2
+    exit 64
+    ;;
+esac
+wl-copy --type image/png <"$ziel"
+notify-send -i "$ziel" "${ziel##*/}" "$ordner" 2>/dev/null || true

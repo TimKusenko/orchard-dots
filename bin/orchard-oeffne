@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# orchard-oeffne terminal|dateien|browser – öffnet das erste vorhandene Programm dieser Art.
+set -uo pipefail
+case "${1:-}" in
+  terminal) liste="${TERMINAL:-} kitty foot ghostty alacritty konsole gnome-terminal xterm" ;;
+  dateien) liste="dolphin nautilus thunar nemo pcmanfm-qt" ;;
+  browser)
+    if command -v xdg-settings >/dev/null 2>&1; then
+      standard="$(xdg-settings get default-web-browser 2>/dev/null)"
+      if [ -n "$standard" ] && command -v gtk-launch >/dev/null 2>&1 && gtk-launch "${standard%.desktop}" 2>/dev/null; then exit 0; fi
+    fi
+    liste="firefox chromium google-chrome-stable brave zen-browser"
+    ;;
+  *)
+    echo "orchard-oeffne terminal|dateien|browser" >&2
+    exit 64
+    ;;
+esac
+for p in $liste; do
+  command -v "$p" >/dev/null 2>&1 && exec "$p"
+done
+command -v notify-send >/dev/null 2>&1 && notify-send "Orchard" "Kein Programm gefunden / no app found: $1"
+exit 1

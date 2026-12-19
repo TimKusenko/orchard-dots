@@ -1,0 +1,17 @@
+[
+  { "id": "suche", "taste": "SUPER + Space", "art": "flaeche", "ziel": "suche", "de": "Suche öffnen", "en": "Open search" },
+  { "id": "schnellzugriff", "taste": "SUPER + A", "art": "flaeche", "ziel": "schnellzugriff", "de": "Schnellzugriff öffnen", "en": "Open quick access" },
+  { "id": "bilder", "taste": "SUPER + W", "art": "flaeche", "ziel": "bilder", "de": "Hintergrundbild wählen", "en": "Choose wallpaper" },
+  { "id": "einstellungen", "taste": "SUPER + I", "art": "flaeche", "ziel": "einstellungen", "de": "Einstellungen öffnen", "en": "Open settings" },
+  { "id": "ausschalten", "taste": "CTRL + ALT + Delete", "art": "flaeche", "ziel": "ausschalten", "de": "Ausschalten, Neustart, Abmelden", "en": "Power menu" },
+  { "id": "sperren", "taste": "SUPER + L", "art": "befehl", "ziel": "qs -c orchard ipc call sperre sperren", "de": "Bildschirm sperren", "en": "Lock the screen" },
+  { "id": "terminal", "taste": "SUPER + Return", "art": "befehl", "ziel": "orchard-oeffne terminal", "de": "Terminal öffnen", "en": "Open terminal" },
+  { "id": "dateien", "taste": "SUPER + E", "art": "befehl", "ziel": "orchard-oeffne dateien", "de": "Dateien öffnen", "en": "Open files" },
+  { "id": "browser", "taste": "SUPER + B", "art": "befehl", "ziel": "orchard-oeffne browser", "de": "Browser öffnen", "en": "Open browser" },
+  { "id": "bildschirmfoto", "taste": "Print", "art": "befehl", "ziel": "orchard-foto bereich", "de": "Bereich fotografieren", "en": "Screenshot of an area" },
+  { "id": "bildschirmfoto-ganz", "taste": "SHIFT + Print", "art": "befehl", "ziel": "orchard-foto ganz", "de": "Ganzen Bildschirm fotografieren", "en": "Screenshot of the whole screen" },
+  { "id": "schliessen", "taste": "SUPER + Q", "art": "fenster", "ziel": "schliessen", "de": "Fenster schließen", "en": "Close window" },
+  { "id": "vollbild", "taste": "SUPER + F", "art": "fenster", "ziel": "vollbild", "de": "Vollbild an/aus", "en": "Toggle fullscreen" },
+  { "id": "schweben", "taste": "SUPER + V", "art": "fenster", "ziel": "schweben", "de": "Fenster schweben lassen", "en": "Toggle floating" },
+  { "id": "teilung", "taste": "SUPER + J", "art": "fenster", "ziel": "teilung", "de": "Teilung drehen", "en": "Rotate the split" }
+]

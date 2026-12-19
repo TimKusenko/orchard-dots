@@ -1,0 +1,33 @@
+-- Spielt hyprland.lua mit einer Attrappe von hl durch und gibt aus, was gesetzt wurde.
+-- Aufruf: lua hypr_attrappe.lua <hyprland.lua> <wurzel für /etc>
+local datei, wurzel = arg[1], arg[2]
+local echt = io.open
+io.open = function(p, m)
+    if p:sub(1, 5) == "/etc/" then p = wurzel .. p end
+    return echt(p, m)
+end
+local function flach(v, name)
+    if type(v) == "table" then
+        for k, w in pairs(v) do flach(w, name .. "." .. tostring(k)) end
+    else
+        print("config" .. name .. "=" .. tostring(v))
+    end
+end
+local function kette(name)
+    return setmetatable({}, {
+        __index = function(_, k) return kette(name .. "." .. k) end,
+        __call = function(_, a) return name .. "(" .. (type(a) == "string" and a or "") .. ")" end,
+    })
+end
+hl = {
+    config = function(t) flach(t, "") end,
+    bind = function(taste, tat)
+        if type(taste) ~= "string" or taste:find("KAPUTT") then error("ungültige Taste") end
+        print("bind " .. taste .. " => " .. tostring(tat))
+    end,
+    on = function(_, f) f() end,
+    exec_cmd = function(c) print("exec " .. c) end,
+    dsp = kette("dsp"),
+}
+for _, n in ipairs({ "env", "monitor", "curve", "animation", "gesture", "layer_rule", "window_rule" }) do hl[n] = function() end end
+dofile(datei)

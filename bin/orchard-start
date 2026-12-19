@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Startet die Shell und startet sie neu, wenn sie abstürzt. Wird von Hyprland aufgerufen.
+# Stürzt sie fünfmal kurz nach dem Start ab, hört das Skript auf: Dann hilft Strg+Alt+T
+# (Terminal) und das Protokoll in ~/.local/state/orchard/shell.log.
+set -uo pipefail
+
+zustand="${XDG_STATE_HOME:-$HOME/.local/state}/orchard"
+mkdir -p "$zustand"
+exec 9>"$zustand/start.lock"
+flock -n 9 || exit 0
+
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP \
+  HYPRLAND_INSTANCE_SIGNATURE XDG_SESSION_TYPE PATH 9>&- 2>/dev/null || true
+
+kurz=0
+while :; do
+  anfang=$SECONDS
+  qs -c orchard >"$zustand/shell.log" 2>&1 9>&-
+  rc=$?
+  [ "$rc" -eq 0 ] && break # gewollt beendet
+  [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && ! hyprctl version >/dev/null 2>&1 && break
+  cp "$zustand/shell.log" "$zustand/shell-absturz.log"
+  if [ $((SECONDS - anfang)) -lt 15 ]; then kurz=$((kurz + 1)); else kurz=0; fi
+  [ "$kurz" -ge 5 ] && exit 1
+  sleep "$kurz"
+done

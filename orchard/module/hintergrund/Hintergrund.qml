@@ -62,19 +62,9 @@ PanelWindow {
         laeuft = true;
         lauf.restart();
     }
+    // x: Achse bzw. Kachelgröße (Waben), y: Richtung 0–3, z: Zufallswert.
     function _werte(name) {
-        const z = Math.random;
-        switch (name) {
-        case "teilen":
-            return Qt.vector4d(z() < 0.5 ? 0 : 1, 0, 0, 0);
-        case "wischen":
-        case "welle":
-            return Qt.vector4d(Math.floor(z() * 8), 0.06, 3, 0);
-        case "streifen":
-            return Qt.vector4d(Math.floor(z() * 4), 12, 0, 0);
-        default:
-            return Qt.vector4d(0, 0, z() * 10, 0);
-        }
+        return Qt.vector4d(name === "waben" ? 80 : Math.round(Math.random()), Math.floor(Math.random() * 4), Math.random() * 10, 0);
     }
     function fertig() {
         const alt = vorn;
