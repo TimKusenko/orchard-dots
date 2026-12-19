@@ -29,6 +29,20 @@ Singleton {
     onWerteChanged: verzug.restart()
     onTastenChanged: verzug.restart()
 
+    // Andere Programme (GTK, Browser, Qt über das Portal) folgen hell und dunkel.
+    readonly property bool dunkel: Optik.dunkel
+    onDunkelChanged: programme.restart()
+    Timer {
+        id: programme
+        interval: 400
+        running: true
+        onTriggered: {
+            const d = wurzel.dunkel;
+            for (const [k, w] of [["color-scheme", d ? "prefer-dark" : "prefer-light"], ["gtk-theme", d ? "Adwaita-dark" : "Adwaita"], ["icon-theme", d ? "Papirus-Dark" : "Papirus"]])
+                Quickshell.execDetached(["gsettings", "set", "org.gnome.desktop.interface", k, w]);
+        }
+    }
+
     Timer {
         id: verzug
         interval: 500

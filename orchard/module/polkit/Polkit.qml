@@ -32,8 +32,8 @@ Scope {
             function sende() {
                 if (!ablauf?.isResponseRequired)
                     return;
-                ablauf.submit(feld.text);
-                feld.text = "";
+                ablauf.submit(passwort.text);
+                passwort.text = "";
             }
             Item {
                 anchors.centerIn: parent
@@ -81,19 +81,21 @@ Scope {
                         text: fenster.ablauf?.actionId ?? ""
                     }
                     Suchfeld {
-                        id: feld
+                        id: passwort
                         Layout.fillWidth: true
                         symbol: "key"
                         geheim: !(fenster.ablauf?.responseVisible ?? false)
                         hinweis: (fenster.ablauf?.selectedIdentity?.displayName ?? "") + " – " + Sprache.t("Passwort", "Password")
                         onAngenommen: fenster.sende()
-                        Component.onCompleted: feld.forceActiveFocus()
+                        Component.onCompleted: passwort.feld.forceActiveFocus()
                     }
                     Schrift {
                         visible: text !== ""
                         Layout.fillWidth: true
                         color: Optik.warnung
-                        text: fenster.ablauf?.failed ? Sprache.t("Falsches Passwort", "Wrong password") : fenster.ablauf?.supplementaryMessage ?? ""
+                        // Was das System sagt, geht vor: Nach drei falschen Versuchen ist das Konto kurz gesperrt.
+                        text: fenster.ablauf?.supplementaryMessage || (fenster.ablauf?.failed ? Sprache.t("Falsches Passwort", "Wrong password") : "")
+                        wrapMode: Text.Wrap
                     }
                     RowLayout {
                         Layout.alignment: Qt.AlignRight
@@ -104,7 +106,7 @@ Scope {
                         Knopf {
                             text: Sprache.t("Erlauben", "Allow")
                             aktiv: true
-                            enabled: feld.text !== ""
+                            enabled: passwort.text !== ""
                             onGedrueckt: fenster.sende()
                         }
                     }

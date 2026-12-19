@@ -14,7 +14,7 @@ Scope {
     property string eingabe: ""
     property string meldung: ""
     property bool prueft: pam.active
-    property int fehlversuche: 0
+    property string hinweis: "" // was das System dazu sagt, etwa „Konto gesperrt, noch 9 Minuten“
     signal falsch
 
     function sperren() {
@@ -30,6 +30,7 @@ Scope {
         if (pam.active || eingabe === "")
             return;
         meldung = "";
+        hinweis = "";
         if (!pam.start())
             meldung = Sprache.t("Anmeldung nicht möglich.", "Cannot check the password.");
     }
@@ -70,17 +71,17 @@ Scope {
         configDirectory: Quickshell.shellPath("pam")
         onPamMessage: if (responseRequired) {
             respond(wurzel.eingabe);
+        } else if (message !== "") {
+            wurzel.hinweis = (wurzel.hinweis + " " + message).trim();
         }
         onCompleted: ergebnis => {
             wurzel.eingabe = "";
             if (ergebnis === PamResult.Success) {
-                wurzel.fehlversuche = 0;
                 marke.setText("");
                 sperre.locked = false;
                 return;
             }
-            wurzel.fehlversuche++;
-            wurzel.meldung = ergebnis === PamResult.MaxTries ? Sprache.t("Zu viele Versuche. Kurz warten.", "Too many tries. Please wait.") : Sprache.t("Falsches Passwort", "Wrong password");
+            wurzel.meldung = wurzel.hinweis !== "" ? wurzel.hinweis : ergebnis === PamResult.MaxTries ? Sprache.t("Zu viele Versuche. Kurz warten.", "Too many tries. Please wait.") : Sprache.t("Falsches Passwort", "Wrong password");
             wurzel.falsch();
         }
     }

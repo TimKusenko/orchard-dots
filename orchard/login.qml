@@ -15,6 +15,7 @@ ShellRoot {
     property int wer: 0
     property string eingabe: ""
     property string meldung: ""
+    property string hinweis: "" // was das System dazu sagt, etwa „Konto gesperrt“
     property bool prueft: false
     readonly property string name: nutzer[wer]?.name ?? ""
     readonly property string marke: Quickshell.env("ORCHARD_LOGIN_MARKE") || "/tmp/orchard-login"
@@ -24,6 +25,7 @@ ShellRoot {
         if (prueft || name === "" || eingabe === "")
             return;
         meldung = "";
+        hinweis = "";
         prueft = true;
         Greetd.createSession(name);
     }
@@ -63,11 +65,11 @@ ShellRoot {
         function onAuthMessage(text, istFehler, brauchtAntwort, sichtbar) {
             if (brauchtAntwort)
                 Greetd.respond(wurzel.eingabe);
-            else if (istFehler)
-                wurzel.meldung = text;
+            else if (text !== "")
+                wurzel.hinweis = (wurzel.hinweis + " " + text).trim();
         }
         function onAuthFailure(text) {
-            wurzel.gescheitert(Sprache.t("Falsches Passwort", "Wrong password"));
+            wurzel.gescheitert(wurzel.hinweis || Sprache.t("Falsches Passwort", "Wrong password"));
         }
         function onError(text) {
             // Nach einem falschen Passwort beendet greetd die Verbindung; das ist kein neuer Fehler.

@@ -26,8 +26,11 @@ Singleton {
         depth: 3
         rescaleSize: 64
         onColorsChanged: {
-            let beste = null, punkte = -1;
+            if (colors.length === 0)
+                return;
+            let beste = null, punkte = -1, hell = 0;
             for (const c of colors) {
+                hell += (0.3 * c.r + 0.59 * c.g + 0.11 * c.b) / colors.length;
                 // Kräftig, aber weder fast schwarz noch fast weiß.
                 const p = c.hslSaturation * (1 - Math.abs(c.hslLightness - 0.55) * 1.5);
                 if (p > punkte) {
@@ -35,6 +38,7 @@ Singleton {
                     beste = c;
                 }
             }
+            Optik.bildHell = hell;
             if (beste)
                 Optik.ausBild = punkte > 0.12 ? beste : Einstellungen.wert("optik.akzentFarbe", "#5b8def");
         }

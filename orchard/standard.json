@@ -1,6 +1,6 @@
 {
   "sprache": "auto",
-  "optik": { "modus": "dunkel", "stufe": "glas", "akzent": "auto", "akzentFarbe": "#5b8def", "schrift": "Inter", "schriftGroesse": 13, "rundung": 18 },
+  "optik": { "modus": "dunkel", "stufe": "glas", "durchsichtig": 50, "akzent": "auto", "akzentFarbe": "#5b8def", "schrift": "Inter", "schriftGroesse": 13, "rundung": 18 },
   "bewegung": { "tempo": 1.0 },
   "leiste": { "an": true, "hoehe": 34, "titel": true, "sekunden": false, "datum": true, "arbeitsflaechen": 5, "tray": true, "akkuProzent": true },
   "dock": { "an": true, "groesse": 48, "vergroessern": true, "faktor": 1.4, "automatischAusblenden": false, "angeheftet": ["kitty", "thunar", "firefox"] },

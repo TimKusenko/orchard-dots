@@ -53,8 +53,20 @@ Klappe {
         liste.currentIndex = 0;
         feld.feld.forceActiveFocus();
     }
+    // Nach jeder Eingabe steht der beste Treffer oben und ist gewählt. Nachgeladene Dateien
+    // ändern die Auswahl nicht, sie kommen weiter unten dazu.
+    property bool neuGetippt: false
+    onTrefferChanged: if (neuGetippt) {
+        neuGetippt = false;
+        Qt.callLater(() => {
+            liste.currentIndex = 0;
+            liste.positionViewAtBeginning();
+        });
+    }
+    property point zuletzt: Qt.point(-1, -1)
     onTextChanged: {
-        liste.currentIndex = 0;
+        neuGetippt = true;
+        zuletzt = Qt.point(-1, -1);
         dateien = [];
         const t = text.trim();
         if (t.startsWith(":") && emojis.length === 0)
@@ -227,7 +239,13 @@ Klappe {
                 anchors.fill: parent
                 hoverEnabled: true
                 // Nur echte Bewegung wählt aus, nicht eine Liste, die unter der ruhenden Maus aufgeht.
-                onPositionChanged: liste.currentIndex = zeile.index
+                onPositionChanged: e => {
+                    const p = mapToItem(null, e.x, e.y);
+                    const z = fenster.zuletzt;
+                    if (z.x >= 0 && (z.x !== p.x || z.y !== p.y))
+                        liste.currentIndex = zeile.index;
+                    fenster.zuletzt = p;
+                }
                 onClicked: fenster.nimm(zeile.index)
             }
         }

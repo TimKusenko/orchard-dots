@@ -11,6 +11,7 @@ Singleton {
         { id: "aussehen", symbol: "palette", de: "Aussehen", en: "Appearance", gruppe: "optik", punkte: [
             { w: "optik.modus", art: "wahl", de: "Modus", en: "Mode", werte: [["dunkel", "Dunkel", "Dark"], ["hell", "Hell", "Light"]] },
             { w: "optik.stufe", art: "wahl", de: "Optik", en: "Surfaces", hde: "Schlicht ist am sparsamsten. Glas bricht das Hintergrundbild am Rand. Glas Plus zeigt zusätzlich die Fenster dahinter weichgezeichnet und braucht die meiste Leistung.", hen: "Plain uses the least power. Glass bends the wallpaper at the edges. Glass Plus also blurs the windows behind and needs the most power.", werte: [["schlicht", "Schlicht", "Plain"], ["weich", "Weich", "Soft"], ["glas", "Glas", "Glass"], ["glasplus", "Glas Plus", "Glass Plus"]] },
+            { w: "optik.durchsichtig", art: "regler", de: "Durchsichtigkeit", en: "Transparency", von: 0, bis: 100, schritt: 5, einheit: "%" },
             { w: "optik.akzent", art: "wahl", de: "Akzentfarbe", en: "Accent colour", werte: [["auto", "Aus dem Bild", "From the wallpaper"], ["fest", "Fest", "Fixed"]] },
             { w: "optik.akzentFarbe", art: "farbe", de: "Feste Farbe", en: "Fixed colour" },
             { w: "optik.rundung", art: "regler", de: "Rundung", en: "Roundness", von: 0, bis: 36, schritt: 1, einheit: "px" },

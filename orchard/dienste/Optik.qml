@@ -16,7 +16,11 @@ Singleton {
     readonly property bool dunkel: Einstellungen.wert("optik.modus", "dunkel") !== "hell"
 
     // Deckkraft der Flächen: ohne Weichzeichnen muss mehr Farbe decken, damit Text lesbar bleibt.
-    readonly property real deckung: stufe === "schlicht" ? 0.96 : stufe === "weich" ? 0.66 : 0.5
+    // Dunkle Flächen auf hellem Bild (und umgekehrt) brauchen mehr. „Durchsichtigkeit" verschiebt das.
+    property real bildHell: 0.4
+    readonly property real gegensatz: dunkel ? bildHell : 1 - bildHell
+    readonly property real klarheit: Math.max(0, Math.min(100, Einstellungen.wert("optik.durchsichtig", 50))) / 100
+    readonly property real deckung: stufe === "schlicht" ? 0.97 : Math.max(0.3, Math.min(0.95, (stufe === "weich" ? 0.58 : 0.5) + (dunkel ? 0 : 0.12) + 0.3 * gegensatz + (0.5 - klarheit) * 0.5))
 
     readonly property color grund: dunkel ? "#17181c" : "#f5f5f8"
     readonly property color erhoben: dunkel ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(1, 1, 1, 0.62)
