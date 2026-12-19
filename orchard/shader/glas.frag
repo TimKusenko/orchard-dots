@@ -15,6 +15,7 @@ layout(std140, binding = 0) uniform buf {
     vec2 schirm;
     vec4 toenung;
     vec4 glanz;
+    float offen; // 1 = Glas Plus: Mitte durchlässig, dort zeichnet Hyprland die Fenster dahinter weich
 };
 layout(binding = 1) uniform sampler2D bild;
 
@@ -47,10 +48,13 @@ void main() {
     farbe = mix(vec3(grau), farbe, 1.25);
     farbe = mix(farbe, toenung.rgb, toenung.a);
 
+    float zu = 1.0 - offen * (1.0 - 0.7 * t * t);
+    vec4 f = mix(vec4(toenung.rgb, 1.0) * toenung.a, vec4(farbe, 1.0), zu);
+
     // Lichtkante: oben links und unten rechts heller, wie eine Lichtquelle von schräg oben.
     float licht = abs(dot(n, normalize(vec2(-0.6, -0.8))));
     float saumLinie = smoothstep(-1.8, -0.4, d) * (0.25 + 0.75 * licht);
-    farbe = mix(farbe, glanz.rgb, saumLinie * glanz.a);
+    f = mix(f, vec4(glanz.rgb, 1.0), saumLinie * glanz.a);
 
-    fragColor = vec4(clamp(farbe, 0.0, 1.0), 1.0) * form * qt_Opacity;
+    fragColor = clamp(f, 0.0, 1.0) * form * qt_Opacity;
 }

@@ -74,6 +74,7 @@ Item {
                 property point ort: Qt.point(wurzel.ortX, wurzel.ortY)
                 property size schirm: Qt.size(Math.max(1, wurzel.schirmB), Math.max(1, wurzel.schirmH))
                 property color toenung: Qt.alpha(Optik.grund, wurzel.deckung)
+                property real offen: Optik.stufe === "glasplus" ? 1 : 0
                 property color glanz: Qt.rgba(1, 1, 1, Optik.dunkel ? 0.38 : 0.8)
             }
         }

@@ -38,7 +38,7 @@ Singleton {
         running: true
         onTriggered: {
             const d = wurzel.dunkel;
-            for (const [k, w] of [["color-scheme", d ? "prefer-dark" : "prefer-light"], ["gtk-theme", d ? "Adwaita-dark" : "Adwaita"], ["icon-theme", d ? "Papirus-Dark" : "Papirus"]])
+            for (const [k, w] of [["color-scheme", d ? "prefer-dark" : "prefer-light"], ["gtk-theme", d ? "adw-gtk3-dark" : "adw-gtk3"], ["icon-theme", d ? "Papirus-Dark" : "Papirus"]])
                 Quickshell.execDetached(["gsettings", "set", "org.gnome.desktop.interface", k, w]);
         }
     }
