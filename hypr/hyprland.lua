@@ -32,23 +32,9 @@ local function wert(name, vorgabe)
     return vorgabe
 end
 
--- Tastaturbelegung des Systems: localectl schreibt sie nach 00-keyboard.conf und vconsole.conf.
-local function belegung()
-    local x = lies("/etc/X11/xorg.conf.d/00-keyboard.conf") or ""
-    local layout = x:match('Option%s+"XkbLayout"%s+"([^"]+)"')
-    local variante = x:match('Option%s+"XkbVariant"%s+"([^"]+)"')
-    local v = "\n" .. (lies("/etc/vconsole.conf") or "")
-    layout = layout or v:match('\nXKBLAYOUT="?([%w,_-]+)')
-    variante = variante or v:match('\nXKBVARIANT="?([%w,_-]+)')
-    if not layout then
-        local k = v:match('\nKEYMAP="?([%w_-]+)') or "us"
-        local bekannt = { uk = "gb", sg = "ch", ["sg-latin1"] = "ch", ["de_CH-latin1"] = "ch", ["fr_CH"] = "ch", ["br-abnt2"] = "br" }
-        layout = bekannt[k] or k:match("^(%a%a)[-_%d]") or (k:match("^%a%a$")) or "us"
-        if k:find("nodeadkeys") then variante = "nodeadkeys" end
-    end
-    return layout, variante or ""
-end
-local layout, variante = belegung()
+-- Tastaturbelegung des Systems.
+local belegung = lade(ordner .. "/hypr/belegung.lua")
+if type(belegung) ~= "table" then belegung = { layout = "us", variante = "" } end
 
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
@@ -87,8 +73,8 @@ hl.config({
     },
     ecosystem = { no_update_news = true, no_donation_nag = true },
     input = {
-        kb_layout = wert("tastatur", layout),
-        kb_variant = wert("tastatur_variante", variante),
+        kb_layout = wert("tastatur", belegung.layout),
+        kb_variant = wert("tastatur_variante", belegung.variante),
         follow_mouse = 1,
         repeat_delay = 280,
         repeat_rate = 32,

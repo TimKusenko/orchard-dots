@@ -1,0 +1,45 @@
+#!/bin/bash
+# Von greetd als Benutzer „greeter" gestartet. Zeigt den Orchard-Login. Klappt das nicht
+# (Grafik, Fehler, Hänger), kommt der einfache Text-Login tuigreet, damit man immer hineinkommt.
+set -u
+: "${XDG_RUNTIME_DIR:=/tmp/orchard-login-$UID}"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+export XDG_RUNTIME_DIR
+export XDG_CONFIG_HOME=/etc/orchard-login XDG_STATE_HOME=/var/lib/orchard-login
+export XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache" XDG_DATA_HOME="$XDG_RUNTIME_DIR/data"
+export ORCHARD_LOGIN_MARKE="$XDG_RUNTIME_DIR/orchard-login"
+# Sprache des Systems; greetd selbst gibt sie nicht weiter.
+if [ -r /etc/locale.conf ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . /etc/locale.conf
+  set +a
+fi
+
+text_login() {
+  exec tuigreet --time --remember --cmd "${ORCHARD_SITZUNG:-start-hyprland}"
+}
+
+# Zum Testen und als Notschalter: sudo touch /etc/orchard-login/text
+[ -e /etc/orchard-login/text ] && text_login
+
+rm -f "$ORCHARD_LOGIN_MARKE".*
+Hyprland --config /usr/share/orchard-login/hyprland.lua >"$XDG_RUNTIME_DIR/orchard-login-hyprland.log" 2>&1 &
+hypr=$!
+# Die Oberfläche legt .da an, sobald sie zu sehen ist. Kommt nichts, gilt sie als kaputt.
+for _ in $(seq 1 50); do
+  [ -e "$ORCHARD_LOGIN_MARKE.da" ] && break
+  kill -0 "$hypr" 2>/dev/null || break
+  sleep 0.4
+done
+if [ ! -e "$ORCHARD_LOGIN_MARKE.da" ]; then
+  kill "$hypr" 2>/dev/null
+  sleep 1
+  kill -9 "$hypr" 2>/dev/null
+  wait "$hypr" 2>/dev/null
+  text_login
+fi
+wait "$hypr"
+# .fertig = angemeldet, greetd startet jetzt die Sitzung. Sonst ist unterwegs etwas abgestürzt.
+[ -e "$ORCHARD_LOGIN_MARKE.fertig" ] || text_login

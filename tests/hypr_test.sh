@@ -16,7 +16,8 @@ lauf() { # lauf <home>
 }
 neu() {
   H="$TMP/$1"
-  mkdir -p "$H/etc/X11/xorg.conf.d" "$H/.config/orchard" "$H/.config/quickshell/orchard"
+  mkdir -p "$H/etc/X11/xorg.conf.d" "$H/.config/orchard" "$H/.config/quickshell/orchard" "$H/.config/hypr"
+  cp "$REPO/hypr/belegung.lua" "$H/.config/hypr/"
   cp "$REPO/orchard/tasten.json" "$H/.config/quickshell/orchard/"
 }
 belegung() { printf '%s\n' "$1" | sed -n 's/^config\.input\.kb_layout=//p'; }

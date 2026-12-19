@@ -1,0 +1,4 @@
+#!/bin/sh
+# Läuft in Hyprland: zeigt die Login-Oberfläche und beendet Hyprland danach.
+qs -p /usr/share/orchard-login/shell/login.qml >"$XDG_RUNTIME_DIR/orchard-login.log" 2>&1
+hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1
