@@ -85,6 +85,7 @@ Scope {
         onCompleted: ergebnis => {
             wurzel.eingabe = "";
             if (ergebnis === PamResult.Success) {
+                Klang.spiele("entsperrt");
                 marke.setText("");
                 sperre.locked = false;
                 return;

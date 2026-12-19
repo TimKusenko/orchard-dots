@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import qs.dienste
 import qs.bausteine
+import qs.module.karten
 
 // Eine Zeile in den Einstellungen.
 Karte {
@@ -46,9 +47,9 @@ Karte {
         }
         Loader {
             Layout.fillWidth: true
-            active: ["wahl", "tasten", "info"].indexOf(wurzel.p.art) >= 0
+            active: ["wahl", "tasten", "info", "karten", "widgets"].indexOf(wurzel.p.art) >= 0
             visible: active
-            sourceComponent: wurzel.p.art === "wahl" ? wahl : wurzel.p.art === "tasten" ? tasten : info
+            sourceComponent: wurzel.p.art === "wahl" ? wahl : wurzel.p.art === "tasten" ? tasten : wurzel.p.art === "karten" ? karten : wurzel.p.art === "widgets" ? widgets : info
         }
     }
 
@@ -111,7 +112,7 @@ Karte {
                     const t = text.trim();
                     if (t === wurzel.wert)
                         return;
-                    if (t === "" || wurzel.p.art === "farbe" && !/^#[0-9a-fA-F]{6}$/.test(t))
+                    if (t === "" && !wurzel.p.leer || wurzel.p.art === "farbe" && !/^#[0-9a-fA-F]{6}$/.test(t))
                         text = Qt.binding(() => wurzel.wert ?? "");
                     else
                         Einstellungen.setze(wurzel.p.w, t);
@@ -141,6 +142,78 @@ Karte {
                     text: Sprache.t(modelData[1], modelData[2])
                     aktiv: wurzel.wert === modelData[0]
                     onGedrueckt: Einstellungen.setze(wurzel.p.w, modelData[0])
+                }
+            }
+        }
+    }
+    Component {
+        id: karten
+        ColumnLayout {
+            id: kartenListe
+            readonly property var gewaehlt: wurzel.wert.filter(k => Karten.karte(k))
+            spacing: 2
+            function tausche(i, j) {
+                const l = gewaehlt.slice();
+                [l[i], l[j]] = [l[j], l[i]];
+                Einstellungen.setze(wurzel.p.w, l);
+            }
+            Repeater {
+                model: kartenListe.gewaehlt.concat(Karten.alle.map(k => k.id).filter(k => kartenListe.gewaehlt.indexOf(k) < 0))
+                RowLayout {
+                    id: kz
+                    required property string modelData
+                    required property int index
+                    readonly property bool an: index < kartenListe.gewaehlt.length
+                    readonly property var k: Karten.karte(modelData)
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 36
+                    spacing: 8
+                    Symbol {
+                        name: kz.k.symbol
+                        color: kz.an ? Optik.text : Optik.leise
+                    }
+                    Schrift {
+                        Layout.fillWidth: true
+                        text: Sprache.t(kz.k.de, kz.k.en)
+                        leise: !kz.an
+                    }
+                    Knopf {
+                        flach: true
+                        symbol: "arrow_upward"
+                        visible: kz.an && kz.index > 0
+                        Accessible.name: Sprache.t("Nach oben", "Move up")
+                        onGedrueckt: kartenListe.tausche(kz.index, kz.index - 1)
+                    }
+                    Knopf {
+                        flach: true
+                        symbol: "arrow_downward"
+                        visible: kz.index < kartenListe.gewaehlt.length - 1
+                        Accessible.name: Sprache.t("Nach unten", "Move down")
+                        onGedrueckt: kartenListe.tausche(kz.index, kz.index + 1)
+                    }
+                    Schalter {
+                        an: kz.an
+                        name: Sprache.t(kz.k.de, kz.k.en)
+                        onUmgeschaltet: neu => Einstellungen.setze(wurzel.p.w, neu ? kartenListe.gewaehlt.concat([kz.modelData]) : kartenListe.gewaehlt.filter(x => x !== kz.modelData))
+                    }
+                }
+            }
+        }
+    }
+    Component {
+        id: widgets
+        Flow {
+            spacing: 6
+            Repeater {
+                model: Karten.alle
+                Knopf {
+                    required property var modelData
+                    required property int index
+                    symbol: modelData.symbol
+                    text: Sprache.t(modelData.de, modelData.en)
+                    aktiv: wurzel.wert.some(w => w.id === modelData.id)
+                    // Neue Karten landen nebeneinander, nicht übereinander.
+                    onGedrueckt: Einstellungen.setze(wurzel.p.w, aktiv ? wurzel.wert.filter(w => w.id !== modelData.id) : wurzel.wert.concat([{ id: modelData.id, x: 0.02 + 0.2 * (index % 5), y: 0.06 + 0.42 * Math.floor(index / 5) }]))
                 }
             }
         }

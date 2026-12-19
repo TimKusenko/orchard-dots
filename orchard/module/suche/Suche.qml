@@ -86,13 +86,9 @@ Klappe {
             return;
         Flaechen.schliesse();
         switch (t.art) {
-        case "programm": {
-            const g = Object.assign({}, Einstellungen.wert("suche.genutzt", {}));
-            g[t.wert.id] = (g[t.wert.id] || 0) + 1;
-            Einstellungen.setze("suche.genutzt", g);
-            Programme.starte(t.wert);
+        case "programm":
+            Programme.starteGezaehlt(t.wert);
             break;
-        }
         case "fenster":
             t.wert.activate();
             break;

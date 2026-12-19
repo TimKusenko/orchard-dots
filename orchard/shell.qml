@@ -16,6 +16,9 @@ import qs.module.mitteilungen
 import qs.module.sperre
 import qs.module.polkit
 import qs.module.einstellungen
+import qs.module.uebersicht
+import qs.module.widgets
+import qs.module.programme
 
 // Jede Fläche hängt an ihrem Schalter: aus heißt, sie wird gar nicht geladen.
 ShellRoot {
@@ -45,7 +48,7 @@ ShellRoot {
     Connections {
         target: Flaechen
         function onOffenChanged() {
-            for (const t of [suche, schnell, bilder, aus])
+            for (const t of [suche, schnell, bilder, aus, uebersicht, programme])
                 if (t.name === Flaechen.offen)
                     t.gebraucht = true;
         }
@@ -71,6 +74,22 @@ ShellRoot {
         id: aus
         name: "ausschalten"
         Ausschalten {}
+    }
+    Teil {
+        id: uebersicht
+        name: "uebersicht"
+        an: Einstellungen.wert("uebersicht.an", true)
+        Uebersicht {}
+    }
+    Teil {
+        id: programme
+        name: "programme"
+        an: Einstellungen.wert("programme.an", true)
+        AlleProgramme {}
+    }
+    LazyLoader {
+        active: Einstellungen.wert("widgets.an", true) && Einstellungen.wert("widgets.liste", []).length > 0
+        Widgets {}
     }
     LazyLoader {
         active: Flaechen.offen === "einstellungen"

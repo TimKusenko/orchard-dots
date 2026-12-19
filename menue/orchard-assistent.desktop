@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Assistant
+Name[de]=Assistent
+Comment=Ask, summarise, help
+Comment[de]=Fragen, zusammenfassen, helfen
+Exec=orchard-app assistent
+Icon=orchard-assistent
+Categories=Utility;
+Keywords=ki;ai;chat;
+OnlyShowIn=Hyprland;
+StartupWMClass=orchard-assistent

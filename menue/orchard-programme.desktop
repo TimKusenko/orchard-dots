@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Apps
+Name[de]=Programme
+Comment=Show all apps
+Comment[de]=Alle Programme zeigen
+Exec=qs -c orchard ipc call flaeche oeffne programme
+Icon=orchard-programme
+Categories=System;
+Keywords=launcher;
+OnlyShowIn=Hyprland;

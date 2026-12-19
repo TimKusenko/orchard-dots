@@ -55,6 +55,24 @@ Singleton {
             { w: "schnellzugriff.musik", art: "schalter", de: "Musik", en: "Music" },
             { w: "anzeige.an", art: "schalter", de: "Anzeige bei Lautstärke und Helligkeit", en: "Volume and brightness display" },
             { w: "anzeige.dauer", art: "regler", de: "Dauer der Anzeige", en: "Display duration", von: 500, bis: 5000, schritt: 100, einheit: "ms" }] },
+        { id: "uebersicht", symbol: "dashboard", de: "Übersicht", en: "Overview", gruppe: "uebersicht", punkte: [
+            { w: "uebersicht.an", art: "schalter", de: "Übersicht benutzen", en: "Use the overview", hde: "Öffnet sich mit einem Klick auf die Uhr.", hen: "Opens with a click on the clock." },
+            { w: "uebersicht.spalten", art: "regler", de: "Spalten", en: "Columns", von: 1, bis: 4, schritt: 1, einheit: "" },
+            { w: "uebersicht.karten", art: "karten", de: "Karten", en: "Cards" },
+            { w: "wetter.ort", art: "text", leer: true, de: "Ort für das Wetter", en: "Place for the weather", hde: "Leer = aus. Der Ort geht an open-meteo.com.", hen: "Empty = off. The place is sent to open-meteo.com." }] },
+        { id: "widgets", symbol: "widgets", de: "Widgets", en: "Widgets", gruppe: "widgets", punkte: [
+            { w: "widgets.an", art: "schalter", de: "Widgets auf dem Schreibtisch", en: "Widgets on the desktop" },
+            { w: "widgets.liste", art: "widgets", de: "Karten", en: "Cards", hde: "Auf dem Schreibtisch verschiebst du sie mit der Maus. Rechtsklick entfernt sie.", hen: "Drag them on the desktop with the mouse. Right-click removes them." }] },
+        { id: "programme", symbol: "apps", de: "Programme", en: "Apps", gruppe: "programme", punkte: [
+            { w: "programme.an", art: "schalter", de: "Ansicht aller Programme", en: "View of all apps" },
+            { w: "programme.groesse", art: "regler", de: "Größe", en: "Size", von: 84, bis: 160, schritt: 4, einheit: "px" }] },
+        { id: "klang", symbol: "volume_up", de: "Klänge", en: "Sounds", gruppe: "klang", punkte: [
+            { w: "klang.an", art: "schalter", de: "Klänge", en: "Sounds" },
+            { w: "klang.lautstaerke", art: "regler", de: "Lautstärke", en: "Volume", von: 5, bis: 100, schritt: 5, einheit: "%" },
+            { w: "klang.klicks", art: "schalter", de: "Bei Klicks", en: "On clicks" },
+            { w: "klang.regler", art: "schalter", de: "Bei Reglern", en: "On sliders" },
+            { w: "klang.mitteilungen", art: "schalter", de: "Bei Mitteilungen", en: "On notifications" },
+            { w: "klang.sperre", art: "schalter", de: "Beim Entsperren", en: "On unlock" }] },
         { id: "suche", symbol: "search", de: "Suche", en: "Search", gruppe: "suche", punkte: [
             { w: "suche.an", art: "schalter", de: "Suche benutzen", en: "Use search" },
             { w: "suche.treffer", art: "regler", de: "Programme in der Liste", en: "Apps in the list", von: 3, bis: 20, schritt: 1, einheit: "" },

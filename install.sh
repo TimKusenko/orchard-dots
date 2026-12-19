@@ -322,6 +322,9 @@ for f in "$REPO"/bin/orchard-*; do
   chmod 755 "$HOME/.local/bin/.${f##*/}.neu"
   mv -f "$HOME/.local/bin/.${f##*/}.neu" "$HOME/.local/bin/${f##*/}"
 done
+mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
+cp "$REPO"/menue/*.desktop "$HOME/.local/share/applications/"
+cp "$REPO"/menue/symbole/*.svg "$HOME/.local/share/icons/hicolor/scalable/apps/"
 if [ ! -e "$KONF/orchard/eigene.lua" ]; then
   msg "-- Eigene Anweisungen für Hyprland. Orchard überschreibt diese Datei nie.
 -- Beispiel: hl.bind(\"SUPER + G\", hl.dsp.exec_cmd(\"gimp\"))" \

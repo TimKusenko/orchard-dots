@@ -7,9 +7,21 @@ import Quickshell.Wayland
 Singleton {
     id: wurzel
 
-    readonly property var alle: DesktopEntries.applications.values.filter(p => !p.noDisplay).sort((a, b) => a.name.localeCompare(b.name))
+    readonly property var alle: DesktopEntries.applications.values.filter(p => !p.noDisplay && _an(p.id)).sort((a, b) => a.name.localeCompare(b.name))
     readonly property var fenster: ToplevelManager.toplevels.values
 
+    // Eigene Programme, die noch nicht eingeschaltet sind, stehen auch nicht in der Liste.
+    function _an(id) {
+        const m = /^orchard-(assistent|infrastruktur|geschaeft)$/.exec(id);
+        return !m || Einstellungen.wert(m[1] + ".an", false);
+    }
+    // Wie starte, merkt sich aber, was oft benutzt wird.
+    function starteGezaehlt(e) {
+        const g = Object.assign({}, Einstellungen.wert("suche.genutzt", {}));
+        g[e.id] = (g[e.id] || 0) + 1;
+        Einstellungen.setze("suche.genutzt", g);
+        starte(e);
+    }
     function eintrag(id) {
         return DesktopEntries.byId(id) ?? DesktopEntries.heuristicLookup(id) ?? null;
     }

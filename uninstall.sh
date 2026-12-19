@@ -66,7 +66,7 @@ fi
 for f in .config/hypr .config/orchard .config/quickshell/orchard; do
   if [ -e "$HOME/$f" ] || [ -L "$HOME/$f" ]; then mv "$HOME/$f" "$WEG/$f"; fi
 done
-rm -f "$HOME"/.local/bin/orchard-*
+rm -f "$HOME"/.local/bin/orchard-* "$HOME"/.local/share/applications/orchard-*.desktop "$HOME"/.local/share/icons/hicolor/scalable/apps/orchard-*.svg
 for alt in ${ALT[@]+"${ALT[@]}"}; do
   while IFS= read -r f; do
     [ -e "$alt/$f" ] || [ -L "$alt/$f" ] || continue

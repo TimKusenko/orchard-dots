@@ -15,6 +15,7 @@ greetd-tuigreet
 # Ton, Netz, Bluetooth, Akku
 pipewire
 pipewire-alsa
+pipewire-audio
 pipewire-pulse
 wireplumber
 networkmanager
@@ -31,6 +32,7 @@ libnotify
 curl
 git
 jq
+python
 # Programme
 kitty
 thunar

@@ -39,6 +39,8 @@ Singleton {
             if (Einstellungen.wert("mitteilungen.an", true) && (!wurzel.ruhe || dringend)) {
                 const alle = [m].concat(wurzel.neu);
                 wurzel.neu = alle.slice(0, 4);
+                if (m.hints["suppress-sound"] !== true)
+                    Klang.spiele(dringend ? "fehler" : "mitteilung");
                 alle.slice(4).filter(n => n.transient).forEach(n => n.expire());
             } else if (m.transient) {
                 m.expire();

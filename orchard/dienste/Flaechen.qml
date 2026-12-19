@@ -13,7 +13,7 @@ Singleton {
     property string offen: ""
     property string bildschirm: "" // wo sie aufging; die Maus darf danach auf den anderen wandern
     property string seite: "" // Unterseite, z. B. für die Einstellungen
-    readonly property var bekannt: ["suche", "schnellzugriff", "bilder", "einstellungen", "ausschalten"]
+    readonly property var bekannt: ["suche", "schnellzugriff", "bilder", "einstellungen", "ausschalten", "uebersicht", "programme"]
 
     function oeffne(name, unterseite) {
         if (bekannt.indexOf(name) < 0)

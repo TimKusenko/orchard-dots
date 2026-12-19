@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Name[de]=Dateien
+Comment=Files and folders
+Comment[de]=Dateien und Ordner
+Exec=orchard-app dateien %f
+Icon=orchard-dateien
+Categories=System;FileManager;
+Keywords=ordner;nas;folder;explorer;
+OnlyShowIn=Hyprland;
+StartupWMClass=orchard-dateien
+MimeType=inode/directory;

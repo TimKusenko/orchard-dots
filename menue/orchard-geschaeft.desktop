@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Business
+Name[de]=Geschäft
+Comment=Customers, invoices and maintenance
+Comment[de]=Kunden, Rechnungen und Wartung
+Exec=orchard-app geschaeft
+Icon=orchard-geschaeft
+Categories=Office;Finance;
+Keywords=rechnung;kunden;invoice;
+OnlyShowIn=Hyprland;
+StartupWMClass=orchard-geschaeft

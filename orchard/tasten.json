@@ -1,5 +1,7 @@
 [
   { "id": "suche", "taste": "SUPER + Space", "art": "flaeche", "ziel": "suche", "de": "Suche öffnen", "en": "Open search" },
+  { "id": "programme", "taste": "SUPER + D", "art": "flaeche", "ziel": "programme", "de": "Alle Programme", "en": "All apps" },
+  { "id": "uebersicht", "taste": "SUPER + O", "art": "flaeche", "ziel": "uebersicht", "de": "Übersicht öffnen", "en": "Open overview" },
   { "id": "schnellzugriff", "taste": "SUPER + A", "art": "flaeche", "ziel": "schnellzugriff", "de": "Schnellzugriff öffnen", "en": "Open quick access" },
   { "id": "bilder", "taste": "SUPER + W", "art": "flaeche", "ziel": "bilder", "de": "Hintergrundbild wählen", "en": "Choose wallpaper" },
   { "id": "einstellungen", "taste": "SUPER + I", "art": "flaeche", "ziel": "einstellungen", "de": "Einstellungen öffnen", "en": "Open settings" },

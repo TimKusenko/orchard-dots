@@ -19,6 +19,11 @@ for r in README.md README.de.md CREDITS.md CONTRIBUTING.md docs/*.md; do
     if [ -e "$(dirname "$r")/$z" ]; then PASSES=$((PASSES + 1)); else assert_eq "$r verlinkt $z" "vorhanden" "fehlt"; fi
   done < <(grep -oE '\]\([^)#:]+\)' "$r" | sed 's/^](//; s/)$//')
 done
+# Jeder Menüeintrag hat sein Symbol, jede Karte ihre Datei.
+for d in menue/*.desktop; do assert_file "$ROOT/menue/symbole/$(sed -n 's/^Icon=//p' "$d").svg"; done
+while IFS= read -r z; do
+  assert_file "$ROOT/orchard/module/karten/Karte$(printf %s "$z" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf %s "$z" | cut -c2-).qml"
+done < <(grep -oE '\{ id: "[a-z]+"' orchard/module/karten/Karten.qml | cut -d'"' -f2)
 # Jede Taste ruft etwas auf, das es gibt.
 while IFS= read -r z; do assert_file "$ROOT/bin/$z"; done < <(grep -oE '"ziel": "orchard-[a-z]+' orchard/tasten.json | cut -d'"' -f4 | sort -u)
 # Jede Datei holt die eigenen Bausteine und Dienste, die sie benutzt.

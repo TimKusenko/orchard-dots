@@ -16,6 +16,8 @@ Text {
             opsz: Math.max(20, Math.min(48, groesse))
         })
     textFormat: Text.PlainText
+    // Qts eigene Glättung malt bei gefüllten Symbolen Streifen, wo sich Teile überlappen.
+    renderType: Text.NativeRendering
     horizontalAlignment: Text.AlignHCenter
     verticalAlignment: Text.AlignVCenter
     Accessible.ignored: true

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Infrastructure
+Name[de]=Infrastruktur
+Comment=Devices, network and network folders
+Comment[de]=Geräte, Netzwerk und Netzordner
+Exec=orchard-app infrastruktur
+Icon=orchard-infrastruktur
+Categories=System;Monitor;
+Keywords=server;homelab;nas;netzwerk;network;
+OnlyShowIn=Hyprland;
+StartupWMClass=orchard-infrastruktur

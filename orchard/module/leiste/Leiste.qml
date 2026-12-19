@@ -145,7 +145,7 @@ PanelWindow {
             const z = uhr.date.toLocaleString(Sprache.gebiet, s);
             return Einstellungen.wert("leiste.datum", true) ? uhr.date.toLocaleString(Sprache.gebiet, "ddd d. MMM") + "   " + z : z;
         }
-        onGedrueckt: Flaechen.umschalten("schnellzugriff")
+        onGedrueckt: Flaechen.umschalten(Einstellungen.wert("uebersicht.an", true) ? "uebersicht" : "schnellzugriff")
     }
 
     RowLayout {
@@ -198,6 +198,31 @@ PanelWindow {
             }
         }
 
+        Schrift {
+            Layout.rightMargin: 4
+            visible: Wecker.laeuft
+            text: Math.floor(Wecker.rest / 60) + ":" + String(Wecker.rest % 60).padStart(2, "0")
+            color: Optik.akzent
+            font.weight: Font.DemiBold
+            font.features: ({ tnum: 1 })
+        }
+        Knopf {
+            Layout.preferredHeight: fenster.height - 8
+            visible: Geraete.warnungen.length > 0
+            flach: true
+            symbol: "warning"
+            text: Geraete.warnungen.length
+            Accessible.name: Sprache.t("Warnungen von Geräten", "Device warnings")
+            onGedrueckt: Quickshell.execDetached(["orchard-app", "infrastruktur"])
+        }
+        Knopf {
+            Layout.preferredHeight: fenster.height - 8
+            visible: Einstellungen.wert("programme.an", true)
+            flach: true
+            symbol: "apps"
+            Accessible.name: Sprache.t("Programme", "Apps")
+            onGedrueckt: Flaechen.umschalten("programme")
+        }
         Knopf {
             Layout.preferredHeight: fenster.height - 8
             visible: Einstellungen.wert("suche.an", true)

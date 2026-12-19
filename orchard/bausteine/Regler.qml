@@ -73,8 +73,11 @@ Item {
             aufSymbol = false;
             wurzel._setze(ort(e.x));
         }
-        onReleased: if (aufSymbol)
-            wurzel.symbolGedrueckt()
+        onReleased: {
+            Klang.spiele("regler");
+            if (aufSymbol)
+                wurzel.symbolGedrueckt();
+        }
         onWheel: e => {
             if (!wurzel.rad || e.angleDelta.y === 0) {
                 e.accepted = false;

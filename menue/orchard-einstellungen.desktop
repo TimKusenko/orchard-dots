@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Name[de]=Einstellungen
+Comment=Set up Orchard
+Comment[de]=Orchard einstellen
+Exec=qs -c orchard ipc call flaeche oeffne einstellungen
+Icon=orchard-einstellungen
+Categories=Settings;
+Keywords=optionen;aussehen;preferences;
+OnlyShowIn=Hyprland;
