@@ -1,0 +1,42 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+
+// Das Hintergrundbild und die Akzentfarbe daraus.
+Singleton {
+    id: wurzel
+
+    readonly property string mitgeliefert: Quickshell.shellPath("bilder/standard.jpg")
+    readonly property string gewaehlt: pfad(Einstellungen.wert("bild.datei", ""))
+    property string kaputt: ""
+    readonly property string datei: gewaehlt !== "" && gewaehlt !== kaputt ? gewaehlt : mitgeliefert
+    readonly property url quelle: url(datei)
+
+    function pfad(p) {
+        return p.startsWith("~/") ? Quickshell.env("HOME") + p.slice(1) : p;
+    }
+    // Jeder Teil einzeln, damit Leerzeichen, # und ? in Dateinamen funktionieren.
+    function url(p) {
+        return p === "" ? "" : "file://" + p.split("/").map(encodeURIComponent).join("/");
+    }
+
+    ColorQuantizer {
+        source: wurzel.quelle
+        depth: 3
+        rescaleSize: 64
+        onColorsChanged: {
+            let beste = null, punkte = -1;
+            for (const c of colors) {
+                // Kräftig, aber weder fast schwarz noch fast weiß.
+                const p = c.hslSaturation * (1 - Math.abs(c.hslLightness - 0.55) * 1.5);
+                if (p > punkte) {
+                    punkte = p;
+                    beste = c;
+                }
+            }
+            if (beste)
+                Optik.ausBild = punkte > 0.12 ? beste : Einstellungen.wert("optik.akzentFarbe", "#5b8def");
+        }
+    }
+}

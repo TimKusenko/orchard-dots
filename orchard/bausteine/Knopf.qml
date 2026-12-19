@@ -1,0 +1,75 @@
+import QtQuick
+import qs.dienste
+
+// Knopf mit Symbol und/oder Text. Maus, Leertaste und Enter.
+Item {
+    id: wurzel
+
+    property string symbol: ""
+    property string text: ""
+    property bool aktiv: false
+    property bool flach: false
+    property int symbolGroesse: 18
+    property real radius: Math.min(height / 2, Optik.rundung * 0.7)
+    property alias beruehrt: maus.containsMouse
+    signal gedrueckt
+    signal rechts
+
+    implicitHeight: 34
+    implicitWidth: inhalt.implicitWidth + (text !== "" ? 24 : 16)
+    activeFocusOnTab: true
+    opacity: enabled ? 1 : 0.45
+    scale: maus.pressed ? 0.96 : 1
+    Behavior on scale {
+        NumberAnimation {
+            duration: Bewegung.effekt
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Bewegung.weich
+        }
+    }
+    Accessible.role: Accessible.Button
+    Accessible.name: text !== "" ? text : symbol
+    Accessible.onPressAction: wurzel.gedrueckt()
+    Keys.onSpacePressed: wurzel.gedrueckt()
+    Keys.onReturnPressed: wurzel.gedrueckt()
+    Keys.onEnterPressed: wurzel.gedrueckt()
+
+    Rectangle {
+        anchors.fill: parent
+        radius: wurzel.radius
+        color: wurzel.aktiv ? Optik.akzent : maus.containsMouse ? Optik.beruehrt : wurzel.flach ? "transparent" : Optik.erhoben
+        border.width: wurzel.activeFocus ? 2 : 0
+        border.color: wurzel.aktiv ? Optik.text : Optik.akzent
+        Behavior on color {
+            ColorAnimation {
+                duration: Bewegung.effekt
+            }
+        }
+    }
+    Row {
+        id: inhalt
+        anchors.centerIn: parent
+        spacing: 7
+        Symbol {
+            visible: wurzel.symbol !== ""
+            anchors.verticalCenter: parent.verticalCenter
+            name: wurzel.symbol
+            groesse: wurzel.symbolGroesse
+            voll: wurzel.aktiv
+            color: wurzel.aktiv ? Optik.aufAkzent : Optik.text
+        }
+        Schrift {
+            visible: wurzel.text !== ""
+            anchors.verticalCenter: parent.verticalCenter
+            text: wurzel.text
+            color: wurzel.aktiv ? Optik.aufAkzent : Optik.text
+        }
+    }
+    MouseArea {
+        id: maus
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: e => e.button === Qt.RightButton ? wurzel.rechts() : wurzel.gedrueckt()
+    }
+}
