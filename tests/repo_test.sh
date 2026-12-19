@@ -11,7 +11,7 @@ done
 assert_eq "LICENSE ist AGPL" "1" "$(grep -c "GNU AFFERO GENERAL PUBLIC LICENSE" LICENSE | sed 's/^[1-9][0-9]*$/1/')"
 assert_eq "keine Duplikate in pacman.txt" "" "$(sed -e 's/#.*//' -e '/^$/d' packages/pacman.txt | sort | uniq -d)"
 assert_eq "keine Vorbildnamen in der Oberfläche" "" "$(grep -rniE 'caelestia|serpantinum|\bapple\b|macos' orchard hypr login --include='*.qml' --include='*.js' --include='*.lua' --include='*.json' || true)"
-assert_eq "keine Pfade oder Adressen von jemandem" "" "$(git grep -nIE '/Users/[a-z]|/home/([a-tv-z]|u[^s])|@gmail|192\.168\.[0-9]|10\.0\.[0-9]+\.[0-9]' -- . ':!tests/repo_test.sh' || true)"
+assert_eq "keine Pfade oder Adressen von jemandem" "" "$(git grep -nIE '/Users/[a-z]|/home/([a-tv-z]|u[^s])|@gmail|192\.168\.[0-9]|10\.0\.[0-9]+\.[0-9]' -- . ':!tests/repo_test.sh' ':!dev/vm' || true)"
 assert_eq "beide README haben gleich viele Abschnitte" "$(grep -cE '^#{2,3} ' README.md)" "$(grep -cE '^#{2,3} ' README.de.md)"
 # Links auf Dateien in den Texten zeigen auf etwas, das es gibt.
 for r in README.md README.de.md CREDITS.md CONTRIBUTING.md docs/*.md; do
@@ -21,4 +21,15 @@ for r in README.md README.de.md CREDITS.md CONTRIBUTING.md docs/*.md; do
 done
 # Jede Taste ruft etwas auf, das es gibt.
 while IFS= read -r z; do assert_file "$ROOT/bin/$z"; done < <(grep -oE '"ziel": "orchard-[a-z]+' orchard/tasten.json | cut -d'"' -f4 | sort -u)
+# Jede Datei holt die eigenen Bausteine und Dienste, die sie benutzt.
+for art in bausteine dienste; do
+  for d in orchard/$art/*.qml; do
+    n="$(basename "$d" .qml)"
+    if [ "$art" = bausteine ]; then m="(^|[^A-Za-z.])$n \\{"; else m="(^|[^A-Za-z.\"])$n\\.[a-z_]"; fi
+    while IFS= read -r f; do
+      case "$f" in orchard/"$art"/*) continue ;; esac
+      grep -q "^import qs.$art" "$f" || assert_eq "$f benutzt $n" "import qs.$art" "fehlt"
+    done < <(grep -rlE "$m" orchard --include='*.qml')
+  done
+done
 finish

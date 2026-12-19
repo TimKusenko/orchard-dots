@@ -36,14 +36,14 @@ function passt(text, frage) {
 function programme(alle, frage, max, genutzt) {
     const oft = p => Math.min(60, (genutzt[p.id] || 0) * 4);
     if (frage === "")
-        return alle.slice().sort((a, b) => oft(b) - oft(a)).slice(0, max);
+        return alle.slice().sort((a, b) => oft(b) - oft(a) || a.name.localeCompare(b.name)).slice(0, max);
     const l = [];
     for (const p of alle) {
         const s = Math.max(punkte(p.name, frage), punkte(p.genericName, frage) * 0.7, punkte((p.keywords || []).join(" "), frage) * 0.5, passt(p.id, frage) ? 250 : 0);
         if (s > 0)
             l.push({ p: p, s: s + oft(p) });
     }
-    return l.sort((a, b) => b.s - a.s).slice(0, max).map(x => x.p);
+    return l.sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name)).slice(0, max).map(x => x.p);
 }
 
 // Rechnet + - * / ^ % und Klammern aus. Eigener Leser statt eval. null = keine Rechnung.

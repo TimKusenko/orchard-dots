@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Pam
 import qs.dienste
+import qs.bausteine
 
 // Bildschirmsperre über das Wayland-Protokoll: Stürzt die Shell ab, bleibt der Bildschirm gesperrt.
 // Eine Marke auf der Platte sorgt dafür, dass die neu gestartete Shell sofort wieder sperrt.

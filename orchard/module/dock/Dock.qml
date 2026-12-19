@@ -33,6 +33,7 @@ PanelWindow {
 
     // Angeheftete zuerst, danach laufende, die nicht angeheftet sind.
     readonly property var eintraege: {
+        Programme.alle; // neu rechnen, wenn die Programmliste eingelesen ist oder sich ändert
         const liste = [], gesehen = new Set();
         for (const id of Einstellungen.wert("dock.angeheftet", [])) {
             const e = DesktopEntries.byId(id);

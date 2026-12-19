@@ -12,6 +12,10 @@ flock -n 9 || exit 0
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP \
   HYPRLAND_INSTANCE_SIGNATURE XDG_SESSION_TYPE PATH 9>&- 2>/dev/null || true
 
+# Nur dieses Skript startet neu: Quickshells eigener Neustart nach einem Absturz ergäbe zwei
+# Oberflächen. Und beim Aktualisieren soll sie nicht mitten im Kopieren neu laden.
+export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1
+
 kurz=0
 while :; do
   anfang=$SECONDS

@@ -70,7 +70,9 @@ ShellRoot {
             wurzel.gescheitert(Sprache.t("Falsches Passwort", "Wrong password"));
         }
         function onError(text) {
-            wurzel.gescheitert(text);
+            // Nach einem falschen Passwort beendet greetd die Verbindung; das ist kein neuer Fehler.
+            if (wurzel.prueft)
+                wurzel.gescheitert(text);
         }
         function onReadyToLaunch() {
             letzter.setText(wurzel.name);

@@ -197,6 +197,7 @@ if [ "${#WEG_PAKETE[@]}" -gt 0 ]; then
 fi
 if [ "$LOGIN" -eq 1 ]; then
   dm="$(anmelder)"
+  if [ "$dm" = greetd.service ]; then dm=""; fi
   msg "  4. Login-Bildschirm beim Start (greetd)${dm:+, statt $dm}" "  4. Login screen at startup (greetd)${dm:+, instead of $dm}"
 fi
 [ "$BILDER" -eq 0 ] || msg "  5. Bildersammlung, 190 MB" "  5. Wallpaper collection, 190 MB"
