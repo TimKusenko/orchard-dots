@@ -24,10 +24,18 @@ done
 # Statische Prüfung mit shellcheck (falls installiert).
 if command -v shellcheck >/dev/null 2>&1; then
   echo "== shellcheck"
-  shellcheck -x ./*.sh bin/* login/orchard-login login/oberflaeche tests/*.sh dev/*.sh dev/vm/*.sh dev/vm/gast/*.sh || rc=1
+  # bin/ enthält auch Python-Helfer; die prüft py_compile weiter unten.
+  skripte=()
+  for f in bin/*; do head -1 "$f" | grep -q bash && skripte+=("$f"); done
+  shellcheck -x ./*.sh "${skripte[@]}" login/orchard-login login/oberflaeche tests/*.sh dev/*.sh dev/vm/*.sh dev/vm/gast/*.sh || rc=1
 else
   echo "Hinweis: shellcheck nicht installiert – übersprungen"
 fi
+
+for f in bin/* dev/*.py; do
+  head -1 "$f" | grep -q python3 || continue
+  python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1])' "$f" || rc=1
+done
 
 if [ "$rc" -eq 0 ]; then echo "ALLE TESTS BESTANDEN"; else echo "TESTS FEHLGESCHLAGEN"; fi
 exit "$rc"

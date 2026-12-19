@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# orchard-app dateien|assistent|infrastruktur|geschaeft [argument]
+# Öffnet ein Orchard-Programm. Läuft es schon, bekommt es das Argument und kommt nach vorn.
+set -uo pipefail
+case "${1:-}" in
+  dateien | assistent | infrastruktur | geschaeft) name="$1" ;;
+  *)
+    echo "orchard-app dateien|assistent|infrastruktur|geschaeft [argument]" >&2
+    exit 64
+    ;;
+esac
+arg="${2:-}"
+datei="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/orchard/$name.qml"
+if qs -p "$datei" ipc call fenster zeige "$arg" >/dev/null 2>&1; then
+  hyprctl dispatch "hl.dsp.focus({ window = \"class:^orchard-$name\$\" })" >/dev/null 2>&1
+  exit 0
+fi
+zustand="${XDG_STATE_HOME:-$HOME/.local/state}/orchard"
+mkdir -p "$zustand"
+export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1 ORCHARD_ARGUMENT="$arg"
+exec qs -p "$datei" >"$zustand/$name.log" 2>&1

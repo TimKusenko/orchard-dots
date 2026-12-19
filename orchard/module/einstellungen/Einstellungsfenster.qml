@@ -54,50 +54,16 @@ FloatingWindow {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: Seiten.liste
-                delegate: Item {
-                    id: reiter
+                delegate: Reiter {
                     required property var modelData
-                    readonly property bool an: fenster.seite === modelData.id && suche.text === ""
                     width: ListView.view.width
-                    height: 40
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.PageTab
-                    Accessible.name: Sprache.t(modelData.de, modelData.en)
-                    function waehle() {
+                    symbol: modelData.symbol
+                    text: Sprache.t(modelData.de, modelData.en)
+                    an: fenster.seite === modelData.id && suche.text === ""
+                    onGewaehlt: {
                         suche.text = "";
                         fenster.seite = modelData.id;
                         rolle.contentY = 0;
-                    }
-                    Keys.onReturnPressed: waehle()
-                    Keys.onSpacePressed: waehle()
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        radius: 10
-                        color: reiter.an ? Optik.akzent : reiterMaus.containsMouse ? Optik.beruehrt : "transparent"
-                        border.width: reiter.activeFocus ? 2 : 0
-                        border.color: Optik.text
-                    }
-                    Row {
-                        x: 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 10
-                        Symbol {
-                            name: reiter.modelData.symbol
-                            voll: reiter.an
-                            color: reiter.an ? Optik.aufAkzent : Optik.text
-                        }
-                        Schrift {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Sprache.t(reiter.modelData.de, reiter.modelData.en)
-                            color: reiter.an ? Optik.aufAkzent : Optik.text
-                        }
-                    }
-                    MouseArea {
-                        id: reiterMaus
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: reiter.waehle()
                     }
                 }
             }

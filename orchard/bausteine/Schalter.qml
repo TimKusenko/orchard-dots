@@ -8,6 +8,11 @@ Item {
     property string name: ""
     signal umgeschaltet(bool neu)
 
+    function _um() {
+        Klang.spiele(an ? "aus" : "an");
+        umgeschaltet(!an);
+    }
+
     implicitWidth: 42
     implicitHeight: 25
     activeFocusOnTab: true
@@ -15,9 +20,9 @@ Item {
     Accessible.role: Accessible.CheckBox
     Accessible.name: name
     Accessible.checked: an
-    Accessible.onToggleAction: wurzel.umgeschaltet(!wurzel.an)
-    Keys.onSpacePressed: wurzel.umgeschaltet(!wurzel.an)
-    Keys.onReturnPressed: wurzel.umgeschaltet(!wurzel.an)
+    Accessible.onToggleAction: wurzel._um()
+    Keys.onSpacePressed: wurzel._um()
+    Keys.onReturnPressed: wurzel._um()
 
     Rectangle {
         anchors.fill: parent
@@ -49,6 +54,6 @@ Item {
     MouseArea {
         id: maus
         anchors.fill: parent
-        onClicked: wurzel.umgeschaltet(!wurzel.an)
+        onClicked: wurzel._um()
     }
 }

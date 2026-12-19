@@ -9,6 +9,8 @@ Item {
     property string text: ""
     property bool aktiv: false
     property bool flach: false
+    property color farbe: "transparent" // eigene Grundfarbe, z. B. für Löschen
+    readonly property bool gefaerbt: farbe.a > 0
     property int symbolGroesse: 18
     property real radius: Math.min(height / 2, Optik.rundung * 0.7)
     property alias beruehrt: maus.containsMouse
@@ -37,7 +39,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: wurzel.radius
-        color: wurzel.aktiv ? Optik.akzent : maus.containsMouse ? Optik.beruehrt : wurzel.flach ? "transparent" : Optik.erhoben
+        color: wurzel.gefaerbt ? (maus.containsMouse ? Qt.lighter(wurzel.farbe, 1.12) : wurzel.farbe) : wurzel.aktiv ? Optik.akzent : maus.containsMouse ? Optik.beruehrt : wurzel.flach ? "transparent" : Optik.erhoben
         border.width: wurzel.activeFocus ? 2 : 0
         border.color: wurzel.aktiv ? Optik.text : Optik.akzent
         Behavior on color {
@@ -56,13 +58,13 @@ Item {
             name: wurzel.symbol
             groesse: wurzel.symbolGroesse
             voll: wurzel.aktiv
-            color: wurzel.aktiv ? Optik.aufAkzent : Optik.text
+            color: wurzel.gefaerbt ? (Optik.dunkel ? "#101114" : "#ffffff") : wurzel.aktiv ? Optik.aufAkzent : Optik.text
         }
         Schrift {
             visible: wurzel.text !== ""
             anchors.verticalCenter: parent.verticalCenter
             text: wurzel.text
-            color: wurzel.aktiv ? Optik.aufAkzent : Optik.text
+            color: wurzel.gefaerbt ? (Optik.dunkel ? "#101114" : "#ffffff") : wurzel.aktiv ? Optik.aufAkzent : Optik.text
         }
     }
     MouseArea {
@@ -70,6 +72,12 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: e => e.button === Qt.RightButton ? wurzel.rechts() : wurzel.gedrueckt()
+        onClicked: e => {
+            Klang.spiele("klick");
+            if (e.button === Qt.RightButton)
+                wurzel.rechts();
+            else
+                wurzel.gedrueckt();
+        }
     }
 }

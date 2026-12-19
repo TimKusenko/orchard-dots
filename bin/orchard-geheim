@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Schlüssel und Passwörter verschlüsselt ablegen (systemd-creds, gebunden an dieses Gerät und diesen Nutzer).
+#   orchard-geheim setze <name>    Wert kommt über stdin
+#   orchard-geheim lies <name>     Wert geht nach stdout
+#   orchard-geheim da <name>       Exit 0, wenn es ihn gibt
+#   orchard-geheim loesche <name>
+set -uo pipefail
+umask 077
+ordner="${XDG_DATA_HOME:-$HOME/.local/share}/orchard/geheim"
+name="${2:-}"
+[[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] || {
+  echo "orchard-geheim setze|lies|da|loesche <name: a-z 0-9 _ ->" >&2
+  exit 64
+}
+datei="$ordner/$name.cred"
+case "$1" in
+  setze)
+    mkdir -p "$ordner" && chmod 700 "$ordner" || exit 1
+    neu="$(mktemp "$ordner/.neu.XXXXXX")" || exit 1
+    trap 'rm -f "$neu"' EXIT
+    # systemd-creds legt die Ausgabedatei selbst an; erst wenn alles geklappt hat, wird getauscht.
+    systemd-creds --user encrypt --name="$name" - - >"$neu" && [ -s "$neu" ] && mv -f "$neu" "$datei"
+    ;;
+  lies)
+    [ -f "$datei" ] || exit 1
+    systemd-creds --user decrypt --name="$name" "$datei" -
+    ;;
+  da) [ -f "$datei" ] ;;
+  loesche) rm -f "$datei" ;;
+  *) exit 64 ;;
+esac
