@@ -191,14 +191,8 @@ if [ -z "$REPO" ]; then
   else
     msg "Lade Orchard nach $ORCHARD_HOME …" "Downloading Orchard to $ORCHARD_HOME …"
     mkdir -p "$(dirname "$ORCHARD_HOME")"
-    MIT_GH="  sudo pacman -S --needed github-cli
-  gh auth login
-  gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots && bash ~/.local/share/orchard-dots/install.sh"
-    git clone "$REPO_URL" "$ORCHARD_HOME" || fehler "Herunterladen von $REPO_URL fehlgeschlagen. Besteht eine Internetverbindung?
-Ist das Repo noch privat, geht es nur mit Anmeldung bei GitHub:
-$MIT_GH" "Downloading $REPO_URL failed. Is there an internet connection?
-If the repo is still private, it only works after signing in to GitHub:
-$MIT_GH"
+    git clone "$REPO_URL" "$ORCHARD_HOME" || fehler "Herunterladen von $REPO_URL fehlgeschlagen. Besteht eine Internetverbindung?" \
+      "Downloading $REPO_URL failed. Is there an internet connection?"
   fi
   complete_checkout "$ORCHARD_HOME" ||
     fehler "$ORCHARD_HOME ist unvollständig (install.sh, dev/sync.sh oder packages/pacman.txt fehlt)." \

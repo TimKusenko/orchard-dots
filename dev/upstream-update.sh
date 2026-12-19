@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Holt eine neue Caelestia-Version in shell/ (git subtree).
+# Holt eine neue Caelestia-Version in shell/. Arbeitet wie „git subtree pull --squash“, lässt
+# aber Caelestias Bilder ohne Lizenzangabe weg, damit sie auch nicht in die Historie kommen.
+# Unter denselben Namen liegen in shell/assets/ eigene Bilder; sie bleiben unverändert.
 #
 #   dev/upstream-update.sh <tag>      z. B. dev/upstream-update.sh v2.7.0
 set -euo pipefail
@@ -42,4 +44,34 @@ if ! git remote get-url caelestia >/dev/null 2>&1; then
   exit 2
 fi
 
-git subtree pull --prefix=shell caelestia "$TAG" --squash
+OHNE="assets/bongocat.gif assets/dino.png assets/kurukuru.gif assets/wallpaper.webp"
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  msg "Der Arbeitsbaum ist nicht sauber. Bitte erst alles committen." \
+    "The working tree is not clean. Please commit everything first." >&2
+  exit 1
+fi
+
+# Letzter übernommener Stand (Squash-Commit) als Vorgänger
+ALT="$(git log -1 --grep='^git-subtree-dir: shell$' --format=%H)"
+if [ -z "$ALT" ]; then
+  msg "Der letzte Caelestia-Stand ist in der Historie nicht zu finden (flacher Klon?)." \
+    "Cannot find the last Caelestia version in the history (shallow clone?)." >&2
+  exit 1
+fi
+
+git fetch --no-tags caelestia "$TAG"
+QUELLE="$(git rev-parse 'FETCH_HEAD^{commit}')"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+export GIT_INDEX_FILE="$TMP/index"
+git read-tree "$QUELLE"
+# shellcheck disable=SC2086 # Liste ohne Leerzeichen in den Namen
+git rm -q --cached --ignore-unmatch -- $OHNE
+BAUM="$(git write-tree)"
+unset GIT_INDEX_FILE
+
+NEU="$(printf "Squashed 'shell/' changes: Caelestia %s\n\ngit-subtree-dir: shell\ngit-subtree-split: %s\n" "$TAG" "$QUELLE" |
+  git commit-tree "$BAUM" -p "$ALT")"
+git merge -s recursive -Xsubtree=shell --no-ff -m "Caelestia $TAG als shell/" "$NEU"

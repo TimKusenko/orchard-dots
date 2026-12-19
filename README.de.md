@@ -41,17 +41,6 @@ Im Terminal als normaler Benutzer ausführen:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 ```
 
-<!-- Hinweis privates Repo: Anfang (entfernen, sobald das Repo öffentlich ist) -->
-> **Hinweis:** Solange dieses Repo privat ist, schlagen der Befehl oben und ein einfaches `git clone` fehl. Wenn du Zugriff hast, melde dich stattdessen mit der GitHub-CLI an:
->
-> ```
-> sudo pacman -S --needed github-cli
-> gh auth login
-> gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots
-> bash ~/.local/share/orchard-dots/install.sh
-> ```
-<!-- Hinweis privates Repo: Ende -->
-
 Wenn du den Code erst ansehen willst: klonen, Probelauf machen, dann installieren:
 
 ```

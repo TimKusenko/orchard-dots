@@ -6,7 +6,7 @@ Copyright (C) 2026 TimKusenko. Orchard is licensed under the AGPL-3.0, see [LICE
 
 - Source: https://github.com/caelestia-dots/shell
 - Licence: GPL-3.0, text in `shell/LICENSE`
-- Included: the complete shell **v2.6.0** as a `git subtree` in `shell/`. Its C++ plugin is installed separately by the AUR package `caelestia-shell`.
+- Included: the shell **v2.6.0**, without four of its images, as a `git subtree` in `shell/`. Its C++ plugin is installed separately by the AUR package `caelestia-shell`.
 - Changed by Orchard: `shell/modules/background/Background.qml` loads the desktop icons. The file stays under the GPL-3.0.
 - Added by Orchard under the AGPL-3.0: `shell/modules/background/DesktopIcons.qml` and `shell/services/OrchardConfig.qml`. Section 13 of both licences allows this combination.
 
@@ -19,7 +19,7 @@ The Caelestia shell itself contains these third-party parts:
 | fzf-for-js | `shell/utils/scripts/fzf.js` | BSD 3-Clause |
 | rgbcx | `shell/plugin/3rdparty/rgbcx/` | MIT or public domain |
 
-The images in `shell/assets/` come unchanged from the Caelestia repository, which does not name a separate source or licence for them.
+Four images in `shell/assets/` are **not** from Caelestia: `wallpaper.webp`, `bongocat.gif`, `kurukuru.gif` and `dino.png`. The Caelestia repository names no source or licence for its own versions, so Orchard replaces them with its own drawings under the AGPL-3.0. Only the file names stayed, because the installed Caelestia plugin expects them. The Caelestia logo `logo.svg` is unchanged.
 
 ## Caelestia CLI (key names only)
 

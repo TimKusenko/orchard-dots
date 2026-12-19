@@ -168,18 +168,6 @@ Caelestia ist die Desktop-Umgebung (Hyprland + Quickshell). Die Anleitung von Ca
 $ bash -c "$(curl -fsSL https://raw.githubusercontent.com/TimKusenko/orchard-dots/main/install.sh)"
 ```
 
-<!-- Hinweis privates Repo: Anfang (entfernen, sobald das Repo öffentlich ist) -->
-**Solange das Repo privat ist**, schlägt der Ein-Befehl fehl. Dann erst bei GitHub anmelden, dann Orchard mit `gh` holen und starten:
-
-```
-$ sudo pacman -S --needed github-cli
-$ gh auth login
-$ gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots && bash ~/.local/share/orchard-dots/install.sh
-```
-
-(`gh auth login` fragt ein paar Dinge ab, die Standardantworten passen.)
-<!-- Hinweis privates Repo: Ende -->
-
 Der Befehl zeigt erst, was er tun wird, und fragt „Fortfahren? [j/N]“. Mit `j` installiert er die fehlenden Pakete, `caelestia-cli` und `caelestia-shell` per `yay` und startet `caelestia install` (siehe unten). Danach verteilt er Orchard, wendet den Stil `apple` an, bietet Programme zur Auswahl an und lädt die Hintergrundbilder. Vorher sichert er `~/.config` nach `~/.local/share/orchard-dots-backup/`.
 
 **Danach einmal im Desktop** (nicht in der Text-Konsole) `~/.local/bin/orchard-style apple` ausführen: Erst dann bekommen die Fensterrahmen die neuen Farben.

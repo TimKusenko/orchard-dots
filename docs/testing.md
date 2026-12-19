@@ -23,16 +23,6 @@ Zum Abhaken, der Reihe nach:
    git clone https://github.com/TimKusenko/orchard-dots.git ~/.local/share/orchard-dots
    ```
 
-   <!-- Hinweis privates Repo: Anfang (entfernen, sobald das Repo öffentlich ist) -->
-   Solange das Repo privat ist, geht es stattdessen nur mit Anmeldung bei GitHub:
-
-   ```
-   sudo pacman -S --needed github-cli
-   gh auth login
-   gh repo clone TimKusenko/orchard-dots ~/.local/share/orchard-dots
-   ```
-   <!-- Hinweis privates Repo: Ende -->
-
 3. [ ] **Probelauf** (zeigt nur an, ändert nichts):
 
    ```

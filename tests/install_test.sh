@@ -712,15 +712,14 @@ assert_eq "curl zweimal: pull statt clone" "1" "$(log_count "$H" "pull --ff-only
 assert_eq "curl zweimal: kein zweiter clone" "1" "$(log_count "$H" "^git clone")"
 
 
-# --- Klonen scheitert (z. B. privates Repo) → Hinweis auf gh auth login ----------------
-H="$TMP/h-privat"
+# --- Klonen scheitert → verständliche Meldung ------------------------------------------
+H="$TMP/h-klonfehler"
 mkdir -p "$H"
 OUT="$(cd "$TMP" && PATH="$STUBS:$PATH" STUB_GIT_FAIL=1 ORCHARD_TEST_ROOT="$H" ORCHARD_ARCH_RELEASE="$ARCH" \
   STUB_LOG="$H.log" STUB_GIT_SRC="$REPO" bash -c "$(cat "$REPO/install.sh")" install.sh --dry-run 2>&1 </dev/null)"
 RC=$?
 assert_eq "Klon scheitert: Exit 1" "1" "$RC"
-assert_eq "Klon scheitert: Hinweis gh auth login" "ja" "$(has "$OUT" "gh auth login")"
-assert_eq "Klon scheitert: Hinweis gh repo clone" "ja" "$(has "$OUT" "gh repo clone TimKusenko/orchard-dots")"
+assert_eq "Klon scheitert: Meldung" "ja" "$(has "$OUT" "Besteht eine Internetverbindung?")"
 
 # --- Unvollständiger Klon: kein Endlos-Neustart ------------------------------------
 H="$TMP/h-kaputt"

@@ -54,6 +54,8 @@ git remote add caelestia https://github.com/caelestia-dots/shell   # once
 dev/upstream-update.sh v2.7.0                                      # example tag
 ```
 
+The script keeps Orchard's own images in `shell/assets/` and leaves the Caelestia versions out of the history. Do not use `git subtree pull` directly, it would bring them back.
+
 The working tree must be clean. The tag must match the AUR package `caelestia-shell` on the target machine, because the plugin comes from that package. Update the version in [CREDITS.md](CREDITS.md) and both README files as well.
 
 ## Licence
