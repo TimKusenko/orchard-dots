@@ -65,7 +65,7 @@ PanelWindow {
                 Timer {
                     // Dringende bleiben stehen, bis man sie wegräumt.
                     running: !karte.beruehrt && teil.modelData.urgency !== NotificationUrgency.Critical
-                    interval: teil.modelData.expireTimeout > 0 ? Math.min(30000, Math.max(2000, teil.modelData.expireTimeout * 1000)) : Math.max(1500, Einstellungen.wert("mitteilungen.dauer", 6000))
+                    interval: teil.modelData.expireTimeout > 0 ? Math.min(30000, Math.max(2000, teil.modelData.expireTimeout)) : Math.max(1500, Einstellungen.wert("mitteilungen.dauer", 6000))
                     onTriggered: Mitteilungen.verbirg(teil.modelData)
                 }
             }

@@ -102,25 +102,29 @@ if [ -n "$selbst" ] && [ -f "$selbst" ]; then
 fi
 if [ -z "$REPO" ]; then
   [ -z "${ORCHARD_REEXEC:-}" ] || fehler "$KLON ist unvollständig." "$KLON is incomplete."
+  laden=0
   if [ -d "$KLON/.git" ]; then
     msg "Aktualisiere $KLON …" "Updating $KLON …"
-    if ! git -C "$KLON" pull --ff-only; then
-      # Passt der alte Stand nicht mehr (eigene Änderungen, neu aufgebaute Geschichte), wird neu
-      # geladen. Der alte Ordner bleibt daneben liegen.
-      msg "Das geht nicht mehr zusammen; lade neu. Der alte Ordner bleibt als $KLON.alt-$STAMP." \
-        "The old copy does not fit any more; downloading again. It stays as $KLON.alt-$STAMP."
-      mv "$KLON" "$KLON.alt-$STAMP"
-    fi
+    git -C "$KLON" pull --ff-only || laden=1
   elif [ -e "$KLON" ]; then
     fehler "$KLON gibt es schon, ist aber keine Orchard-Kopie. Bitte umbenennen." "$KLON exists but is not a copy of Orchard. Please rename it."
   fi
-  if [ ! -d "$KLON/.git" ]; then
+  if [ ! -d "$KLON/.git" ] || [ "$laden" -eq 1 ]; then
     mkdir -p "$(dirname "$KLON")"
-    git clone --depth 1 "${ORCHARD_REPO_URL:-https://github.com/TimKusenko/orchard-dots.git}" "$KLON" ||
+    rm -rf "$KLON.neu"
+    git clone --depth 1 "${ORCHARD_REPO_URL:-https://github.com/TimKusenko/orchard-dots.git}" "$KLON.neu" ||
       fehler "Herunterladen fehlgeschlagen. Besteht eine Internetverbindung?" "The download failed. Is there an internet connection?"
+    # Passt der alte Stand nicht mehr (eigene Änderungen, neu aufgebaute Geschichte), bleibt er daneben liegen.
+    if [ -d "$KLON" ]; then
+      msg "Neu geladen. Der alte Ordner bleibt als $KLON.alt-$STAMP." "Downloaded again. The old folder stays as $KLON.alt-$STAMP."
+      mv "$KLON" "$KLON.alt-$STAMP"
+    fi
+    mv "$KLON.neu" "$KLON"
   fi
   voll "$KLON" || fehler "$KLON ist unvollständig." "$KLON is incomplete."
   export ORCHARD_REEXEC=1
+  # Bei „curl … | bash“ ist die Eingabe der Rest dieses Skripts; pacman soll die Tastatur fragen.
+  if [ ! -t 0 ] && { : <"$TTY"; } 2>/dev/null; then exec bash "$KLON/install.sh" "$@" <"$TTY"; fi
   exec bash "$KLON/install.sh" "$@"
 fi
 
@@ -173,8 +177,17 @@ schreib_pfade() { # alle Pfade (relativ zu ~), die zur Seite gelegt werden
 }
 anmelder() { # der jetzt eingeschaltete Login-Manager, z. B. sddm.service
   local l
-  l="$(readlink "$W/etc/systemd/system/display-manager.service" 2>/dev/null)" || return 0
-  echo "${l##*/}"
+  if l="$(readlink "$W/etc/systemd/system/display-manager.service" 2>/dev/null)"; then
+    echo "${l##*/}"
+    return 0
+  fi
+  # ly meldet sich nicht als display-manager an.
+  for l in "$W"/etc/systemd/system/*.target.wants/ly@*.service "$W"/etc/systemd/system/*.target.wants/ly.service; do
+    if [ -L "$l" ]; then
+      echo "${l##*/}"
+      return 0
+    fi
+  done
 }
 
 schritt "Orchard-Installation" "Orchard installation"
@@ -254,6 +267,10 @@ done
 
 # --- 2. Pakete ---------------------------------------------------------------------------
 schritt "2/6 Pakete (sudo fragt nach deinem Passwort)" "2/6 Packages (sudo asks for your password)"
+if [ "$JA" -eq 1 ] && da pulseaudio; then
+  fehler "pulseaudio ist installiert und muss durch pipewire-pulse ersetzt werden; das fragt pacman nach. Bitte ohne --ja starten." \
+    "pulseaudio is installed and has to be replaced by pipewire-pulse; pacman asks about that. Please run this without --yes."
+fi
 OHNE_FRAGE=()
 [ "$JA" -eq 0 ] || OHNE_FRAGE=(--noconfirm)
 wiederhole() { # bis zu dreimal, für schlechte Verbindungen; Strg+C beendet sofort
@@ -283,6 +300,9 @@ if da quickshell-git; then
 fi
 # Was Orchard braucht, darf beim Aufräumen nicht als „nicht mehr nötig“ verschwinden.
 sudo pacman -D --asexplicit "${JETZT[@]}" >/dev/null
+# Ebenso die Login-Shell (etwa fish): Ohne sie könnte man sich nicht mehr anmelden.
+shell="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true)"
+if [ -n "$shell" ] && p="$(pacman -Qqo "$shell" 2>/dev/null)"; then sudo pacman -D --asexplicit "$p" >/dev/null || true; fi
 
 # --- 3. Dateien bereitlegen und prüfen -----------------------------------------------------
 schritt "3/6 Dateien" "3/6 Files"
@@ -325,9 +345,14 @@ schritt "4/6 Umstellen" "4/6 Switching over"
 if [ "${#WEG_PAKETE[@]}" -gt 0 ]; then
   # Läuft die alte Oberfläche noch, startet sie sonst beim nächsten Klick ins Leere.
   if command -v caelestia >/dev/null 2>&1; then caelestia shell -k >/dev/null 2>&1 || true; fi
-  sudo pacman -Rs --noconfirm "${WEG_PAKETE[@]}" ||
+  # Nur diese Pakete: Was sie mitgebracht haben (Programme, fish …), bleibt.
+  sudo pacman -R --noconfirm "${WEG_PAKETE[@]}" ||
     fehler "Die alten Pakete ließen sich nicht entfernen (Meldung oben). Deine Einstellungen sind unverändert." \
       "The old packages could not be removed (message above). Your settings are unchanged."
+fi
+if [ "${#WEG_PAKETE[@]}" -gt 0 ]; then
+  (umask 077 && mkdir -p "$ALT")
+  printf '%s\n' "${WEG_PAKETE[@]}" >"$ALT/pakete.txt"
 fi
 sudo pacman -S --needed --noconfirm quickshell || fehler "quickshell ließ sich nicht installieren. Bitte den Befehl noch einmal starten." \
   "quickshell could not be installed. Please run the command again."
@@ -345,7 +370,12 @@ if [ -n "$liste" ]; then
   # Leere Ordner, die Caelestia hinterlässt.
   for d in fish foot fastfetch btop micro Thunar; do find "$KONF/$d" -depth -type d -empty -delete 2>/dev/null || true; done
 fi
-ablegen "$probe/hypr" "$KONF/hypr"
+# Liegt dort schon Orchards Ordner, werden nur dessen zwei Dateien ersetzt: Eigene daneben bleiben.
+mkdir -p "$KONF/hypr"
+for f in "$probe"/hypr/*.lua; do
+  cp "$f" "$KONF/hypr/.${f##*/}.neu"
+  mv -f "$KONF/hypr/.${f##*/}.neu" "$KONF/hypr/${f##*/}"
+done
 if [ -d "$HOME/Pictures/Wallpapers/serpantinum" ] && [ ! -e "$HOME/Pictures/Wallpapers/Orchard" ]; then
   mv "$HOME/Pictures/Wallpapers/serpantinum" "$HOME/Pictures/Wallpapers/Orchard"
 fi
@@ -354,11 +384,14 @@ fi
 schritt "5/6 Dienste und Login" "5/6 Services and login"
 # NetworkManager nur einschalten, wenn sich sonst niemand um das Netz kümmert.
 if ! systemctl is-enabled --quiet NetworkManager.service 2>/dev/null; then
-  if systemctl is-active --quiet iwd.service 2>/dev/null || systemctl is-active --quiet systemd-networkd.service 2>/dev/null || systemctl is-active --quiet dhcpcd.service 2>/dev/null; then
+  # Gibt es schon eine Verbindung, kümmert sich jemand anderes darum (iwd, dhcpcd, netctl …).
+  if ! systemctl is-active --quiet NetworkManager.service 2>/dev/null && [ -n "$(ip route show default 2>/dev/null)" ]; then
     msg "Hinweis: Dein Netz läuft nicht über NetworkManager. Orchard lässt das so; die WLAN-Liste bleibt dann leer.
-Umstellen geht mit: sudo systemctl disable --now iwd systemd-networkd && sudo systemctl enable --now NetworkManager" \
+Umstellen: sudo systemctl disable --now iwd systemd-networkd dhcpcd; sudo systemctl enable --now NetworkManager
+Danach das WLAN-Passwort einmal neu eingeben." \
       "Note: your network does not use NetworkManager. Orchard leaves it that way; the Wi-Fi list stays empty then.
-To switch: sudo systemctl disable --now iwd systemd-networkd && sudo systemctl enable --now NetworkManager"
+To switch: sudo systemctl disable --now iwd systemd-networkd dhcpcd; sudo systemctl enable --now NetworkManager
+Then enter the Wi-Fi password once more."
   else
     sudo systemctl enable --now NetworkManager.service || msg "Hinweis: NetworkManager ließ sich nicht einschalten." "Note: NetworkManager could not be enabled."
   fi
@@ -402,8 +435,10 @@ login_einrichten() {
   fi
   sudo systemctl set-default graphical.target >/dev/null || return 1
 }
+login_da=0
 if [ "$LOGIN" -eq 1 ]; then
   if login_einrichten; then
+    login_da=1
     msg "Der Login-Bildschirm kommt beim nächsten Start." "The login screen appears at the next start."
   else
     msg "Hinweis: Der Login ließ sich nicht einrichten (Meldung oben). Orchard geht trotzdem: in der Text-Konsole anmelden und start-hyprland eingeben." \
@@ -432,12 +467,19 @@ esac
 
 echo
 bash "$REPO/bin/orchard-pruefen" || true
+if [ "$login_da" -eq 1 ]; then
+  weiter_de="Nach dem Neustart kommt der Login-Bildschirm und danach Orchard."
+  weiter_en="After a restart you get the login screen and then Orchard."
+else
+  weiter_de="Nach dem Anmelden startet Orchard mit: start-hyprland"
+  weiter_en="After logging in, start Orchard with: start-hyprland"
+fi
 msg "
-Fertig. Nach dem Neustart kommt der Login-Bildschirm und danach Orchard.
+Fertig. $weiter_de
   Super + Leertaste  Suche        Super + Enter  Terminal
   Super + A          Schnellzugriff   Super + I  Einstellungen
 Alles rückgängig machen: bash $REPO/uninstall.sh" "
-Done. After a restart you get the login screen and then Orchard.
+Done. $weiter_en
   Super + Space  Search           Super + Enter  Terminal
   Super + A      Quick access     Super + I      Settings
 To undo everything: bash $REPO/uninstall.sh"

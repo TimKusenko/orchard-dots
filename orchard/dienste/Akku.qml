@@ -21,7 +21,7 @@ Singleton {
         const s = geraet.state === UPowerDeviceState.Charging ? geraet.timeToFull : geraet.timeToEmpty;
         if (s < 60)
             return "";
-        const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60);
+        const min = Math.round(s / 60), h = Math.floor(min / 60), m = min % 60;
         return (h > 0 ? h + " h " : "") + m + " min";
     }
     readonly property string symbol: {

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 
 // Welche Fläche ist offen? Immer nur eine. Tasten und Skripte benutzen:
 //   qs -c orchard ipc call flaeche umschalten suche
@@ -10,7 +11,7 @@ Singleton {
     id: wurzel
 
     property string offen: ""
-    property string bildschirm: ""
+    property string bildschirm: "" // wo sie aufging; die Maus darf danach auf den anderen wandern
     property string seite: "" // Unterseite, z. B. für die Einstellungen
     readonly property var bekannt: ["suche", "schnellzugriff", "bilder", "einstellungen", "ausschalten"]
 
@@ -18,6 +19,7 @@ Singleton {
         if (bekannt.indexOf(name) < 0)
             return false;
         seite = unterseite || "";
+        bildschirm = Hyprland.focusedMonitor?.name ?? "";
         offen = name;
         return true;
     }

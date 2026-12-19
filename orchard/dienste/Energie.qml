@@ -32,8 +32,12 @@ Singleton {
         command: ["sh", "-c", "command -v hyprsunset"]
         onExited: rc => wurzel.nachtDa = rc === 0
     }
+    // Läuft das Nachtlicht schon, bekommt es die neue Farbe sofort.
+    readonly property int waerme: Einstellungen.wert("energie.nachtWaerme", 4200)
+    onWaermeChanged: if (nacht && nachtDa)
+        Quickshell.execDetached(["hyprctl", "hyprsunset", "temperature", String(waerme)])
     Process {
         running: wurzel.nacht && wurzel.nachtDa
-        command: ["hyprsunset", "-t", String(Einstellungen.wert("energie.nachtWaerme", 4200))]
+        command: ["hyprsunset", "-t", String(wurzel.waerme)]
     }
 }

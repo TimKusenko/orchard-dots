@@ -23,7 +23,7 @@ done
 while IFS= read -r z; do assert_file "$ROOT/bin/$z"; done < <(grep -oE '"ziel": "orchard-[a-z]+' orchard/tasten.json | cut -d'"' -f4 | sort -u)
 # Jede Datei holt die eigenen Bausteine und Dienste, die sie benutzt.
 for art in bausteine dienste; do
-  for d in orchard/$art/*.qml; do
+  for d in orchard/"$art"/*.qml; do
     n="$(basename "$d" .qml)"
     if [ "$art" = bausteine ]; then m="(^|[^A-Za-z.])$n \\{"; else m="(^|[^A-Za-z.\"])$n\\.[a-z_]"; fi
     while IFS= read -r f; do

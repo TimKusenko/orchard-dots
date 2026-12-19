@@ -19,7 +19,8 @@ if [ -n "${KAPUTT:-}" ] && [[ "pacman $*" == *"$KAPUTT"* ]]; then exit 1; fi
 case "$1" in
   -Qq) grep -qx "$2" "$DB" ;;
   -S | -Syu) for p in "${@:2}"; do case "$p" in -*) ;; *) grep -qx "$p" "$DB" || echo "$p" >>"$DB" ;; esac; done ;;
-  -Rs) for p in "${@:2}"; do case "$p" in -*) ;; *) grep -qx "$p" "$DB" || exit 1; grep -vx "$p" "$DB" >"$DB.n"; mv "$DB.n" "$DB" ;; esac; done ;;
+  -Qqo) echo "${2##*/}" ;;
+  -R) for p in "${@:2}"; do case "$p" in -*) ;; *) grep -qx "$p" "$DB" || exit 1; grep -vx "$p" "$DB" >"$DB.n"; mv "$DB.n" "$DB" ;; esac; done ;;
 esac'
 stub systemctl '
 echo "systemctl $*" >>"$LOG"
@@ -29,6 +30,8 @@ case "$1 $2" in
   "disable greetd.service" | "disable sddm.service") rm -f "$v" ;;
   "is-enabled --quiet" | "is-active --quiet") exit 1 ;;
 esac'
+stub getent 'echo "x:x:1:1::/h:/usr/bin/fish"'
+stub ip 'exit 0'
 stub Hyprland 'echo "Hyprland $*" >>"$LOG"; [ "${HYPR_OK:-1}" = 1 ]'
 stub caelestia 'echo "caelestia $*" >>"$LOG"'
 
@@ -113,6 +116,7 @@ assert_eq "Umstieg: fertig" 0 "$RC"
 [ "$RC" -eq 0 ] || printf '%s\n' "$AUS" | tail -20
 A="$(echo "$H"/.local/share/orchard-dots-backup/alt-*)"
 assert_eq "alte Pakete weg, Programme da" "firefox foot" "$(grep -E '^(caelestia.*|quickshell-git|qtengine|firefox|foot)$' "$DB" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "Login-Shell geschützt" 1 "$(grep -c 'pacman -D --asexplicit fish$' "$LOG")"
 assert_eq "neues quickshell ist da" 1 "$(grep -cx quickshell "$DB")"
 for f in .config/caelestia .config/quickshell/caelestia .local/state/caelestia .config/foot/foot.ini .mozilla/firefox/x.default/user.js .local/bin/orchard-style .config/gtk-3.0/gtk.css; do
   assert_not_file "$H/$f"
@@ -124,8 +128,19 @@ assert_file "$H/.mozilla/firefox/x.default/logins.json"
 assert_eq "fremder Pfad aus der Liste wird nie angefasst" "nein" "$(grep -q passwd "$A/liste.txt" && echo ja || echo nein)"
 assert_eq "sddm ist abgelöst und gemerkt" "greetd.service sddm.service" "$(dm) $(cat "$W/etc/orchard-login/vorher")"
 assert_eq "Sicherung nur für den Nutzer lesbar" "drwx------" "$(ls -ld "$H/.local/share/orchard-dots-backup" | cut -c1-10)"
+echo eigen >"$H/.config/hypr/monitore.lua"
+lauf install.sh --ja --ohne-bilder
+assert_eq "Aktualisieren lässt eigene Dateien in hypr/" eigen "$(cat "$H/.config/hypr/monitore.lua" 2>/dev/null)"
+# Als wäre das Verschieben mittendrin abgebrochen: Der Rest liegt in einer zweiten Ablage.
+B="$H/.local/share/orchard-dots-backup/alt-99999999-000000"
+mkdir -p "$B/.config/foot"
+mv "$A/.config/foot/foot.ini" "$B/.config/foot/foot.ini"
+echo .config/foot/foot.ini >"$B/liste.txt"
 lauf uninstall.sh --ja
 assert_eq "Rückweg: geht" 0 "$RC"
+assert_eq "Rückweg: auch die zweite Ablage" f "$(cat "$H/.config/foot/foot.ini" 2>/dev/null)"
+assert_eq "Rückweg: nennt die entfernten Pakete" ja "$(hat "caelestia-shell")"
+assert_eq "Rückweg: Ablagen sind erledigt" 0 "$(find "$H/.local/share/orchard-dots-backup" -maxdepth 1 -name 'alt-*' | wc -l | tr -d ' ')"
 assert_eq "Rückweg: alter Hyprland-Ordner" alt "$(cat "$H/.config/hypr/hyprland.lua")"
 assert_eq "Rückweg: Firefox-Datei" u "$(cat "$H/.mozilla/firefox/x.default/user.js")"
 assert_eq "Rückweg: sddm" sddm.service "$(dm)"
@@ -133,7 +148,7 @@ assert_eq "Rückweg: greetd-Einstellung" original "$(cat "$W/etc/greetd/config.t
 
 # --- Abbruch an jeder Stelle: Der alte Desktop bleibt, ein neuer Lauf macht weiter ---
 n=0
-for stelle in "pacman -Syu" "pacman -Sw" "pacman -Rs" "Hyprland"; do
+for stelle in "pacman -Syu" "pacman -Sw" "pacman -R " "Hyprland"; do
   n=$((n + 1))
   neu "abbruch$n"
   alt
@@ -148,6 +163,22 @@ for stelle in "pacman -Syu" "pacman -Sw" "pacman -Rs" "Hyprland"; do
   lauf install.sh --ja --ohne-bilder
   assert_eq "nach Abbruch bei $stelle: zweiter Lauf wird fertig" "0 nein" "$RC $(hat '✗')"
 done
+
+# --- ly meldet sich nicht als display-manager ---
+neu ly
+mkdir -p "$W/etc/systemd/system/multi-user.target.wants"
+ln -s /usr/lib/systemd/system/ly@.service "$W/etc/systemd/system/multi-user.target.wants/ly@tty1.service"
+lauf install.sh --ja --ohne-bilder
+assert_eq "ly wird abgelöst und gemerkt" "0 ly@tty1.service 1" "$RC $(cat "$W/etc/orchard-login/vorher") $(grep -c 'systemctl disable ly@tty1.service' "$LOG")"
+
+# --- Ohne Netz bleibt die vorhandene Kopie ---
+neu offline
+mkdir -p "$H/.local/share/orchard-dots/.git"
+echo da >"$H/.local/share/orchard-dots/zeichen"
+mkdir -p "$T/einzeln"
+cp "$ROOT/install.sh" "$T/einzeln/"
+ORCHARD_REPO_URL="$T/gibtsnicht" ROOT="$T/einzeln" lauf install.sh --ja
+assert_eq "ohne Netz: Fehler, Kopie noch da" "1 da" "$RC $(cat "$H/.local/share/orchard-dots/zeichen" 2>/dev/null)"
 
 # --- Antwort Nein ---
 neu nein

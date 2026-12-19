@@ -1,7 +1,6 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
-import Quickshell.Hyprland
 import qs.dienste
 
 // Fenster für eine aufklappende Fläche (Suche, Schnellzugriff …). Deckt den Bildschirm ab,
@@ -23,7 +22,7 @@ PanelWindow {
     signal geoeffnet
 
     visible: offen || auf > 0.001
-    screen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]
+    screen: Quickshell.screens.find(s => s.name === Flaechen.bildschirm) ?? Quickshell.screens[0]
     anchors {
         top: true
         bottom: true

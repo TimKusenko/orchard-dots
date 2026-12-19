@@ -36,8 +36,14 @@ Singleton {
             m.tracked = true;
             m.closed.connect(() => wurzel.neu = wurzel.neu.filter(n => n !== m));
             const dringend = m.urgency === NotificationUrgency.Critical;
-            if (Einstellungen.wert("mitteilungen.an", true) && (!wurzel.ruhe || dringend))
-                wurzel.neu = [m].concat(wurzel.neu).slice(0, 4);
+            if (Einstellungen.wert("mitteilungen.an", true) && (!wurzel.ruhe || dringend)) {
+                const alle = [m].concat(wurzel.neu);
+                wurzel.neu = alle.slice(0, 4);
+                alle.slice(4).filter(n => n.transient).forEach(n => n.expire());
+            } else if (m.transient) {
+                m.expire();
+                return;
+            }
             const alle = server.trackedNotifications.values;
             const grenze = Math.max(5, Einstellungen.wert("mitteilungen.verlauf", 50));
             for (let i = 0; i < alle.length - grenze; i++)

@@ -3,24 +3,33 @@
 # 1,5 Sekunden auf. So steht die Sperre, bevor der Bildschirm ausgeht. Läuft, solange die Shell läuft.
 set -uo pipefail
 
+eltern=$PPID
+halter="" horcher=""
 halten() { # hält den Schlaf auf, bis dieser Prozess endet
-  exec systemd-inhibit --what=sleep --who=Orchard --why="Sperren / lock" --mode=delay sleep infinity
+  systemd-inhibit --what=sleep --who=Orchard --why="Sperren / lock" --mode=delay sleep infinity &
+  halter=$!
 }
-halten &
-halter=$!
-trap 'kill "$halter" 2>/dev/null' EXIT
+# Den Halter samt seinem „sleep“ beenden.
+loslassen() { [ -z "$halter" ] || { pkill -P "$halter" 2>/dev/null; kill "$halter" 2>/dev/null; halter=""; }; }
+trap 'loslassen; kill "$horcher" 2>/dev/null' EXIT
+trap 'exit 0' TERM INT HUP PIPE
 
-gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1 |
-  while IFS= read -r zeile; do
-    case "$zeile" in
-      *PrepareForSleep*true*)
-        echo schlaf
-        sleep 1.5
-        kill "$halter" 2>/dev/null
-        ;;
-      *PrepareForSleep*false*)
-        halten &
-        halter=$!
-        ;;
-    esac
-  done
+halten
+exec 3< <(exec gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1)
+horcher=$!
+while :; do
+  zeile=""
+  IFS= read -r -t 120 zeile <&3
+  rc=$?
+  # Ist die Shell weg (Absturz), darf hier nichts übrig bleiben, was den Schlaf aufhält.
+  kill -0 "$eltern" 2>/dev/null || exit 0
+  [ "$rc" -eq 0 ] || { [ "$rc" -gt 128 ] && continue || exit 0; }
+  case "$zeile" in
+    *PrepareForSleep*true*)
+      echo schlaf
+      sleep 1.5
+      loslassen
+      ;;
+    *PrepareForSleep*false*) [ -n "$halter" ] || halten ;;
+  esac
+done

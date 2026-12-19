@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Networking
 import qs.dienste
 import qs.bausteine
 
@@ -565,12 +566,9 @@ Klappe {
             readonly property var adapter: Bluetooth.defaultAdapter
             readonly property bool an: adapter?.enabled ?? false
             spacing: 6
-            Component.onCompleted: if (an)
-                adapter.discovering = true
-            onAnChanged: if (an)
-                adapter.discovering = true
-            Component.onDestruction: if (adapter?.discovering)
-                adapter.discovering = false
+            property string fehler: ""
+            Component.onCompleted: Netz.btSuchende++
+            Component.onDestruction: Netz.btSuchende--
             Kopf {
                 Layout.fillWidth: true
                 titel: "Bluetooth"
@@ -583,6 +581,14 @@ Klappe {
                 Layout.margins: 12
                 leise: true
                 text: bt.an ? Sprache.t("Suche Geräte …", "Looking for devices …") : Sprache.t("Bluetooth ist aus.", "Bluetooth is off.")
+            }
+            Schrift {
+                visible: bt.fehler !== ""
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                wrapMode: Text.Wrap
+                color: Optik.warnung
+                text: bt.fehler
             }
             Repeater {
                 id: liste
@@ -613,6 +619,7 @@ Klappe {
                             else if (g.paired)
                                 g.connect();
                             else {
+                                bt.fehler = "";
                                 g.trusted = true;
                                 g.pair();
                             }
@@ -620,7 +627,13 @@ Klappe {
                     }
                     Connections {
                         target: geraet.modelData
+                        function onPairingChanged() {
+                            const g = geraet.modelData;
+                            if (!g.pairing && !g.paired)
+                                bt.fehler = Sprache.t("Koppeln hat nicht geklappt. Geräte mit PIN gehen im Terminal: bluetoothctl", "Pairing failed. Devices with a PIN work in the terminal: bluetoothctl");
+                        }
                         function onPairedChanged() {
+                            bt.fehler = "";
                             if (geraet.modelData.paired && !geraet.modelData.connected)
                                 geraet.modelData.connect();
                         }

@@ -10,6 +10,8 @@ Item {
     property string symbol: ""
     property string name: ""
     property real schritt: 0.05
+    property bool rad: true // aus, wo man mit dem Rad die Seite verschiebt
+    property real _rest: 0
     readonly property bool zieht: maus.pressed
     property real _hand: 0
     readonly property real sichtbar: Math.max(0, Math.min(1, zieht ? _hand : wert))
@@ -73,6 +75,18 @@ Item {
         }
         onReleased: if (aufSymbol)
             wurzel.symbolGedrueckt()
-        onWheel: e => wurzel._setze(wurzel.wert + (e.angleDelta.y > 0 ? 1 : -1) * wurzel.schritt)
+        onWheel: e => {
+            if (!wurzel.rad || e.angleDelta.y === 0) {
+                e.accepted = false;
+                return;
+            }
+            // Touchpads schicken viele kleine Stücke; 120 ist eine Raste am Mausrad.
+            wurzel._rest += e.angleDelta.y;
+            const n = Math.trunc(wurzel._rest / 120);
+            if (n === 0)
+                return;
+            wurzel._rest -= n * 120;
+            wurzel._setze(wurzel.wert + n * wurzel.schritt);
+        }
     }
 }

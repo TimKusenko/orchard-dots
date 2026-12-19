@@ -17,13 +17,22 @@ Scope {
     property string hinweis: "" // was das System dazu sagt, etwa „Konto gesperrt, noch 9 Minuten“
     signal falsch
 
+    // Rechnerstart + Anmeldung: Gilt auch noch, wenn Hyprland abstürzt und neu startet, aber nicht
+    // nach einem Neustart des Rechners – da hat man sich gerade erst angemeldet.
+    readonly property string sitzung: (start.text() || "").trim() + " " + (Quickshell.env("XDG_SESSION_ID") || Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
+    FileView {
+        id: start
+        path: "/proc/sys/kernel/random/boot_id"
+        blockLoading: true
+    }
+
     function sperren() {
         if (sperre.locked || !Einstellungen.wert("sperre.an", true))
             return;
         eingabe = "";
         meldung = "";
         Flaechen.schliesse();
-        marke.setText(Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || "1");
+        marke.setText(sitzung);
         sperre.locked = true;
     }
     function pruefe() {
@@ -42,10 +51,9 @@ Scope {
         blockWrites: true
         atomicWrites: true
         printErrors: false
-        // Nur dieselbe Hyprland-Sitzung: Nach einem Neustart des Rechners ist man schon angemeldet.
         Component.onCompleted: {
             const t = (text() || "").trim();
-            if (t !== "" && t === Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
+            if (t !== "" && t === wurzel.sitzung)
                 sperre.locked = true;
         }
     }

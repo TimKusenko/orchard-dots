@@ -47,6 +47,9 @@ Klappe {
         return l;
     }
 
+    // Geleert wird erst, wenn die Suche ganz zu ist; sonst rechnet sie bei jedem Fenstertitel weiter.
+    onVisibleChanged: if (!visible)
+        feld.text = ""
     onGeoeffnet: {
         feld.text = "";
         dateien = [];

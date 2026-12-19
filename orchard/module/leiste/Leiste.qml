@@ -177,9 +177,9 @@ PanelWindow {
                 QsMenuAnchor {
                     id: menue
                     menu: gast.modelData.menu
-                    anchor.window: fenster
-                    anchor.rect.x: gast.mapToItem(null, 0, 0).x
-                    anchor.rect.y: fenster.height
+                    anchor.item: gast
+                    anchor.edges: Edges.Bottom | Edges.Left
+                    anchor.gravity: Edges.Bottom | Edges.Right
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -259,7 +259,15 @@ PanelWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 onClicked: Flaechen.umschalten("schnellzugriff")
-                onWheel: e => Ton.setze(Ton.laut + (e.angleDelta.y > 0 ? 0.05 : -0.05))
+                property real rest: 0
+                onWheel: e => {
+                    rest += e.angleDelta.y;
+                    const n = Math.trunc(rest / 120);
+                    if (n === 0)
+                        return;
+                    rest -= n * 120;
+                    Ton.setze(Ton.laut + n * 0.05);
+                }
             }
         }
     }

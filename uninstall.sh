@@ -29,18 +29,17 @@ done
 W="${ORCHARD_WURZEL:-}"
 SICHER="$HOME/.local/share/orchard-dots-backup"
 WEG="$SICHER/entfernt-$(date +%Y%m%d-%H%M%S)"
-# Die älteste Ablage ist der Stand vor Orchard.
-ALT=""
+# Die älteste Ablage ist der Stand vor Orchard und geht vor. Wurde die Installation abgebrochen und
+# wiederholt, liegt der Rest in der nächsten.
+ALT=() PAKETE=""
 for d in "$SICHER"/alt-*/; do
-  if [ -f "$d/liste.txt" ]; then
-    ALT="${d%/}"
-    break
-  fi
+  if [ -f "$d/liste.txt" ]; then ALT+=("${d%/}"); fi
+  if [ -f "$d/pakete.txt" ]; then PAKETE="$PAKETE $(tr '\n' ' ' <"$d/pakete.txt")"; fi
 done
 vorher="$(cat "$W/etc/orchard-login/vorher" 2>/dev/null || true)"
 msg "Entfernt: ~/.config/quickshell/orchard, ~/.config/hypr, ~/.config/orchard, ~/.local/bin/orchard-*, Orchards Login" \
   "Removes: ~/.config/quickshell/orchard, ~/.config/hypr, ~/.config/orchard, ~/.local/bin/orchard-*, Orchard's login"
-if [ -n "$ALT" ]; then msg "Holt zurück: $ALT" "Restores: $ALT"; else msg "Vorherige Einstellungen gab es nicht." "There were no earlier settings."; fi
+if [ "${#ALT[@]}" -gt 0 ]; then msg "Holt zurück: ${ALT[*]}" "Restores: ${ALT[*]}"; else msg "Vorherige Einstellungen gab es nicht." "There were no earlier settings."; fi
 case "$vorher" in
   "") ;;
   keiner) msg "Login wieder in der Text-Konsole" "Login on the text console again" ;;
@@ -68,17 +67,21 @@ for f in .config/hypr .config/orchard .config/quickshell/orchard; do
   if [ -e "$HOME/$f" ] || [ -L "$HOME/$f" ]; then mv "$HOME/$f" "$WEG/$f"; fi
 done
 rm -f "$HOME"/.local/bin/orchard-*
-if [ -n "$ALT" ]; then
+for alt in ${ALT[@]+"${ALT[@]}"}; do
   while IFS= read -r f; do
-    [ -e "$ALT/$f" ] || [ -L "$ALT/$f" ] || continue
+    [ -e "$alt/$f" ] || [ -L "$alt/$f" ] || continue
     if [ -e "$HOME/$f" ] || [ -L "$HOME/$f" ]; then
-      msg "Hinweis: ~/$f gibt es inzwischen neu; die alte Fassung bleibt in $ALT." "Note: ~/$f exists again; the old version stays in $ALT."
+      msg "Hinweis: ~/$f gibt es inzwischen neu; die alte Fassung bleibt in $SICHER." "Note: ~/$f exists again; the old version stays in $SICHER."
       continue
     fi
     mkdir -p "$(dirname "$HOME/$f")"
-    cp -PpR "$ALT/$f" "$HOME/$f"
-  done <"$ALT/liste.txt"
-fi
+    cp -PpR "$alt/$f" "$HOME/$f"
+  done <"$alt/liste.txt"
+done
+# Erledigt: Ein späteres Installieren und Entfernen soll nicht wieder bei diesem Stand landen.
+for d in "$SICHER"/alt-*/; do
+  if [ -d "$d" ]; then mv "$d" "$SICHER/zurueckgeholt-$(basename "$d")"; fi
+done
 if [ -d "$W/usr/share/orchard-login" ]; then
   msg "Login zurückstellen (sudo) …" "Restoring the login (sudo) …"
   if [ -n "$vorher" ]; then
@@ -89,3 +92,8 @@ if [ -d "$W/usr/share/orchard-login" ]; then
   sudo rm -rf "$W/usr/share/orchard-login" "$W/var/lib/orchard-login" "$W/var/lib/orchard-aussehen" "$W/etc/orchard-login"
 fi
 msg "Fertig. Deine Orchard-Einstellungen liegen in $WEG. Bitte neu starten." "Done. Your Orchard settings are in $WEG. Please restart."
+if [ -n "${PAKETE// /}" ]; then
+  msg "Diese Pakete hatte Orchard entfernt; für den alten Desktop brauchst du sie wieder:
+  yay -S --needed$PAKETE" "Orchard had removed these packages; the old desktop needs them again:
+  yay -S --needed$PAKETE"
+fi

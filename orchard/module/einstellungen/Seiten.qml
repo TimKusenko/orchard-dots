@@ -25,6 +25,11 @@ Singleton {
             { w: "bild.ordner", art: "text", de: "Ordner", en: "Folder" },
             { w: "bild.uebergang", art: "wahl", de: "Übergang", en: "Transition", werte: [["zufall", "Zufall", "Random"], ["keiner", "Keiner", "None"], ["ueberblenden", "Überblenden", "Fade"], ["teilen", "Teilen", "Split"], ["kreis", "Kreis", "Circle"], ["wischen", "Wischen", "Wipe"], ["farbe", "Farbe", "Paint"], ["welle", "Welle", "Wave"], ["streifen", "Streifen", "Blinds"], ["uhr", "Uhr", "Clock"], ["waben", "Waben", "Hexagons"], ["tinte", "Tinte", "Ink"]] },
             { w: "bild.dauer", art: "regler", de: "Dauer", en: "Duration", von: 200, bis: 3000, schritt: 100, einheit: "ms" }] },
+        { id: "fenster", symbol: "select_window", de: "Fenster und Bildschirm", en: "Windows and display", gruppe: "fenster", punkte: [
+            { w: "fenster.skalierung", art: "wahl", de: "Größe der Anzeige", en: "Display scale", werte: [["auto", "Automatisch", "Automatic"], ["1", "100 %", "100 %"], ["1.25", "125 %", "125 %"], ["1.5", "150 %", "150 %"], ["2", "200 %", "200 %"]] },
+            { w: "fenster.abstand", art: "regler", de: "Abstand zwischen Fenstern", en: "Gap between windows", von: 0, bis: 30, schritt: 1, einheit: "px" },
+            { w: "fenster.schatten", art: "schalter", de: "Schatten", en: "Shadows" },
+            { w: "fenster.natuerlichScrollen", art: "schalter", de: "Touchpad: Inhalt folgt den Fingern", en: "Touchpad: content follows your fingers" }] },
         { id: "leiste", symbol: "toolbar", de: "Leiste", en: "Top bar", gruppe: "leiste", punkte: [
             { w: "leiste.an", art: "schalter", de: "Anzeigen", en: "Show" },
             { w: "leiste.hoehe", art: "regler", de: "Höhe", en: "Height", von: 24, bis: 56, schritt: 1, einheit: "px" },
@@ -41,13 +46,15 @@ Singleton {
             { w: "dock.faktor", art: "regler", de: "Vergrößerung", en: "Magnification", von: 1, bis: 2, schritt: 0.1, einheit: "×" },
             { w: "dock.automatischAusblenden", art: "schalter", de: "Automatisch ausblenden", en: "Hide automatically" }] },
         { id: "schnellzugriff", symbol: "tune", de: "Schnellzugriff", en: "Quick access", gruppe: "schnellzugriff", punkte: [
+            { w: "schnellzugriff.an", art: "schalter", de: "Schnellzugriff benutzen", en: "Use quick access" },
             { w: "schnellzugriff.wlan", art: "schalter", de: "WLAN", en: "Wi-Fi" },
             { w: "schnellzugriff.bluetooth", art: "schalter", de: "Bluetooth", en: "Bluetooth" },
             { w: "schnellzugriff.ruhe", art: "schalter", de: "Nicht stören", en: "Do not disturb" },
             { w: "schnellzugriff.nachtlicht", art: "schalter", de: "Nachtlicht", en: "Night light" },
             { w: "schnellzugriff.wach", art: "schalter", de: "Wach bleiben", en: "Keep awake" },
             { w: "schnellzugriff.musik", art: "schalter", de: "Musik", en: "Music" },
-            { w: "anzeige.an", art: "schalter", de: "Anzeige bei Lautstärke und Helligkeit", en: "Volume and brightness display" }] },
+            { w: "anzeige.an", art: "schalter", de: "Anzeige bei Lautstärke und Helligkeit", en: "Volume and brightness display" },
+            { w: "anzeige.dauer", art: "regler", de: "Dauer der Anzeige", en: "Display duration", von: 500, bis: 5000, schritt: 100, einheit: "ms" }] },
         { id: "suche", symbol: "search", de: "Suche", en: "Search", gruppe: "suche", punkte: [
             { w: "suche.an", art: "schalter", de: "Suche benutzen", en: "Use search" },
             { w: "suche.treffer", art: "regler", de: "Programme in der Liste", en: "Apps in the list", von: 3, bis: 20, schritt: 1, einheit: "" },

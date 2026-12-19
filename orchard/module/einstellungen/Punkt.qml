@@ -70,6 +70,7 @@ Karte {
                 Layout.preferredWidth: 230
                 Layout.preferredHeight: 22
                 name: wurzel.titel
+                rad: false
                 wert: (wurzel.wert - wurzel.p.von) / spanne
                 schritt: wurzel.p.schritt / spanne
                 onBewegt: v => {
@@ -111,7 +112,7 @@ Karte {
                     if (t === wurzel.wert)
                         return;
                     if (t === "" || wurzel.p.art === "farbe" && !/^#[0-9a-fA-F]{6}$/.test(t))
-                        text = wurzel.wert;
+                        text = Qt.binding(() => wurzel.wert ?? "");
                     else
                         Einstellungen.setze(wurzel.p.w, t);
                 }

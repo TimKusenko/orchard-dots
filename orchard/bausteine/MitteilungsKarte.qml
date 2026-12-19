@@ -18,7 +18,7 @@ Item {
         const i = m?.image || m?.appIcon || "";
         if (i === "")
             return "";
-        return i.startsWith("/") ? Bild.url(i) : i.includes(":") ? i : Quickshell.iconPath(i, true);
+        return i.startsWith("/") ? Bild.url(i) : /^(file|image):/.test(i) ? i : i.includes(":") ? "" : Quickshell.iconPath(i, true);
     }
 
     HoverHandler {

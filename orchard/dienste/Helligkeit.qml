@@ -26,7 +26,7 @@ Singleton {
     function _schreibe() {
         const z = _ziel;
         _ziel = -1;
-        schreiben.command = ["brightnessctl", "-q", "-d", geraet, "set", String(Math.max(1, Math.round(Math.pow(z, 4) * hoechst)))];
+        schreiben.command = ["brightnessctl", "-q", "-d", geraet, "set", String(Math.max(1, Math.round(hoechst * 0.01), Math.round(Math.pow(z, 4) * hoechst)))];
         schreiben.running = true;
     }
 

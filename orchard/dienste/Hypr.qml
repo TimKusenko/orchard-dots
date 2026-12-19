@@ -12,12 +12,18 @@ Singleton {
     readonly property string werte: {
         const h = v => Math.round(v * 255).toString(16).padStart(2, "0");
         const a = Optik.akzent;
+        const f = (k, v) => Einstellungen.wert("fenster." + k, v);
         return "-- Von Orchard erzeugt. Eigenes gehört in eigene.lua.\nreturn {\n" + [
             ["rundung", Math.max(0, Optik.rundung - 6)],
             ["blur", Optik.stufe === "weich" || Optik.stufe === "glasplus"],
             ["flaechen_blur", Optik.stufe === "weich" || Optik.stufe === "glasplus"],
             ["animationen", Bewegung.an],
             ["tempo", Math.max(0.25, Bewegung.tempo)],
+            ["skalierung", JSON.stringify(/^(auto|[0-9.]+)$/.test(f("skalierung", "auto")) ? f("skalierung", "auto") : "auto")],
+            ["abstand_aussen", Math.round(f("abstand", 10))],
+            ["abstand_innen", Math.round(f("abstand", 10) / 2)],
+            ["schatten", f("schatten", false) === true],
+            ["natuerlich_scrollen", f("natuerlichScrollen", true) === true],
             ["rand_aktiv", '"rgba(' + h(a.r) + h(a.g) + h(a.b) + 'aa)"']
         ].map(p => "    " + p[0] + " = " + p[1] + ",").join("\n") + "\n}\n";
     }
