@@ -14,6 +14,7 @@ Klappe {
 
     name: "uebersicht"
     lage: "oben"
+    haftet: true
     breite: spalten * (Karten.breite + Karten.luecke) - Karten.luecke + 2 * rand
     hoehe: Math.max(80, plan.hoehe + 2 * rand)
 

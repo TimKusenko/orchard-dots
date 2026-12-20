@@ -20,6 +20,8 @@ import qs.module.uebersicht
 import qs.module.widgets
 import qs.module.programme
 import qs.module.terminal
+import qs.module.raender
+import qs.module.assistent
 
 // Jede Fläche hängt an ihrem Schalter: aus heißt, sie wird gar nicht geladen.
 ShellRoot {
@@ -50,7 +52,7 @@ ShellRoot {
     Connections {
         target: Flaechen
         function onOffenChanged() {
-            for (const t of [suche, schnell, bilder, aus, uebersicht, programme])
+            for (const t of [suche, schnell, bilder, aus, uebersicht, programme, links, rechts, assistent])
                 if (t.name === Flaechen.offen)
                     t.gebraucht = true;
         }
@@ -88,6 +90,48 @@ ShellRoot {
         name: "programme"
         an: Einstellungen.wert("programme.an", true)
         AlleProgramme {}
+    }
+    Teil {
+        id: links
+        name: "randlinks"
+        Randflaeche {
+            rand: "links"
+        }
+    }
+    Teil {
+        id: rechts
+        name: "randrechts"
+        Randflaeche {
+            rand: "rechts"
+        }
+    }
+    Teil {
+        id: assistent
+        name: "assistent"
+        an: Einstellungen.wert("assistent.an", true)
+        Assistent {}
+    }
+    // Ränder: Maus hinfahren genügt, kein Klick.
+    Variants {
+        model: Einstellungen.wert("raender.oben", true) && Einstellungen.wert("uebersicht.an", true) ? Quickshell.screens : []
+        Fuehler {
+            rand: "oben"
+            name: "uebersicht"
+        }
+    }
+    Variants {
+        model: Einstellungen.wert("raender.links", true) ? Quickshell.screens : []
+        Fuehler {
+            rand: "links"
+            name: "randlinks"
+        }
+    }
+    Variants {
+        model: Einstellungen.wert("raender.rechts", true) ? Quickshell.screens : []
+        Fuehler {
+            rand: "rechts"
+            name: "randrechts"
+        }
     }
     LazyLoader {
         active: Einstellungen.wert("widgets.an", true) && Einstellungen.wert("widgets.liste", []).length > 0

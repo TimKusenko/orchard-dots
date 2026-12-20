@@ -3,23 +3,33 @@ import Quickshell
 import Quickshell.Wayland
 import qs.dienste
 
-// Fenster für eine aufklappende Fläche (Suche, Schnellzugriff …). Deckt den Bildschirm ab,
-// damit ein Klick daneben schließt, und lässt sonst nichts durch. Esc schließt.
-// lage: "oben", "rechts", "mitte", "links"
+// Fenster für eine aufklappende Fläche (Suche, Schnellzugriff …). Esc schließt.
+// Bewusst geöffnet: deckt den Bildschirm ab, ein Klick daneben schließt.
+// Am Bildschirmrand aufgegangen (Flaechen.perMaus): alles daneben bleibt bedienbar, die Fläche
+// schließt, sobald die Maus weg ist.
+// lage: "oben", "rechts", "mitte", "links"; haftet: wächst aus dem Rand statt zu schweben.
 PanelWindow {
     id: fenster
 
     required property string name
     property string lage: "mitte"
+    property bool haftet: false
     property real breite: 420
     property real hoehe: 480
-    property real abstand: 10
-    property real obenFrei: (Einstellungen.wert("leiste.an", true) ? Einstellungen.wert("leiste.hoehe", 34) : 0) + abstand
+    property real abstand: haftet ? 0 : 10
+    property real obenFrei: Flaechen.obenBelegt + abstand
     property bool schleier: false
+    property bool haelt: false // z. B. während jemand tippt: nicht von allein schließen
     default property alias inhalt: halter.data
     readonly property bool offen: Flaechen.offen === name
+    readonly property bool perMaus: offen && Flaechen.perMaus
     readonly property real auf: zustand.wert
+    readonly property alias beruehrt: zeiger.hovered
     signal geoeffnet
+
+    readonly property bool haengt: haftet && lage !== "mitte"
+    // Oben hängt die Fläche an der durchgehenden Leiste, sonst am Bildschirmrand selbst.
+    readonly property real kanteOben: Flaechen.leisteVoll ? Flaechen.obenBelegt : 0
 
     visible: offen || auf > 0.001
     screen: Quickshell.screens.find(s => s.name === Flaechen.bildschirm) ?? Quickshell.screens[0]
@@ -32,10 +42,20 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "orchard-" + name
-    WlrLayershell.keyboardFocus: offen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: !offen ? WlrKeyboardFocus.None : Flaechen.perMaus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
     color: "transparent"
-    onOffenChanged: if (offen)
-        geoeffnet()
+    onOffenChanged: if (offen) {
+        warAufFlaeche = false;
+        geoeffnet();
+    }
+
+    // Beim Öffnen per Maus nimmt das Fenster nur über der Fläche (bis zum Rand) Klicks an.
+    mask: Region {
+        x: fenster.perMaus ? (fenster.lage === "links" ? 0 : flaeche.x - 12) : 0
+        y: fenster.perMaus ? (fenster.lage === "oben" ? 0 : flaeche.y - 12) : 0
+        width: !fenster.offen ? 0 : fenster.perMaus ? flaeche.x + flaeche.width + (fenster.lage === "rechts" ? fenster.width : 12) - x : fenster.width
+        height: !fenster.offen ? 0 : fenster.perMaus ? flaeche.y + flaeche.height + 12 - y : fenster.height
+    }
 
     QtObject {
         id: zustand
@@ -44,9 +64,22 @@ PanelWindow {
             NumberAnimation {
                 duration: fenster.offen ? Bewegung.oeffnen : Bewegung.schliessen
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: fenster.offen ? Bewegung.federnd : Bewegung.ruhig
+                easing.bezierCurve: fenster.offen ? (fenster.haengt ? Bewegung.weich : Bewegung.federnd) : Bewegung.ruhig
             }
         }
+    }
+
+    property bool warAufFlaeche: false
+    HoverHandler {
+        id: zeiger
+        onHoveredChanged: if (hovered)
+            fenster.warAufFlaeche = true
+    }
+    Timer {
+        // War die Maus noch gar nicht auf der Fläche, bleibt mehr Zeit.
+        interval: fenster.warAufFlaeche ? 280 : 1200
+        running: fenster.perMaus && !zeiger.hovered && !fenster.haelt
+        onTriggered: Flaechen.schliesse()
     }
 
     Rectangle {
@@ -57,6 +90,7 @@ PanelWindow {
     }
     MouseArea {
         anchors.fill: parent
+        enabled: !Flaechen.perMaus
         acceptedButtons: Qt.AllButtons
         onPressed: Flaechen.schliesse()
     }
@@ -64,32 +98,68 @@ PanelWindow {
         id: flaeche
         focus: true
         width: Math.min(fenster.breite, fenster.width - 2 * fenster.abstand)
-        height: Math.min(fenster.hoehe, fenster.height - fenster.obenFrei - fenster.abstand)
+        height: Math.min(fenster.hoehe, fenster.height - (fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben + 24 : fenster.obenFrei + Flaechen.untenBelegt + fenster.abstand))
         x: fenster.lage === "rechts" ? fenster.width - width - fenster.abstand : fenster.lage === "links" ? fenster.abstand : Math.round((fenster.width - width) / 2)
-        y: fenster.lage === "mitte" ? Math.round((fenster.height - height) / 2) : fenster.obenFrei
-        opacity: Math.min(1, fenster.auf * 1.4)
-        scale: 0.94 + 0.06 * fenster.auf
+        y: fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben : fenster.lage === "mitte" || fenster.haengt ? Math.round((fenster.height - height) / 2) : fenster.obenFrei
+        opacity: fenster.haengt ? 1 : Math.min(1, fenster.auf * 1.4)
+        scale: fenster.haengt ? 1 : 0.94 + 0.06 * fenster.auf
         transformOrigin: fenster.lage === "rechts" ? Item.TopRight : fenster.lage === "links" ? Item.TopLeft : fenster.lage === "oben" ? Item.Top : Item.Center
         transform: Translate {
-            y: fenster.lage === "mitte" ? 0 : -14 * (1 - fenster.auf)
+            y: fenster.lage === "mitte" || fenster.haengt ? 0 : -14 * (1 - fenster.auf)
         }
         Keys.onEscapePressed: Flaechen.schliesse()
 
-        Flaeche {
-            anchors.fill: parent
-            ortX: flaeche.x
-            ortY: flaeche.y
-            schirmB: fenster.width
-            schirmH: fenster.height
+        Behavior on height {
+            enabled: fenster.offen && fenster.auf > 0.99
+            NumberAnimation {
+                duration: Bewegung.oeffnen * 0.7
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Bewegung.weich
+            }
         }
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.AllButtons
-            onWheel: e => e.accepted = true
+        Behavior on width {
+            enabled: fenster.offen && fenster.auf > 0.99
+            NumberAnimation {
+                duration: Bewegung.oeffnen * 0.7
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Bewegung.weich
+            }
         }
+
+        // Sichtbarer Teil: hängende Flächen wachsen aus ihrem Rand heraus.
         Item {
-            id: halter
-            anchors.fill: parent
+            id: sichtbar
+            readonly property bool quer: fenster.lage === "links" || fenster.lage === "rechts"
+            width: fenster.haengt && quer ? parent.width * fenster.auf : parent.width
+            height: fenster.haengt && !quer ? parent.height * fenster.auf : parent.height
+            x: fenster.haengt && fenster.lage === "rechts" ? parent.width - width : 0
+
+            Flaeche {
+                anchors.fill: parent
+                haftet: fenster.haengt ? fenster.lage : ""
+                ortX: flaeche.x + sichtbar.x
+                ortY: flaeche.y
+                schirmB: fenster.width
+                schirmH: fenster.height
+            }
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                onWheel: e => e.accepted = true
+            }
+            Item {
+                anchors.fill: parent
+                clip: fenster.haengt && fenster.auf < 0.999
+                Item {
+                    id: halter
+                    width: flaeche.width
+                    height: flaeche.height
+                    // Der Inhalt schiebt sich mit der vorderen Kante herein.
+                    x: fenster.haengt && fenster.lage === "links" ? parent.width - width : 0
+                    y: fenster.haengt && fenster.lage === "oben" ? parent.height - height : 0
+                    opacity: fenster.haengt ? Math.max(0, fenster.auf * 1.6 - 0.6) : 1
+                }
+            }
         }
     }
 }

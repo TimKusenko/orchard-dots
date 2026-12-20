@@ -99,7 +99,7 @@ hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 
 hl.layer_rule({ match = { namespace = "^orchard-.*" }, no_anim = true })
 if wert("flaechen_blur", true) then
-    hl.layer_rule({ match = { namespace = "^orchard-(leiste|dock|schnellzugriff|suche|bilder|ausschalten|anzeige|mitteilungen|uebersicht|programme|widgets)$" }, blur = true, ignore_alpha = 0.2 })
+    hl.layer_rule({ match = { namespace = "^orchard-(leiste|dock|schnellzugriff|suche|bilder|ausschalten|anzeige|mitteilungen|uebersicht|programme|widgets|randlinks|randrechts|assistent)$" }, blur = true, ignore_alpha = 0.05 })
 end
 
 hl.window_rule({ match = { class = ".*" }, suppress_event = "maximize" })

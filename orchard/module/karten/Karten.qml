@@ -32,7 +32,7 @@ Singleton {
     // Erster freier Platz auf dem Schreibtisch, als Anteil der freien Fläche wie in Widgets.qml.
     function platz(id, liste) {
         const b = Quickshell.screens[0].width, h = Quickshell.screens[0].height;
-        const oben = (Einstellungen.wert("leiste.an", true) ? Einstellungen.wert("leiste.hoehe", 34) : 0) + 10;
+        const oben = Flaechen.obenBelegt + 10;
         const frei = Math.max(1, b - breite - 20), freiH = k => Math.max(1, h - hoehe(k) - oben - 10);
         const da = liste.filter(w => karte(w.id)).map(w => ({ x: w.x * frei, y: w.y * freiH(w.id), h: hoehe(w.id) }));
         const eigen = hoehe(id);

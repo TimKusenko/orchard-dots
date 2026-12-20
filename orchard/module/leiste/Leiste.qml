@@ -19,7 +19,7 @@ PanelWindow {
         left: true
         right: true
     }
-    implicitHeight: Math.max(24, Math.min(60, Einstellungen.wert("leiste.hoehe", 34)))
+    implicitHeight: Flaechen.leisteHoehe
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "orchard-leiste"
     color: "transparent"

@@ -1,9 +1,10 @@
 {
   "sprache": "auto",
-  "optik": { "modus": "dunkel", "stufe": "glas", "durchsichtig": 50, "akzent": "auto", "akzentFarbe": "#5b8def", "schrift": "Inter", "schriftGroesse": 13, "rundung": 18 },
+  "optik": { "modus": "dunkel", "stufe": "glas", "durchsichtig": 65, "unschaerfe": 55, "brechung": 45, "glanz": 55, "saettigung": 135, "farbton": 8, "karten": 45, "akzent": "auto", "akzentFarbe": "#5b8def", "schrift": "Inter", "schriftGroesse": 13, "rundung": 26 },
   "bewegung": { "tempo": 1.0 },
   "fenster": { "skalierung": "auto", "abstand": 10, "schatten": false, "natuerlichScrollen": true },
-  "leiste": { "an": true, "hoehe": 34, "titel": true, "sekunden": false, "datum": true, "arbeitsflaechen": 5, "tray": true, "akkuProzent": true },
+  "leiste": { "an": true, "lage": "oben", "form": "voll", "abstand": 8, "hoehe": 38, "titel": true, "sekunden": false, "datum": true, "arbeitsflaechen": 5, "tray": true, "akkuProzent": true },
+  "raender": { "oben": true, "links": true, "rechts": true, "breite": 40, "verzoegerung": 120, "imVollbild": false, "linksKarten": ["uhr", "system", "mitteilungen", "geraete"], "rechtsKarten": ["akku", "wlan", "bluetooth", "ton"] },
   "dock": { "an": true, "groesse": 48, "vergroessern": true, "faktor": 1.4, "automatischAusblenden": false, "angeheftet": ["orchard-dateien", "kitty", "firefox", "orchard-einstellungen"] },
   "schnellzugriff": { "an": true, "wlan": true, "bluetooth": true, "nachtlicht": true, "wach": true, "ruhe": true, "musik": true },
   "anzeige": { "an": true, "dauer": 1600 },

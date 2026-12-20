@@ -3,6 +3,7 @@ import qs.dienste
 
 // Grundfläche jedes Panels in der gewählten Optik-Stufe.
 // ortX/ortY: Lage dieser Fläche auf dem Bildschirm, damit das Glas den richtigen Bildausschnitt zeigt.
+// haftet: "oben", "unten", "links", "rechts" – wächst mit runden Übergängen aus diesem Bildschirmrand.
 Item {
     id: wurzel
 
@@ -12,63 +13,100 @@ Item {
     property real schirmB: 1920
     property real schirmH: 1080
     property real deckung: Optik.deckung
-    readonly property bool mitGlas: Optik.glas && GraphicsInfo.api !== GraphicsInfo.Software
+    property string haftet: ""
+    readonly property bool mitGpu: GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property bool mitGlas: Optik.glas && mitGpu
+    readonly property point richtung: haftet === "oben" ? Qt.point(0, -1) : haftet === "unten" ? Qt.point(0, 1) : haftet === "links" ? Qt.point(-1, 0) : haftet === "rechts" ? Qt.point(1, 0) : Qt.point(0, 0)
+    // Die Übergänge stehen neben der Fläche über.
+    readonly property real eckeB: Math.min(radius, Math.min(width, height) / 2)
+    readonly property size polster: Qt.size(richtung.y !== 0 ? eckeB : 0, richtung.x !== 0 ? eckeB : 0)
 
     Loader {
         anchors.fill: parent
-        active: !wurzel.mitGlas
+        active: !wurzel.mitGlas && (wurzel.haftet === "" || !wurzel.mitGpu)
         sourceComponent: Rectangle {
             radius: wurzel.radius
+            topLeftRadius: wurzel.haftet === "oben" || wurzel.haftet === "links" ? 0 : radius
+            topRightRadius: wurzel.haftet === "oben" || wurzel.haftet === "rechts" ? 0 : radius
+            bottomLeftRadius: wurzel.haftet === "unten" || wurzel.haftet === "links" ? 0 : radius
+            bottomRightRadius: wurzel.haftet === "unten" || wurzel.haftet === "rechts" ? 0 : radius
             color: Qt.alpha(Optik.grund, Optik.glas ? 0.9 : wurzel.deckung)
             border.width: 1
             border.color: Optik.linie
         }
     }
-
     Loader {
         anchors.fill: parent
+        anchors.leftMargin: -wurzel.polster.width
+        anchors.rightMargin: -wurzel.polster.width
+        anchors.topMargin: -wurzel.polster.height
+        anchors.bottomMargin: -wurzel.polster.height
+        active: wurzel.mitGpu && !Optik.glas && wurzel.haftet !== ""
+        sourceComponent: ShaderEffect {
+            fragmentShader: Qt.resolvedUrl("../shader/flaeche.frag.qsb")
+            property real radius: wurzel.radius
+            property size groesse: Qt.size(width, height)
+            property size polster: wurzel.polster
+            property point haft: wurzel.richtung
+            property color toenung: Qt.alpha(Optik.grund, wurzel.deckung)
+            property color linie: Optik.linie
+        }
+    }
+    Loader {
+        anchors.fill: parent
+        anchors.leftMargin: -wurzel.polster.width
+        anchors.rightMargin: -wurzel.polster.width
+        anchors.topMargin: -wurzel.polster.height
+        anchors.bottomMargin: -wurzel.polster.height
         active: wurzel.mitGlas
         sourceComponent: Item {
-            // Kleines Bild, groß gezogen: so ist es weichgezeichnet, ohne dass ein Filter rechnet.
+            // Kleines Bild, weich vergrößert: so ist es weichgezeichnet, ohne dass ein Filter rechnet.
             Image {
                 id: klein
                 visible: false
-                width: 64
-                height: 36
+                width: Optik.bildMass.width
+                height: Optik.bildMass.height
                 source: Bild.quelle
-                sourceSize: Qt.size(64, 36)
+                sourceSize: Optik.bildMass
                 fillMode: Image.PreserveAspectCrop
                 smooth: true
                 asynchronous: true
+                retainWhileLoading: true
             }
             Rectangle {
                 anchors.fill: parent
                 radius: wurzel.radius
                 color: Qt.alpha(Optik.grund, 0.9)
-                visible: klein.status !== Image.Ready
+                visible: klein.status === Image.Error
             }
             ShaderEffectSource {
                 id: quelle
                 sourceItem: klein
                 live: true // zeichnet nur neu, wenn sich das Bild ändert
                 smooth: true
-                textureSize: Qt.size(64, 36)
+                textureSize: Optik.bildMass
                 visible: false
             }
             ShaderEffect {
                 anchors.fill: parent
-                visible: klein.status === Image.Ready
+                visible: klein.status !== Image.Error
                 fragmentShader: Qt.resolvedUrl("../shader/glas.frag.qsb")
                 property var bild: quelle
                 property real radius: wurzel.radius
-                property real randBreite: Math.min(26, height * 0.45)
-                property real brechung: Math.min(60, height * 0.9)
+                property real randBreite: Math.min(30, Math.min(wurzel.width, wurzel.height) * 0.45)
+                property real brechung: Math.min(150, wurzel.height * 1.8) * Optik.brechung
                 property size groesse: Qt.size(width, height)
-                property point ort: Qt.point(wurzel.ortX, wurzel.ortY)
+                property size polster: wurzel.polster
+                property point haft: wurzel.richtung
+                property point ort: Qt.point(wurzel.ortX - wurzel.polster.width, wurzel.ortY - wurzel.polster.height)
                 property size schirm: Qt.size(Math.max(1, wurzel.schirmB), Math.max(1, wurzel.schirmH))
+                property size bildMass: Optik.bildMass
                 property color toenung: Qt.alpha(Optik.grund, wurzel.deckung)
+                property color farbton: Qt.alpha(Optik.akzent, Optik.farbton)
+                property real glanz: Optik.glanzStaerke
+                property real saettigung: Optik.saettigung
                 property real offen: Optik.stufe === "glasplus" ? 1 : 0
-                property color glanz: Qt.rgba(1, 1, 1, Optik.dunkel ? 0.38 : 0.8)
+                property real dunkel: Optik.dunkel ? 1 : 0
             }
         }
     }

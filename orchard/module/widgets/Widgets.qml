@@ -10,7 +10,7 @@ PanelWindow {
     id: fenster
 
     readonly property var liste: Einstellungen.wert("widgets.liste", []).filter(w => w && Karten.karte(w.id))
-    readonly property real oben: (Einstellungen.wert("leiste.an", true) ? Einstellungen.wert("leiste.hoehe", 34) : 0) + 10
+    readonly property real oben: Flaechen.obenBelegt + 10
 
     visible: liste.length > 0
     anchors {

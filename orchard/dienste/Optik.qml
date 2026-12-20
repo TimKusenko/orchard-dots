@@ -19,11 +19,27 @@ Singleton {
     // Dunkle Flächen auf hellem Bild (und umgekehrt) brauchen mehr. „Durchsichtigkeit" verschiebt das.
     property real bildHell: 0.4
     readonly property real gegensatz: dunkel ? bildHell : 1 - bildHell
-    readonly property real klarheit: Math.max(0, Math.min(100, Einstellungen.wert("optik.durchsichtig", 50))) / 100
-    readonly property real deckung: stufe === "schlicht" ? 0.97 : Math.max(0.3, Math.min(0.95, (stufe === "weich" ? 0.58 : 0.5) + (dunkel ? 0 : 0.12) + 0.3 * gegensatz + (0.5 - klarheit) * 0.5))
+    function _teil(name, vorgabe, bis) {
+        return Math.max(0, Math.min(bis ?? 100, Einstellungen.wert("optik." + name, vorgabe))) / 100;
+    }
+    readonly property real klarheit: _teil("durchsichtig", 65)
+    readonly property real deckung: stufe === "schlicht" ? 0.97 : Math.max(0.08, Math.min(0.97, 0.96 - 0.86 * klarheit + (stufe === "weich" ? 0.14 : 0) + 0.4 * (gegensatz - 0.4)))
+
+    // Glas: alles einzeln einstellbar (Einstellungen → Glas).
+    readonly property real brechung: _teil("brechung", 45)
+    readonly property real glanzStaerke: _teil("glanz", 55) * 2
+    readonly property real saettigung: _teil("saettigung", 135, 250)
+    readonly property real farbton: _teil("farbton", 8) * 0.6
+    // Je kleiner das Bild, desto weicher das Glas.
+    readonly property size bildMass: {
+        const b = Math.round(420 * Math.pow(20 / 420, _teil("unschaerfe", 55)));
+        return Qt.size(b, Math.max(8, Math.round(b * 9 / 16)));
+    }
 
     readonly property color grund: dunkel ? "#17181c" : "#f5f5f8"
-    readonly property color erhoben: dunkel ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(1, 1, 1, 0.62)
+    readonly property real _karte: _teil("karten", 45) * 2
+    readonly property color erhoben: dunkel ? Qt.rgba(1, 1, 1, 0.09 * _karte) : Qt.rgba(1, 1, 1, Math.min(0.9, 0.55 * _karte))
+    readonly property color kartenLinie: dunkel ? Qt.rgba(1, 1, 1, 0.1 * glanzStaerke) : Qt.rgba(1, 1, 1, Math.min(1, 0.6 * glanzStaerke))
     readonly property color beruehrt: dunkel ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.08)
     readonly property color linie: dunkel ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(0, 0, 0, 0.1)
     readonly property color glanz: dunkel ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.85)
@@ -40,7 +56,8 @@ Singleton {
     readonly property string schrift: Einstellungen.wert("optik.schrift", "Inter")
     readonly property int klein: Math.max(9, gross - 2)
     readonly property int gross: Math.max(10, Math.min(22, Einstellungen.wert("optik.schriftGroesse", 13)))
-    readonly property int rundung: Math.max(0, Math.min(36, Einstellungen.wert("optik.rundung", 18)))
+    readonly property int rundung: Math.max(0, Math.min(48, Einstellungen.wert("optik.rundung", 26)))
+    readonly property int kartenRundung: rundung < 8 ? rundung : Math.round(rundung * 0.72)
 
     function _hell(c) {
         const k = v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
