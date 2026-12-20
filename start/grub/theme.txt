@@ -1,0 +1,67 @@
+# Orchard – Aussehen für GRUB. orchard-startmenue setzt die Texte zwischen @-Zeichen ein
+# und erzeugt die Schriften auf dem Gerät (grub-mkfont aus Inter).
+title-text: ""
+desktop-image: "hintergrund.jpg"
+desktop-image-scale-method: "crop"
+desktop-color: "#17181c"
+terminal-font: "Unifont Regular 16"
+terminal-box: "flaeche_*.png"
+terminal-left: "10%"
+terminal-top: "10%"
+terminal-width: "80%"
+terminal-height: "80%"
+terminal-border: "0"
+
++ label {
+  left = 0
+  top = 13%
+  width = 100%
+  align = "center"
+  text = "@FRAGE@"
+  font = "Orchard Regular 28"
+  color = "#f6f6f8"
+}
+
++ boot_menu {
+  left = 50%-300
+  top = 25%
+  width = 600
+  height = 50%
+  menu_pixmap_style = "flaeche_*.png"
+  item_font = "Orchard Regular 20"
+  item_color = "#d9d9de"
+  selected_item_color = "#ffffff"
+  # Gleich großer, unsichtbarer Rahmen: Ohne ihn sitzt der Text der Auswahl tiefer als die anderen.
+  item_pixmap_style = "ohne_*.png"
+  selected_item_pixmap_style = "auswahl_*.png"
+  icon_width = 0
+  icon_height = 0
+  item_icon_space = 0
+  item_height = 24
+  item_padding = 4
+  item_spacing = 22
+  scrollbar = true
+  scrollbar_width = 6
+  scrollbar_thumb = "leiste_*.png"
+}
+
++ label {
+  id = "__timeout__"
+  left = 0
+  top = 79%
+  width = 100%
+  align = "center"
+  text = "@WEITER@"
+  font = "Orchard Regular 16"
+  color = "#f6f6f8"
+}
+
++ label {
+  left = 0
+  top = 84%
+  width = 100%
+  align = "center"
+  text = "@TASTEN@"
+  font = "Orchard Regular 16"
+  color = "#f6f6f8"
+}

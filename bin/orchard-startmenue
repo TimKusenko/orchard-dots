@@ -1,0 +1,798 @@
+#!/usr/bin/env bash
+# orchard-startmenue – gibt der Start-Auswahl (GRUB, systemd-boot, Limine) Orchards Aussehen und nimmt es wieder weg.
+#
+# Fasst nie an: Bootloader-Programme, EFI-Einträge, Kernel, Partitionen. Geändert werden nur Textdateien
+# und ein eigener Ordner mit Bild und Schrift. Vor jeder Änderung wird gesichert, danach geprüft;
+# stimmt etwas nicht, kommt sofort der alte Stand zurück.
+#
+# Umgebung (vor allem für Tests):
+#   ORCHARD_LANG     de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
+#   ORCHARD_WURZEL   Ersatz für / bei Systemdateien
+#   ORCHARD_TTY      woher die Antwort gelesen wird, Standard /dev/tty
+#   ORCHARD_REPO     Ordner mit start/grub (sonst: Checkout neben dem Skript, sonst ~/.local/share/orchard-dots)
+# „A && B || fehler“ und Umleitungen in eigene Temp-Dateien (ohne sudo) sind gewollt.
+# shellcheck disable=SC1111,SC2015,SC2024
+set -uo pipefail
+
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+fehler() {
+  msg "Fehler: $1" "Error: $2" >&2
+  exit 1
+}
+hilfe() {
+  msg "Aufruf: orchard-startmenue <befehl> [Optionen]
+
+  zeige        welche Start-Auswahl da ist, welche Systeme, was möglich ist
+  einrichten   Orchards Aussehen einrichten (fragt vorher, sichert, prüft)
+  zurueck      alles wieder wie vorher
+  systeme      andere Systeme als JSON-Zeilen (für die Ausschalten-Fläche)
+
+  --zeit N     so viele Sekunden wartet die Auswahl (1 bis 60, Standard 5)
+  --ja         nicht nachfragen
+  --dry-run    nur anzeigen, nichts ändern" \
+    "Usage: orchard-startmenue <command> [options]
+
+  show         which boot menu is in use, which systems, what is possible
+  setup        apply Orchard's look (asks first, makes a backup, checks)
+  undo         put everything back as it was
+  systems      other systems as JSON lines (for the power menu)
+
+  --time N     how many seconds the menu waits (1 to 60, default 5)
+  --yes        do not ask
+  --dry-run    only show, change nothing"
+}
+
+BEFEHL="" DRY=0 JA=0 ZEIT=5
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h | --help)
+      hilfe
+      exit 0
+      ;;
+    --dry-run) DRY=1 ;;
+    --ja | --yes) JA=1 ;;
+    --zeit | --time)
+      shift
+      ZEIT="${1:-}"
+      ;;
+    zeige | show) BEFEHL=zeige ;;
+    einrichten | setup) BEFEHL=einrichten ;;
+    zurueck | zurück | undo) BEFEHL=zurueck ;;
+    systeme | systems) BEFEHL=systeme ;;
+    *)
+      msg "Unbekannt: $1" "Unknown: $1" >&2
+      exit 64
+      ;;
+  esac
+  [ $# -gt 0 ] && shift
+done
+[[ "$ZEIT" =~ ^[1-9][0-9]?$ ]] && [ "$ZEIT" -le 60 ] || {
+  msg "--zeit braucht eine Zahl von 1 bis 60." "--time needs a number from 1 to 60." >&2
+  exit 64
+}
+if [ -z "$BEFEHL" ]; then
+  hilfe >&2
+  exit 64
+fi
+
+W="${ORCHARD_WURZEL:-}"
+EFIVARS="$W/sys/firmware/efi/efivars"
+ABLAGE="$W/etc/orchard-start"
+ANFANG="# >>> Orchard (orchard-startmenue zurueck entfernt diesen Block)"
+ENDE="# <<< Orchard"
+
+# --- Andere Systeme (ohne sudo, für die Oberfläche) -----------------------------------------
+kurz() { if command -v timeout >/dev/null 2>&1; then timeout 5 "$@"; else "$@"; fi; }
+anmeldedienst() { # anmeldedienst call|get-property <name>
+  kurz busctl --json=short "$1" org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$2" 2>/dev/null
+}
+if [ "$BEFEHL" = systeme ]; then
+  command -v jq >/dev/null 2>&1 || {
+    echo '{"fehler": "jq fehlt: sudo pacman -S jq", "error": "jq is missing: sudo pacman -S jq"}'
+    exit 1
+  }
+  eintraege=""
+  case "$(anmeldedienst call CanRebootToBootLoaderEntry | jq -r '.data[0]' 2>/dev/null)" in
+    yes | challenge)
+      ab="$(tr ' ' '\n' <"$W/proc/cmdline" 2>/dev/null | grep -E '^(root|rootflags)=' | sort | tr '\n' ' ')"
+      # Mit Titeln geht es nur, wenn die Startpartition lesbar ist. Einträge mit derselben Wurzel sind dieses System.
+      eintraege="$(kurz bootctl list --json=short 2>/dev/null | jq -c --arg ab "$ab" '
+        def wurzel: ((.cmdline // .options // "") | split(" ") | map(select(test("^(root|rootflags)="))) | sort | map(. + " ") | join(""));
+        .[] | select(.isSelected != true and (.id | test("^auto-(reboot|poweroff|efi-shell)") | not))
+        | select($ab == "" or wurzel != $ab)
+        | {art: "eintrag", id, titel: (.showTitle // .title // .id)}' 2>/dev/null)" ||
+        eintraege=""
+      if [ -z "$eintraege" ] && ! kurz bootctl list --json=short >/dev/null 2>&1; then
+        selbst="$(sed -n 's/^ID=//p' "$W/etc/os-release" 2>/dev/null | tr -d '"')"
+        maschine="$(cat "$W/etc/machine-id" 2>/dev/null)"
+        eintraege="$(anmeldedienst get-property BootLoaderEntries | jq -c --arg s "${selbst:-arch}" --arg m "${maschine:-?}" '
+          .data[] | select(test("^auto-(reboot|poweroff|efi-shell)|fallback") | not)
+          | select((startswith("arch") or startswith($s) or contains($m)) | not)
+          | {art: "eintrag", id: ., titel: (if startswith("auto-windows") then "Windows" else sub("^auto-"; "") | sub("\\.(conf|efi)$"; "") end)}' 2>/dev/null)"
+      fi
+      ;;
+  esac
+  if [ -n "$eintraege" ]; then
+    printf '%s\n' "$eintraege"
+  elif command -v efibootmgr >/dev/null 2>&1; then
+    # Ohne Hilfe des Bootloaders lässt sich ein System nicht direkt starten. Dann nur zeigen, dass es da ist.
+    kurz efibootmgr 2>/dev/null | awk '
+      /^BootCurrent:/ { jetzt = $2 }
+      /^Boot[0-9A-F][0-9A-F][0-9A-F][0-9A-F]\*/ && /\\[^\\]*\.[Ee][Ff][Ii]/ {
+        nr = substr($0, 5, 4); t = substr($0, 11); sub(/\t.*/, "", t); sub(/ +$/, "", t)
+        if (nr != jetzt && tolower(t) !~ /^(arch|grub|limine|refind|uefi|linux boot manager|usb|efi )/ && !(t in da)) { da[t] = 1; print t }
+      }' | jq -Rc '{art: "hinweis", titel: (if test("^Windows") then "Windows" else . end)}'
+  fi
+  case "$(anmeldedienst call CanRebootToFirmwareSetup | jq -r '.data[0]' 2>/dev/null)" in
+    yes | challenge) echo '{"art": "firmware"}' ;;
+  esac
+  exit 0
+fi
+
+[ "$(id -u)" != 0 ] || fehler "Bitte nicht als root oder mit sudo starten. Das Skript fragt selbst nach sudo, wo es nötig ist." \
+  "Please do not run this as root or with sudo. The script asks for sudo itself where it is needed."
+
+# --- Erkennen -----------------------------------------------------------------------------
+# /boot darf oft nur root lesen. Dann laufen auch die Leseschritte über sudo.
+ROOTLESEN=0
+for d in "$W/boot" "$W/efi" "$W/boot/efi"; do
+  if [ -e "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then ROOTLESEN=1; fi
+done
+for f in "$W/boot/grub/grub.cfg" "$W/efi/grub/grub.cfg" "$W/boot/efi/grub/grub.cfg"; do
+  if [ -e "$f" ] && [ ! -r "$f" ]; then ROOTLESEN=1; fi
+done
+r() { if [ "$ROOTLESEN" = 1 ]; then sudo "$@"; else "$@"; fi; }
+
+efivar() { # efivar <name>: Text der Variable (die ersten vier Bytes sind Merkmale)
+  tail -c +5 "$EFIVARS/$1" 2>/dev/null | tr -d '\0'
+}
+secure_boot() { [ "$(od -An -tu1 -j4 -N1 "$EFIVARS/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c" 2>/dev/null | tr -d ' ')" = 1 ]; }
+
+GRUB_CFG="" SD_CONF="" LIMINE_CONF="" REFIND="" MEHRFACH="" LADER=unbekannt GRUND=""
+erkenne() {
+  local d f n=0 gestartet da
+  for d in /boot /efi /boot/efi; do
+    if r test -f "$W$d/grub/grub.cfg"; then
+      [ -n "$GRUB_CFG" ] && MEHRFACH="$MEHRFACH grub"
+      GRUB_CFG="$W$d/grub/grub.cfg"
+    fi
+    if r test -f "$W$d/loader/loader.conf" || r test -d "$W$d/EFI/systemd"; then
+      [ -n "$SD_CONF" ] && MEHRFACH="$MEHRFACH systemd-boot"
+      SD_CONF="$W$d/loader/loader.conf"
+    fi
+    for f in EFI/limine/limine.conf EFI/BOOT/limine.conf limine/limine.conf limine.conf; do
+      if r test -f "$W$d/$f"; then
+        [ -n "$LIMINE_CONF" ] && MEHRFACH="$MEHRFACH limine"
+        LIMINE_CONF="$W$d/$f"
+      fi
+    done
+    for f in EFI/refind/refind.conf EFI/BOOT/refind.conf; do
+      r test -f "$W$d/$f" && REFIND="$W$d/$f"
+    done
+  done
+  # Wer wirklich gestartet hat, sagt die Firmware. Sonst zählt nur ein eindeutiger Fund.
+  gestartet="$(efivar LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f)"
+  case "$gestartet" in
+    systemd-boot*) LADER=systemd-boot ;;
+    GRUB*) LADER=grub ;;
+    [Ll]imine*) LADER=limine ;;
+    rEFInd*) LADER=refind ;;
+    ?*) GRUND="$(msg "gestartet hat: $gestartet" "booted by: $gestartet")" ;;
+    *)
+      da=""
+      [ -n "$GRUB_CFG" ] && da="$da grub" n=$((n + 1))
+      [ -n "$SD_CONF" ] && da="$da systemd-boot" n=$((n + 1))
+      [ -n "$LIMINE_CONF" ] && da="$da limine" n=$((n + 1))
+      [ -n "$REFIND" ] && da="$da refind" n=$((n + 1))
+      if [ "$n" -eq 1 ]; then
+        LADER="${da# }"
+      elif [ "$n" -gt 1 ]; then
+        GRUND="$(msg "mehrere gefunden, unklar welche benutzt wird:$da" "found more than one, unclear which is in use:$da")"
+      fi
+      ;;
+  esac
+  case "$LADER:$GRUB_CFG:$SD_CONF:$LIMINE_CONF" in
+    grub::* | systemd-boot:*::* | limine:*:*:)
+      GRUND="$(msg "$LADER hat gestartet, aber seine Einstellungsdatei liegt nicht unter /boot oder /efi" "$LADER did the booting, but its configuration is not below /boot or /efi")"
+      LADER=unbekannt
+      ;;
+  esac
+  case "$MEHRFACH " in
+    *" $LADER "*)
+      GRUND="$(msg "$LADER hat mehrere Einstellungsdateien, unklar welche gilt" "$LADER has more than one configuration file, unclear which one counts")"
+      LADER=unbekannt
+      ;;
+  esac
+}
+
+# --- Auswerten einer grub.cfg (Text über stdin) ----------------------------------------------
+# Kennungen sind in jeder Sprache gleich, Titel nicht. Darum zählt die Kennung, wo es eine gibt.
+kennungen() {
+  awk '/^[ \t]*(menuentry|submenu)[ \t]/ {
+    if (match($0, /menuentry_id_option [^ {]+/)) { print substr($0, RSTART + 20, RLENGTH - 20); next }
+    sub(/[ \t]*\{[^{]*$/, ""); sub(/^[ \t]+/, ""); print
+  }'
+}
+titel() { sed -nE "s/^[[:space:]]*menuentry[[:space:]]+(['\"])([^'\"]*)\\1.*/\\2/p"; }
+startzeilen() {
+  grep -E '^[[:space:]]*(linux|linuxefi|linux16|initrd|initrdefi|initrd16|chainloader|multiboot2?|module2?)[[:space:]]' |
+    sed -E 's/^[[:space:]]+//; s/[[:space:]]+/ /g; s/ $//'
+}
+hinter_kopf() { sed '1,/^### END .*\/00_header ###/d'; }
+fehlt_in() { comm -23 <(LC_ALL=C sort "$1") <(LC_ALL=C sort "$2"); } # Zeilen aus 1, die in 2 fehlen
+
+anleitung() {
+  case "$LADER" in
+    refind) msg "rEFInd richtest du selbst ein: In ${REFIND#"$W"} stehen timeout, banner (Hintergrundbild) und include für fertige Aussehen. Orchard ändert dort nichts." \
+      "You set up rEFInd yourself: ${REFIND#"$W"} has timeout, banner (background picture) and include for themes. Orchard changes nothing there." ;;
+    *) msg "Die Start-Auswahl ist nicht eindeutig erkannt${GRUND:+ ($GRUND)}. Orchard ändert dann nichts. Mehr dazu in docs/startmenue.md." \
+      "The boot menu could not be identified for certain${GRUND:+ ($GRUND)}. Orchard changes nothing then. See docs/startmenue.md." ;;
+  esac
+}
+
+aktive_sicherung() { r cat "$ABLAGE/aktiv" 2>/dev/null | grep -E '^sicherung-[0-9]{8}-[0-9]{6}(-[0-9]+)?$'; }
+
+if [ "$BEFEHL" = zeige ]; then
+  [ "$ROOTLESEN" = 0 ] || msg "Die Startpartition darf nur root lesen, darum fragt sudo nach dem Passwort. Geändert wird nichts." \
+    "Only root may read the boot partition, so sudo asks for the password. Nothing is changed."
+  erkenne
+  case "$LADER" in
+    grub) msg "Start-Auswahl: GRUB (${GRUB_CFG#"$W"})" "Boot menu: GRUB (${GRUB_CFG#"$W"})" ;;
+    systemd-boot) msg "Start-Auswahl: systemd-boot (${SD_CONF#"$W"})" "Boot menu: systemd-boot (${SD_CONF#"$W"})" ;;
+    limine) msg "Start-Auswahl: Limine (${LIMINE_CONF#"$W"})" "Boot menu: Limine (${LIMINE_CONF#"$W"})" ;;
+    refind) msg "Start-Auswahl: rEFInd (${REFIND#"$W"})" "Boot menu: rEFInd (${REFIND#"$W"})" ;;
+    *) msg "Start-Auswahl: nicht eindeutig erkannt" "Boot menu: not identified for certain" ;;
+  esac
+  msg "Einträge:" "Entries:"
+  case "$LADER" in
+    grub) r cat "$GRUB_CFG" | titel | sed 's/^/  – /' ;;
+    systemd-boot) r bootctl list --json=short 2>/dev/null | jq -r '.[] | "  – " + (.showTitle // .title // .id)' 2>/dev/null ;;
+    limine) r cat "$LIMINE_CONF" | sed -nE 's/^[[:space:]]*\/+\+?[[:space:]]*(.+)$/  – \1/p' ;;
+  esac
+  if command -v efibootmgr >/dev/null 2>&1; then
+    msg "In der Firmware eingetragen (nur gelesen):" "Known to the firmware (read only):"
+    efibootmgr 2>/dev/null | sed -nE 's/^Boot[0-9A-F]{4}\*? ([^	]*).*/  – \1/p'
+  fi
+  case "$LADER" in
+    grub) msg "Möglich: eigenes Aussehen mit Bild und Schrift, Wartezeit." "Possible: own look with picture and font, waiting time." ;;
+    systemd-boot) msg "Möglich: Wartezeit und Schriftgröße. Bilder oder Farben kann systemd-boot nicht." "Possible: waiting time and text size. systemd-boot has no pictures or colours." ;;
+    limine) msg "Möglich: Bild, Farben, Wartezeit." "Possible: picture, colours, waiting time." ;;
+    *) anleitung ;;
+  esac
+  if secure_boot; then msg "Secure Boot ist an." "Secure Boot is on."; fi
+  if [ -n "$(aktive_sicherung)" ]; then
+    msg "Orchards Aussehen ist eingerichtet. Wieder wegnehmen: orchard-startmenue zurueck" "Orchard's look is set up. To remove it: orchard-startmenue undo"
+  fi
+  exit 0
+fi
+
+# --- Ändern: gemeinsame Teile -----------------------------------------------------------------
+T="$(mktemp -d)" || exit 1
+SB="" UMBAU=0 NEU_AKTIV=0
+aufraeumen() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  if [ "$UMBAU" = 1 ]; then zurueckrollen; fi
+  rm -rf "$T"
+  exit "$rc"
+}
+trap aufraeumen EXIT
+trap 'exit 130' INT TERM HUP
+
+frage() {
+  [ "$JA" = 1 ] && return 0
+  local a=""
+  printf '%s' "$(msg "$1 [j/N] " "$2 [y/N] ")"
+  { read -r a <"${ORCHARD_TTY:-/dev/tty}"; } 2>/dev/null || true
+  case "$a" in j | J | ja | y | Y | yes) return 0 ;; esac
+  msg "Abgebrochen – nichts geändert." "Cancelled – nothing changed."
+  exit 0
+}
+platz() { # platz <ordner> <KB>
+  local frei
+  frei="$(r df -Pk "$1" | awk 'NR == 2 { print $4 }')"
+  [ "${frei:-0}" -ge "$2" ] || fehler "Auf $1 ist zu wenig Platz (gebraucht: $(($2 / 1024)) MB)." "Not enough space on $1 (needed: $(($2 / 1024)) MB)."
+}
+# Schreibt neben das Ziel, vergleicht und tauscht dann in einem Schritt. Bei Stromausfall gilt alt oder neu, nie halb.
+schreibe() { # schreibe <quelle> <ziel>
+  local z="$2"
+  if sudo test -L "$z"; then z="$(sudo readlink -f "$z")" || return 1; fi
+  if sudo test -e "$z"; then sudo cp -p "$z" "$z.orchard-neu" || return 1; fi
+  # shellcheck disable=SC2016 # $1 und $2 gehören der inneren Shell
+  if sudo sh -c 'cat "$1" >"$2"' sh "$1" "$z.orchard-neu" && sudo cmp -s "$1" "$z.orchard-neu" && sudo sync &&
+    sudo mv -f "$z.orchard-neu" "$z" && sudo sync && sudo cmp -s "$1" "$z"; then return 0; fi
+  sudo rm -f "$z.orchard-neu"
+  return 1
+}
+# Sicherung: je Datei eine Kopie und eine Zeile „name|pfad|1 oder 0 (gab es sie?)“ in „dateien“.
+neue_sicherung() {
+  local n=1 name
+  name="$ABLAGE/sicherung-$(date +%Y%m%d-%H%M%S)"
+  SB="$name"
+  while sudo test -e "$SB"; do
+    n=$((n + 1))
+    SB="$name-$n"
+  done
+  sudo mkdir -p "$ABLAGE" && sudo mkdir -m 700 "$SB" && printf '%s\n' "$LADER" | sudo tee "$SB/lader" >/dev/null
+}
+sichere() { # sichere <name> <pfad> (Datei oder Ordner)
+  local da=0
+  if sudo test -e "$2"; then
+    da=1
+    sudo cp -pR "$2" "$SB/$1" || return 1
+    if sudo test -f "$2"; then sudo cmp -s "$2" "$SB/$1" || return 1; fi
+  fi
+  printf '%s|%s|%s\n' "$1" "${2#"$W"}" "$da" | sudo tee -a "$SB/dateien" >/dev/null
+}
+sichere_neu() { # sichere_neu <name> <ordner>: nur merken, dass es ihn noch nicht gab
+  sudo test -e "$2" || sichere "$1" "$2"
+}
+stelle_her() { # alles aus $SB genau so zurück, in der Reihenfolge des Sicherns
+  local name pfad da rc=0
+  while IFS='|' read -r name pfad da; do
+    case "$pfad" in /?*) ;; *) continue ;; esac
+    sudo rm -f "$W$pfad.orchard-neu" "$W$pfad.orchard-bau" "$W$pfad.orchard-bau.new"
+    if [ "$da" = 1 ] && sudo test -d "$SB/$name"; then
+      sudo rm -rf "$W$pfad.orchard-weg" && { ! sudo test -e "$W$pfad" || sudo mv "$W$pfad" "$W$pfad.orchard-weg"; } &&
+        sudo cp -pR "$SB/$name" "$W$pfad" && sudo rm -rf "$W$pfad.orchard-weg" || rc=1
+    elif [ "$da" = 1 ]; then
+      if ! sudo cmp -s "$SB/$name" "$W$pfad"; then schreibe "$SB/$name" "$W$pfad" || rc=1; fi
+    else
+      sudo rm -rf "$W$pfad" || rc=1
+    fi
+  done < <(sudo cat "$SB/dateien")
+  sudo sync
+  return "$rc"
+}
+# Ab hier wird geändert. „aktiv“ nennt die erste Sicherung und steht schon vorher da, damit „zurueck“ auch
+# nach einem Stromausfall mittendrin weiß, wohin.
+beginne() {
+  if [ -z "$(aktive_sicherung)" ]; then
+    printf '%s\n' "${SB##*/}" | sudo tee "$ABLAGE/aktiv" >/dev/null || fehler "Die Sicherung hat nicht geklappt. Nichts geändert." "The backup failed. Nothing changed."
+    NEU_AKTIV=1
+  fi
+  UMBAU=1
+}
+zurueckrollen() {
+  UMBAU=0
+  if stelle_her; then
+    if [ "$NEU_AKTIV" = 1 ]; then sudo rm -f "$ABLAGE/aktiv"; fi
+    msg "Der Stand von vorher ist wiederhergestellt und geprüft." "The previous state has been restored and checked." >&2
+  else
+    msg "ACHTUNG: Der alte Stand ließ sich nicht ganz zurückholen. Bitte NICHT neu starten. Die Sicherung liegt in $SB, die Schritte stehen in docs/startmenue.md." \
+      "WARNING: The previous state could not be restored completely. Please do NOT restart. The backup is in $SB, the steps are in docs/startmenue.md." >&2
+  fi
+}
+abbruch() { # abbruch "deutsch" "english": melden, zurückrollen (über den EXIT-Trap), Exit 1
+  msg "Fehler: $1" "Error: $2" >&2
+  exit 1
+}
+# Nach Erfolg: merken, wie unser Stand aussieht. Daran erkennt „zurueck“, ob seither jemand etwas geändert hat.
+merke_stand() { # merke_stand <name>…
+  local erste name pfad da
+  erste="$(aktive_sicherung)"
+  if [ "$erste" != "${SB##*/}" ]; then
+    while IFS='|' read -r name pfad da; do
+      case " $* " in *" $name "*) ;; *) continue ;; esac
+      # Hat seit dem ersten Einrichten jemand die Datei geändert, gilt die erste Sicherung nicht mehr wörtlich.
+      if ! sudo cmp -s "$SB/$name" "$ABLAGE/$erste/$name.neu"; then sudo touch "$ABLAGE/$erste/$name.geaendert"; fi
+    done < <(sudo cat "$SB/dateien")
+  fi
+  while IFS='|' read -r name pfad da; do
+    case " $* " in *" $name "*) sudo cp -p "$W$pfad" "$ABLAGE/$erste/$name.neu" || return 1 ;; esac
+  done < <(sudo cat "$SB/dateien")
+}
+unveraendert() { # unveraendert <name> <pfad>: seit dem Einrichten hat niemand die Datei geändert
+  ! sudo test -e "$ALT/$1.geaendert" && sudo cmp -s "$2" "$ALT/$1.neu"
+}
+war_da() { sudo grep -q "^$1|.*|1\$" "$ALT/dateien"; }
+ohne_block() { # fehlt das Ende des Blocks, bleibt alles stehen
+  awk '/^# >>> Orchard/ && !im { im = 1; merk = $0 ORS; next }
+    im { merk = merk $0 ORS; if (/^# <<< Orchard/) { im = 0; merk = "" } next }
+    { print }
+    END { printf "%s", merk }'
+}
+
+# --- GRUB ---------------------------------------------------------------------------------
+grub_orte() {
+  GD="$(dirname "$GRUB_CFG")"
+  GVOR="$W/etc/default/grub"
+  THEMA="$GD/themes/orchard"
+}
+GLANG=""
+grub_erzeuge() { # grub_erzeuge <ausgabe>
+  local s="${GLANG:-${LC_ALL:-${LANG:-C}}}"
+  sudo timeout 300 env LANG="$s" LC_ALL="$s" LANGUAGE= grub-mkconfig -o "$1" >"$T/mkconfig.log" 2>&1 &&
+    sudo test -s "$1" && sudo grub-script-check "$1" >>"$T/mkconfig.log" 2>&1
+}
+grub_module_gleich() { # Passen die Werkzeuge zu dem GRUB, das wirklich startet?
+  local p n da=0
+  for p in "$GD"/*-*/; do
+    p="$(basename "$p")"
+    [ -d "$W/usr/lib/grub/$p" ] || continue
+    sudo test -f "$GD/$p/normal.mod" || continue
+    da=1
+    for n in normal gfxmenu gfxterm; do
+      sudo cmp -s "$GD/$p/$n.mod" "$W/usr/lib/grub/$p/$n.mod" || return 1
+    done
+  done
+  [ "$da" = 1 ]
+}
+zeige_ende() { tail -n 5 "$T/mkconfig.log" 2>/dev/null | sed 's/^/  /' >&2; }
+# Erzeugt ohne jede Änderung eine Vergleichsdatei. Nur wenn sie zum laufenden Stand passt, ist Neuerzeugen ungefährlich.
+grub_vergleich() {
+  local s weg gleich=0
+  for s in "${LC_ALL:-${LANG:-C}}" C en_US.UTF-8; do
+    GLANG="$s"
+    if ! grub_erzeuge "$T/vergleich.cfg"; then
+      zeige_ende
+      fehler "grub-mkconfig läuft auf diesem Gerät nicht durch. Nichts geändert." "grub-mkconfig does not finish on this machine. Nothing changed."
+    fi
+    if sudo cmp -s "$T/vergleich.cfg" "$GRUB_CFG"; then
+      gleich=1
+      break
+    fi
+  done
+  if [ "$gleich" = 0 ]; then
+    GLANG="${LC_ALL:-${LANG:-C}}"
+    grub_erzeuge "$T/vergleich.cfg" || fehler "grub-mkconfig läuft nicht durch. Nichts geändert." "grub-mkconfig failed. Nothing changed."
+    grub_module_gleich || fehler \
+      "Das GRUB, das startet, ist älter als die GRUB-Werkzeuge im System. Eine neu erzeugte grub.cfg könnte damit nicht starten. Nichts geändert. Was du tun kannst, steht in docs/startmenue.md." \
+      "The GRUB that boots is older than the GRUB tools on this system. A newly generated grub.cfg might not boot with it. Nothing changed. See docs/startmenue.md for what you can do."
+  fi
+  sudo cat "$GRUB_CFG" >"$T/ist"
+  sudo cat "$T/vergleich.cfg" >"$T/soll"
+  kennungen <"$T/ist" >"$T/ist.k" && kennungen <"$T/soll" >"$T/soll.k"
+  startzeilen <"$T/ist" >"$T/ist.s"
+  startzeilen <"$T/soll" >"$T/soll.s"
+  [ -s "$T/ist.k" ] || fehler "In der grub.cfg steht kein Eintrag. Nichts geändert." "There is no entry in grub.cfg. Nothing changed."
+  weg="$(
+    fehlt_in "$T/ist.k" "$T/soll.k"
+    fehlt_in "$T/ist.s" "$T/soll.s"
+    [ "$(head -n 1 "$T/ist.k")" = "$(head -n 1 "$T/soll.k")" ] || head -n 1 "$T/ist.k"
+  )"
+  if [ -n "$weg" ]; then
+    printf '%s\n' "$weg" | head -n 8 | sed 's/^/  – /' >&2
+    fehler "Beim Neuerzeugen der grub.cfg würde sich das oben ändern oder fehlen. Nichts geändert. Bring zuerst deine grub.cfg auf den neuesten Stand (docs/startmenue.md), starte einmal neu und versuch es dann wieder. Fehlt Windows, hilft os-prober." \
+      "Regenerating grub.cfg would change or drop the lines above. Nothing changed. First bring your grub.cfg up to date (docs/startmenue.md), restart once, then try again. If Windows is missing, os-prober helps."
+  fi
+}
+# Neue grub.cfg daneben erzeugen, prüfen, tauschen. Hinter dem Kopfteil muss sie der Vergleichsdatei gleichen.
+grub_tausche() { # grub_tausche mit|ohne (Aussehen)
+  local neu="$GRUB_CFG.orchard-bau" rc=0
+  if ! grub_erzeuge "$neu"; then
+    zeige_ende
+    rc=1
+  elif ! sudo cat "$neu" >"$T/neu"; then
+    rc=1
+  elif ! cmp -s <(hinter_kopf <"$T/neu") <(hinter_kopf <"$T/soll") || [ -z "$(kennungen <"$T/neu")" ]; then
+    msg "Die Einträge der neuen grub.cfg stimmen nicht mit den alten überein." "The entries of the new grub.cfg do not match the old ones." >&2
+    rc=1
+  elif [ "$1" = mit ] && ! grep -qE '^set theme=.*/themes/orchard/theme\.txt$' "$T/neu"; then
+    msg "Das Aussehen steht nicht in der neuen grub.cfg." "The look is missing from the new grub.cfg." >&2
+    rc=1
+  elif [ "$1" = ohne ] && grep -q '/themes/orchard/' "$T/neu"; then
+    rc=1
+  elif ! schreibe "$neu" "$GRUB_CFG" || ! sudo grub-script-check "$GRUB_CFG"; then
+    rc=1
+  fi
+  sudo rm -f "$neu" "$neu.new"
+  return "$rc"
+}
+grub_voraussetzungen() {
+  local b
+  for b in grub-mkconfig grub-script-check; do
+    command -v "$b" >/dev/null 2>&1 || fehler "$b fehlt: sudo pacman -S grub" "$b is missing: sudo pacman -S grub"
+  done
+  sudo test -f "$GVOR" || fehler "${GVOR#"$W"} fehlt. Nichts geändert." "${GVOR#"$W"} is missing. Nothing changed."
+  sudo grep -q '^### BEGIN .*/00_header ###' "$GRUB_CFG" || fehler \
+    "Deine grub.cfg ist von Hand geschrieben, nicht mit grub-mkconfig erzeugt. Orchard überschreibt sie nicht." \
+    "Your grub.cfg was written by hand, not generated by grub-mkconfig. Orchard will not overwrite it."
+}
+grub_aussehen_bauen() { # nach $T/orchard, noch als Nutzer
+  local quelle="$REPO/start/grub" schrift g
+  command -v grub-mkfont >/dev/null 2>&1 || fehler "grub-mkfont fehlt: sudo pacman -S grub" "grub-mkfont is missing: sudo pacman -S grub"
+  schrift="$(fc-match -f '%{file}' Inter:style=Regular 2>/dev/null)"
+  [ -f "$schrift" ] || fehler "Keine Schrift gefunden: sudo pacman -S inter-font" "No font found: sudo pacman -S inter-font"
+  mkdir "$T/orchard" && cp "$quelle"/*.png "$quelle/hintergrund.jpg" "$T/orchard/" || fehler "Das Aussehen ließ sich nicht bauen." "The look could not be built."
+  for g in 16 20 28; do
+    grub-mkfont -n Orchard -s "$g" -r 0x20-0x7E,0xA0-0x17F,0x2010-0x2026,0x2190-0x2193 -o "$T/orchard/orchard-$g.pf2" "$schrift" >/dev/null 2>&1 &&
+      [ -s "$T/orchard/orchard-$g.pf2" ] || fehler "Die Schrift ließ sich nicht umwandeln." "The font could not be converted."
+  done
+  sed -e "s|@FRAGE@|$(msg "Was möchtest du starten?" "What would you like to start?")|" \
+    -e "s|@WEITER@|$(msg "Startet von selbst in %d s" "Starts by itself in %d s")|" \
+    -e "s|@TASTEN@|$(msg "Pfeiltasten wählen  ·  Enter startet  ·  E bearbeitet  ·  C öffnet die Konsole" "Arrow keys select  ·  Enter starts  ·  E edits  ·  C opens the console")|" \
+    "$quelle/theme.txt" >"$T/orchard/theme.txt"
+}
+grub_einrichten() {
+  local ausgabe stil p m da=0
+  grub_voraussetzungen
+  if secure_boot; then
+    fehler "Secure Boot ist an. GRUB lädt dann keine nachträglichen Bilder und Schriften. Nichts geändert." "Secure Boot is on. GRUB will not load extra pictures and fonts then. Nothing changed."
+  fi
+  for p in "$GD"/*-*/; do
+    sudo test -f "$p/normal.mod" || continue
+    da=1
+    for m in gfxmenu gfxterm png jpeg; do
+      sudo test -f "$p/$m.mod" || fehler "Deinem GRUB fehlt das Modul $m. Nichts geändert." "Your GRUB lacks the module $m. Nothing changed."
+    done
+  done
+  sudo test -f "$GD/fonts/unicode.pf2" || fehler "Deinem GRUB fehlt ${GD#"$W"}/fonts/unicode.pf2. Ohne diese Schrift bleibt es im Textmodus. Nichts geändert." \
+    "Your GRUB lacks ${GD#"$W"}/fonts/unicode.pf2. Without this font it stays in text mode. Nothing changed."
+  [ "$da" = 1 ] || fehler "Die GRUB-Module liegen nicht in ${GD#"$W"}. Nichts geändert." "The GRUB modules are not in ${GD#"$W"}. Nothing changed."
+  # Die Datei ist Shell-Text. Gelesen wird sie in einer eigenen Shell ohne besondere Rechte.
+  # shellcheck disable=SC2016
+  ausgabe="$(env -i PATH="$PATH" bash -c 'eval "$1" >/dev/null 2>&1; echo "${GRUB_TERMINAL_OUTPUT:-${GRUB_TERMINAL:-gfxterm}}|${GRUB_TIMEOUT_STYLE:-menu}"' bash "$(sudo cat "$GVOR")")"
+  stil="${ausgabe##*|}"
+  case "${ausgabe%%|*}" in
+    *gfxterm*) ;;
+    *) fehler "In ${GVOR#"$W"} ist Textausgabe eingestellt (GRUB_TERMINAL). Damit gibt es kein Aussehen. Nichts geändert." \
+      "${GVOR#"$W"} selects text output (GRUB_TERMINAL). There is no look with that. Nothing changed." ;;
+  esac
+  [ "$stil" = menu ] || msg "Hinweis: GRUB_TIMEOUT_STYLE=$stil – die Auswahl bleibt versteckt, bis du beim Start Esc oder Umschalt drückst." \
+    "Note: GRUB_TIMEOUT_STYLE=$stil – the menu stays hidden until you press Esc or Shift while starting."
+  platz "$GD" 10240
+  grub_aussehen_bauen
+  msg "Prüfe, ob sich die grub.cfg gefahrlos neu erzeugen lässt …" "Checking that grub.cfg can be regenerated safely …"
+  grub_vergleich
+
+  neue_sicherung && sichere grub.cfg "$GRUB_CFG" && sichere default-grub "$GVOR" && sichere vor-orchard.cfg "$GRUB_CFG.vor-orchard" && sichere thema "$THEMA" && sichere_neu themen "$GD/themes" ||
+    fehler "Die Sicherung hat nicht geklappt. Nichts geändert." "The backup failed. Nothing changed."
+  beginne
+  # Notausgang für die GRUB-Konsole: configfile $prefix/grub.cfg.vor-orchard
+  if ! sudo test -e "$GRUB_CFG.vor-orchard"; then sudo cp -p "$GRUB_CFG" "$GRUB_CFG.vor-orchard" && sudo cmp -s "$GRUB_CFG" "$GRUB_CFG.vor-orchard" || abbruch "Kopie der grub.cfg fehlgeschlagen." "Copying grub.cfg failed."; fi
+  sudo rm -rf "${THEMA:?}" && sudo mkdir -p "$THEMA" && sudo cp "$T"/orchard/* "$THEMA/" && sudo chmod -R u=rwX,go=rX "$THEMA" && sudo diff -r "$T/orchard" "$THEMA" >/dev/null ||
+    abbruch "Das Aussehen ließ sich nicht ablegen." "The look could not be put in place."
+  # Unser Block steht am Ende: In Shell-Text gewinnt die letzte Zuweisung, die Zeilen darüber bleiben unberührt.
+  {
+    sudo cat "$GVOR" | ohne_block >"$T/vorgaben"
+    if [ -n "$(tail -c 1 "$T/vorgaben")" ]; then echo; fi
+    printf '%s\nGRUB_THEME="%s"\nGRUB_TIMEOUT=%s\nGRUB_GFXMODE=auto\n%s\n' "$ANFANG" "${THEMA#"$W"}/theme.txt" "$ZEIT" "$ENDE"
+  } >"$T/block"
+  cat "$T/vorgaben" "$T/block" >"$T/vorgaben.neu"
+  schreibe "$T/vorgaben.neu" "$GVOR" || abbruch "${GVOR#"$W"} ließ sich nicht schreiben." "${GVOR#"$W"} could not be written."
+  msg "Erzeuge und prüfe die neue grub.cfg …" "Generating and checking the new grub.cfg …"
+  grub_tausche mit || abbruch "Die neue grub.cfg hat die Prüfung nicht bestanden." "The new grub.cfg did not pass the check."
+  merke_stand grub.cfg default-grub || abbruch "Der Stand ließ sich nicht merken." "The state could not be recorded."
+  UMBAU=0
+}
+grub_zurueck() {
+  local genau=1
+  grub_voraussetzungen
+  if unveraendert default-grub "$GVOR"; then
+    sudo cat "$ALT/default-grub" >"$T/vorgaben.neu"
+  else
+    sudo cat "$GVOR" | ohne_block >"$T/vorgaben.neu"
+    genau=0
+  fi
+  unveraendert grub.cfg "$GRUB_CFG" || genau=0
+  if [ "$genau" = 0 ]; then
+    msg "Seit dem Einrichten hat sich etwas geändert (zum Beispiel ein Kernel). Darum wird die grub.cfg neu erzeugt statt die alte zurückgelegt." \
+      "Something has changed since the setup (a kernel, for example). So grub.cfg is regenerated instead of putting the old one back."
+    grub_vergleich
+  fi
+  neue_sicherung && sichere grub.cfg "$GRUB_CFG" && sichere default-grub "$GVOR" && sichere vor-orchard.cfg "$GRUB_CFG.vor-orchard" && sichere thema "$THEMA" && sichere_neu themen "$GD/themes" ||
+    fehler "Die Sicherung hat nicht geklappt. Nichts geändert." "The backup failed. Nothing changed."
+  UMBAU=1
+  schreibe "$T/vorgaben.neu" "$GVOR" || abbruch "${GVOR#"$W"} ließ sich nicht schreiben." "${GVOR#"$W"} could not be written."
+  if [ "$genau" = 1 ]; then
+    schreibe "$ALT/grub.cfg" "$GRUB_CFG" && sudo grub-script-check "$GRUB_CFG" || abbruch "Die alte grub.cfg ließ sich nicht zurücklegen." "The old grub.cfg could not be put back."
+  else
+    grub_tausche ohne || abbruch "Die neue grub.cfg hat die Prüfung nicht bestanden." "The new grub.cfg did not pass the check."
+  fi
+  # Erst jetzt verweist nichts mehr auf das Aussehen.
+  sudo rm -rf "${THEMA:?}" || abbruch "Das Aussehen ließ sich nicht entfernen." "The look could not be removed."
+  if war_da thema; then sudo cp -pR "$ALT/thema" "$THEMA" || abbruch "Das frühere Aussehen fehlt." "The earlier look is missing."; fi
+  if sudo grep -q '^themen|' "$ALT/dateien"; then sudo rmdir "$GD/themes" 2>/dev/null || true; fi
+  if ! war_da vor-orchard.cfg; then sudo rm -f "$GRUB_CFG.vor-orchard"; fi
+  UMBAU=0
+}
+
+# --- systemd-boot ------------------------------------------------------------------------
+sd_andere() { grep -vE '^[[:space:]]*(timeout|console-mode)([[:space:]]|$)'; }
+sd_einrichten() {
+  platz "$(dirname "$(dirname "$SD_CONF")")" 64
+  if [ -e "$EFIVARS/LoaderConfigTimeout-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f" ]; then
+    msg "Hinweis: In der Firmware ist schon eine Wartezeit gespeichert (bootctl set-timeout). Sie geht vor." \
+      "Note: The firmware already stores a waiting time (bootctl set-timeout). It takes priority."
+  fi
+  : >"$T/ist"
+  if sudo test -f "$SD_CONF"; then sudo cat "$SD_CONF" >"$T/ist" || fehler "loader.conf ist nicht lesbar." "loader.conf cannot be read."; fi
+  awk -v zeit="$ZEIT" '
+    /^[ \t]*timeout([ \t]|$)/ { if (!t++) print "timeout " zeit; next }
+    /^[ \t]*console-mode([ \t]|$)/ { c = 1 }
+    { print }
+    END { if (!t) print "timeout " zeit; if (!c) print "console-mode auto" }' "$T/ist" >"$T/neu"
+  [ "$(sd_andere <"$T/ist")" = "$(sd_andere <"$T/neu")" ] && grep -qx "timeout $ZEIT" "$T/neu" ||
+    fehler "loader.conf ließ sich nicht sauber ändern. Nichts geändert." "loader.conf could not be changed cleanly. Nothing changed."
+  neue_sicherung && sichere loader.conf "$SD_CONF" || fehler "Die Sicherung hat nicht geklappt. Nichts geändert." "The backup failed. Nothing changed."
+  beginne
+  sudo mkdir -p "$(dirname "$SD_CONF")" && schreibe "$T/neu" "$SD_CONF" || abbruch "loader.conf ließ sich nicht schreiben." "loader.conf could not be written."
+  merke_stand loader.conf || abbruch "Der Stand ließ sich nicht merken." "The state could not be recorded."
+  UMBAU=0
+}
+sd_zurueck() {
+  if unveraendert loader.conf "$SD_CONF"; then
+    if war_da loader.conf; then sudo cat "$ALT/loader.conf" >"$T/neu"; fi
+  else
+    # Nur unsere zwei Zeilen auf den alten Wert, alles andere bleibt.
+    : >"$T/frueher"
+    if war_da loader.conf; then sudo cat "$ALT/loader.conf" | grep -E '^[[:space:]]*(timeout|console-mode)([[:space:]]|$)' >"$T/frueher"; fi
+    { sudo cat "$SD_CONF" 2>/dev/null | sd_andere; cat "$T/frueher"; } >"$T/neu"
+  fi
+  neue_sicherung && sichere loader.conf "$SD_CONF" || fehler "Die Sicherung hat nicht geklappt. Nichts geändert." "The backup failed. Nothing changed."
+  UMBAU=1
+  if [ -e "$T/neu" ]; then
+    schreibe "$T/neu" "$SD_CONF" || abbruch "loader.conf ließ sich nicht schreiben." "loader.conf could not be written."
+  else
+    sudo rm -f "$SD_CONF" || abbruch "loader.conf ließ sich nicht entfernen." "loader.conf could not be removed."
+  fi
+  UMBAU=0
+}
+
+# --- Limine ------------------------------------------------------------------------------
+limine_orte() {
+  local ein
+  ein="$(findmnt -n -o TARGET -T "$LIMINE_CONF" 2>/dev/null)"
+  [ -n "$ein" ] || fehler "Die Startpartition von Limine ist nicht eingehängt." "Limine's boot partition is not mounted."
+  BILD="${ein%/}/orchard-start"
+  BILDPFAD="boot():/orchard-start/hintergrund.jpg"
+}
+# Limine kann die Prüfsumme seiner Einstellungen fest eingebaut haben. Dann würde jede Änderung den Start verhindern.
+limine_versiegelt() {
+  local f n
+  secure_boot && return 0
+  while IFS= read -r f; do
+    # Ohne Siegel stehen hinter der Marke nur Nullen.
+    n="$(sudo cat "$f" | LC_ALL=C tr -c '[:alnum:]_+' '\n' | grep -E '\+\+CONFIG_B2SUM_SIGNATURE\+\+[0-9a-f]{16}' | grep -cvE '\+\+0{16}')"
+    if [ "$n" -gt 0 ]; then return 0; fi
+  done < <(sudo find "$(dirname "$BILD")" -maxdepth 4 -type f \( -iname '*.efi' -o -iname 'limine*.sys' \) 2>/dev/null)
+  return 1
+}
+limine_ohne() { ohne_block | sed -E 's/^#orchard# //'; }
+limine_einrichten() {
+  if limine_versiegelt; then
+    fehler "Limine prüft hier seine Einstellungen mit einer eingebauten Prüfsumme oder Secure Boot. Eine Änderung könnte den Start verhindern. Nichts geändert." \
+      "Limine verifies its configuration here with a built-in checksum or Secure Boot. A change could prevent booting. Nothing changed."
+  fi
+  platz "$(dirname "$BILD")" 2048
+  sudo cat "$LIMINE_CONF" | limine_ohne >"$T/ist"
+  grep -qE '^[[:space:]]*/' "$T/ist" || fehler "In limine.conf steht kein Eintrag. Nichts geändert." "There is no entry in limine.conf. Nothing changed."
+  # Bei Limine gewinnt die erste Angabe, darum steht unser Block oben. Nur Bilder werden gemischt, ein altes wird auskommentiert.
+  {
+    printf '%s\ntimeout: %s\nwallpaper: %s\nwallpaper_style: stretched\nterm_background: 5017181c\nterm_foreground: f6f6f8\nterm_background_bright: 5b8def\nterm_foreground_bright: ffffff\nterm_palette: 17181c;ff6b62;57d18a;f2c14e;5b8def;b48ef0;5cc8d7;f6f6f8\nterm_palette_bright: 5a5c66;ff6b62;57d18a;f2c14e;7ba6f5;b48ef0;5cc8d7;ffffff\ninterface_branding: Orchard\ninterface_branding_colour: 7ba6f5\ninterface_help_colour: 7ba6f5\n%s\n' \
+      "$ANFANG" "$ZEIT" "$BILDPFAD" "$ENDE"
+    sed -E '1,/^[[:space:]]*\//s/^([[:space:]]*[Ww][Aa][Ll][Ll][Pp][Aa][Pp][Ee][Rr]:)/#orchard# \1/' "$T/ist"
+  } >"$T/neu"
+  cmp -s <(limine_ohne <"$T/neu") "$T/ist" || fehler "limine.conf ließ sich nicht sauber ändern. Nichts geändert." "limine.conf could not be changed cleanly. Nothing changed."
+  neue_sicherung && sichere limine.conf "$LIMINE_CONF" && sichere bild "$BILD" || fehler "Die Sicherung hat nicht geklappt. Nichts geändert." "The backup failed. Nothing changed."
+  beginne
+  sudo mkdir -p "$BILD" && sudo cp "$REPO/start/grub/hintergrund.jpg" "$BILD/hintergrund.jpg" && sudo cmp -s "$REPO/start/grub/hintergrund.jpg" "$BILD/hintergrund.jpg" ||
+    abbruch "Das Bild ließ sich nicht ablegen." "The picture could not be put in place."
+  schreibe "$T/neu" "$LIMINE_CONF" || abbruch "limine.conf ließ sich nicht schreiben." "limine.conf could not be written."
+  merke_stand limine.conf || abbruch "Der Stand ließ sich nicht merken." "The state could not be recorded."
+  UMBAU=0
+}
+limine_zurueck() {
+  if unveraendert limine.conf "$LIMINE_CONF"; then
+    sudo cat "$ALT/limine.conf" >"$T/neu"
+  else
+    if limine_versiegelt; then
+      fehler "Limine prüft seine Einstellungen inzwischen mit einer Prüfsumme. Nichts geändert." "Limine now verifies its configuration with a checksum. Nothing changed."
+    fi
+    sudo cat "$LIMINE_CONF" | limine_ohne >"$T/neu"
+  fi
+  grep -qE '^[[:space:]]*/' "$T/neu" || fehler "Ohne Orchards Teil bliebe kein Eintrag übrig. Nichts geändert." "Without Orchard's part no entry would be left. Nothing changed."
+  neue_sicherung && sichere limine.conf "$LIMINE_CONF" && sichere bild "$BILD" || fehler "Die Sicherung hat nicht geklappt. Nichts geändert." "The backup failed. Nothing changed."
+  UMBAU=1
+  schreibe "$T/neu" "$LIMINE_CONF" || abbruch "limine.conf ließ sich nicht schreiben." "limine.conf could not be written."
+  if ! war_da bild; then sudo rm -rf "${BILD:?}" || abbruch "Das Bild ließ sich nicht entfernen." "The picture could not be removed."; fi
+  UMBAU=0
+}
+
+# --- Ablauf ------------------------------------------------------------------------------
+msg "Zum Lesen der Startpartition fragt sudo nach dem Passwort." "sudo asks for the password to read the boot partition."
+sudo true || fehler "Ohne sudo geht es nicht weiter. Nichts geändert." "Cannot continue without sudo. Nothing changed."
+ROOTLESEN=1
+erkenne
+
+if [ "$BEFEHL" = zurueck ]; then
+  name="$(aktive_sicherung)"
+  if [ -z "$name" ]; then
+    msg "Orchards Aussehen ist nicht eingerichtet. Es gibt nichts zurückzunehmen." "Orchard's look is not set up. There is nothing to undo."
+    exit 0
+  fi
+  ALT="$ABLAGE/$name"
+  # Es zählt, was damals geändert wurde, auch wenn inzwischen ein anderer Bootloader startet.
+  LADER="$(sudo cat "$ALT/lader" 2>/dev/null)"
+  haupt="$(sudo sed -nE '1s/^[^|]+\|([^|]+)\|[01]$/\1/p' "$ALT/dateien" 2>/dev/null)"
+  case "$haupt" in /*) ;; *) fehler "Die Sicherung $ALT ist unvollständig. Nichts geändert." "The backup $ALT is incomplete. Nothing changed." ;; esac
+  msg "Zurück auf den Stand vor Orchard: ${haupt} (Sicherung: ${ALT#"$W"})" "Back to the state before Orchard: ${haupt} (backup: ${ALT#"$W"})"
+  if [ "$DRY" = 1 ]; then
+    msg "Probelauf – nichts geändert." "Dry run – nothing changed."
+    exit 0
+  fi
+  frage "Fortfahren?" "Continue?"
+  case "$LADER" in
+    grub)
+      GRUB_CFG="$W$haupt"
+      grub_orte
+      grub_zurueck
+      ;;
+    systemd-boot)
+      SD_CONF="$W$haupt"
+      sd_zurueck
+      ;;
+    limine)
+      LIMINE_CONF="$W$haupt"
+      limine_orte
+      limine_zurueck
+      ;;
+    *) fehler "Die Sicherung $ALT ist unvollständig. Nichts geändert." "The backup $ALT is incomplete. Nothing changed." ;;
+  esac
+  sudo rm -f "$ABLAGE/aktiv"
+  msg "Fertig, alles ist wie vorher. Die Sicherungen bleiben in ${ABLAGE#"$W"}; brauchst du sie nicht mehr: sudo rm -r ${ABLAGE#"$W"}" \
+    "Done, everything is as before. The backups stay in ${ABLAGE#"$W"}; if you no longer need them: sudo rm -r ${ABLAGE#"$W"}"
+  exit 0
+fi
+
+# einrichten
+REPO="${ORCHARD_REPO:-}"
+if [ -z "$REPO" ]; then
+  REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  [ -f "$REPO/start/grub/theme.txt" ] || REPO="${ORCHARD_HOME:-$HOME/.local/share/orchard-dots}"
+fi
+case "$LADER" in
+  grub)
+    grub_orte
+    msg "GRUB bekommt Orchards Aussehen. Geändert wird:
+  ${THEMA#"$W"}/ (neu: Bild, Schrift, Flächen)
+  ${GVOR#"$W"} (ein Block am Ende: Aussehen, $ZEIT s Wartezeit)
+  ${GRUB_CFG#"$W"} (neu erzeugt, geprüft, dann getauscht)
+  ${GRUB_CFG#"$W"}.vor-orchard (Kopie der alten als Notausgang)" \
+      "GRUB gets Orchard's look. This changes:
+  ${THEMA#"$W"}/ (new: picture, font, shapes)
+  ${GVOR#"$W"} (a block at the end: look, $ZEIT s waiting time)
+  ${GRUB_CFG#"$W"} (regenerated, checked, then swapped)
+  ${GRUB_CFG#"$W"}.vor-orchard (copy of the old one as an emergency exit)"
+    ;;
+  systemd-boot)
+    msg "systemd-boot: In ${SD_CONF#"$W"} ändern sich nur die Wartezeit ($ZEIT s) und, falls nicht gesetzt, console-mode." \
+      "systemd-boot: in ${SD_CONF#"$W"} only the waiting time ($ZEIT s) and, if not set, console-mode change."
+    ;;
+  limine)
+    limine_orte
+    msg "Limine bekommt Orchards Bild und Farben. Geändert wird:
+  ${LIMINE_CONF#"$W"} (ein Block am Anfang, $ZEIT s Wartezeit)
+  ${BILD#"$W"}/ (neu: Bild)" \
+      "Limine gets Orchard's picture and colours. This changes:
+  ${LIMINE_CONF#"$W"} (a block at the top, $ZEIT s waiting time)
+  ${BILD#"$W"}/ (new: picture)"
+    ;;
+  *)
+    anleitung
+    exit 1
+    ;;
+esac
+if [ "$LADER" != systemd-boot ]; then
+  [ -f "$REPO/start/grub/hintergrund.jpg" ] && [ -f "$REPO/start/grub/theme.txt" ] ||
+    fehler "Die Dateien für das Aussehen fehlen. Liegt Orchard woanders, hilft: ORCHARD_REPO=<Ordner> orchard-startmenue einrichten" \
+      "The files for the look are missing. If Orchard is somewhere else, use: ORCHARD_REPO=<folder> orchard-startmenue setup"
+fi
+msg "Vorher wird nach ${ABLAGE#"$W"}/ gesichert. Bootloader, EFI-Einträge, Kernel und Partitionen bleiben unberührt.
+Halte trotzdem einen Arch-USB-Stick bereit, wie vor jeder Änderung am Start." \
+  "A backup goes to ${ABLAGE#"$W"}/ first. Boot loader, EFI entries, kernels and partitions are not touched.
+Still, keep an Arch USB stick at hand, as with any change to booting."
+if [ "$DRY" = 1 ]; then
+  msg "Probelauf – nichts geändert." "Dry run – nothing changed."
+  exit 0
+fi
+frage "Fortfahren?" "Continue?"
+case "$LADER" in
+  grub) grub_einrichten ;;
+  systemd-boot) sd_einrichten ;;
+  limine) limine_einrichten ;;
+esac
+msg "Fertig und geprüft. Beim nächsten Start siehst du das Ergebnis. Wieder wegnehmen: orchard-startmenue zurueck" \
+  "Done and checked. You will see the result at the next start. To remove it: orchard-startmenue undo"

@@ -66,6 +66,14 @@ fi
 for f in .config/hypr .config/orchard .config/quickshell/orchard; do
   if [ -e "$HOME/$f" ] || [ -L "$HOME/$f" ]; then mv "$HOME/$f" "$WEG/$f"; fi
 done
+# Zuerst die Start-Auswahl: Danach fehlt das Skript, das den Rückweg kennt.
+if [ -f "$W/etc/orchard-start/aktiv" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/bin/orchard-startmenue" zurueck --ja ||
+    msg "Hinweis: Die Start-Auswahl ließ sich nicht zurückstellen. Siehe docs/startmenue.md." "Note: the boot menu could not be restored. See docs/startmenue.md."
+fi
+if [ -e "$HOME/.local/share/orchard/cyber" ]; then
+  msg "Der Cyber-Container bleibt. Löschen mit: bash bin/orchard-cyber entfernen" "The cyber container stays. To delete it: bash bin/orchard-cyber remove"
+fi
 rm -f "$HOME"/.local/bin/orchard-* "$HOME"/.local/share/applications/orchard-*.desktop "$HOME"/.local/share/icons/hicolor/scalable/apps/orchard-*.svg
 for alt in ${ALT[@]+"${ALT[@]}"}; do
   while IFS= read -r f; do

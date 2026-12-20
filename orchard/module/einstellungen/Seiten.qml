@@ -5,7 +5,7 @@ import Quickshell
 import qs.dienste
 
 // Alle Einstellungen als Liste. Eine neue Einstellung braucht nur eine Zeile hier und eine Vorgabe in standard.json.
-// art: schalter, regler (von, bis, schritt, einheit), wahl (werte: [[wert, de, en], …]), text, farbe, tasten, bilder, netz, geraete, info
+// art: schalter, regler (von, bis, schritt, einheit), wahl (werte: [[wert, de, en], …]), text, farbe, tasten, bilder, karten, widgets, befehl (befehl: im Terminal, knopf: [de, en]), info
 Singleton {
     readonly property var liste: [
         { id: "aussehen", symbol: "palette", de: "Aussehen", en: "Appearance", gruppe: "optik", punkte: [
@@ -94,6 +94,11 @@ Singleton {
             { w: "energie.schlafNurAkku", art: "schalter", de: "Nur im Akkubetrieb schlafen", en: "Sleep on battery only" },
             { w: "energie.nachtWaerme", art: "regler", de: "Farbe des Nachtlichts", en: "Night light colour", von: 2500, bis: 6000, schritt: 100, einheit: "K" }] },
         { id: "tasten", symbol: "keyboard", de: "Tasten", en: "Keyboard shortcuts", gruppe: "", punkte: [{ art: "tasten", de: "Tasten", en: "Keyboard shortcuts" }] },
+        { id: "system", symbol: "build", de: "System", en: "System", gruppe: "", punkte: [
+            { art: "befehl", befehl: ["orchard-programme"], knopf: ["Auswählen", "Choose"], de: "Programme installieren", en: "Install apps", hde: "Browser, Chat, Büro, Medien und mehr zum Ankreuzen.", hen: "Browsers, chat, office, media and more to tick." },
+            { art: "befehl", befehl: ["orchard-pruefen"], knopf: ["Prüfen", "Check"], de: "Orchard prüfen", en: "Check Orchard", hde: "Zeigt, ob alles da ist und läuft.", hen: "Shows whether everything is in place and running." },
+            { art: "befehl", befehl: ["orchard-startmenue", "zeige"], knopf: ["Ansehen", "Show"], de: "Start-Auswahl des Computers", en: "Boot menu of the computer", hde: "Zeigt zuerst nur, was es gibt. Einrichten: orchard-startmenue einrichten", hen: "Only shows what there is. To set it up: orchard-startmenue setup" },
+            { art: "befehl", befehl: ["orchard-cyber"], knopf: ["Öffnen", "Open"], de: "Cyber-Umgebung", en: "Security lab", hde: "Werkzeuge zum Lernen und für erlaubte Tests, in einem eigenen Container. Nur für eigene Systeme oder mit Erlaubnis.", hen: "Tools for learning and permitted tests, in a separate container. Only for your own systems or with permission." }] },
         { id: "ueber", symbol: "info", de: "Über Orchard", en: "About Orchard", gruppe: "", punkte: [{ art: "info", de: "Über Orchard", en: "About Orchard" }] }
     ]
 

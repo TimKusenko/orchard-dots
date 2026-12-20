@@ -34,7 +34,7 @@ Karte {
                 text: wurzel.titel
             }
             Loader {
-                sourceComponent: wurzel.p.art === "schalter" ? schalter : wurzel.p.art === "regler" ? regler : wurzel.p.art === "text" || wurzel.p.art === "farbe" ? feld : wurzel.p.art === "bilder" ? bilder : null
+                sourceComponent: wurzel.p.art === "schalter" ? schalter : wurzel.p.art === "regler" ? regler : wurzel.p.art === "text" || wurzel.p.art === "farbe" ? feld : wurzel.p.art === "bilder" ? bilder : wurzel.p.art === "befehl" ? befehl : null
             }
         }
         Schrift {
@@ -129,6 +129,14 @@ Karte {
             symbol: "wallpaper"
             text: Sprache.t("Galerie öffnen", "Open gallery")
             onGedrueckt: Flaechen.oeffne("bilder")
+        }
+    }
+    Component {
+        id: befehl
+        Knopf {
+            symbol: "terminal"
+            text: Sprache.t(wurzel.p.knopf[0], wurzel.p.knopf[1])
+            onGedrueckt: Quickshell.execDetached(["kitty", "--hold", "-e"].concat(wurzel.p.befehl))
         }
     }
     Component {

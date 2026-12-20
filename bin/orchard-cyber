@@ -1,0 +1,407 @@
+#!/usr/bin/env bash
+# orchard-cyber – Sicherheitswerkzeuge zum Lernen und für erlaubte Tests, getrennt vom System in einem Container.
+#
+# Der Container (distrobox + podman, ohne root) ist ein eigenes Arch mit der Paketquelle von BlackArch.
+# Am echten System ändert sich nichts an Paketen oder Paketquellen.
+#
+# Warum nicht strap.sh? Seine Prüfsumme steht nur auf derselben Webseite wie das Skript und ändert sich mit ihm.
+# Wer die Seite fälscht, fälscht beides. Darum macht orchard-cyber dieselben Schritte selbst und führt nichts
+# Ungeprüftes aus: Das Schlüsselpaket muss mit einem der vier festen Hauptschlüssel von BlackArch unterschrieben
+# sein, alle weiteren Pakete prüft pacman mit diesen Schlüsseln.
+#
+# Umgebung (vor allem für Tests):
+#   ORCHARD_LANG   de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
+#   ORCHARD_WURZEL Ersatz für / bei Systemdateien
+#   ORCHARD_TTY    woher die Antwort gelesen wird, Standard /dev/tty
+# „A && B || fehler“ und die typografischen Anführungszeichen sind gewollt.
+# shellcheck disable=SC1111,SC2015
+set -uo pipefail
+
+case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
+msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+fehler() {
+  msg "Fehler: $1" "Error: $2" >&2
+  exit 1
+}
+hilfe() {
+  msg "Aufruf: orchard-cyber <befehl> [Optionen]
+
+  einrichten                     Container anlegen und BlackArch-Paketquelle prüfen und eintragen
+  gruppen                        kleine Sammlungen mit Größe anzeigen
+  installiere <paket|gruppe>…    in den Container laden (zeigt vorher die Größe)
+  terminal [programm]            Shell im Container öffnen
+  zeige <programm>               Programm ins Startmenü aufnehmen
+  aktualisiere                   alles im Container auf den neuesten Stand bringen
+  entfernen                      Container löschen (fragt vorher und zeigt, was gelöscht wird)
+
+  --mit-heim   bei „entfernen“ auch die eigenen Dateien des Containers löschen
+  --ja         nicht nachfragen
+  --dry-run    nur anzeigen, nichts ändern
+
+Nur für eigene Systeme oder mit ausdrücklicher Erlaubnis." \
+    "Usage: orchard-cyber <command> [options]
+
+  setup                          create the container, verify and add the BlackArch repository
+  groups                         show small collections with their size
+  install <package|group>…       download into the container (shows the size first)
+  terminal [program]             open a shell in the container
+  show <program>                 add a program to the start menu
+  update                         bring everything in the container up to date
+  remove                         delete the container (asks first and shows what is deleted)
+
+  --with-home  with “remove”: also delete the container's own files
+  --yes        do not ask
+  --dry-run    only show, change nothing
+
+Only for your own systems or with explicit permission."
+}
+erlaubnis() {
+  msg "Wichtig: Benutze die Werkzeuge nur an eigenen Systemen oder mit ausdrücklicher Erlaubnis. Alles andere ist strafbar." \
+    "Important: Use these tools only on your own systems or with explicit permission. Anything else is a crime."
+}
+
+BEFEHL="" DRY=0 JA=0 MITHEIM=0 WAS=()
+for arg in "$@"; do
+  case "$arg" in
+    -h | --help)
+      hilfe
+      exit 0
+      ;;
+    --dry-run) DRY=1 ;;
+    --ja | --yes) JA=1 ;;
+    --mit-heim | --with-home) MITHEIM=1 ;;
+    -*)
+      msg "Unbekannte Option: $arg" "Unknown option: $arg" >&2
+      exit 64
+      ;;
+    *) if [ -z "$BEFEHL" ]; then BEFEHL="$arg"; else WAS+=("$arg"); fi ;;
+  esac
+done
+case "$BEFEHL" in
+  setup) BEFEHL=einrichten ;;
+  groups) BEFEHL=gruppen ;;
+  install) BEFEHL=installiere ;;
+  show) BEFEHL=zeige ;;
+  update) BEFEHL=aktualisiere ;;
+  remove) BEFEHL=entfernen ;;
+esac
+case "$BEFEHL:${#WAS[@]}" in
+  einrichten:0 | gruppen:0 | aktualisiere:0 | entfernen:0 | terminal:[01] | zeige:1 | installiere:[1-9]*) ;;
+  *)
+    hilfe >&2
+    exit 64
+    ;;
+esac
+for w in ${WAS[@]+"${WAS[@]}"}; do
+  [[ "$w" =~ ^[A-Za-z0-9][A-Za-z0-9@._+-]*$ ]] || {
+    msg "Kein gültiger Name: $w" "Not a valid name: $w" >&2
+    exit 64
+  }
+done
+[ "$(id -u)" != 0 ] || fehler "Bitte nicht als root oder mit sudo starten." "Please do not run this as root or with sudo."
+
+W="${ORCHARD_WURZEL:-}"
+NAME=orchard-cyber
+ABBILD=docker.io/library/archlinux:latest
+DATEN="${XDG_DATA_HOME:-$HOME/.local/share}"
+ORT="$DATEN/orchard/cyber"
+HEIM="$ORT/heim"
+STARTER="$DATEN/applications"
+QUELLE=https://blackarch.org/blackarch
+# Hauptschlüssel von BlackArch, abgeglichen mit blackarch.org/strap.sh und github.com/BlackArch (20.12.2026).
+# Schlüssel wechseln selten. Passt keiner mehr, bricht „einrichten“ ab, statt etwas Ungeprüftes zu nehmen.
+SCHLUESSEL="8F9A9793CB8591147C2EC70566E0CDBD1E01F333 A0917C4147A37007CB54C1CFD295AA940EFDDF62 4345771566D76038C7FEB43863EC0ADBEA87E4E3 F9A6E68A711354D84A9B91637533BAFE69A25079"
+export DBX_CONTAINER_MANAGER=podman
+
+GRUPPEN="netzwerk web passwoerter forensik reversing funk"
+gruppe() { # gruppe <name>: Pakete, oder nichts. Bewusst klein; Großes wie ghidra oder zaproxy geht einzeln.
+  case "$1" in
+    netzwerk | network) echo "nmap tcpdump wireshark-cli bind whois openbsd-netcat rustscan" ;;
+    web) echo "sqlmap nikto gobuster ffuf whatweb mitmproxy" ;;
+    passwoerter | passwords) echo "john hashcat hydra hashid cewl" ;;
+    forensik | forensics) echo "binwalk foremost sleuthkit perl-image-exiftool testdisk volatility3 yara" ;;
+    reversing) echo "radare2 gdb strace ltrace upx checksec" ;;
+    funk | wireless) echo "aircrack-ng hcxtools kismet wavemon" ;;
+  esac
+}
+gruppentitel() {
+  case "$1" in
+    netzwerk) msg "Netzwerk" "Network (network)" ;;
+    web) msg "Web" "Web" ;;
+    passwoerter) msg "Passwörter (passwoerter)" "Passwords (passwords)" ;;
+    forensik) msg "Forensik" "Forensics (forensics)" ;;
+    reversing) msg "Reversing" "Reversing" ;;
+    funk) msg "Funk (nur Aufzeichnungen auswerten)" "Wireless (wireless, analysing captures only)" ;;
+  esac
+}
+
+frage() {
+  [ "$JA" = 1 ] && return 0
+  local a=""
+  printf '%s' "$(msg "$1 [j/N] " "$2 [y/N] ")"
+  { read -r a <"${ORCHARD_TTY:-/dev/tty}"; } 2>/dev/null || true
+  case "$a" in j | J | ja | y | Y | yes) return 0 ;; esac
+  msg "Abgebrochen – nichts geändert." "Cancelled – nothing changed."
+  exit 0
+}
+probelauf() {
+  [ "$DRY" = 1 ] || return 0
+  msg "Probelauf – nichts geändert." "Dry run – nothing changed."
+  exit 0
+}
+programme_da() {
+  local p fehlt=""
+  for p in podman distrobox; do command -v "$p" >/dev/null 2>&1 || fehlt="$fehlt $p"; done
+  [ -z "$fehlt" ] || fehler "Es fehlt:$fehlt. Installieren mit: sudo pacman -S --needed podman distrobox" \
+    "Missing:$fehlt. Install with: sudo pacman -S --needed podman distrobox"
+}
+da() { podman container exists "$NAME" 2>/dev/null; }
+bereit() {
+  programme_da
+  da && [ -f "$ORT/bereit" ] || fehler "Der Container ist noch nicht eingerichtet: orchard-cyber einrichten" "The container is not set up yet: orchard-cyber setup"
+}
+# Startet den Container und wartet, bis distrobox ihn fertig vorbereitet hat.
+wecke() {
+  distrobox enter --name "$NAME" --no-workdir --no-tty -- true </dev/null || fehler "Der Container startet nicht." "The container does not start."
+}
+# root im Container ist außerhalb nur der eigene Nutzer.
+drin() { podman exec --interactive --user root --env LC_ALL=C "$NAME" "$@"; }
+frei_mb() { # freier Platz dort, wo podman seine Daten ablegt
+  local ort
+  ort="$(podman info --format '{{.Store.GraphRoot}}' 2>/dev/null)"
+  while [ -n "$ort" ] && [ ! -d "$ort" ]; do ort="${ort%/*}"; done
+  df -Pm "${ort:-$HOME}" | awk 'NR == 2 { print $4 }'
+}
+platz() { # platz <MB>
+  local frei
+  frei="$(frei_mb)"
+  [ "${frei:-0}" -ge "$1" ] || fehler "Zu wenig Platz: frei sind ${frei:-0} MB, gebraucht werden $1 MB." "Not enough space: ${frei:-0} MB free, $1 MB needed."
+}
+# Größe samt allem, was mitkommt: „<Pakete> <MB laden> <MB belegt>“. Nichts, wenn ein Paket fehlt.
+groesse() {
+  local liste
+  liste="$(drin pacman -Sp --needed --noconfirm --print-format '%n %s' "$@" </dev/null 2>/dev/null)" || return 1
+  if [ -z "$liste" ]; then
+    echo "0 0 0"
+    return 0
+  fi
+  # shellcheck disable=SC2046 # ein Paketname pro Wort
+  drin pacman -Si $(printf '%s\n' "$liste" | cut -d' ' -f1) </dev/null 2>/dev/null | awk -v n="$(printf '%s\n' "$liste" | wc -l)" \
+    -v laden="$(printf '%s\n' "$liste" | awk '{ s += $2 } END { printf "%d", s / 1048576 + 1 }')" '
+    /^Installed Size/ { f = $5 == "B" ? 1 / 1048576 : $5 == "KiB" ? 1 / 1024 : $5 == "GiB" ? 1024 : 1; s += $4 * f }
+    END { printf "%d %d %d\n", n, laden, s + 1 }'
+}
+
+# --- Schlüsselpaket laden und prüfen (auf dem echten System, als normaler Nutzer) ---------------
+hole_schluessel() { # hole_schluessel <ordner>: legt dort schluessel.pkg.tar.zst ab
+  local o="$1" arch b p status wer
+  arch="$(uname -m)"
+  b="$QUELLE/blackarch/os/$arch"
+  hol() { curl --proto '=https' --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --output "$o/$1" "$b/$2"; }
+  hol blackarch.db blackarch.db || fehler "blackarch.org ist nicht erreichbar." "blackarch.org cannot be reached."
+  p="$(bsdtar -xOf "$o/blackarch.db" 'blackarch-keyring-*/desc' 2>/dev/null | awk '/^%FILENAME%$/ { getline; print; exit }')"
+  [[ "$p" =~ ^blackarch-keyring-[0-9][0-9A-Za-z._-]*\.pkg\.tar\.(zst|xz)$ ]] || fehler "Das Schlüsselpaket steht nicht in der Paketliste." "The keyring package is not in the package list."
+  hol schluessel.pkg.tar.zst "$p" && hol schluessel.sig "$p.sig" || fehler "Das Schlüsselpaket ließ sich nicht laden." "The keyring package could not be downloaded."
+  # Die Schlüssel selbst dürfen aus dem Paket kommen: Es zählt nur eine Unterschrift mit einem fest eingetragenen Fingerabdruck.
+  mkdir -m 700 "$o/gpg"
+  bsdtar -xOf "$o/schluessel.pkg.tar.zst" usr/share/pacman/keyrings/blackarch.gpg >"$o/blackarch.gpg" 2>/dev/null &&
+    gpg --homedir "$o/gpg" --batch --quiet --import "$o/blackarch.gpg" 2>/dev/null
+  status="$(gpg --homedir "$o/gpg" --batch --status-fd 1 --verify "$o/schluessel.sig" "$o/schluessel.pkg.tar.zst" 2>/dev/null)" || status=""
+  gpgconf --homedir "$o/gpg" --kill all 2>/dev/null
+  wer="$(printf '%s\n' "$status" | awk '$2 == "VALIDSIG" { print $NF }')"
+  case " $SCHLUESSEL " in
+    *" ${wer:-keiner} "*) ;;
+    *) status="" ;;
+  esac
+  case "$status" in
+    *"[GNUPG:] GOODSIG "*) msg "Schlüsselpaket geprüft, unterschrieben mit $wer." "Keyring package verified, signed with $wer." ;;
+    *) fehler "Die Unterschrift des Schlüsselpakets stimmt nicht. Es wurde nichts davon installiert." "The signature of the keyring package is not valid. Nothing from it was installed." ;;
+  esac
+}
+# Läuft als root im Container. Das Paket kommt über stdin.
+# shellcheck disable=SC2016
+QUELLE_EINTRAGEN='
+set -e
+cd "$(mktemp -d)"
+cat >schluessel.pkg.tar.zst
+bsdtar -xf schluessel.pkg.tar.zst usr/share/pacman/keyrings
+cp usr/share/pacman/keyrings/blackarch* /usr/share/pacman/keyrings/
+[ -s /etc/pacman.d/gnupg/pubring.gpg ] || [ -s /etc/pacman.d/gnupg/pubring.kbx ] || pacman-key --init
+pacman-key --populate archlinux blackarch
+pacman -U --noconfirm --overwrite "/usr/share/pacman/keyrings/blackarch*" schluessel.pkg.tar.zst
+grep -q "^\[multilib\]" /etc/pacman.conf || [ "$(uname -m)" != x86_64 ] ||
+  printf "\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n" >>/etc/pacman.conf
+# BlackArch steht hinten: Was Arch selbst hat, kommt von Arch.
+grep -q "^\[blackarch\]" /etc/pacman.conf ||
+  printf "\n[blackarch]\nServer = %s/\$repo/os/\$arch\n" "$1" >>/etc/pacman.conf
+pacman -Syu --noconfirm
+rm -rf "$PWD"
+'
+
+starter_finden() { # Einträge im Startmenü, die zu diesem Container gehören
+  local f
+  for f in "$STARTER/$NAME"-*.desktop; do
+    if [ -f "$f" ]; then printf '%s\n' "$f"; fi
+  done
+}
+
+case "$BEFEHL" in
+  einrichten)
+    erlaubnis
+    programme_da
+    if da && [ -f "$ORT/bereit" ]; then
+      msg "Der Container ist schon eingerichtet. Weiter mit: orchard-cyber gruppen" "The container is already set up. Next: orchard-cyber groups"
+      exit 0
+    fi
+    for p in curl bsdtar gpg; do command -v "$p" >/dev/null 2>&1 || fehler "$p fehlt." "$p is missing."; done
+    nutzer="$(id -un)"
+    for f in subuid subgid; do
+      grep -qsE "^($nutzer|$(id -u)):" "$W/etc/$f" || fehler "Container ohne root brauchen freie Nummern in /etc/$f. Einmal ausführen: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $nutzer && podman system migrate" \
+        "Containers without root need free ids in /etc/$f. Run once: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $nutzer && podman system migrate"
+    done
+    msg "Es wird ein Arch-Container „${NAME}“ angelegt. Er lädt etwa 700 MB und belegt etwa 3 GB (frei: $(frei_mb) MB).
+Eigener Ordner des Containers: $HEIM
+Der Container trennt Pakete und Einstellungen vom System. Er ist kein Tresor: Programme darin können deine Dateien lesen." \
+      "An Arch container “${NAME}” will be created. It downloads about 700 MB and takes about 3 GB (free: $(frei_mb) MB).
+The container's own folder: $HEIM
+The container keeps packages and settings apart from the system. It is not a vault: programs in it can read your files."
+    platz 5120
+    probelauf
+    frage "Fortfahren?" "Continue?"
+    (umask 077 && mkdir -p "$HEIM") && chmod 700 "$ORT" "$HEIM" || fehler "$HEIM ließ sich nicht anlegen." "$HEIM could not be created."
+    T="$(mktemp -d)" || exit 1
+    trap 'rm -rf "${T:?}"' EXIT
+    # Zuerst prüfen: Stimmt die Unterschrift nicht, entsteht gar kein Container.
+    hole_schluessel "$T"
+    if ! da; then
+      distrobox create --yes --no-entry --name "$NAME" --image "$ABBILD" --home "$HEIM" || fehler "Der Container ließ sich nicht anlegen." "The container could not be created."
+    fi
+    msg "Der Container bereitet sich vor, das dauert einige Minuten …" "The container is getting ready, this takes a few minutes …"
+    wecke
+    drin bash -c "$QUELLE_EINTRAGEN" bash "$QUELLE" <"$T/schluessel.pkg.tar.zst" ||
+      fehler "Die Paketquelle ließ sich nicht einrichten. Ein neuer Versuch macht hier weiter: orchard-cyber einrichten" "The repository could not be set up. Trying again continues here: orchard-cyber setup"
+    : >"$ORT/bereit"
+    msg "Fertig. Weiter mit: orchard-cyber gruppen" "Done. Next: orchard-cyber groups"
+    ;;
+
+  gruppen)
+    an=0
+    if command -v podman >/dev/null 2>&1 && command -v distrobox >/dev/null 2>&1 && da && [ -f "$ORT/bereit" ]; then
+      an=1
+      wecke
+    fi
+    for g in $GRUPPEN; do
+      gruppentitel "$g"
+      echo "  $(gruppe "$g")"
+      if [ "$an" = 1 ]; then
+        # shellcheck disable=SC2046
+        if read -r n laden belegt < <(groesse $(gruppe "$g")); then
+          if [ "$n" = 0 ]; then
+            msg "  schon da" "  already installed"
+          else
+            msg "  lädt $laden MB, belegt $belegt MB ($n Pakete mit allem, was dazugehört)" "  downloads $laden MB, takes $belegt MB ($n packages including everything needed)"
+          fi
+        else
+          msg "  Größe nicht bekannt: Ein Paket fehlt in der Paketliste." "  Size unknown: a package is missing from the package list."
+        fi
+      fi
+    done
+    [ "$an" = 1 ] || msg "Die Größe steht hier, sobald der Container eingerichtet ist: orchard-cyber einrichten" "The size is shown once the container is set up: orchard-cyber setup"
+    erlaubnis
+    ;;
+
+  installiere)
+    bereit
+    PAKETE=()
+    for w in "${WAS[@]}"; do
+      g="$(gruppe "$w")"
+      # shellcheck disable=SC2206
+      if [ -n "$g" ]; then PAKETE+=($g); else PAKETE+=("$w"); fi
+    done
+    wecke
+    read -r n laden belegt < <(groesse "${PAKETE[@]}") ||
+      fehler "Nicht alles davon gibt es: ${PAKETE[*]}. Suchen im Container: orchard-cyber terminal, dann pacman -Ss <wort>" \
+        "Not all of these exist: ${PAKETE[*]}. To search in the container: orchard-cyber terminal, then pacman -Ss <word>"
+    if [ "$n" = 0 ]; then
+      msg "Ist schon alles da: ${PAKETE[*]}" "Everything is already there: ${PAKETE[*]}"
+      exit 0
+    fi
+    msg "In den Container kommen: ${PAKETE[*]}
+Das sind $n Pakete, lädt $laden MB, belegt $belegt MB. Dazu kommen Updates, falls welche offen sind." \
+      "Going into the container: ${PAKETE[*]}
+That is $n packages, downloads $laden MB, takes $belegt MB. Pending updates come on top."
+    erlaubnis
+    platz $((laden + belegt + 1024))
+    probelauf
+    frage "Fortfahren?" "Continue?"
+    drin pacman -Syu --needed --noconfirm "${PAKETE[@]}" </dev/null || fehler "Das Installieren hat nicht geklappt." "Installing did not work."
+    msg "Fertig. Öffnen mit: orchard-cyber terminal – ins Startmenü mit: orchard-cyber zeige <programm>" "Done. Open with: orchard-cyber terminal – add to the start menu with: orchard-cyber show <program>"
+    ;;
+
+  terminal)
+    bereit
+    probelauf
+    if [ "${#WAS[@]}" = 0 ]; then exec distrobox enter --name "$NAME" --no-workdir; fi
+    # Nach dem Programm bleibt die Shell offen, sonst wäre die Ausgabe gleich wieder weg.
+    # shellcheck disable=SC2016
+    exec distrobox enter --name "$NAME" --no-workdir -- bash -c '"$1"; echo; exec bash -l' bash "${WAS[0]}"
+    ;;
+
+  zeige)
+    bereit
+    p="${WAS[0]}"
+    probelauf
+    wecke
+    drin bash -c 'command -v -- "$1"' bash "$p" </dev/null >/dev/null || fehler "$p gibt es im Container nicht. Erst: orchard-cyber installiere <paket>" "$p does not exist in the container. First: orchard-cyber install <package>"
+    if drin test -f "/usr/share/applications/$p.desktop" </dev/null; then
+      distrobox enter --name "$NAME" --no-workdir --no-tty -- distrobox-export --app "/usr/share/applications/$p.desktop" </dev/null || fehler "$p ließ sich nicht ins Startmenü aufnehmen." "$p could not be added to the start menu."
+    else
+      mkdir -p "$STARTER"
+      neu="$(mktemp "$STARTER/.neu.XXXXXX")" || exit 1
+      printf '[Desktop Entry]\nType=Application\nName=%s (Cyber)\nComment=%s\nExec=orchard-cyber terminal %s\nTerminal=true\nIcon=utilities-terminal\nCategories=System;Security;\n' \
+        "$p" "$(msg "Läuft im Cyber-Container" "Runs in the cyber container")" "$p" >"$neu" && chmod 644 "$neu" && mv -f "$neu" "$STARTER/$NAME-$p.desktop" || fehler "Der Eintrag ließ sich nicht schreiben." "The entry could not be written."
+    fi
+    msg "$p steht jetzt im Startmenü." "$p is now in the start menu."
+    ;;
+
+  aktualisiere)
+    bereit
+    platz 2048
+    probelauf
+    wecke
+    drin pacman -Syu --noconfirm </dev/null || fehler "Das Aktualisieren hat nicht geklappt. Im Container steht mehr: orchard-cyber terminal, dann sudo pacman -Syu" "Updating did not work. To see more: orchard-cyber terminal, then sudo pacman -Syu"
+    msg "Alles im Container ist auf dem neuesten Stand." "Everything in the container is up to date."
+    ;;
+
+  entfernen)
+    programme_da
+    if ! da && [ ! -e "$ORT" ]; then
+      msg "Es gibt keinen Cyber-Container." "There is no cyber container."
+      exit 0
+    fi
+    msg "Gelöscht wird:" "This deletes:"
+    if da; then msg "  Container „${NAME}“ mit allen Programmen darin" "  container “${NAME}” with all programs in it"; fi
+    starter_finden | sed 's/^/  /'
+    if [ -d "$HEIM" ]; then
+      if [ "$MITHEIM" = 1 ]; then
+        msg "  $HEIM – $(du -sh "$HEIM" 2>/dev/null | cut -f1), deine Dateien aus dem Container" "  $HEIM – $(du -sh "$HEIM" 2>/dev/null | cut -f1), your files from the container"
+      else
+        msg "Es bleibt: $HEIM (mit --mit-heim wird auch das gelöscht)" "This stays: $HEIM (--with-home deletes it too)"
+      fi
+    fi
+    msg "Das Abbild $ABBILD bleibt, falls ein anderer Container es benutzt, sonst wird es auch gelöscht." "The image $ABBILD stays if another container uses it, otherwise it is deleted too."
+    probelauf
+    frage "Wirklich löschen?" "Really delete?"
+    # Erst unsere Starter: distrobox rm würde sonst auch Symbole mit demselben Namen im eigenen Symbolordner löschen.
+    while IFS= read -r f; do
+      if grep -q '^Exec=orchard-cyber terminal ' "$f"; then rm -f "$f"; fi
+    done < <(starter_finden)
+    if da; then distrobox rm --force "$NAME" </dev/null; fi
+    if da; then fehler "Der Container ließ sich nicht löschen." "The container could not be deleted."; fi
+    podman rmi "$ABBILD" >/dev/null 2>&1 || true
+    rm -f "$ORT/bereit"
+    if [ "$MITHEIM" = 1 ] && [ -d "$HEIM" ]; then rm -rf "${HEIM:?}" || fehler "$HEIM ließ sich nicht ganz löschen." "$HEIM could not be deleted completely."; fi
+    rmdir "$ORT" 2>/dev/null || true
+    msg "Fertig." "Done."
+    ;;
+esac

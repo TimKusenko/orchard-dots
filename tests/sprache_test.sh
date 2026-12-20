@@ -14,7 +14,7 @@ sprache() { # sprache <skript> [VAR=wert…]
     *) echo unklar ;;
   esac
 }
-for s in install.sh uninstall.sh bin/orchard-bilder bin/orchard-programme bin/orchard-pruefen; do
+for s in install.sh uninstall.sh bin/orchard-bilder bin/orchard-programme bin/orchard-pruefen bin/orchard-startmenue bin/orchard-cyber; do
   assert_eq "$s: LANG=de_DE.UTF-8" "de" "$(sprache "$s" LANG=de_DE.UTF-8)"
   assert_eq "$s: nichts gesetzt" "en" "$(sprache "$s" A=b)"
   assert_eq "$s: ORCHARD_LANG vor LC_ALL" "en" "$(sprache "$s" ORCHARD_LANG=en LC_ALL=de_DE.UTF-8)"

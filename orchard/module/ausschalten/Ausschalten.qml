@@ -10,12 +10,13 @@ Klappe {
     lage: "mitte"
     schleier: true
     breite: 560
-    hoehe: 158
+    hoehe: 158 + (andere.implicitHeight > 0 ? andere.implicitHeight + 20 : 0)
     onGeoeffnet: reihe.children[0].forceActiveFocus()
 
     Row {
         id: reihe
-        anchors.centerIn: parent
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 20
         spacing: 12
 
         component Taste: FocusScope {
@@ -56,6 +57,9 @@ Klappe {
                     e.accepted = true;
                 } else if (e.key === Qt.Key_Right || e.key === Qt.Key_Left) {
                     nextItemInFocusChain(e.key === Qt.Key_Right).forceActiveFocus();
+                    e.accepted = true;
+                } else if (e.key === Qt.Key_Down && andere.visible) {
+                    andere.forceActiveFocus();
                     e.accepted = true;
                 }
             }
@@ -142,5 +146,15 @@ Klappe {
             tat: "ausschalten"
             halten: 900
         }
+    }
+    AndereSysteme {
+        id: andere
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: reihe.bottom
+        anchors.topMargin: 20
+        width: implicitWidth
+        height: implicitHeight
+        aktiv: fenster.offen
+        onGewaehlt: Flaechen.schliesse()
     }
 }
