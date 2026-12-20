@@ -9,20 +9,23 @@ PanelWindow {
     id: fenster
 
     required property var modelData
-    required property string rand // "oben", "links", "rechts"
+    required property string rand // "oben", "links", "rechts", "obenlinks", "obenrechts"
     required property string name // Fläche, die aufgeht
-    readonly property bool quer: rand === "oben"
+    readonly property bool ecke: rand === "obenlinks" || rand === "obenrechts"
+    readonly property bool quer: rand === "oben" || ecke
     readonly property real anteil: Math.max(10, Math.min(100, Einstellungen.wert("raender.breite", 40))) / 100
+    // Die Ecke endet, bevor der Streifen fürs Dashboard beginnt.
+    readonly property bool oben: Einstellungen.wert("raender.oben", true) && Einstellungen.wert("uebersicht.an", true)
     readonly property bool vollbild: Hyprland.monitorFor(modelData)?.activeWorkspace?.hasFullscreen ?? false
 
     screen: modelData
     visible: !Flaechen.gesperrt && (!vollbild || Einstellungen.wert("raender.imVollbild", false))
     anchors {
-        top: rand === "oben"
-        left: rand === "links"
-        right: rand === "rechts"
+        top: quer
+        left: rand === "links" || rand === "obenlinks"
+        right: rand === "rechts" || rand === "obenrechts"
     }
-    implicitWidth: quer ? Math.round(modelData.width * anteil) : 2
+    implicitWidth: ecke ? Math.round(modelData.width * Math.max(0.04, Math.min(0.2, (1 - (oben ? anteil : 0)) / 2 - 0.02))) : quer ? Math.round(modelData.width * anteil) : 2
     implicitHeight: quer ? 2 : Math.round(modelData.height * anteil)
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay

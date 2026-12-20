@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 
 // Kurze Klänge der Oberfläche, abschaltbar. Im Login bleibt es still.
 Singleton {
@@ -16,8 +17,24 @@ Singleton {
             regler: "regler",
             mitteilung: "mitteilungen",
             fehler: "mitteilungen",
-            entsperrt: "sperre"
+            entsperrt: "sperre",
+            sperren: "sperre",
+            laden: "geraete",
+            foto: "geraete"
         })
+    readonly property var arten: ["holz", "glas", "weich"]
+    readonly property string art: {
+        const a = Einstellungen.wert("klang.art", "holz");
+        return arten.indexOf(a) >= 0 ? a : "holz";
+    }
+    // Beim Umstellen gleich vorspielen.
+    property string _vorher: ""
+    onArtChanged: {
+        if (_vorher !== "")
+            spiele("mitteilung");
+        _vorher = art;
+    }
+    Component.onCompleted: _vorher = art
     property real _zuletzt: 0
 
     function spiele(name) {
@@ -28,6 +45,13 @@ Singleton {
         if (jetzt - _zuletzt < 70)
             return;
         _zuletzt = jetzt;
-        Quickshell.execDetached(["pw-play", "--volume", laut.toFixed(2), Quickshell.shellPath("klang/" + name + ".wav")]);
+        Quickshell.execDetached(["pw-play", "--volume", laut.toFixed(2), Quickshell.shellPath("klang/" + art + "/" + name + ".wav")]);
+    }
+    IpcHandler {
+        target: "klang"
+        function spiele(name: string): void {
+            if (wurzel.gruppen[name])
+                wurzel.spiele(name);
+        }
     }
 }

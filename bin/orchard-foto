@@ -15,5 +15,6 @@ case "${1:-bereich}" in
     exit 64
     ;;
 esac
+qs -c orchard ipc call klang spiele foto >/dev/null 2>&1 || true
 wl-copy --type image/png <"$ziel"
 notify-send -i "$ziel" "${ziel##*/}" "$ordner" 2>/dev/null || true

@@ -1,4 +1,9 @@
-# Orchard
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/schriftzug-hell.svg">
+    <img src="docs/logo/schriftzug-dunkel.svg" alt="Orchard" height="64">
+  </picture>
+</h1>
 
 [Deutsch](README.de.md)
 

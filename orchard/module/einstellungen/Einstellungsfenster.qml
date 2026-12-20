@@ -13,14 +13,21 @@ FloatingWindow {
     readonly property var aktuell: Seiten.liste.find(s => s.id === seite) ?? Seiten.liste[0]
     // Gruppen: jede Überschrift beginnt eine neue Karte.
     readonly property var gruppen: {
-        const l = [];
+        const l = [], selten = [];
         for (const p of sucht ? Seiten.suche(suche.text) : aktuell.punkte) {
+            if (p.mehr && !sucht) {
+                selten.push(p);
+                continue;
+            }
             if (p.art === "gruppe" || l.length === 0)
                 l.push({ kopf: p.art === "gruppe" ? p : null, punkte: [] });
             if (p.art !== "gruppe")
                 l[l.length - 1].punkte.push(p);
         }
-        return l;
+        // Selten Gebrauchtes sammelt sich zugeklappt am Ende der Seite.
+        if (selten.length > 0)
+            l.push({ kopf: { de: "Mehr", en: "More" }, punkte: selten, mehr: true });
+        return l.filter(g => g.punkte.length > 0 || g.kopf === null);
     }
 
     // Flaechen.seite darf „leiste" oder „leiste/leiste.hoehe" heißen; das Zweite hebt die Zeile hervor.
@@ -39,7 +46,11 @@ FloatingWindow {
                 fenster.springe();
         }
     }
-    onSeiteChanged: rolle.contentY = 0
+    property bool mehrOffen: false
+    onSeiteChanged: {
+        rolle.contentY = 0;
+        mehrOffen = false;
+    }
 
     title: Sprache.t("Einstellungen", "Settings")
     implicitWidth: 960
@@ -166,17 +177,25 @@ FloatingWindow {
                     required property var modelData
                     width: spalte.width
                     spacing: 6
+                    readonly property bool zu: (gruppe.modelData.mehr ?? false) && !fenster.mehrOffen && !gruppe.modelData.punkte.some(p => p.w === fenster.ziel)
                     Schrift {
-                        visible: gruppe.modelData.kopf !== null
+                        visible: gruppe.modelData.kopf !== null && !gruppe.modelData.mehr
                         topPadding: 8
                         leftPadding: 6
                         font.weight: Font.DemiBold
                         text: gruppe.modelData.kopf ? Sprache.t(gruppe.modelData.kopf.de, gruppe.modelData.kopf.en) : ""
                     }
+                    Reiter {
+                        visible: gruppe.modelData.mehr ?? false
+                        width: parent.width
+                        symbol: gruppe.zu ? "expand_more" : "expand_less"
+                        text: gruppe.zu ? Sprache.t("Mehr Einstellungen", "More settings") + " (" + gruppe.modelData.punkte.length + ")" : Sprache.t("Weniger zeigen", "Show less")
+                        onGewaehlt: fenster.mehrOffen = !fenster.mehrOffen
+                    }
                     Karte {
                         width: parent.width
                         height: zeilen.height
-                        visible: zeilen.height > 0
+                        visible: zeilen.height > 0 && !gruppe.zu
                         Column {
                             id: zeilen
                             width: parent.width

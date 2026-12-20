@@ -7,7 +7,7 @@ Rectangle {
     property bool beruehrt: false
     radius: Optik.kartenRundung
     color: beruehrt ? Optik.beruehrt : Optik.erhoben
-    border.width: Optik.glas ? 1 : 0
+    border.width: 1
     border.color: Optik.kartenLinie
     Behavior on color {
         ColorAnimation {

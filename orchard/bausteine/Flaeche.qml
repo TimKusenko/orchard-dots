@@ -31,9 +31,23 @@ Item {
             topRightRadius: wurzel.haftet === "oben" || wurzel.haftet === "rechts" ? 0 : radius
             bottomLeftRadius: wurzel.haftet === "unten" || wurzel.haftet === "links" ? 0 : radius
             bottomRightRadius: wurzel.haftet === "unten" || wurzel.haftet === "rechts" ? 0 : radius
-            color: Qt.alpha(Optik.grund, Optik.glas ? 0.9 : wurzel.deckung)
+            color: Qt.alpha(Optik.glasGrund, Optik.glas ? 0.9 : wurzel.deckung)
             border.width: 1
             border.color: Optik.linie
+            // Ein Hauch Licht von oben: gibt der flachen Fläche Tiefe, kostet nichts.
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Math.max(0, parent.radius - 1)
+                topLeftRadius: Math.max(0, parent.topLeftRadius - 1)
+                topRightRadius: Math.max(0, parent.topRightRadius - 1)
+                bottomLeftRadius: Math.max(0, parent.bottomLeftRadius - 1)
+                bottomRightRadius: Math.max(0, parent.bottomRightRadius - 1)
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.rgba(1, 1, 1, Optik.dunkel ? 0.06 : 0.35) }
+                    GradientStop { position: 0.35; color: Qt.rgba(1, 1, 1, 0) }
+                }
+            }
         }
     }
     Loader {
@@ -49,7 +63,7 @@ Item {
             property size groesse: Qt.size(width, height)
             property size polster: wurzel.polster
             property point haft: wurzel.richtung
-            property color toenung: Qt.alpha(Optik.grund, wurzel.deckung)
+            property color toenung: Qt.alpha(Optik.glasGrund, wurzel.deckung)
             property color linie: Optik.linie
         }
     }

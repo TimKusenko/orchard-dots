@@ -133,6 +133,13 @@ ShellRoot {
             name: "randrechts"
         }
     }
+    Variants {
+        model: Einstellungen.wert("raender.ecke", true) && Einstellungen.wert("schnellzugriff.an", true) ? Quickshell.screens : []
+        Fuehler {
+            rand: Einstellungen.wert("schnellzugriff.seite", "rechts") === "links" ? "obenlinks" : "obenrechts"
+            name: "schnellzugriff"
+        }
+    }
     LazyLoader {
         active: Einstellungen.wert("widgets.an", true) && Einstellungen.wert("widgets.liste", []).length > 0
         Widgets {}

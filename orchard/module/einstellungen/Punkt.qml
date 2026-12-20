@@ -393,10 +393,18 @@ Item {
         id: info
         ColumnLayout {
             spacing: 6
-            Schrift {
-                text: "Orchard"
-                groesse: 26
-                font.weight: Font.Bold
+            Row {
+                spacing: 12
+                Logo {
+                    groesse: 40
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Schrift {
+                    text: "orchard"
+                    groesse: 30
+                    font.weight: Font.DemiBold
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
             Schrift {
                 Layout.fillWidth: true

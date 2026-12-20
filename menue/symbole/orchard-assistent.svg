@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b794ff"/><stop offset="1" stop-color="#5b48d6"/></linearGradient></defs>
-<rect x="8" y="8" width="112" height="112" rx="27" fill="url(#g)"/>
-<rect x="9" y="9" width="110" height="110" rx="26" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="2"/>
-<path d="M64 28c4 22 14 32 36 36-22 4-32 14-36 36-4-22-14-32-36-36 22-4 32-14 36-36z" fill="#ffffff"/><circle cx="94" cy="36" r="6" fill="#ffffff"/>
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b48cff"/><stop offset="1" stop-color="#5a3fd8"/></linearGradient><linearGradient id="k" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity=".16"/></linearGradient></defs>
+<rect x="8" y="8" width="112" height="112" rx="31" fill="url(#g)"/>
+<rect x="9" y="9" width="110" height="110" rx="30" fill="none" stroke="url(#k)" stroke-width="2"/>
+<path d="M58 32c3.600 20 12 28.400 32 32-20 3.600-28.400 12-32 32-3.600-20-12-28.400-32-32 20-3.600 28.400-12 32-32z" fill="#ffffff" fill-opacity="1"/><path d="M91 27c1.500 7.800 4.700 11 12.500 12.500C95.700 41 92.500 44.200 91 52c-1.500-7.800-4.700-11-12.500-12.500C86.300 38 89.500 34.800 91 27z" fill="#ffffff" fill-opacity="0.75"/>
 </svg>

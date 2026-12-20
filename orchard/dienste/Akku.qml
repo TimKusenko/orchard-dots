@@ -16,6 +16,14 @@ Singleton {
     readonly property bool knapp: da && !laedt && prozent <= 15
     readonly property int stufe: !da || laedt ? 0 : prozent <= 5 ? 2 : prozent <= 15 ? 1 : 0
     property int _gemeldet: 0
+    // Erst wenn der Stand einmal bekannt war: sonst klingt es bei jeder Anmeldung am Netzteil.
+    property bool _bekannt: false
+    onLaedtChanged: {
+        if (laedt && _bekannt)
+            Klang.spiele("laden");
+        _bekannt = da;
+    }
+    onDaChanged: Qt.callLater(() => _bekannt = da)
     onStufeChanged: {
         if (stufe > _gemeldet)
             Quickshell.execDetached(["notify-send", "-a", "Orchard", "-u", "critical", "-i", "battery-caution", Sprache.t("Akku bei ", "Battery at ") + prozent + " %", stufe === 2 ? Sprache.t("Jetzt anschließen, sonst geht der Computer gleich aus.", "Plug in now, or the computer will turn off soon.") : Sprache.t("Bitte bald anschließen.", "Please plug in soon.")]);

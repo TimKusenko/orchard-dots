@@ -21,6 +21,10 @@ Klappe {
     breite: Math.max(320, Math.min(560, Einstellungen.wert("schnellzugriff.breite", 384)))
     hoehe: (ansicht !== "" && unter.item ? unter.item.implicitHeight : haupt.item?.implicitHeight ?? 300) + 2 * rand
 
+    // Beim Anordnen und Tippen (WLAN-Passwort) nicht zugehen, nur weil die Maus kurz weg ist.
+    readonly property Item tippt: inhaltFokus.Window.activeFocusItem
+    haelt: (haupt.item?.bearbeiten ?? false) || (tippt?.cursorPosition !== undefined && tippt.text !== "")
+
     function zeige(name) {
         if (seiten[name]) {
             _gezeigt = name;
