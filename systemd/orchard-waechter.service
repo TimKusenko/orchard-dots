@@ -1,0 +1,11 @@
+[Unit]
+Description=Orchard: Geräte prüfen
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/orchard-infra waechter
+# Die Prüfung begrenzt sich selbst auf 20 Sekunden; das hier ist nur die letzte Grenze.
+TimeoutStartSec=60
+Nice=10
+IOSchedulingClass=idle
+UMask=0077

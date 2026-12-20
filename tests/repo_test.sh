@@ -11,7 +11,8 @@ done
 assert_eq "LICENSE ist AGPL" "1" "$(grep -c "GNU AFFERO GENERAL PUBLIC LICENSE" LICENSE | sed 's/^[1-9][0-9]*$/1/')"
 assert_eq "keine Duplikate in pacman.txt" "" "$(sed -e 's/#.*//' -e '/^$/d' packages/pacman.txt | sort | uniq -d)"
 assert_eq "keine Vorbildnamen in der Oberfläche" "" "$(grep -rniE 'caelestia|serpantinum|\bapple\b|macos' orchard hypr login --include='*.qml' --include='*.js' --include='*.lua' --include='*.json' || true)"
-assert_eq "keine Pfade oder Adressen von jemandem" "" "$(git grep -nIE '/Users/[a-z]|/home/([a-tv-z]|u[^s])|@gmail|192\.168\.[0-9]|10\.0\.[0-9]+\.[0-9]' -- . ':!tests/repo_test.sh' ':!dev/vm' || true)"
+# 192.168.0.0/16 ist der genormte Bereich für private Netze, keine Adresse von jemandem.
+assert_eq "keine Pfade oder Adressen von jemandem" "" "$(git grep -nIE '/Users/[a-z]|/home/([a-tv-z]|u[^s])|@gmail|192\.168\.[0-9]|10\.0\.[0-9]+\.[0-9]' -- . ':!tests/repo_test.sh' ':!dev/vm' | grep -v '"192\.168\.0\.0/16"' || true)"
 assert_eq "beide README haben gleich viele Abschnitte" "$(grep -cE '^#{2,3} ' README.md)" "$(grep -cE '^#{2,3} ' README.de.md)"
 # Links auf Dateien in den Texten zeigen auf etwas, das es gibt.
 for r in README.md README.de.md CREDITS.md CONTRIBUTING.md docs/*.md; do

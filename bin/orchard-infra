@@ -1,0 +1,2071 @@
+#!/usr/bin/env python3
+# orchard-infra – Geräte prüfen, Netzwerk ansehen, Netzordner und Fernzugriff.
+# Gibt JSON-Zeilen aus. Fehler: {"fehler": "deutsch", "error": "english"} und Exit 1.
+# Aufrufe: siehe BEFEHLE am Ende. Geheimes läuft nur über orchard-geheim.
+import fcntl
+import hashlib
+import hmac
+import html
+import http.client
+import ipaddress
+import json
+import os
+import queue
+import re
+import secrets
+import selectors
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import quote, urlsplit
+
+HEIM = os.path.expanduser("~")
+KONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "orchard")
+UNITS = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "systemd", "user")
+ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or HEIM + "/.local/state", "orchard")
+PUFFER = os.path.join(os.environ.get("XDG_CACHE_HOME") or HEIM + "/.cache", "orchard", "netz")
+LAUFZEIT = os.environ.get("XDG_RUNTIME_DIR") or ZUSTAND
+NETZ = HEIM + "/Netz"
+OFFLINE = HEIM + "/Netz-Offline"
+GESAMT = 20  # Sekunden für eine ganze Prüfung
+HOST = re.compile(r"[A-Za-z0-9_]([A-Za-z0-9_.:%-]*[A-Za-z0-9_])?")
+KENNUNG = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+VPN = re.compile(r"(wg|tailscale|tun|zt|ppp|nebula)")
+VIRTUELL = re.compile(r"(docker|br-|veth|virbr|podman|vnet|lxc)")
+
+VORGABEN = {
+    "an": False, "waechter": True, "minuten": 5, "nurNetzteil": True, "platteProzent": 90,
+    "tlsTage": 14, "temperatur": 85, "akkuProzent": 15, "internetZiel": "ping.archlinux.org",
+}
+
+
+class Fehler(Exception):
+    def __init__(self, de, en, art=""):
+        super().__init__(de)
+        self.de, self.en, self.art = de, en, art
+
+
+def aus(o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+# ---------- Dateien, Einstellungen, Geheimes ----------
+
+def lies_json(pfad, ersatz):
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            o = json.load(f)
+    except FileNotFoundError:
+        return ersatz
+    except (ValueError, OSError):
+        n = os.path.basename(pfad)
+        raise Fehler(f"{n} ist beschädigt oder nicht lesbar. Sie wurde nicht verändert.", f"{n} is damaged or unreadable. It was not changed.")
+    return o if isinstance(o, type(ersatz)) else ersatz
+
+
+def schreibe(pfad, inhalt):
+    ordner = os.path.dirname(pfad)
+    os.makedirs(ordner, mode=0o700, exist_ok=True)
+    if ordner.startswith((KONF, ZUSTAND)):
+        os.chmod(ordner, 0o700)
+    fd, neu = tempfile.mkstemp(prefix=".neu.", dir=ordner)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(inhalt if isinstance(inhalt, str) else json.dumps(inhalt, ensure_ascii=False, indent=1) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(neu, pfad)
+    except BaseException:
+        if os.path.exists(neu):
+            os.unlink(neu)
+        raise
+
+
+class Sperre:
+    """Nur ein Schreiber gleichzeitig. Wartet höchstens `frist` Sekunden."""
+
+    def __init__(self, name, frist=8):
+        self.pfad, self.frist = os.path.join(ZUSTAND, "." + name + ".lock"), frist
+
+    def __enter__(self):
+        os.makedirs(ZUSTAND, mode=0o700, exist_ok=True)
+        self.f = open(self.pfad, "w")
+        ende = time.monotonic() + self.frist
+        while True:
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError:
+                if time.monotonic() >= ende:
+                    self.f.close()
+                    raise Fehler("Das läuft gerade schon.", "This is already running.", "laeuft")
+                time.sleep(0.1)
+
+    def __exit__(self, *_):
+        self.f.close()
+
+
+def einstellung(name):
+    try:
+        eigene = lies_json(KONF + "/einstellungen.json", {}).get("infrastruktur")
+    except Fehler:
+        eigene = None
+    vor = VORGABEN[name]
+    w = eigene.get(name, vor) if isinstance(eigene, dict) else vor
+    if isinstance(vor, bool) or isinstance(w, bool):
+        return w if isinstance(w, type(vor)) else vor
+    return w if isinstance(w, (int, float)) == isinstance(vor, int) else vor
+
+
+def deutsch():
+    try:
+        wahl = lies_json(KONF + "/einstellungen.json", {}).get("sprache")
+    except Fehler:
+        wahl = None
+    if wahl in ("de", "en"):
+        return wahl == "de"
+    u = os.environ
+    return (u.get("ORCHARD_LANG") or u.get("LC_ALL") or u.get("LC_MESSAGES") or u.get("LANG") or "").startswith("de")
+
+
+def lauf(befehl, eingabe="", frist=8, grenze=262144, umwelt=None):
+    """Startet ein Programm mit Zeitlimit und begrenzter Ausgabe. Liefert (code, aus, fehl); code None = Zeit abgelaufen."""
+    u = dict(os.environ, LC_ALL="C.UTF-8", SSH_ASKPASS_REQUIRE="never", **(umwelt or {}))
+    try:
+        p = subprocess.Popen(befehl, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=u, start_new_session=True)
+    except FileNotFoundError:
+        raise Fehler(f"Das Programm „{befehl[0]}“ fehlt.", f"The program “{befehl[0]}” is missing.", "fehlt")
+    except OSError:
+        raise Fehler(f"„{befehl[0]}“ lässt sich nicht starten.", f"“{befehl[0]}” does not start.")
+    ende = time.monotonic() + frist
+    teile = {p.stdout: b"", p.stderr: b""}
+    abgelaufen = False
+    try:
+        try:
+            p.stdin.write(eingabe.encode() if isinstance(eingabe, str) else eingabe)
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        with selectors.DefaultSelector() as s:
+            for f in teile:
+                s.register(f, selectors.EVENT_READ)
+            while s.get_map():
+                rest = ende - time.monotonic()
+                if rest <= 0:
+                    abgelaufen = True
+                    break
+                for k, _ in s.select(rest):
+                    d = os.read(k.fd, 65536)
+                    if not d or len(teile[k.fileobj]) > grenze:
+                        s.unregister(k.fileobj)
+                        k.fileobj.close()
+                    else:
+                        teile[k.fileobj] += d
+        if not abgelaufen:
+            try:
+                p.wait(max(0.1, ende - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                abgelaufen = True
+    finally:
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+        for f in teile:
+            f.close()
+    return (None if abgelaufen else p.returncode, *(teile[f][:grenze].decode("utf-8", "replace") for f in (p.stdout, p.stderr)))
+
+
+def geheim(tat, name, wert=""):
+    code, text, _ = lauf(["orchard-geheim", tat, name], wert, frist=6)
+    if tat == "da":
+        return code == 0
+    if code != 0 and tat != "lies":
+        raise Fehler("Das Passwort ließ sich nicht sicher ablegen.", "The password could not be stored safely.")
+    return text if code == 0 else ""
+
+
+def sauber(text, laenge=200):
+    """Text von fremden Geräten: keine Steuerzeichen, begrenzte Länge."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+", " ", str(text)).strip()[:laenge]
+
+
+def zahl(w):
+    try:
+        z = float(w)
+        return z if z == z and abs(z) != float("inf") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def eingabe_json():
+    try:
+        o = json.loads(sys.stdin.read(1 << 20))
+        if isinstance(o, dict):
+            return o
+    except ValueError:
+        pass
+    raise Fehler("Die Eingabe ist kein gültiges JSON.", "The input is not valid JSON.")
+
+
+# ---------- Verbindungen ----------
+
+def pruefe_host(h):
+    if not isinstance(h, str) or not HOST.fullmatch(h) or len(h) > 253:
+        raise Fehler("Die Adresse ist ungültig. Beispiel: server.example.com oder 192.0.2.10", "The address is invalid. Example: server.example.com or 192.0.2.10")
+    return h
+
+
+def pruefe_url(u, nur=("http", "https")):
+    try:
+        t = urlsplit(u if isinstance(u, str) else "")
+        gut = t.scheme in nur and t.hostname and not t.username and not t.password and (t.port or 1) and re.fullmatch(r"[\x21-\x7e]+", u)
+    except ValueError:
+        gut = False
+    if not gut:
+        raise Fehler(f"Die Adresse muss mit {' oder '.join(n + '://' for n in nur)} beginnen und darf kein Passwort enthalten.", f"The address must start with {' or '.join(n + '://' for n in nur)} and must not contain a password.")
+    return t
+
+
+def privat(ip):
+    """Nur im eigenen Netz erreichbar (auch VPN-Bereich 100.64/10)."""
+    a = ipaddress.ip_address(ip.split("%")[0])
+    return a.is_private or a.is_loopback or a.is_link_local or (a.version == 4 and a in ipaddress.ip_network("100.64.0.0/10"))
+
+
+def netzfehler(e):
+    if isinstance(e, socket.gaierror):
+        return Fehler("Der Name ist im Netz nicht bekannt.", "The name is not known on the network.")
+    if isinstance(e, (TimeoutError, socket.timeout)):
+        return Fehler("Keine Antwort in der erlaubten Zeit.", "No answer in time.")
+    if isinstance(e, ConnectionRefusedError):
+        return Fehler("Das Gerät antwortet, aber der Dienst läuft nicht.", "The device answers, but the service is not running.")
+    return Fehler("Keine Verbindung.", "No connection.")
+
+
+def abdruck_norm(a):
+    return re.sub(r"[^0-9a-f]", "", (a or "").lower())
+
+
+def zertifikat_zeit(der):
+    """Anfang und Ende eines Zertifikats (DER), auch wenn ihm niemand vertraut. Sekunden seit 1970."""
+    def teil(i):
+        art, n, i = der[i], der[i + 1], i + 2
+        if n & 0x80:
+            k = n & 0x7F
+            n, i = int.from_bytes(der[i:i + k], "big"), i + k
+        return art, i, i + n
+
+    _, i, _ = teil(0)
+    _, i, _ = teil(i)
+    if der[i] == 0xA0:
+        i = teil(i)[2]
+    for _ in range(3):  # Seriennummer, Verfahren, Aussteller
+        i = teil(i)[2]
+    _, i, _ = teil(i)
+    zeiten = []
+    for _ in range(2):
+        art, a, i = teil(i)
+        s = der[a:i].decode("ascii").rstrip("Z")
+        if art == 0x17:
+            s = ("19" if int(s[:2]) >= 50 else "20") + s
+        zeiten.append(ssl.cert_time_to_seconds(time.strftime("%b %d %H:%M:%S %Y GMT", time.strptime(s, "%Y%m%d%H%M%S"))))
+    return zeiten
+
+
+def hole(url, kopf=None, abdruck="", frist=6, grenze=1 << 20, vertraulich=False):
+    """GET ohne Weiterleitungen. Liefert (status, körper, dauer_ms, ablauf oder None).
+    Mit gespeichertem Fingerabdruck zählt genau dieses Zertifikat; verschickt wird erst nach der Prüfung."""
+    t = pruefe_url(url)
+    sicher = t.scheme == "https"
+    ende = time.monotonic() + frist
+    los = time.monotonic()
+    ablauf = None
+    roh = None
+    try:
+        roh = socket.create_connection((t.hostname, t.port or (443 if sicher else 80)), timeout=frist)
+        if vertraulich and not sicher and not privat(roh.getpeername()[0]):
+            raise Fehler("Der Schlüssel wird ohne https nur im eigenen Netz gesendet.", "Without https the key is only sent on your own network.")
+        if sicher:
+            k = ssl.create_default_context()
+            if abdruck:
+                k.check_hostname = False
+                k.verify_mode = ssl.CERT_NONE  # geprüft wird gleich der Fingerabdruck
+            roh = k.wrap_socket(roh, server_hostname=t.hostname)
+            der = roh.getpeercert(True)
+            if abdruck and not hmac.compare_digest(hashlib.sha256(der).hexdigest(), abdruck_norm(abdruck)):
+                raise Fehler("Das Zertifikat ist ein anderes als das gespeicherte. Wurde es erneuert, speichere den neuen Fingerabdruck. Sonst: Vorsicht.", "The certificate differs from the stored one. If it was renewed, store the new fingerprint. Otherwise: be careful.", "abdruck")
+            try:
+                ablauf = zertifikat_zeit(der)[1]
+            except (ValueError, IndexError):
+                pass
+        pfad = (t.path or "/") + ("?" + t.query if t.query else "")
+        v = http.client.HTTPConnection(t.hostname, t.port or (443 if sicher else 80), timeout=frist)
+        v.sock = roh
+        v.request("GET", pfad, headers={"User-Agent": "orchard-infra", "Accept": "*/*", "Connection": "close", **(kopf or {})})
+        a = v.getresponse()
+        koerper = b""
+        while len(koerper) < grenze:
+            rest = ende - time.monotonic()
+            if rest <= 0:
+                raise TimeoutError
+            roh.settimeout(rest)
+            d = a.read1(65536)
+            if not d:
+                break
+            koerper += d
+        return a.status, koerper, round((time.monotonic() - los) * 1000), ablauf
+    except ssl.SSLCertVerificationError as e:
+        if "expired" in str(e):
+            raise Fehler("Das Zertifikat ist abgelaufen.", "The certificate has expired.", "tls")
+        raise Fehler("Dem Zertifikat wird nicht vertraut. Bei einem eigenen Zertifikat: Gerät bearbeiten, Zertifikat abrufen und den Fingerabdruck vergleichen.", "The certificate is not trusted. For your own certificate: edit the device, fetch the certificate and compare the fingerprint.", "tls")
+    except ssl.SSLError:
+        raise Fehler("Die verschlüsselte Verbindung klappt nicht.", "The encrypted connection fails.", "tls")
+    except http.client.HTTPException:
+        raise Fehler("Die Antwort ist unverständlich.", "The answer makes no sense.")
+    except OSError as e:
+        raise netzfehler(e)
+    finally:
+        if roh is not None:
+            roh.close()
+
+
+def hole_json(url, **mehr):
+    status, koerper, dauer, ablauf = hole(url, **mehr)
+    if status in (401, 403):
+        raise Fehler("Die Anmeldung wurde abgelehnt. Stimmen Schlüssel und Rechte?", "The login was refused. Are the key and its rights correct?", "anmeldung")
+    if status != 200:
+        raise Fehler(f"Der Dienst antwortet mit Fehler {status}.", f"The service answers with error {status}.", str(status))
+    try:
+        return json.loads(koerper), dauer, ablauf
+    except ValueError:
+        raise Fehler("Die Antwort ist unverständlich. Stimmt die Adresse?", "The answer makes no sense. Is the address correct?")
+
+
+def ping(host, anzahl=1, frist=2):
+    """(Antworten, mittlere Dauer in ms, Schwankung) oder Fehler."""
+    pruefe_host(host)
+    w = str(frist * 1000) if sys.platform == "darwin" else str(frist)
+    befehl = ["ping", "-n", "-c", str(anzahl), "-W", w] + (["-i", "0.25"] if anzahl > 1 else []) + [host]
+    _, text, fehl = lauf(befehl, frist=frist + anzahl * 0.5 + 1.5)
+    zeiten = [float(z) for z in re.findall(r"time[=<]([\d.]+)", text)]
+    if not zeiten and re.search(r"not known|resolve|resolution", fehl):
+        raise Fehler("Der Name ist im Netz nicht bekannt.", "The name is not known on the network.")
+    if not zeiten:
+        raise Fehler("Keine Antwort auf Ping.", "No answer to ping.")
+    return len(zeiten), round(sum(zeiten) / len(zeiten), 1), round(max(zeiten) - min(zeiten), 1)
+
+
+SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ConnectionAttempts=1", "-o", "StrictHostKeyChecking=yes",
+       "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
+       "-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none"]
+
+
+def ssh(host, skript, frist=12):
+    pruefe_host(host)
+    code, text, fehl = lauf([*SSH, "--", host, "sh -s"], skript, frist=frist, grenze=65536)
+    if code == 255 or (code is None and not text):
+        if "IDENTIFICATION HAS CHANGED" in fehl:
+            raise Fehler("Achtung: Der Schlüssel des Geräts hat sich geändert. Wurde es neu aufgesetzt? Wenn nicht, verbinde dich nicht.", "Careful: the host key of this device has changed. Was it reinstalled? If not, do not connect.", "hostschluessel")
+        if "ost key" in fehl:
+            raise Fehler(f"Dieses Gerät ist neu. Einmal im Terminal ausführen und den Fingerabdruck vergleichen: ssh {host}", f"This device is new. Run once in a terminal and compare the fingerprint: ssh {host}", "hostschluessel")
+        if "ermission denied" in fehl or "Too many auth" in fehl:
+            raise Fehler(f"Die Anmeldung wurde abgelehnt. Es wird ein ssh-Schlüssel ohne Rückfrage gebraucht: ssh-copy-id {host}", f"The login was refused. A key that works without prompting is needed: ssh-copy-id {host}", "anmeldung")
+        if "resolve" in fehl:
+            raise Fehler("Der Name ist im Netz nicht bekannt.", "The name is not known on the network.")
+        if "refused" in fehl:
+            raise Fehler("Das Gerät antwortet, aber ssh läuft nicht.", "The device answers, but ssh is not running.")
+        if code is None or "timed out" in fehl:
+            raise Fehler("Keine Antwort in der erlaubten Zeit.", "No answer in time.")
+        raise Fehler("Keine ssh-Verbindung.", "No ssh connection.")
+    return code, text
+
+
+# ---------- Gerätearten ----------
+# Eine neue Art: Klasse mit id, Namen, symbol, felder und pruefe(g, e) schreiben und in ARTEN eintragen.
+# pruefe füllt e.werte und meldet Regeln mit e.regel(…); ein Fehler heißt: Gerät nicht bereit.
+
+def feld(name, de, en, hinweis="", art="text", pflicht=False, **mehr):
+    return {"id": name, "de": de, "en": en, "hinweis": hinweis, "art": art, "pflicht": pflicht, **mehr}
+
+
+ABDRUCK = feld("fingerabdruck", "Fingerabdruck des Zertifikats", "Certificate fingerprint", "", "abdruck", hde="Nur bei einem eigenen Zertifikat nötig.", hen="Only needed for your own certificate.")
+GEMEINSAM = [
+    feld("oberflaeche", "Weboberfläche", "Web interface", "https://geraet.example.com"),
+    feld("mac", "MAC-Adresse zum Aufwecken", "MAC address for waking up", "00:00:5e:00:53:01"),
+]
+# Bezeichnung, Einheit und Reihenfolge der Werte für die Anzeige
+WERTE = [
+    ["antwort", "Antwort", "Response", "ms"], ["status", "Status", "Status", ""], ["prozessor", "Auslastung", "Load", "%"],
+    ["ram", "Arbeitsspeicher", "Memory", "%"], ["platte", "Platte", "Disk", "%"], ["temperatur", "Temperatur", "Temperature", "°C"],
+    ["akku", "Akku", "Battery", "%"], ["laufzeit", "Läuft seit", "Uptime", "s"], ["updates", "Offene Updates", "Pending updates", ""],
+    ["dienste_fehler", "Fehlerhafte Dienste", "Failed services", ""], ["container_an", "Container an", "Containers running", ""],
+    ["container", "Container", "Containers", ""], ["knoten_an", "Knoten an", "Nodes online", ""], ["knoten", "Knoten", "Nodes", ""],
+    ["vms_an", "VMs an", "VMs running", ""], ["vms", "VMs", "VMs", ""], ["watt", "Leistung", "Power", "W"],
+    ["kwh_heute", "Heute", "Today", "kWh"], ["kwh", "Gesamt", "Total", "kWh"], ["schalter", "Eingeschaltet", "Switched on", ""],
+    ["modelle", "Modelle", "Models", ""], ["geladen", "Geladen", "Loaded", ""], ["tls_tage", "Zertifikat gültig", "Certificate valid", "d"],
+    ["system", "System", "System", ""],
+]
+
+
+class Ergebnis:
+    def __init__(self, vorher=()):
+        self.werte, self.regeln, self.vorher, self.ganz = {}, {}, set(vorher), True
+
+    def setze(self, name, w, stellen=0):
+        z = zahl(w)
+        if z is not None:
+            self.werte[name] = round(z, stellen) if stellen else round(z)
+
+    def regel(self, name, aktiv, de, en):
+        self.regeln[name] = {"regel": name, "de": de, "en": en} if aktiv else None
+
+    def grenze(self, name, wert, schwelle, puffer, de, en):
+        """Ab der Schwelle Warnung; weg ist sie erst, wenn der Wert um den Puffer darunter liegt."""
+        self.regel(name, wert >= schwelle - (puffer if name in self.vorher else 0), de, en)
+
+    def tls(self, ablauf):
+        if ablauf is None:
+            return
+        tage = int((ablauf - time.time()) // 86400)
+        self.werte["tls_tage"] = tage
+        self.regel("tls", tage < einstellung("tlsTage"),
+                   "Das Zertifikat ist abgelaufen" if tage < 0 else f"Das Zertifikat läuft in {tage} Tagen ab",
+                   "The certificate has expired" if tage < 0 else f"The certificate expires in {tage} days")
+
+
+class Ping:
+    id, de, en, symbol = "ping", "Ping", "Ping", "network_ping"
+    kde, ken = "Antwortet das Gerät überhaupt?", "Does the device answer at all?"
+    felder = [feld("host", "Adresse", "Address", "geraet.example.com", pflicht=True)]
+    kurve = "antwort"
+
+    def pruefe(self, g, e):
+        try:
+            e.werte["antwort"] = ping(g["host"])[1]
+        except Fehler:
+            e.werte["antwort"] = ping(g["host"])[1]  # ein verlorenes Paket zählt nicht
+
+
+class Http:
+    id, de, en, symbol = "http", "Webseite oder Dienst", "Website or service", "language"
+    kde, ken = "Status, Dauer und Ablauf des Zertifikats", "Status, response time and certificate expiry"
+    felder = [feld("url", "Adresse", "Address", "https://example.com", pflicht=True),
+              feld("erwartet", "Erwarteter Status", "Expected status", "200", hde="Leer: alles von 200 bis 399 ist in Ordnung.", hen="Empty: anything from 200 to 399 is fine."), ABDRUCK]
+    kurve = "antwort"
+
+    def pruefe(self, g, e):
+        try:
+            status, _, dauer, ablauf = hole(g["url"], abdruck=g.get("fingerabdruck", ""), frist=10, grenze=65536)
+        except Fehler as f:
+            if "abgelaufen" in f.de:
+                e.tls(time.time() - 86400)
+            raise
+        e.werte.update(antwort=dauer, status=status)
+        e.tls(ablauf)
+        soll = str(g.get("erwartet") or "")
+        if str(status) != soll if soll else not 200 <= status < 400:
+            raise Fehler(f"Antwortet mit Status {status}.", f"Answers with status {status}.", "status")
+
+
+# Fest eingebaut und nur lesend. Das Langsame steht am Ende: Reicht die Zeit nicht, zählt, was schon da ist.
+SSH_LESEN = r"""
+export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"
+s=$(uname -s); echo "os=$s $(uname -r)"
+kurz() { if command -v timeout >/dev/null 2>&1; then timeout 4 "$@"; else "$@"; fi; }
+if [ "$s" = Darwin ]; then
+  echo "kerne=$(sysctl -n hw.ncpu)"; echo "last=$(sysctl -n vm.loadavg | tr -d '{}')"
+  echo "ramgesamt=$(sysctl -n hw.memsize)"
+  vm_stat | awk '/page size of/{g=$8} /Pages (active|wired down|occupied by compressor)/{gsub("[.]","",$NF); n+=$NF} END{printf "rambenutzt=%.0f\n", n*g}'
+  d=/System/Volumes/Data; [ -d "$d" ] || d=/
+  df -Pk "$d" | awk 'NR==2{print "platte=" $2 " " $3 " " $4 " /"}'
+  b=$(sysctl -n kern.boottime | sed 's/^{ sec = \([0-9]*\).*/\1/'); echo "laufzeit=$(($(date +%s) - b))"
+  pmset -g batt 2>/dev/null | awk -F'[\t;%]' '/InternalBattery/{print "akku=" $2} /Battery Power/{print "akkubetrieb=1"}'
+  n=$(defaults read /Library/Preferences/com.apple.SoftwareUpdate LastUpdatesAvailable 2>/dev/null) && echo "updates=$n"
+else
+  echo "kerne=$(nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo)"; echo "last=$(cat /proc/loadavg)"
+  awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "ramgesamt=%.0f\nrambenutzt=%.0f\n", t*1024, (t-a)*1024}' /proc/meminfo
+  echo "laufzeit=$(cut -d. -f1 /proc/uptime)"
+  for f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp1_input; do [ -r "$f" ] && echo "temperatur=$(cat "$f" 2>/dev/null)"; done
+  for f in /sys/class/power_supply/BAT*; do [ -r "$f/capacity" ] && echo "akku=$(cat "$f/capacity")" && grep -q Discharging "$f/status" && echo "akkubetrieb=1"; done
+  kurz df -Pk / | awk 'NR==2{print "platte=" $2 " " $3 " " $4 " /"}'
+  kurz df -Pkl -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | awk 'NR>1 && $6!="/" && $6!~"^/(boot|efi|snap|run|var/lib/docker)"{print "platte=" $2 " " $3 " " $4 " " $6}' | head -12
+  if command -v systemctl >/dev/null 2>&1; then echo "diensteda=1"; kurz systemctl --failed --no-legend --plain 2>/dev/null | awk '{print "dienst=" $1}' | head -20; fi
+  if command -v pacman >/dev/null 2>&1; then echo "updates=$(kurz pacman -Qu 2>/dev/null | wc -l)"
+  elif command -v apt-get >/dev/null 2>&1; then echo "updates=$(kurz apt-get -s -o Debug::NoLocking=true upgrade 2>/dev/null | grep -c ^Inst)"
+  elif command -v dnf >/dev/null 2>&1; then echo "updates=$(kurz dnf -q -C check-update 2>/dev/null | grep -c '^[^ ].* ')"
+  elif command -v apk >/dev/null 2>&1; then echo "updates=$(kurz apk version -l '<' 2>/dev/null | grep -c '<')"; fi
+fi
+for c in docker podman; do command -v $c >/dev/null 2>&1 && kurz $c ps -a --format '{{.State}} {{.Names}}' 2>/dev/null </dev/null | head -60 | sed 's/^/container=/'; done
+echo fertig=1
+"""
+
+
+class Ssh:
+    id, de, en, symbol = "ssh", "Rechner über ssh", "Computer over ssh", "dns"
+    kde, ken = "Last, Speicher, Platte, Updates, Dienste, Container (Linux oder Mac, nur lesend)", "Load, memory, disk, updates, services, containers (Linux or Mac, read-only)"
+    felder = [feld("host", "Name aus deiner ssh-Konfiguration", "Name from your ssh configuration", "server", pflicht=True,
+                   hde="Wie bei „ssh server“ im Terminal. Die Anmeldung muss dort ohne Passwort klappen.", hen="As in “ssh server” in a terminal. Login has to work there without a password.")]
+    kurve = "prozessor"
+
+    def pruefe(self, g, e):
+        _, text = ssh(g["host"], SSH_LESEN)
+        self.deute(text, e)
+
+    def deute(self, text, e):
+        d = {}
+        for z in text.splitlines()[:400]:
+            k, t, w = z.partition("=")
+            if t and w.strip():
+                d.setdefault(k, []).append(sauber(w))
+        if "os" not in d:
+            raise Fehler("Das Gerät liefert keine lesbare Antwort.", "The device gives no readable answer.")
+        e.ganz = "fertig" in d
+        eins = lambda k: zahl(d.get(k, [""])[0].split(" ")[0])
+        e.werte["system"] = d["os"][0]
+        kerne, last = eins("kerne"), eins("last")
+        if kerne and last is not None:
+            e.setze("prozessor", min(100, last / kerne * 100))
+        if eins("ramgesamt") and eins("rambenutzt") is not None:
+            e.setze("ram", eins("rambenutzt") / eins("ramgesamt") * 100)
+        for k in ("laufzeit", "updates", "akku"):
+            e.setze(k, eins(k))
+        platten = []
+        for p in d.get("platte", []):
+            t = p.split(" ", 3)
+            if len(t) == 4 and zahl(t[1]) is not None and zahl(t[2]) is not None and zahl(t[1]) + zahl(t[2]) > 0:
+                prozent = round(zahl(t[1]) / (zahl(t[1]) + zahl(t[2])) * 100)
+                platten.append(prozent)
+                e.grenze("platte:" + t[3], prozent, einstellung("platteProzent"), 2, f"Platte {t[3]} ist zu {prozent} % voll", f"Disk {t[3]} is {prozent} % full")
+        if platten:
+            e.werte["platte"] = max(platten)
+        # Manche Fühler melden Tausendstel, manche Unsinn.
+        grad = [t / 1000 if t > 1000 else t for t in map(zahl, d.get("temperatur", [])) if t is not None]
+        grad = [t for t in grad if 5 < t < 130]
+        if grad:
+            e.setze("temperatur", max(grad))
+            e.grenze("temperatur", max(grad), einstellung("temperatur"), 5, f"Temperatur bei {round(max(grad))} °C", f"Temperature at {round(max(grad))} °C")
+        if "akku" in e.werte:
+            akku = e.werte["akku"]
+            e.regel("akku", "akkubetrieb" in d and akku <= einstellung("akkuProzent"), f"Akku nur noch bei {akku} %", f"Battery down to {akku} %")
+        if "diensteda" in d:
+            kaputt = d.get("dienst", [])
+            e.werte["dienste_fehler"] = len(kaputt)
+            for n in kaputt[:8]:
+                e.regel("dienst:" + n, True, f"Dienst {n} ist fehlerhaft", f"Service {n} has failed")
+        if "container" in d:
+            e.werte["container"] = len(d["container"])
+            e.werte["container_an"] = sum(1 for c in d["container"] if c.startswith("running"))
+
+
+class Proxmox:
+    id, de, en, symbol = "proxmox", "Proxmox", "Proxmox", "developer_board"
+    kde, ken = "Knoten, VMs und Container über ein Token, das nur lesen darf", "Nodes, VMs and containers through a read-only token"
+    felder = [feld("url", "Adresse", "Address", "https://proxmox.example.com:8006", pflicht=True),
+              feld("token", "Token-Name", "Token name", "orchard@pve!lesen", pflicht=True, hde="Rolle PVEAuditor genügt: Sie darf nur lesen.", hen="The PVEAuditor role is enough: it can only read."),
+              feld("geheim", "Geheimer Schlüssel", "Secret key", "", "geheim", pflicht=True), ABDRUCK]
+    kurve = "prozessor"
+    nur = ("https",)
+
+    def pruefe(self, g, e):
+        if not re.fullmatch(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+", g.get("token", "")):
+            raise Fehler("Der Token-Name hat die Form benutzer@pve!name.", "The token name looks like user@pve!name.")
+        schluessel = geheim("lies", "infra-" + g["id"]).strip()
+        if not schluessel:
+            raise Fehler("Der geheime Schlüssel fehlt. Bitte das Gerät bearbeiten.", "The secret key is missing. Please edit the device.")
+        pruefe_url(g["url"], self.nur)
+        o, dauer, ablauf = hole_json(g["url"].rstrip("/") + "/api2/json/cluster/resources", kopf={"Authorization": f"PVEAPIToken={g['token']}={schluessel}"}, abdruck=g.get("fingerabdruck", ""), frist=10)
+        e.werte["antwort"] = dauer
+        e.tls(ablauf)
+        alle = [r for r in (o.get("data") if isinstance(o, dict) else None) or [] if isinstance(r, dict)]
+        knoten = [r for r in alle if r.get("type") == "node"]
+        if not knoten:
+            raise Fehler("Das Token sieht keine Knoten. Ihm fehlt die Rolle PVEAuditor auf „/“.", "The token sees no nodes. It lacks the PVEAuditor role on “/”.")
+        for art, name in (("qemu", "vms"), ("lxc", "container")):
+            l = [r for r in alle if r.get("type") == art and not r.get("template")]
+            e.werte[name], e.werte[name + "_an"] = len(l), sum(1 for r in l if r.get("status") == "running")
+        e.werte["knoten"], e.werte["knoten_an"] = len(knoten), sum(1 for r in knoten if r.get("status") == "online")
+        kerne = sum(zahl(r.get("maxcpu")) or 0 for r in knoten)
+        if kerne:
+            e.setze("prozessor", sum((zahl(r.get("cpu")) or 0) * (zahl(r.get("maxcpu")) or 0) for r in knoten) / kerne * 100)
+        ram = sum(zahl(r.get("maxmem")) or 0 for r in knoten)
+        if ram:
+            e.setze("ram", sum(zahl(r.get("mem")) or 0 for r in knoten) / ram * 100)
+        for r in knoten:
+            n = sauber(r.get("node", "?"), 40)
+            e.regel("knoten:" + n, r.get("status") != "online", f"Knoten {n} ist nicht da", f"Node {n} is offline")
+        voll = []
+        for r in alle:
+            if r.get("type") == "storage" and zahl(r.get("maxdisk")):
+                n, p = sauber(f"{r.get('node', '?')}/{r.get('storage', '?')}", 60), round((zahl(r.get("disk")) or 0) / zahl(r["maxdisk"]) * 100)
+                voll.append(p)
+                e.grenze("platte:" + n, p, einstellung("platteProzent"), 2, f"Speicher {n} ist zu {p} % voll", f"Storage {n} is {p} % full")
+        if voll:
+            e.werte["platte"] = max(voll)
+        e.werte["gaeste"] = [{"name": sauber(r.get("name") or r.get("vmid"), 60), "art": "VM" if r["type"] == "qemu" else "CT", "an": r.get("status") == "running"}
+                             for r in sorted(alle, key=lambda r: zahl(r.get("vmid")) or 0) if r.get("type") in ("qemu", "lxc") and not r.get("template")][:100]
+
+
+class Strom:
+    id, de, en, symbol = "strom", "Strom", "Power", "bolt"
+    kde, ken = "Leistung und Verbrauch von Steckdosen und Zählern", "Power and consumption of plugs and meters"
+    felder = [feld("typ", "Bauart", "Type", "", "wahl", werte=[["shelly", "Shelly", "Shelly"], ["tasmota", "Tasmota", "Tasmota"], ["homeassistant", "Home Assistant", "Home Assistant"]]),
+              feld("url", "Adresse", "Address", "http://steckdose.example.com", pflicht=True),
+              feld("entitaet", "Entität", "Entity", "sensor.strom_leistung", nur="homeassistant"),
+              feld("geheim", "Zugangs-Token", "Access token", "", "geheim", nur="homeassistant", hde="Ohne https nur im eigenen Netz.", hen="Without https only on your own network."), ABDRUCK]
+    kurve = "watt"
+
+    def pruefe(self, g, e):
+        url, rest = g["url"].rstrip("/"), {"abdruck": g.get("fingerabdruck", ""), "frist": 5}
+        typ = g.get("typ") or "shelly"
+        if typ == "homeassistant":
+            entitaet = g.get("entitaet", "")
+            if not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", entitaet):
+                raise Fehler("Die Entität hat die Form sensor.name.", "The entity looks like sensor.name.")
+            token = geheim("lies", "infra-" + g["id"]).strip()
+            if not token:
+                raise Fehler("Das Zugangs-Token fehlt. Bitte das Gerät bearbeiten.", "The access token is missing. Please edit the device.")
+            o = hole_json(url + "/api/states/" + entitaet, kopf={"Authorization": "Bearer " + token}, vertraulich=True, **rest)[0]
+            einheit, w = (o.get("attributes") or {}).get("unit_of_measurement", ""), zahl(o.get("state"))
+            if w is None:
+                raise Fehler("Home Assistant hat gerade keinen Wert dafür.", "Home Assistant has no value for this right now.")
+            name, teiler = {"W": ("watt", 1), "kW": ("watt", 0.001), "Wh": ("kwh", 1000), "kWh": ("kwh", 1)}.get(einheit, ("watt", 1))
+            e.setze(name, w / teiler, 2)
+        elif typ == "tasmota":
+            o = hole_json(url + "/cm?cmnd=Status%2010", **rest)[0]
+            s = ((o.get("StatusSNS") or {}).get("ENERGY")) or {}
+            if not s:
+                raise Fehler("Dieses Gerät misst keinen Strom.", "This device does not measure power.")
+            e.setze("watt", s.get("Power"), 1)
+            e.setze("kwh_heute", s.get("Today"), 2)
+            e.setze("kwh", s.get("Total"), 1)
+        else:
+            art = hole_json(url + "/shelly", **rest)[0]
+            (self.neu if zahl(art.get("gen")) and zahl(art.get("gen")) >= 2 else self.alt)(url, rest, e)
+
+    def alt(self, url, rest, e):
+        o = hole_json(url + "/status", **rest)[0]
+        m = [x for x in (o.get("emeters") or o.get("meters") or []) if isinstance(x, dict)]
+        if m:
+            e.setze("watt", sum(zahl(x.get("power")) or 0 for x in m), 1)
+            # Stecker zählen Wattminuten, die Zähler (emeters) Wattstunden.
+            e.setze("kwh", sum(zahl(x.get("total")) or 0 for x in m) / (1000 if o.get("emeters") else 60000), 1)
+        if o.get("relays"):
+            e.werte["schalter"] = any(r.get("ison") for r in o["relays"])
+        self.grad(zahl(o.get("temperature")), e)
+
+    def neu(self, url, rest, e):
+        o = hole_json(url + "/rpc/Shelly.GetStatus", **rest)[0]
+        watt, wh, an, grad = [], [], [], []
+        for k, v in o.items():
+            if not isinstance(v, dict):
+                continue
+            if k.startswith(("switch:", "pm1:", "cover:", "light:")):
+                watt.append(zahl(v.get("apower")))
+                wh.append(zahl((v.get("aenergy") or {}).get("total")))
+                grad.append(zahl((v.get("temperature") or {}).get("tC")))
+                if "output" in v:
+                    an.append(bool(v["output"]))
+            elif k.startswith(("em:", "em1:")):
+                watt.append(zahl(v.get("total_act_power", v.get("act_power"))))
+            elif k.startswith(("emdata:", "em1data:")):
+                wh.append(zahl(v.get("total_act", v.get("total_act_energy"))))
+        watt, wh, grad = ([x for x in l if x is not None] for l in (watt, wh, grad))
+        if watt:
+            e.setze("watt", sum(watt), 1)
+        if wh:
+            e.setze("kwh", sum(wh) / 1000, 1)
+        if an:
+            e.werte["schalter"] = any(an)
+        self.grad(max(grad) if grad else None, e)
+
+    def grad(self, t, e):
+        if t is not None:
+            e.setze("temperatur", t)
+            e.grenze("temperatur", t, einstellung("temperatur"), 5, f"Temperatur bei {round(t)} °C", f"Temperature at {round(t)} °C")
+
+
+class Modelle:
+    id, de, en, symbol = "modelle", "KI-Server", "AI server", "neurology"
+    kde, ken = "Läuft der Server (Ollama oder OpenAI-Schnittstelle), welche Modelle hat er?", "Is the server (Ollama or OpenAI-compatible) running, which models does it have?"
+    felder = [feld("url", "Adresse", "Address", "http://127.0.0.1:11434", pflicht=True),
+              feld("geheim", "Schlüssel (falls nötig)", "Key (if needed)", "", "geheim", hde="Ohne https nur im eigenen Netz.", hen="Without https only on your own network."), ABDRUCK]
+    kurve = "antwort"
+
+    def pruefe(self, g, e):
+        url = re.sub(r"/v1$", "", g["url"].rstrip("/"))
+        token = geheim("lies", "infra-" + g["id"]).strip()
+        rest = {"abdruck": g.get("fingerabdruck", ""), "frist": 5, "vertraulich": bool(token), "kopf": {"Authorization": "Bearer " + token} if token else None}
+        try:
+            o, dauer, ablauf = hole_json(url + "/api/tags", **rest)
+            namen = [m.get("name") for m in o["models"]]
+            try:
+                e.werte["geladen"] = len(hole_json(url + "/api/ps", **rest)[0].get("models") or [])
+            except Fehler:
+                pass
+        except (Fehler, KeyError, TypeError, AttributeError) as f:
+            if isinstance(f, Fehler) and f.art not in ("404", "405", "400", "501"):
+                raise
+            o, dauer, ablauf = hole_json(url + "/v1/models", **rest)
+            namen = [m.get("id") for m in (o.get("data") if isinstance(o, dict) else None) or [] if isinstance(m, dict)]
+        e.werte["antwort"], e.werte["modelle"] = dauer, len(namen)
+        e.werte["modellnamen"] = [sauber(n, 80) for n in namen[:60]]
+        e.tls(ablauf)
+
+
+ARTEN = {a.id: a() for a in (Ping, Http, Ssh, Proxmox, Strom, Modelle)}
+
+
+# ---------- Geräteliste ----------
+
+def alle_aus(datei, name):
+    """Die ganze Liste, auch Einträge, die diese Fassung nicht kennt: Beim Speichern dürfen sie nicht verschwinden."""
+    l = lies_json(f"{KONF}/{datei}", {}).get(name)
+    return [x for x in l if isinstance(x, dict)] if isinstance(l, list) else []
+
+
+def geraete():
+    return [g for g in alle_aus("geraete.json", "geraete") if KENNUNG.fullmatch(str(g.get("id"))) and g.get("art") in ARTEN]
+
+
+def geraet(kennung):
+    for g in geraete():
+        if g["id"] == kennung:
+            return g
+    raise Fehler("Dieses Gerät gibt es nicht.", "There is no such device.")
+
+
+def aktionen(g):
+    l = []
+    if g.get("oberflaeche") or g["art"] in ("proxmox", "http"):
+        l.append("oberflaeche")
+    if g["art"] == "ssh":
+        l += ["terminal", "neustart"]
+    if g.get("mac"):
+        l.append("wecken")
+    return l
+
+
+def freie_kennung(name, belegt):
+    ersatz = name.lower().translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}))
+    k = re.sub(r"[^a-z0-9]+", "-", ersatz).strip("-")[:32].strip("-") or "geraet"
+    n, i = k, 2
+    while n in belegt:
+        n, i = f"{k}-{i}", i + 1
+    return n
+
+
+def b_arten():
+    for a in ARTEN.values():
+        aus({"id": a.id, "de": a.de, "en": a.en, "symbol": a.symbol, "kde": a.kde, "ken": a.ken, "kurve": a.kurve, "felder": a.felder + GEMEINSAM})
+    aus({"werte": WERTE})
+
+
+def b_liste():
+    for g in geraete():
+        aus({**g, "geheim_da": any(f["art"] == "geheim" for f in ARTEN[g["art"]].felder) and geheim("da", "infra-" + g["id"]), "aktionen": aktionen(g)})
+
+
+def b_speichere():
+    o = eingabe_json()
+    art = ARTEN.get(o.get("art"))
+    if not art:
+        raise Fehler("Diese Geräteart gibt es nicht.", "There is no such device type.")
+    name = sauber(o.get("name", ""), 60)
+    if not name:
+        raise Fehler("Bitte einen Namen eintragen.", "Please enter a name.")
+    neu = {"id": o.get("id") or "", "name": name, "art": art.id}
+    schluessel = ""
+    for f in art.felder + GEMEINSAM:
+        w = o.get(f["id"])
+        w = w.strip() if isinstance(w, str) else ""
+        if f["art"] == "geheim":
+            if re.search(r"[^\x21-\x7e]", w):
+                raise Fehler("Der Schlüssel enthält Leerzeichen oder unerlaubte Zeichen.", "The key contains spaces or characters that are not allowed.")
+            schluessel = w
+            continue
+        if f["pflicht"] and not w:
+            raise Fehler(f"Es fehlt: {f['de']}", f"Missing: {f['en']}")
+        if not w:
+            continue
+        if f["id"] == "host":
+            pruefe_host(w)
+        elif f["id"] in ("url", "oberflaeche"):
+            pruefe_url(w, getattr(art, "nur", ("http", "https")) if f["id"] == "url" else ("http", "https"))
+        elif f["id"] == "mac" and not re.fullmatch(r"([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}", w):
+            raise Fehler("Die MAC-Adresse hat die Form 00:00:5e:00:53:01.", "The MAC address looks like 00:00:5e:00:53:01.")
+        elif f["id"] == "fingerabdruck" and len(abdruck_norm(w)) != 64:
+            raise Fehler("Der Fingerabdruck muss 64 Hex-Zeichen haben (SHA-256).", "The fingerprint needs 64 hex digits (SHA-256).")
+        elif f["id"] == "erwartet" and not re.fullmatch(r"[1-5]\d\d", w):
+            raise Fehler("Der Status ist eine Zahl wie 200.", "The status is a number like 200.")
+        neu[f["id"]] = sauber(w, 500)
+    with Sperre("geraete"):
+        alle = alle_aus("geraete.json", "geraete")
+        if neu["id"]:
+            if neu["id"] not in [g.get("id") for g in alle]:
+                raise Fehler("Dieses Gerät gibt es nicht mehr.", "This device no longer exists.")
+        else:
+            neu["id"] = freie_kennung(name, [g.get("id") for g in alle])
+        if schluessel:
+            geheim("setze", "infra-" + neu["id"], schluessel)
+        if neu["id"] in [g.get("id") for g in alle]:
+            alle = [neu if g.get("id") == neu["id"] else g for g in alle]
+        else:
+            alle.append(neu)
+        schreibe(KONF + "/geraete.json", {"geraete": alle})
+    aus({"id": neu["id"]})
+
+
+def b_loesche(kennung):
+    g = geraet(kennung)
+    with Sperre("geraete"):
+        schreibe(KONF + "/geraete.json", {"geraete": [x for x in alle_aus("geraete.json", "geraete") if x.get("id") != g["id"]]})
+    geheim("loesche", "infra-" + g["id"])
+    with Sperre("infra"):
+        for datei, liste in (("infrastruktur.json", True), ("infrastruktur-verlauf.json", False)):
+            z = lies_json(f"{ZUSTAND}/{datei}", {})
+            if liste:
+                z["geraete"] = [x for x in z.get("geraete", []) if x.get("id") != g["id"]]
+            else:
+                z.pop(g["id"], None)
+            schreibe(f"{ZUSTAND}/{datei}", z)
+    aus({"geloescht": g["id"]})
+
+
+def b_zertifikat():
+    """Zeigt das Zertifikat eines Servers, damit der Nutzer den Fingerabdruck vergleichen kann. Speichert nichts."""
+    t = pruefe_url(eingabe_json().get("url"), ("https",))
+    k = ssl.create_default_context()
+    k.check_hostname = False
+    k.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((t.hostname, t.port or 443), timeout=6) as s, k.wrap_socket(s, server_hostname=t.hostname) as v:
+            der = v.getpeercert(True)
+    except ssl.SSLError:
+        raise Fehler("Die verschlüsselte Verbindung klappt nicht.", "The encrypted connection fails.")
+    except OSError as e:
+        raise netzfehler(e)
+    h = hashlib.sha256(der).hexdigest().upper()
+    aus({"fingerabdruck": ":".join(h[i:i + 2] for i in range(0, 64, 2)), "bis": zertifikat_zeit(der)[1]})
+
+
+# ---------- Prüfen und melden ----------
+
+def melde(titel, text, dringend=False):
+    """True, wenn die Mitteilung angekommen ist (oder es hier keine gibt, z. B. auf einem Server)."""
+    try:
+        code, _, _ = lauf(["notify-send", "--app-name=Orchard", "--icon=network-server", "--urgency=" + ("critical" if dringend else "normal"), "--", titel, html.escape(text, quote=False)], frist=2)
+    except Fehler:
+        return True
+    return code == 0
+
+
+def ein_geraet(g, vorher):
+    e = Ergebnis(w["regel"] for w in vorher.get("warnungen", []))
+    f = None
+    try:
+        ARTEN[g["art"]].pruefe(g, e)
+    except Fehler as x:
+        f = x
+    except Exception as x:  # unerwartete Antwort eines Geräts darf die anderen nicht stören
+        f = Fehler(f"Unerwartete Antwort ({type(x).__name__}).", f"Unexpected answer ({type(x).__name__}).")
+    return e, f
+
+
+def fasse_zusammen(g, vorher, e, f):
+    """Neuer Zustand eines Geräts aus dem alten und der Prüfung."""
+    alt = {w["regel"]: w for w in vorher.get("warnungen", [])}
+    fehl = vorher.get("fehlschlaege", 0) + 1 if f else 0
+    e.regel("weg", fehl >= 2, "Nicht erreichbar" + (f": {f.de}" if f else ""), "Not reachable" + (f": {f.en}" if f else ""))
+    neu = {}
+    for name, w in e.regeln.items():
+        if w:
+            w["gemeldet"] = alt.get(name, {}).get("gemeldet", False)
+            neu[name] = w
+    if f or not e.ganz:  # was nicht geprüft werden konnte, gilt weiter
+        for name, w in alt.items():
+            if name not in e.regeln:
+                neu[name] = w
+    return {
+        "id": g["id"], "name": g["name"], "art": g["art"], "bereit": f is None, "fehler": f.de if f else "", "error": f.en if f else "",
+        "werte": e.werte if not f or e.werte else vorher.get("werte", {}), "warnungen": list(neu.values()), "aktionen": aktionen(g),
+        "geprueft": int(time.time()), "fehlschlaege": fehl,
+    }
+
+
+def melde_aenderungen(paare):
+    """Jede neue Warnung und jede Entwarnung genau einmal; mehrere gleiche auf einmal werden eine Mitteilung."""
+    de = deutsch()
+    gruppen = {}
+    for alt, neu in paare:
+        war = {w["regel"]: w for w in alt.get("warnungen", [])}
+        ist = {w["regel"]: w for w in neu["warnungen"]}
+        for r, w in ist.items():
+            if not w["gemeldet"]:
+                gruppen.setdefault((True, r.split(":")[0]), []).append((neu, w))
+        for r, w in war.items():
+            if r not in ist and w.get("gemeldet"):
+                gruppen.setdefault((False, r.split(":")[0]), []).append((neu, w))
+    for (schlecht, art), l in gruppen.items():
+        kurz = lambda w: w["de" if de else "en"]
+        namen = list(dict.fromkeys(n["name"] for n, _ in l))
+        if schlecht:
+            titel = namen[0] if len(namen) == 1 else f"{len(namen)} Geräte" if de else f"{len(namen)} devices"
+            text = "\n".join(kurz(w) if len(namen) == 1 else f"{n['name']}: {kurz(w)}" for n, w in l[:6])
+        else:
+            titel = "Wieder in Ordnung" if de else "Back to normal"
+            text = ", ".join(namen) if art == "weg" else "\n".join(f"{n['name']}: " + (f"erledigt – {kurz(w)}" if de else f"resolved – {kurz(w)}") for n, w in l[:6])
+        if melde(titel, text, schlecht and art == "weg") and schlecht:
+            for _, w in l:
+                w["gemeldet"] = True
+
+
+def pruefe(nur=None, zeige=lambda g: None):
+    alle = geraete()
+    dran = [g for g in alle if nur is None or g["id"] == nur]
+    if nur and not dran:
+        raise Fehler("Dieses Gerät gibt es nicht.", "There is no such device.")
+    pfad = ZUSTAND + "/infrastruktur.json"
+    vorab = {x["id"]: x for x in lies_zustand(pfad)}
+    fertig, post = {}, queue.SimpleQueue()
+    ende = time.monotonic() + GESAMT - 4  # der Rest reicht für Schreiben und Melden
+    for g in dran:
+        threading.Thread(target=lambda g=g: post.put((g, *ein_geraet(g, vorab.get(g["id"], {})))), daemon=True).start()
+    zu_spaet = Fehler("Keine Antwort in der erlaubten Zeit.", "No answer in time.")
+    while len(fertig) < len(dran):
+        try:
+            g, *r = post.get(timeout=max(0.01, ende - time.monotonic()))
+        except queue.Empty:
+            break
+        fertig[g["id"]] = r
+        zeige(fasse_zusammen(g, vorab.get(g["id"], {}), *r))
+    for g in dran:
+        if g["id"] not in fertig:
+            fertig[g["id"]] = (Ergebnis(), zu_spaet)
+            zeige(fasse_zusammen(g, vorab.get(g["id"], {}), Ergebnis(), zu_spaet))
+    with Sperre("infra", 3):
+        # Alles unter der Sperre neu lesen: Wächter und Fenster dürfen sich nicht überschreiben.
+        vorher = {x["id"]: x for x in lies_zustand(pfad)}
+        paare = [(vorher.get(g["id"], {}), fasse_zusammen(g, vorher.get(g["id"], {}), *fertig[g["id"]])) for g in dran]
+        neu = {n["id"]: n for _, n in paare}
+        stand = lambda: schreibe(pfad, {"zeit": int(time.time()), "geraete": [z for z in (neu.get(g["id"]) or vorher.get(g["id"]) for g in alle) if z]})
+        stand()
+        schreibe_verlauf([n for n in neu.values()], [g["id"] for g in alle])
+        try:
+            melde_aenderungen(paare)
+        finally:
+            stand()
+    return list(neu.values())
+
+
+def lies_zustand(pfad):
+    try:
+        l = lies_json(pfad, {}).get("geraete")
+    except Fehler:
+        return []  # nur ein Zwischenstand, wird neu geschrieben
+    return [x for x in l if isinstance(x, dict) and x.get("id")] if isinstance(l, list) else []
+
+
+def schreibe_verlauf(neue, alle):
+    """Ein Wert pro Gerät, höchstens alle 4 Minuten, höchstens 24 Stunden (360 Punkte)."""
+    pfad, jetzt = ZUSTAND + "/infrastruktur-verlauf.json", int(time.time())
+    try:
+        v = lies_json(pfad, {})
+    except Fehler:
+        v = {}
+    for n in neue:
+        punkte = [p for p in v.get(n["id"], []) if jetzt - 86400 < p[0] <= jetzt]
+        w = n["werte"].get(ARTEN[n["art"]].kurve) if n["bereit"] else None
+        if not punkte or jetzt - punkte[-1][0] >= 240:
+            punkte.append([jetzt, w])
+        v[n["id"]] = punkte[-360:]
+    schreibe(pfad, json.dumps({k: w for k, w in v.items() if k in alle}))
+
+
+def b_pruefe(*arg):
+    nur = None
+    if arg:
+        if len(arg) != 2 or arg[0] != "--nur":
+            raise Fehler("Aufruf: orchard-infra pruefe [--nur id]", "Usage: orchard-infra pruefe [--nur id]")
+        nur = arg[1]
+    pruefe(nur, lambda g: aus({"geraet": g}))  # verpackt: eine Zeile mit „fehler“ wäre für die App ein Abbruch
+
+
+def am_netzteil():
+    ordner = os.environ.get("ORCHARD_STROM") or "/sys/class/power_supply"
+    akku = False
+    try:
+        for n in os.listdir(ordner):
+            def lies(x):
+                try:
+                    with open(f"{ordner}/{n}/{x}") as f:
+                        return f.read().strip()
+                except OSError:
+                    return ""
+            if lies("type") in ("Mains", "USB") and lies("online") == "1":
+                return True
+            akku = akku or (lies("type") == "Battery" and lies("scope") != "Device")
+    except OSError:
+        pass
+    return not akku
+
+
+def verbunden():
+    """Gibt es überhaupt ein Netz? Unterwegs ohne WLAN soll nicht jedes Gerät als weg gelten."""
+    try:
+        return bool(json.loads(lauf(["ip", "-j", "route", "show", "default"], frist=3)[1] or "[]")) or bool(json.loads(lauf(["ip", "-j", "-6", "route", "show", "default"], frist=3)[1] or "[]"))
+    except (Fehler, ValueError):
+        return True
+
+
+def b_waechter():
+    if not (einstellung("an") and einstellung("waechter")):
+        try:
+            lauf(["systemctl", "--user", "disable", "--now", "orchard-waechter.timer"], frist=10)
+        except Fehler:
+            pass
+        return aus({"uebersprungen": "aus"})
+    if einstellung("nurNetzteil") and not am_netzteil():
+        return aus({"uebersprungen": "akku"})
+    if not verbunden():
+        return aus({"uebersprungen": "kein netz"})
+    l = pruefe()
+    aus({"geprueft": len(l), "warnungen": sum(len(g["warnungen"]) for g in l)})
+
+
+def systemctl(*arg, frist=15):
+    code, text, fehl = lauf(["systemctl", "--user", *arg], frist=frist)
+    if code != 0:
+        if "not found" in fehl or "does not exist" in fehl:
+            raise Fehler("Die Dienstdateien von Orchard fehlen. Bitte install.sh noch einmal ausführen.", "Orchard's service files are missing. Please run install.sh again.")
+        raise Fehler("Der Dienst ließ sich nicht umschalten. Näheres: journalctl --user -n 30", "The service could not be switched. Details: journalctl --user -n 30")
+    return text
+
+
+def b_abgleich(an, waechter="1", minuten="5"):
+    """Bringt die Dienste auf den Stand der Schalter. Aus heißt: nichts läuft mehr."""
+    n = max(1, min(1440, int(zahl(minuten) or 5)))
+    if an == "1" and waechter == "1":
+        zusatz = UNITS + "/orchard-waechter.timer.d/abstand.conf"
+        # Uhrzeiten statt „n Minuten nach dem letzten Lauf": Die verfallen, wenn systemd im falschen Moment neu lädt,
+        # und zählen im Standby nicht mit. Die leere Zeile löscht die Zeit aus der Vorlage.
+        zeit = f"*:0/{n}" if n < 60 else f"0/{min(12, round(n / 60))}:00"
+        inhalt = f"[Timer]\nOnCalendar=\nOnCalendar={zeit}\n"
+        try:
+            with open(zusatz, encoding="utf-8") as f:
+                gleich = f.read() == inhalt
+        except OSError:
+            gleich = False
+        if not gleich:
+            schreibe(zusatz, inhalt)
+            systemctl("daemon-reload")
+        systemctl("enable", "orchard-waechter.timer")
+        systemctl("start" if gleich else "restart", "orchard-waechter.timer")
+    else:
+        lauf(["systemctl", "--user", "disable", "--now", "orchard-waechter.timer"], frist=15)
+    if an != "1":
+        lauf(["systemctl", "--user", "stop", "orchard-fernzugriff.service"], frist=15)
+        for o in ordner_liste():
+            lauf(["systemctl", "--user", "disable", "--now", f"orchard-netzordner@{o['id']}.service"], frist=30)
+        schreibe_orte()
+    aus({"waechter": an == "1" and waechter == "1"})
+
+
+def starte_los(befehl):
+    """Ein Programm öffnen, das dieses hier überlebt."""
+    try:
+        subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        raise Fehler(f"Das Programm „{befehl[0]}“ fehlt. Installieren: sudo pacman -S {befehl[0]}", f"The program “{befehl[0]}” is missing. Install it: sudo pacman -S {befehl[0]}")
+
+
+def wecke(mac, ziele):
+    paket = b"\xff" * 6 + bytes.fromhex(re.sub(r"[:-]", "", mac)) * 16
+    gesendet = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for z in ziele:
+            try:
+                s.sendto(paket, z)
+                gesendet += 1
+            except OSError:
+                pass
+    if not gesendet:
+        raise Fehler("Das Wecksignal ließ sich nicht senden. Bist du im selben Netz?", "The wake-up signal could not be sent. Are you on the same network?")
+
+
+def b_aktion(kennung, was, ja=""):
+    g = geraet(kennung)
+    if was not in aktionen(g):
+        raise Fehler("Das geht bei diesem Gerät nicht.", "This device cannot do that.")
+    if was in ("neustart", "wecken") and ja != "--ja":
+        raise Fehler("Dafür ist eine Bestätigung nötig (--ja).", "This needs a confirmation (--ja).")
+    if was == "oberflaeche":
+        url = g.get("oberflaeche") or g["url"]
+        pruefe_url(url)
+        starte_los(["xdg-open", url])
+    elif was == "terminal":
+        starte_los(["kitty", "ssh", "--", pruefe_host(g["host"])])
+    elif was == "wecken":
+        ziele = [("255.255.255.255", 9)] + [(i["broadcast"], 9) for i in schnittstellen() if i.get("broadcast")]
+        wecke(g["mac"], ziele)
+    else:
+        code, text = ssh(g["host"], 'if [ "$(id -u)" = 0 ]; then echo los; exec shutdown -r now; fi\nsudo -n true 2>/dev/null || { echo rechte; exit 1; }\necho los; exec sudo -n shutdown -r now\n')
+        if "los" not in text:
+            raise Fehler("Der Benutzer darf dort nicht neu starten. Nötig ist sudo ohne Passwort für „shutdown“, oder starte über das Terminal neu.", "This user may not restart the device. It needs password-free sudo for “shutdown”, or restart it in a terminal.")
+    aus({"aktion": was})
+
+
+# ---------- Netzwerk ----------
+
+def ip_json(*arg):
+    try:
+        return json.loads(lauf(["ip", "-j", *arg], frist=4)[1] or "[]")
+    except (Fehler, ValueError):
+        return []
+
+
+def schnittstellen():
+    """Aktive Schnittstellen mit Adressen, ohne die von Containern."""
+    l = []
+    for s in ip_json("addr"):
+        n = s.get("ifname", "")
+        if VIRTUELL.match(n) or "UP" not in s.get("flags", []):
+            continue
+        a = [x for x in s.get("addr_info", []) if x.get("local") and x.get("scope") != "link"]
+        v4 = next((x for x in a if x.get("family") == "inet"), None)
+        art = "lokal" if n == "lo" else "vpn" if VPN.match(n) else "wlan" if n.startswith("wl") else "kabel"
+        l.append({"name": n, "art": art, "mac": s.get("address", ""), "ipv4": v4["local"] if v4 else "", "praefix": v4["prefixlen"] if v4 else 0,
+                  "broadcast": (v4 or {}).get("broadcast", ""), "ipv6": [x["local"] for x in a if x.get("family") == "inet6"]})
+    return l
+
+
+def standardweg():
+    r = ip_json("route", "show", "default")
+    r.sort(key=lambda x: x.get("metric", 0))
+    return r[0] if r else {}
+
+
+def b_netz():
+    weg = standardweg()
+    dns = []
+    try:
+        with open("/etc/resolv.conf", encoding="utf-8") as f:
+            dns = re.findall(r"^nameserver\s+(\S+)", f.read(), re.M)
+    except OSError:
+        pass
+    if dns and dns[0] in ("127.0.0.53", "127.0.0.54"):
+        try:
+            dns = list(dict.fromkeys(re.findall(r"(?<=\s)(?:\d+\.){3}\d+|(?<=\s)[0-9a-f]*:[0-9a-f:]+", lauf(["resolvectl", "dns"], frist=3)[1]))) or dns
+        except Fehler:
+            pass
+    wlan = {}
+    if any(s["art"] == "wlan" for s in schnittstellen()):
+        try:
+            for z in lauf(["nmcli", "-t", "-f", "ACTIVE,SIGNAL,FREQ,RATE,SECURITY,SSID", "dev", "wifi", "list", "--rescan", "no"], frist=4)[1].splitlines():
+                t = z.split(":", 5)
+                if t[0] == "yes" and len(t) == 6:
+                    wlan = {"signal": int(zahl(t[1]) or 0), "freq": t[2], "rate": t[3], "schutz": t[4], "name": sauber(t[5].replace("\\:", ":"), 64)}
+        except Fehler:
+            pass
+    aus({"schnittstellen": [s for s in schnittstellen() if s["art"] != "lokal"], "router": weg.get("gateway", ""), "ueber": weg.get("dev", ""), "dns": dns[:6], "wlan": wlan})
+
+
+def ss_zeilen(*arg):
+    for z in lauf(["ss", "-H", "-n", *arg], frist=5)[1].splitlines():
+        t = z.split(None, 6)
+        if len(t) >= 6:
+            yield t[0], t[4], t[5], sorted(set(re.findall(r'\("([^"]+)",pid', t[6]))) if len(t) > 6 else []
+
+
+def adresse_port(a):
+    h, _, p = a.rpartition(":")
+    return h.strip("[]").split("%")[0], p
+
+
+def b_verbindungen():
+    """Offene Verbindungen dieses Rechners, nach Programm zusammengefasst."""
+    je = {}
+    for proto, _, ziel, wer in ss_zeilen("-tup"):
+        h, p = adresse_port(ziel)
+        e = je.setdefault(wer[0] if wer else "", {"programm": wer[0] if wer else "", "anzahl": 0, "ziele": []})
+        e["anzahl"] += 1
+        z = f"{h}:{p}" if ":" not in h else f"[{h}]:{p}"
+        if z not in e["ziele"] and len(e["ziele"]) < 12:
+            e["ziele"].append(z)
+    for e in sorted(je.values(), key=lambda e: (e["programm"] == "", -e["anzahl"])):
+        aus(e)
+
+
+PORTS = {
+    "22": ("Anmeldung über ssh", "ssh login"), "53": ("Namensauflösung", "Name resolution"), "68": ("Adresse vom Router holen", "Getting an address from the router"),
+    "80": ("Webserver", "Web server"), "443": ("Webserver", "Web server"), "445": ("Dateifreigabe", "File sharing"), "139": ("Dateifreigabe", "File sharing"),
+    "546": ("Adresse vom Router holen", "Getting an address from the router"), "631": ("Drucken", "Printing"), "1716": ("KDE Connect", "KDE Connect"),
+    "3389": ("Fernzugriff", "Remote access"), "5353": ("Geräte im Netz finden", "Finding devices on the network"), "5355": ("Namen im Netz finden", "Finding names on the network"),
+    "5900": ("Bildschirm-Fernzugriff", "Remote screen access"), "8384": ("Syncthing", "Syncthing"), "22000": ("Syncthing", "Syncthing"), "41641": ("Tailscale", "Tailscale"),
+    "11434": ("Ollama", "Ollama"), "3306": ("Datenbank", "Database"), "5432": ("Datenbank", "Database"),
+}
+
+
+def b_ports():
+    """Ports, auf denen dieser Rechner lauscht. offen = auch von anderen Geräten aus ansprechbar (ohne Firewall)."""
+    je = {}
+    for proto, hier, _, wer in ss_zeilen("-tulp"):
+        h, p = adresse_port(hier)
+        try:
+            offen = h == "*" or not ipaddress.ip_address(h).is_loopback
+        except ValueError:
+            offen = True
+        e = je.setdefault((proto, p, offen), {"port": int(p) if p.isdigit() else 0, "proto": proto, "offen": offen, "programm": "", "de": "", "en": ""})
+        e["programm"] = e["programm"] or (wer[0] if wer else "")
+        e["de"], e["en"] = PORTS.get(p, ("", ""))
+    for e in sorted(je.values(), key=lambda e: (not e["offen"], e["port"], e["proto"])):
+        aus(e)
+
+
+def nachbarn():
+    router = standardweg().get("gateway", "")
+    with Sperre("nachbarn"):
+        pfad = KONF + "/nachbarn.json"
+        bekannt = lies_json(pfad, {})
+        vorher = json.dumps(bekannt, sort_keys=True)
+        je = {}
+        for n in ip_json("neigh"):
+            mac, ip = n.get("lladdr", "").lower(), n.get("dst", "")
+            if not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac) or VIRTUELL.match(n.get("dev", "")) or set(n.get("state", [])) & {"FAILED", "INCOMPLETE", "NOARP"}:
+                continue
+            e = je.setdefault(mac, {"mac": mac, "ip": "", "ipv6": [], "router": False})
+            if ":" in ip:
+                e["ipv6"].append(ip)
+            else:
+                e["ip"] = e["ip"] or ip
+            e["router"] = e["router"] or ip == router
+        jetzt = int(time.time())
+        for mac, e in je.items():
+            b = bekannt.setdefault(mac, {"zuerst": jetzt})
+            e.update(name=b.get("name", ""), bekannt=bool(b.get("bekannt")), zuerst=b["zuerst"], da=True)
+            # Das zweite Bit heißt: ausgedachte Adresse. Handys wechseln sie, damit man sie nicht verfolgen kann.
+            e["wechselnd"] = bool(int(mac[:2], 16) & 2)
+        # Benanntes bleibt; Unbenanntes wird nach 90 Tagen nicht mehr gebraucht und die Datei bleibt klein.
+        bekannt = {m: b for m, b in bekannt.items() if b.get("bekannt") or jetzt - b.get("zuerst", 0) < 90 * 86400}
+        if json.dumps(bekannt, sort_keys=True) != vorher:
+            schreibe(pfad, bekannt)
+    l = sorted(je.values(), key=lambda e: (not e["router"], e["bekannt"], [int(x) for x in e["ip"].split(".")] if e["ip"] else [999]))
+    return l + [{"mac": m, "ip": "", "ipv6": [], "router": False, "name": b["name"], "bekannt": True, "zuerst": b["zuerst"], "da": False, "wechselnd": False}
+                for m, b in sorted(bekannt.items(), key=lambda x: x[1].get("name", "")) if m not in je and b.get("name")]
+
+
+def b_nachbarn():
+    for e in nachbarn():
+        aus(e)
+
+
+def b_nachbar():
+    """Name vergeben oder als bekannt merken: {macs: […], name?, vergiss?}"""
+    o = eingabe_json()
+    macs = [m.lower() for m in o.get("macs", []) if isinstance(m, str) and re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", m)]
+    if not macs:
+        raise Fehler("Kein Gerät angegeben.", "No device given.")
+    with Sperre("nachbarn"):
+        alle = lies_json(KONF + "/nachbarn.json", {})
+        for m in macs:
+            if o.get("vergiss"):
+                alle.pop(m, None)
+                continue
+            b = alle.setdefault(m, {"zuerst": int(time.time())})
+            b["bekannt"] = True
+            if "name" in o:
+                b["name"] = sauber(o["name"], 60)
+        schreibe(KONF + "/nachbarn.json", alle)
+    aus({"gemerkt": len(macs)})
+
+
+def b_scan():
+    """Sucht nur im eigenen, direkt verbundenen privaten Netz, höchstens 254 Adressen."""
+    dev = standardweg().get("dev")
+    s = next((x for x in schnittstellen() if x["name"] == dev and x["ipv4"]), None)
+    if not s or s["art"] in ("vpn", "lokal"):
+        raise Fehler("Du bist mit keinem eigenen Netz verbunden (WLAN oder Kabel).", "You are not connected to a network of your own (Wi-Fi or cable).")
+    if not any(ipaddress.ip_address(s["ipv4"]) in ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        raise Fehler("Das ist kein privates Netz. Dort wird nicht gesucht.", "This is not a private network. No scan is made there.")
+    netz = ipaddress.ip_network(f"{s['ipv4']}/{max(24, s['praefix'])}", strict=False)
+    offen = [str(h) for h in netz.hosts() if str(h) != s["ipv4"]]
+    ende = time.monotonic() + 15
+
+    def arbeite():
+        while time.monotonic() < ende:
+            try:
+                h = offen.pop()
+            except IndexError:
+                return
+            try:
+                ping(h, 1, 1)
+            except Fehler:
+                pass
+
+    faeden = [threading.Thread(target=arbeite, daemon=True) for _ in range(40)]
+    for t in faeden:
+        t.start()
+    for t in faeden:
+        t.join(max(0, ende + 3 - time.monotonic()))
+    l = nachbarn()
+    namen = {}
+
+    def frag(ip):
+        try:
+            namen[ip] = sauber(socket.gethostbyaddr(ip)[0], 80)
+        except OSError:
+            pass
+
+    faeden = [threading.Thread(target=frag, args=(e["ip"],), daemon=True) for e in l if e["ip"]]
+    for t in faeden:
+        t.start()
+    ende = time.monotonic() + 2
+    for t in faeden:
+        t.join(max(0, ende - time.monotonic()))
+    for e in l:
+        aus({**e, "rechnername": namen.get(e["ip"], "")})
+
+
+def b_latenz():
+    ziele = [("router", standardweg().get("gateway", "")), ("internet", str(einstellung("internetZiel")))]
+    antworten, faeden = {}, []
+
+    def miss(name, ziel):
+        try:
+            if not ziel:
+                raise Fehler("Kein Router gefunden. Bist du verbunden?", "No router found. Are you connected?")
+            n, ms, schwankung = ping(ziel, 5, 1)
+            antworten[name] = {"ziel": name, "adresse": ziel, "ms": ms, "schwankung": schwankung, "verlust": (5 - n) * 20}
+        except Fehler as f:
+            antworten[name] = {"ziel": name, "adresse": ziel, "ms": None, "hinweis": f.de, "note": f.en}
+
+    for z in ziele:
+        faeden.append(threading.Thread(target=miss, args=z, daemon=True))
+        faeden[-1].start()
+    for t in faeden:
+        t.join(8)
+    for name, _ in ziele:
+        if name in antworten:
+            aus(antworten[name])
+
+
+# ---------- Netzordner ----------
+
+ORDNERARTEN = {"smb": 445, "sftp": 22, "webdav": 443}
+
+
+def ordner_liste():
+    return [o for o in alle_aus("netzordner.json", "ordner") if KENNUNG.fullmatch(str(o.get("id"))) and o.get("art") in ORDNERARTEN]
+
+
+def ein_ordner(kennung):
+    for o in ordner_liste():
+        if o["id"] == kennung:
+            return o
+    raise Fehler("Diesen Netzordner gibt es nicht.", "There is no such network folder.")
+
+
+def pruefe_pfad(p):
+    """Pfad auf dem Netzspeicher: relativ, kein „..“, keine Steuerzeichen."""
+    p = str(p or "").strip().strip("/")
+    if any(t in ("", ".", "..") for t in p.split("/") if p) or sauber(p, 1000) != p or "\\" in p:
+        raise Fehler("Dieser Pfad ist nicht erlaubt.", "This path is not allowed.")
+    return p
+
+
+def ssh_ziel(o):
+    return (f"-p {o['port']} " if o.get("port") else "") + (f"{o['benutzer']}@" if o.get("benutzer") else "") + o["host"]
+
+
+def hostschluessel(o):
+    """Schlüsselarten, unter denen das Gerät schon bekannt ist. Unbekannte Geräte werden nie von selbst angenommen."""
+    name = f"[{o['host']}]:{o['port']}" if o.get("port") and o["port"] != 22 else o["host"]
+    _, text, _ = lauf(["ssh-keygen", "-F", name], frist=5)
+    arten = []
+    for z in text.splitlines():
+        t = z.split()
+        if len(t) >= 3 and not z.startswith(("#", "@")):
+            arten += ["rsa-sha2-512", "rsa-sha2-256"] if t[1] == "ssh-rsa" else [t[1]]
+    if not arten:
+        raise Fehler(f"Dieses Gerät ist neu. Einmal im Terminal ausführen und den Fingerabdruck vergleichen: ssh {ssh_ziel(o)}", f"This device is new. Run once in a terminal and compare the fingerprint: ssh {ssh_ziel(o)}", "fest")
+    return " ".join(dict.fromkeys(arten))
+
+
+def rclone_umwelt(o, passwort=None):
+    """Zugangsdaten für rclone nur über die Umgebung, das Passwort verschleiert."""
+    u = {"RCLONE_CONFIG": "/dev/null", "RCLONE_CONFIG_NETZ_TYPE": o["art"]}
+    setze = lambda k, w: u.__setitem__("RCLONE_CONFIG_NETZ_" + k, str(w))
+    if o["art"] == "webdav":
+        setze("URL", o["url"])
+        setze("VENDOR", "other")
+    else:
+        setze("HOST", o["host"])
+        setze("PORT", o.get("port") or ORDNERARTEN[o["art"]])
+    if o.get("benutzer"):
+        setze("USER", o["benutzer"])
+    if passwort is None:
+        passwort = geheim("lies", "netz-" + o["id"]).rstrip("\n")
+    if passwort:
+        code, text, _ = lauf(["rclone", "obscure", "-"], passwort, frist=6)
+        if code != 0:
+            raise Fehler("Das Passwort ließ sich nicht übergeben.", "The password could not be handed over.")
+        setze("PASS", text.strip())
+    if o["art"] == "sftp":
+        # Ohne known_hosts würde rclone jeden Server annehmen. Verhandelt wird nur, was dort auch steht.
+        setze("KNOWN_HOSTS_FILE", HEIM + "/.ssh/known_hosts")
+        setze("HOST_KEY_ALGORITHMS", hostschluessel(o))
+        setze("SHELL_TYPE", "none")
+        if not passwort:
+            setze("KEY_USE_AGENT", "true")
+            schluessel = [HEIM + "/.ssh/" + n for n in ("id_ed25519", "id_ecdsa", "id_rsa") if os.path.exists(HEIM + "/.ssh/" + n)]
+            if not os.environ.get("SSH_AUTH_SOCK") and schluessel:
+                setze("KEY_FILE", schluessel[0])
+                setze("KEY_USE_AGENT", "false")
+    return u
+
+
+def rclone_speicherdatei(umwelt):
+    """Dieselben Angaben als Konfigurationsdatei ohne Namen, nur im Arbeitsspeicher. Aus der Umgebung gelesen hinge der Name
+    des Puffers am Passwort, das jedes Mal anders verschleiert ist; noch nicht Übertragenes käme dann nie mehr an."""
+    vorn = "RCLONE_CONFIG_NETZ_"
+    fd = os.memfd_create("orchard-netz")
+    os.write(fd, ("[netz]\n" + "".join(f"{k[len(vorn):].lower()} = {w}\n" for k, w in umwelt.items() if k.startswith(vorn))).encode())
+    return fd
+
+
+KURZ = ["--contimeout", "5s", "--timeout", "10s", "--retries", "1", "--low-level-retries", "2"]
+
+
+def da(o, frist=3):
+    """Antwortet der Netzspeicher? Nur ein Verbindungsaufbau, im eigenen Faden, weil auch die Namensauflösung hängen kann."""
+    if o["art"] == "webdav":
+        t = urlsplit(o["url"])
+        ziel = (t.hostname, t.port or (443 if t.scheme == "https" else 80))
+    else:
+        ziel = (o["host"], int(o.get("port") or ORDNERARTEN[o["art"]]))
+    gut = []
+
+    def versuch():
+        try:
+            socket.create_connection(ziel, timeout=frist).close()
+            gut.append(1)
+        except OSError:
+            pass
+
+    t = threading.Thread(target=versuch, daemon=True)
+    t.start()
+    t.join(frist + 0.5)
+    return bool(gut)
+
+
+def rclone_fehler(text, o):
+    t = text.lower()
+    if o["art"] == "sftp" and ("knownhosts" in t or "host key" in t):
+        return Fehler(f"Der Schlüssel des Geräts passt nicht zum bekannten. Neu aufgesetzt? Wenn nicht, nicht verbinden. Prüfen mit: ssh {ssh_ziel(o)}", f"The host key does not match the known one. Reinstalled? If not, do not connect. Check with: ssh {ssh_ziel(o)}", "fest")
+    if any(x in t for x in ("logon", "unable to authenticate", "401", "password", "access_denied", "access is denied", "403")):
+        return Fehler("Die Anmeldung wurde abgelehnt. Stimmen Benutzer und Passwort?", "The login was refused. Are the user and password correct?", "fest")
+    if any(x in t for x in ("certificate", "x509")):
+        return Fehler("Dem Zertifikat wird nicht vertraut.", "The certificate is not trusted.", "fest")
+    if any(x in t for x in ("not found", "no such", "bad_network_name", "share name")):
+        return Fehler("Diesen Ordner gibt es auf dem Netzspeicher nicht.", "This folder does not exist on the storage.", "fest")
+    return Fehler("Der Netzspeicher antwortet nicht richtig.", "The storage does not answer properly.")
+
+
+def rclone_liste(o, pfad, umwelt, nur_ordner=False):
+    """Inhalt eines Ordners auf dem Netzspeicher. Wirft einen Fehler, wenn er nicht sicher gelesen werden konnte."""
+    try:
+        code, text, fehl = lauf(["rclone", "lsf", "--max-depth", "1", *(["--dirs-only"] if nur_ordner else []), *KURZ, "netz:" + pfad], frist=20, umwelt=umwelt)
+    except Fehler as f:
+        if f.art == "fehlt":
+            raise Fehler("Dafür fehlt das Programm rclone. Installieren: sudo pacman -S rclone", "This needs the program rclone. Install it: sudo pacman -S rclone", "fest")
+        raise
+    if code is None:
+        raise Fehler("Keine Antwort in der erlaubten Zeit.", "No answer in time.")
+    if code != 0:
+        raise rclone_fehler(fehl, o)
+    return [z.rstrip("/") for z in text.splitlines() if z.strip()]
+
+
+def quelle(o, unter=""):
+    return "/".join(x for x in (o.get("pfad", ""), unter) if x)
+
+
+def puffer(o):
+    """Eigener Puffer je Ziel: Noch nicht Übertragenes darf nie auf einem anderen Gerät landen."""
+    ziel = json.dumps([o["art"], o.get("host"), o.get("port"), o.get("url"), o.get("benutzer"), o["pfad"]])
+    return f"{PUFFER}/{o['id']}-{hashlib.sha256(ziel.encode()).hexdigest()[:8]}"
+
+
+def offen_im_puffer(o, seit=0):
+    """Dateien, die rclone noch nicht übertragen hat."""
+    n = 0
+    for ordner, _, dateien in os.walk(puffer(o) + "/vfsMeta"):
+        for d in dateien:
+            try:
+                if os.stat(f"{ordner}/{d}").st_mtime >= seit:
+                    n += bool(kleiner_stand(f"{ordner}/{d}").get("Dirty"))
+            except OSError:
+                pass
+    return n
+
+
+def eingehaengt(pfad):
+    """Aus der Liste des Kernels, ohne den Ordner anzufassen: Ein toter Netzordner würde sonst blockieren."""
+    pfad = os.path.join(os.path.realpath(os.path.dirname(pfad)), os.path.basename(pfad))
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+            return any(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), z.split(" ")[4]) == pfad for z in f)
+    except OSError:
+        return False
+
+
+def schreibe_orte():
+    """Liste für den Dateimanager: eingeschaltete Netzordner und vorhandene Offline-Kopien."""
+    orte = [{"name": o["name"], "pfad": f"{NETZ}/{o['name']}"} for o in ordner_liste() if dienst_an(o["id"])]
+    orte += [{"name": f"{o['name']} (offline)", "pfad": f"{OFFLINE}/{o['name']}"} for o in ordner_liste() if os.path.isdir(f"{OFFLINE}/{o['name']}")]
+    schreibe(KONF + "/netzorte.json", orte)
+
+
+def dienst_an(kennung):
+    try:
+        return lauf(["systemctl", "--user", "is-enabled", f"orchard-netzordner@{kennung}.service"], frist=5)[1].strip() == "enabled"
+    except Fehler:
+        return False
+
+
+def merke_zustand(kennung, zustand, f=None, **mehr):
+    schreibe(f"{ZUSTAND}/netzordner/{kennung}.json", {"zustand": zustand, "fehler": f.de if f else "", "error": f.en if f else "", "zeit": int(time.time()), **mehr})
+
+
+def kleiner_stand(pfad):
+    try:
+        return lies_json(pfad, {})
+    except Fehler:
+        return {}
+
+
+def b_ordner():
+    for o in ordner_liste():
+        z = kleiner_stand(f"{ZUSTAND}/netzordner/{o['id']}.json")
+        an = dienst_an(o["id"])
+        aus({**o, "geheim_da": geheim("da", "netz-" + o["id"]), "an": an, "ort": f"{NETZ}/{o['name']}", "eingehaengt": eingehaengt(f"{NETZ}/{o['name']}"),
+             "offen": offen_im_puffer(o), "zustand": z.get("zustand", "") if an else "", "hinweis": z.get("fehler", "") if an else "", "note": z.get("error", "") if an else "",
+             "kopie": kleiner_stand(f"{ZUSTAND}/netzordner/{o['id']}.kopie.json"), "kopie_ort": f"{OFFLINE}/{o['name']}"})
+
+
+def ordner_aus_eingabe(o, alte):
+    art = o.get("art")
+    if art not in ORDNERARTEN:
+        raise Fehler("Diese Art gibt es nicht.", "There is no such type.")
+    name = str(o.get("name") or "").strip()
+    if not name or name[0] == "." or "/" in name or sauber(name, 40) != name:
+        raise Fehler("Bitte einen Namen ohne „/“ eintragen (höchstens 40 Zeichen).", "Please enter a name without “/” (40 characters at most).")
+    neu = {"id": o.get("id") or "", "name": name, "art": art, "pfad": pruefe_pfad(o.get("pfad"))}
+    if art == "webdav":
+        t = pruefe_url(o.get("url"))
+        if t.scheme != "https" and t.hostname not in ("127.0.0.1", "localhost"):
+            raise Fehler("WebDAV geht nur über https, sonst wäre dein Passwort lesbar.", "WebDAV only works over https, otherwise your password could be read.")
+        neu["url"] = o["url"]
+    else:
+        neu["host"] = pruefe_host(str(o.get("host") or "").strip())
+        port = str(o.get("port") or "").strip()
+        if port:
+            if not port.isdigit() or not 0 < int(port) < 65536:
+                raise Fehler("Der Port ist eine Zahl bis 65535.", "The port is a number up to 65535.")
+            neu["port"] = int(port)
+    if art == "smb" and not neu["pfad"]:
+        raise Fehler("Bitte die Freigabe eintragen, zum Beispiel „daten“.", "Please enter the share, for example “data”.")
+    neu["benutzer"] = sauber(o.get("benutzer") or "", 100)
+    unter = sorted({pruefe_pfad(p) for p in o.get("offline") or [] if pruefe_pfad(p)})
+    # Liegt ein Ordner in einem anderen, reicht der äußere.
+    neu["offline"] = [p for p in unter if not any(p != q and p.startswith(q + "/") for q in unter)]
+    neu["auto"] = o.get("auto") is not False
+    if any(x["name"].casefold() == name.casefold() and x["id"] != neu["id"] for x in alte):
+        raise Fehler("Diesen Namen gibt es schon.", "This name is already taken.")
+    return neu
+
+
+def b_ordner_speichere():
+    o = eingabe_json()
+    passwort = str(o.get("geheim") or "")
+    if "\n" in passwort or "\0" in passwort:
+        raise Fehler("Das Passwort enthält unerlaubte Zeichen.", "The password contains characters that are not allowed.")
+    with Sperre("ordner"):
+        alle = alle_aus("netzordner.json", "ordner")
+        neu = ordner_aus_eingabe(o, ordner_liste())
+        vorher = next((x for x in ordner_liste() if x["id"] == neu["id"]), None)
+        if neu["id"] and not vorher:
+            raise Fehler("Diesen Netzordner gibt es nicht mehr.", "This network folder no longer exists.")
+        # Der Ort der Kopie hängt am Namen. Umbenennen verschiebt sie mit, damit nichts verwaist.
+        if vorher and vorher["name"] != neu["name"]:
+            if dienst_an(neu["id"]):
+                raise Fehler("Zum Umbenennen bitte den Netzordner erst ausschalten.", "Please switch the network folder off before renaming it.")
+            for ordner in (OFFLINE, OFFLINE + "/.aufbewahrt"):
+                if os.path.isdir(f"{ordner}/{vorher['name']}"):
+                    if os.path.lexists(f"{ordner}/{neu['name']}"):
+                        raise Fehler(f"Unter {ordner} gibt es schon einen Ordner mit dem neuen Namen.", f"There already is a folder with the new name in {ordner}.")
+                    os.rename(f"{ordner}/{vorher['name']}", f"{ordner}/{neu['name']}")
+        neu["id"] = neu["id"] or freie_kennung(neu["name"], [x.get("id") for x in alle])
+        if passwort:
+            geheim("setze", "netz-" + neu["id"], passwort)
+        schreibe(KONF + "/netzordner.json", {"ordner": [neu if x.get("id") == neu["id"] else x for x in alle] if vorher else [*alle, neu]})
+    ohne = lambda x: {k: w for k, w in x.items() if k not in ("offline", "auto")}
+    if vorher and (passwort or ohne(vorher) != ohne(neu)) and dienst_an(neu["id"]):
+        systemctl("restart", "--no-block", f"orchard-netzordner@{neu['id']}.service")
+    schreibe_orte()
+    aus({"id": neu["id"]})
+
+
+def b_ordner_loesche(kennung):
+    """Nimmt nur die Einrichtung weg. Weder auf dem Netzspeicher noch in der Offline-Kopie wird etwas gelöscht."""
+    o = ein_ordner(kennung)
+    lauf(["systemctl", "--user", "disable", "--now", f"orchard-netzordner@{o['id']}.service"], frist=30)
+    with Sperre("ordner"):
+        schreibe(KONF + "/netzordner.json", {"ordner": [x for x in alle_aus("netzordner.json", "ordner") if x.get("id") != o["id"]]})
+    geheim("loesche", "netz-" + o["id"])
+    offen = offen_im_puffer(o)
+    if not offen:
+        shutil.rmtree(puffer(o), ignore_errors=True)
+    for n in (o["id"] + ".json", o["id"] + ".kopie.json"):
+        if os.path.exists(f"{ZUSTAND}/netzordner/{n}"):
+            os.unlink(f"{ZUSTAND}/netzordner/{n}")
+    schreibe_orte()
+    aus({"geloescht": o["id"], "offen": offen, "puffer": puffer(o) if offen else ""})
+
+
+def b_ordner_pruefe(kennung):
+    o = ein_ordner(kennung)
+    if not da(o):
+        raise Fehler("Der Netzspeicher antwortet nicht. Ist er an und bist du im richtigen Netz?", "The storage does not answer. Is it on and are you on the right network?")
+    aus({"eintraege": len(rclone_liste(o, quelle(o), rclone_umwelt(o)))})
+
+
+def b_ordner_inhalt(kennung, unter=""):
+    """Unterordner zum Auswählen für die Offline-Kopie."""
+    o = ein_ordner(kennung)
+    unter = pruefe_pfad(unter)
+    if not da(o):
+        raise Fehler("Der Netzspeicher antwortet nicht. Ist er an und bist du im richtigen Netz?", "The storage does not answer. Is it on and are you on the right network?")
+    for n in rclone_liste(o, quelle(o, unter), rclone_umwelt(o), True)[:500]:
+        aus({"name": n, "pfad": f"{unter}/{n}" if unter else n})
+
+
+def b_ordner_schalte(kennung, an):
+    o = ein_ordner(kennung)
+    dienst = f"orchard-netzordner@{o['id']}.service"
+    if an == "1":
+        for p, paket in (("rclone", "rclone"), ("fusermount3", "fuse3")):
+            if not shutil.which(p):
+                raise Fehler(f"Dafür fehlt das Programm {p}. Installieren: sudo pacman -S {paket}", f"This needs the program {p}. Install it: sudo pacman -S {paket}")
+        merke_zustand(o["id"], "wartet")
+        systemctl("enable", dienst)
+        systemctl("restart", "--no-block", dienst)
+    else:
+        systemctl("disable", "--now", dienst, frist=30)
+    schreibe_orte()
+    aus({"an": an == "1"})
+
+
+def loese(pfad):
+    """Aushängen, ohne auf den Netzspeicher zu warten, und den leeren Ordner wegräumen."""
+    if eingehaengt(pfad):
+        try:
+            lauf(["fusermount3", "-u", "-z", "--", pfad], frist=8)
+        except Fehler:
+            pass
+    if not eingehaengt(pfad):
+        try:
+            os.rmdir(pfad)  # entfernt nur einen leeren Ordner
+        except OSError:
+            pass
+
+
+def b_ordner_laufen(kennung):
+    """Dienst: hängt den Ordner ein, solange der Netzspeicher da ist. Ist er weg, wird sofort ausgehängt, damit nichts hängt.
+    Den Ordner gibt es nur, solange er eingehängt ist. So landet nichts versehentlich auf der eigenen Platte."""
+    o = ein_ordner(kennung)
+    pfad = f"{NETZ}/{o['name']}"
+    ende = threading.Event()
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *_: ende.set())
+    kopie = None
+    warten = 15
+    while not ende.is_set():
+        kind = None
+        try:
+            if not da(o):
+                merke_zustand(o["id"], "wartet")
+                ende.wait(warten)
+                warten = min(120, warten * 2)
+                continue
+            umwelt = rclone_umwelt(o)
+            rclone_liste(o, quelle(o), umwelt)  # klärt Anmeldung und Pfad vor dem Einhängen
+            loese(pfad)
+            os.makedirs(NETZ, mode=0o700, exist_ok=True)
+            os.makedirs(pfad, mode=0o700, exist_ok=True)
+            if not eingehaengt(pfad) and os.listdir(pfad):
+                raise Fehler(f"In {pfad} liegen schon eigene Dateien. Bitte erst woanders hinlegen.", f"There are already files of yours in {pfad}. Please move them first.", "fest")
+            os.makedirs(PUFFER, mode=0o700, exist_ok=True)
+            konf = rclone_speicherdatei(umwelt)
+            kind = subprocess.Popen(
+                ["rclone", "mount", "netz:" + quelle(o), pfad, *KURZ, "--timeout", "8s", "--low-level-retries", "1", "--vfs-cache-mode", "full", "--vfs-cache-max-size", "2G", "--vfs-cache-min-free-space", "2G",
+                 "--vfs-cache-max-age", "168h", "--vfs-write-back", "3s", "--dir-cache-time", "60s", "--cache-dir", puffer(o), "--umask", "077",
+                 "--log-level", "ERROR"],
+                stdin=subprocess.DEVNULL, env=dict(os.environ, RCLONE_CONFIG=f"/proc/self/fd/{konf}"), pass_fds=(konf,), start_new_session=True)
+            os.close(konf)
+            for _ in range(60):
+                if eingehaengt(pfad) or kind.poll() is not None or ende.wait(0.25):
+                    break
+            if kind.poll() is not None or not eingehaengt(pfad):
+                if ende.is_set():
+                    break
+                raise Fehler("Einhängen hat nicht geklappt. Näheres: journalctl --user -u 'orchard-netzordner@*'", "Mounting failed. Details: journalctl --user -u 'orchard-netzordner@*'")
+            merke_zustand(o["id"], "verbunden")
+            warten, fehlt = 15, 0
+            while kind.poll() is None and fehlt < 2:
+                if kopie is None or kopie.poll() is not None:
+                    kopie = starte_kopie(o) or kopie
+                if ende.wait(5 if fehlt else 20):
+                    # Gerade Gespeichertes noch übertragen lassen. Was nicht fertig wird, bleibt im Puffer und kommt beim nächsten Mal dran.
+                    schluss = time.monotonic() + 15
+                    while time.monotonic() < schluss and kind.poll() is None and offen_im_puffer(o, time.time() - 3600):
+                        time.sleep(0.5)
+                    break
+                fehlt = 0 if da(o) else fehlt + 1
+            if kind.poll() is not None:
+                ende.wait(10)
+        except Fehler as f:
+            merke_zustand(o["id"], "fehler", f)
+            if f.art == "fest":  # nochmal probieren hilft nicht und könnte das Konto sperren
+                loese(pfad)
+                aus({"fehler": f.de, "error": f.en})
+                sys.exit(78)
+            ende.wait(60)
+        finally:
+            loese(pfad)
+            if kind is not None and kind.poll() is None:
+                kind.terminate()
+                try:
+                    kind.wait(8)
+                except subprocess.TimeoutExpired:
+                    kind.kill()
+                    kind.wait()
+            loese(pfad)
+    if kopie is not None and kopie.poll() is None:
+        kopie.terminate()
+    merke_zustand(o["id"], "")
+
+
+def starte_kopie(o):
+    """Frischt die Offline-Kopie von selbst auf: höchstens alle 12 Stunden und nur am Netzteil."""
+    frisch = next((x for x in ordner_liste() if x["id"] == o["id"]), o)
+    if not frisch.get("offline") or not frisch.get("auto") or not am_netzteil():
+        return None
+    z = kleiner_stand(f"{ZUSTAND}/netzordner/{o['id']}.kopie.json")
+    if time.time() - (zahl(z.get("versuch")) or 0) < 12 * 3600:
+        return None
+    return subprocess.Popen([sys.executable, os.path.realpath(__file__), "offline", o["id"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+def anzahl_dateien(pfad, grenze=200000):
+    n = 0
+    for _, _, d in os.walk(pfad):
+        n += len(d)
+        if n > grenze:
+            break
+    return n
+
+
+def b_offline(kennung, ja=""):
+    """Einseitige Kopie Netzspeicher → Laptop. Gelöscht wird hier nie: Was auf dem Netzspeicher fehlt oder neuer ist,
+    wandert nach ~/Netz-Offline/.aufbewahrt/. Bei leerem Netzspeicher oder auffällig vielen fehlenden Dateien passiert nichts."""
+    o = ein_ordner(kennung)
+    if not o.get("offline"):
+        raise Fehler("Wähle erst Ordner aus, die offline verfügbar sein sollen.", "First choose folders that should be available offline.")
+    stand = f"{ZUSTAND}/netzordner/{o['id']}.kopie.json"
+
+    def abbruch(*_):
+        raise Fehler("Abgebrochen. Was schon kopiert ist, bleibt.", "Cancelled. What has been copied stays.", "ende")
+
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, abbruch)
+    with Sperre("kopie-" + o["id"], 0):
+        alt = kleiner_stand(stand)
+        jetzt = int(time.time())
+        try:
+            if not da(o):
+                raise Fehler("Der Netzspeicher ist nicht da. Die Kopie bleibt, wie sie ist.", "The storage is not there. The copy stays as it is.")
+            umwelt = rclone_umwelt(o)
+            probleme = []
+            for i, unter in enumerate(o["offline"]):
+                try:
+                    kopiere(o, unter, umwelt, ja == "--ja", i, len(o["offline"]))
+                except Fehler as f:
+                    if f.art == "ende":
+                        raise
+                    probleme.append(Fehler(f"{unter}: {f.de}", f"{unter}: {f.en}", f.art))
+            if probleme:
+                raise Fehler("\n".join(p.de for p in probleme), "\n".join(p.en for p in probleme), "viele" if any(p.art == "viele" for p in probleme) else "")
+            schreibe(stand, {"zeit": jetzt, "versuch": jetzt, "fehler": "", "error": ""})
+        except Fehler as f:
+            schreibe(stand, {"zeit": alt.get("zeit", 0), "versuch": jetzt, "fehler": f.de, "error": f.en, "viele": f.art == "viele"})
+            raise
+        finally:
+            schreibe_orte()
+    aus({"zeit": jetzt})
+
+
+def kopiere(o, unter, umwelt, viele_ok, nr, gesamt):
+    ziel = f"{OFFLINE}/{o['name']}/{unter}"
+    weg = f"{OFFLINE}/.aufbewahrt/{o['name']}/{time.strftime('%Y-%m-%d_%H-%M-%S')}/{unter}"
+    vorhanden = anzahl_dateien(ziel)
+    # Vorprüfung: lesbar und nicht leer. Ein leerer Ordner ist fast immer eine nicht eingehängte Platte im Netzspeicher.
+    if not rclone_liste(o, quelle(o, unter), umwelt):
+        if vorhanden:
+            raise Fehler("Der Ordner ist auf dem Netzspeicher leer. Zur Sicherheit bleibt die Kopie unverändert.", "The folder is empty on the storage. To be safe the copy stays unchanged.")
+        return
+    os.makedirs(ziel, mode=0o700, exist_ok=True)
+    frei = lambda: shutil.disk_usage(ziel).free
+    if frei() < 1 << 30:
+        raise Fehler("Auf dem Laptop sind weniger als 1 GB frei.", "Less than 1 GB is free on this laptop.")
+    grenze = vorhanden if viele_ok else max(10, vorhanden // 5)
+    basis = ["netz:" + quelle(o, unter), ziel, *KURZ, "--max-delete", str(grenze), "--backup-dir", weg, "--create-empty-src-dirs=false"]
+
+    # Probelauf: zählt, was verschwinden würde, bevor irgendetwas bewegt wird.
+    code, text, fehl = lauf(["rclone", "sync", *basis, "--dry-run", "--use-json-log", "--log-level", "NOTICE", "--stats", "0"], frist=900, grenze=1 << 26, umwelt=umwelt)
+    wuerde = fehl.count('"skipped":"delete"') + fehl.count('"skipped":"move into backup dir"') + fehl.count('"skipped":"make backup"')
+    if "max-delete" in fehl or "max delete" in fehl or (not viele_ok and wuerde > grenze):
+        raise Fehler(f"Auf dem Netzspeicher fehlen mehr als {grenze} Dateien, die in der Kopie liegen, oder sie sind ganz anders. Es wurde nichts verändert.", f"More than {grenze} files of the copy are missing on the storage or completely different. Nothing was changed.", "viele")
+    if code != 0:
+        raise Fehler("Keine Antwort in der erlaubten Zeit.", "No answer in time.") if code is None else rclone_fehler(fehl, o)
+
+    p = subprocess.Popen(["rclone", "sync", *basis, "--delete-after", "--transfers", "2", "--checkers", "4", "--use-json-log", "--log-level", "NOTICE", "--stats", "1s", "--stats-log-level", "NOTICE"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=dict(os.environ, LC_ALL="C.UTF-8", **umwelt), start_new_session=True)
+    letzte = ""
+    try:
+        for z in p.stderr:
+            try:
+                m = json.loads(z)
+            except ValueError:
+                continue
+            s = m.get("stats")
+            if isinstance(s, dict):
+                aus({"ordner": unter, "nr": nr + 1, "von": gesamt, "bytes": s.get("bytes", 0), "bytes_gesamt": s.get("totalBytes", 0), "dateien": s.get("transfers", 0)})
+                if frei() < 700 << 20:
+                    raise Fehler("Angehalten: Auf dem Laptop ist fast kein Platz mehr.", "Stopped: this laptop is almost out of space.", "ende")
+            elif m.get("level") in ("error", "critical"):
+                letzte = str(m.get("msg", ""))[:500]
+        code = p.wait()
+    finally:
+        if p.poll() is None:
+            p.terminate()
+            p.wait()
+    if code != 0:
+        raise rclone_fehler(letzte, o)
+
+
+# ---------- Fernzugriff ----------
+
+FERN = LAUFZEIT + "/orchard-fernzugriff"
+FERN_DIENST = "orchard-fernzugriff.service"
+
+
+def fern_adressen():
+    """VPN zuerst, dann nur dieser Rechner, zuletzt das offene Netz (mit Warnung)."""
+    l = [{"adresse": "127.0.0.1", "art": "lokal", "geraet": "lo"}]
+    for s in schnittstellen():
+        if s["ipv4"] and s["art"] != "lokal":
+            l.append({"adresse": s["ipv4"], "art": "vpn" if s["art"] == "vpn" else "netz", "geraet": s["name"]})
+    return sorted(l, key=lambda a: ("vpn", "lokal", "netz").index(a["art"]))
+
+
+def fern_stand():
+    try:
+        aktiv = lauf(["systemctl", "--user", "is-active", FERN_DIENST], frist=5)[1].strip() in ("active", "activating")
+    except Fehler:
+        aktiv = False
+    s = kleiner_stand(FERN + "/stand.json") if aktiv else {}
+    return {"an": aktiv and bool(s), **s}
+
+
+def b_fern():
+    aus({**fern_stand(), "adressen": fern_adressen(), "fehlt": not shutil.which("wayvnc")})
+
+
+def fern_zugang(neu=False):
+    """Passwort und Zertifikat, beides nur in der verschlüsselten Ablage. Liefert (passwort, schlüssel+zertifikat)."""
+    passwort = "" if neu else geheim("lies", "fern-passwort").strip()
+    if not passwort:
+        zeichen = "abcdefghjkmnpqrstuvwxyz23456789"  # ohne leicht verwechselbare
+        passwort = "-".join("".join(secrets.choice(zeichen) for _ in range(4)) for _ in range(4))
+        geheim("setze", "fern-passwort", passwort)
+    pem = geheim("lies", "fern-zertifikat")
+    try:
+        gut = zertifikat_zeit(ssl.PEM_cert_to_DER_cert(pem[pem.index("-----BEGIN CERT"):]))[1] > time.time() + 7 * 86400
+    except (ValueError, IndexError):
+        gut = False
+    if not gut:
+        try:
+            code, pem, _ = lauf(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "825", "-subj", "/CN=orchard", "-keyout", "/dev/stdout", "-out", "/dev/stdout"], frist=15)
+        except Fehler:
+            code = 1
+        if code != 0 or "BEGIN CERT" not in pem:
+            raise Fehler("Das Zertifikat ließ sich nicht erstellen (openssl).", "The certificate could not be created (openssl).")
+        geheim("setze", "fern-zertifikat", pem)
+    return passwort, pem
+
+
+def b_fern_passwort(neu=""):
+    if neu == "--neu" and fern_stand()["an"]:
+        raise Fehler("Bitte den Fernzugriff erst ausschalten.", "Please switch remote access off first.")
+    aus({"passwort": fern_zugang(neu == "--neu")[0], "benutzer": "orchard"})
+
+
+def b_fern_an(adresse, minuten, steuern, ja=""):
+    if not shutil.which("wayvnc"):
+        raise Fehler("Dafür fehlt das Programm wayvnc. Installieren: sudo pacman -S wayvnc", "This needs the program wayvnc. Install it: sudo pacman -S wayvnc")
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        raise Fehler("Das geht nur im laufenden Desktop.", "This only works in the running desktop.")
+    a = next((x for x in fern_adressen() if x["adresse"] == adresse), None)
+    if not a:
+        raise Fehler("Diese Adresse gehört gerade nicht zu diesem Rechner.", "This address does not belong to this computer right now.")
+    if a["art"] == "netz" and ja != "--ja":
+        raise Fehler("Im offenen Netz nur mit Bestätigung.", "On the open network only with confirmation.")
+    n = max(1, min(720, int(zahl(minuten) or 30)))
+    fern_zugang()
+    lauf(["systemctl", "--user", "stop", FERN_DIENST], frist=12)
+    lauf(["systemctl", "--user", "reset-failed", FERN_DIENST], frist=5)
+    # Die Zeit misst systemd: Der Zugang geht auch dann zu, wenn das Fenster längst geschlossen ist.
+    umwelt = [f"--setenv={k}={os.environ[k]}" for k in ("WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "ORCHARD_LANG", "PATH") if os.environ.get(k)]
+    code, _, _ = lauf(["systemd-run", "--user", "--quiet", "--collect", "--unit=" + FERN_DIENST, f"--property=RuntimeMaxSec={n * 60}", "--property=TimeoutStopSec=5",
+                       "--property=RuntimeDirectory=orchard-fernzugriff", "--property=RuntimeDirectoryMode=0700", *umwelt,
+                       sys.executable, os.path.realpath(__file__), "fern-laufen", adresse, str(n), "1" if steuern == "1" else "0"], frist=12)
+    if code != 0:
+        raise Fehler("Der Fernzugriff ließ sich nicht starten.", "Remote access could not be started.")
+    for _ in range(40):
+        s = fern_stand()
+        if s["an"]:
+            return aus(s)
+        time.sleep(0.25)
+    lauf(["systemctl", "--user", "stop", FERN_DIENST], frist=12)
+    raise Fehler("Der Fernzugriff ist nicht gestartet. Ist der Port 5900 schon belegt?", "Remote access did not start. Is port 5900 already in use?")
+
+
+def b_fern_aus():
+    lauf(["systemctl", "--user", "stop", FERN_DIENST], frist=12)
+    aus({"an": False})
+
+
+def b_fern_laufen(adresse, minuten, steuern):
+    """Dienst hinter dem Fernzugriff: wayvnc mit Anmeldung und Verschlüsselung, Mitteilung bei jeder Verbindung."""
+    de = deutsch()
+    passwort, pem = fern_zugang()
+    os.makedirs(FERN, mode=0o700, exist_ok=True)
+    schreibe(FERN + "/tls.pem", pem)  # liegt nur im Arbeitsspeicher und verschwindet mit dem Dienst
+    def hypr(*a):
+        try:
+            return json.loads(lauf(["hyprctl", "-j", *a], frist=4)[1])
+        except (Fehler, ValueError):
+            return None
+    schirm = next((m["name"] for m in hypr("monitors") or [] if m.get("focused")), "")
+    tastatur = next((k for k in (hypr("devices") or {}).get("keyboards", []) if k.get("main")), {})
+    konf = f"enable_auth=true\nusername=orchard\npassword={passwort}\nprivate_key_file={FERN}/tls.pem\ncertificate_file={FERN}/tls.pem\n"
+    for k, w in (("xkb_layout", tastatur.get("layout", "").split(",")[0]), ("xkb_variant", tastatur.get("variant", "").split(",")[0])):
+        if re.fullmatch(r"[a-z0-9_-]+", w):
+            konf += f"{k}={w}\n"
+    # Die Einstellungen samt Passwort kommen über stdin, nie als Argument oder Datei.
+    p = subprocess.Popen(["wayvnc", "-C", "/dev/stdin", "-S", FERN + "/ctl", "-f", "20", "-n", "Orchard", *(["-o", schirm] if schirm else []), *([] if steuern == "1" else ["-d"]), adresse, "5900"], stdin=subprocess.PIPE)
+    signal.signal(signal.SIGTERM, lambda *_: p.terminate())
+    p.stdin.write(konf.encode())
+    p.stdin.close()
+    for _ in range(30):
+        if p.poll() is not None:
+            sys.exit(1)
+        try:
+            socket.create_connection((adresse, 5900), timeout=1).close()
+            break
+        except OSError:
+            time.sleep(0.2)
+    else:
+        p.terminate()
+        sys.exit(1)
+    os.unlink(FERN + "/tls.pem")  # schon gelesen, wird nicht mehr gebraucht
+    bis = int(time.time()) + int(minuten) * 60
+    stand = {"adresse": adresse, "port": 5900, "bis": bis, "steuern": steuern == "1", "verbunden": 0,
+             "fingerabdruck": hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem[pem.index("-----BEGIN CERT"):])).hexdigest()}
+    schreibe(FERN + "/stand.json", stand)
+    melde("Fernzugriff ist an" if de else "Remote access is on", (f"Bis {time.strftime('%H:%M', time.localtime(bis))} Uhr auf {adresse}" if de else f"Until {time.strftime('%H:%M', time.localtime(bis))} on {adresse}"))
+
+    def lausche():
+        try:
+            e = subprocess.Popen(["wayvncctl", "-S", FERN + "/ctl", "-j", "event-receive"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        except OSError:
+            return
+        for z in e.stdout:
+            try:
+                m = json.loads(z)
+            except ValueError:
+                continue
+            art, n = m.get("method"), (m.get("params") or {}).get("connection_count")
+            if art in ("client-connected", "client-disconnected") and isinstance(n, int):
+                stand["verbunden"] = n
+                schreibe(FERN + "/stand.json", stand)
+                if art == "client-connected":
+                    # Ein schlafender Bildschirm liefert nur Grau.
+                    lauf(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "on" })'], frist=4)
+                    melde("Jemand sieht deinen Bildschirm" if de else "Someone is viewing your screen", sauber((m.get("params") or {}).get("address") or "", 80), True)
+
+    threading.Thread(target=lausche, daemon=True).start()
+    p.wait()
+    melde("Fernzugriff ist aus" if de else "Remote access is off", "")
+
+
+# ---------- Aufruf ----------
+
+BEFEHLE = {
+    "arten": b_arten, "liste": b_liste, "speichere": b_speichere, "loesche": b_loesche, "zertifikat": b_zertifikat,
+    "pruefe": b_pruefe, "waechter": b_waechter, "abgleich": b_abgleich, "aktion": b_aktion,
+    "netz": b_netz, "verbindungen": b_verbindungen, "ports": b_ports, "nachbarn": b_nachbarn, "nachbar": b_nachbar, "scan": b_scan, "latenz": b_latenz,
+    "ordner": b_ordner, "ordner-speichere": b_ordner_speichere, "ordner-loesche": b_ordner_loesche, "ordner-pruefe": b_ordner_pruefe,
+    "ordner-inhalt": b_ordner_inhalt, "ordner-schalte": b_ordner_schalte, "ordner-laufen": b_ordner_laufen, "offline": b_offline,
+    "fern": b_fern, "fern-passwort": b_fern_passwort, "fern-an": b_fern_an, "fern-aus": b_fern_aus, "fern-laufen": b_fern_laufen,
+}
+
+
+def haupt(arg):
+    os.umask(0o077)
+    b = BEFEHLE.get(arg[0]) if arg else None
+    n = b.__code__.co_argcount if b else 0
+    mindestens = n - len(b.__defaults__ or ()) if b else 0
+    if not b or (len(arg) - 1 < mindestens) or (len(arg) - 1 > n and not b.__code__.co_flags & 4):
+        aus({"fehler": "Aufruf: orchard-infra " + "|".join(BEFEHLE), "error": "Usage: orchard-infra " + "|".join(BEFEHLE)})
+        return 1
+    try:
+        b(*arg[1:])
+        return 0
+    except Fehler as f:
+        aus({"fehler": f.de, "error": f.en, **({"art": f.art} if f.art == "viele" else {})})
+    except BrokenPipeError:
+        pass
+    except Exception as e:
+        # Nur die Art des Fehlers: Im Text könnten Adressen oder Zugangsdaten stehen.
+        aus({"fehler": f"Unerwarteter Fehler ({type(e).__name__}).", "error": f"Unexpected error ({type(e).__name__})."})
+    return 1
+
+
+if __name__ == "__main__":
+    code = haupt(sys.argv[1:])
+    try:
+        sys.stdout.flush()
+    except OSError:
+        pass
+    os._exit(code)  # nicht auf hängende Fäden warten

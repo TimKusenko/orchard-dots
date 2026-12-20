@@ -41,6 +41,12 @@ libarchive
 glib2
 typst
 openssh
+openssl
+rclone
+fuse3
+wayvnc
+iputils
+iproute2
 bubblewrap
 # Schriften und Symbole
 inter-font

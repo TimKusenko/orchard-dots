@@ -104,7 +104,16 @@ assert_eq "eigene.lua bleibt" "-- meins" "$(cat "$H/.config/orchard/eigene.lua")
 assert_eq "Einstellungen bleiben" '{"leiste":{"an":false}}' "$(cat "$H/.config/orchard/einstellungen.json")"
 assert_not_file "$H/.config/quickshell/orchard/verwaist.qml"
 assert_eq "vorheriger Login bleibt gemerkt" keiner "$(cat "$W/etc/orchard-login/vorher")"
+assert_file "$H/.config/systemd/user/orchard-waechter.timer"
+# Die Start-Auswahl muss zurückgestellt werden, solange ihr Skript noch da ist.
+mkdir -p "$W/etc/orchard-start" "$H/.local/share/orchard"
+touch "$W/etc/orchard-start/aktiv" "$H/.local/share/orchard/geschaeft.db"
+echo 'echo "startmenue $*" >>"$LOG"' >"$H/.local/bin/orchard-startmenue"
 lauf uninstall.sh --ja
+assert_eq "Start-Auswahl wird zurückgestellt" 1 "$(grep -c '^startmenue zurueck --ja' "$LOG")"
+assert_eq "Dienste werden ausgeschaltet" 1 "$(grep -c 'systemctl --user disable --now orchard-waechter.timer' "$LOG")"
+assert_eq "keine Dienstdateien übrig" "" "$(find "$H/.config/systemd" -name 'orchard-*')"
+assert_file "$H/.local/share/orchard/geschaeft.db"
 assert_eq "entfernen geht" 0 "$RC"
 assert_not_file "$H/.config/quickshell/orchard"
 assert_not_file "$H/.local/bin/orchard-start"

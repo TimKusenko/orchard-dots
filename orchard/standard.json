@@ -18,6 +18,8 @@
   "dateien": { "ansicht": "symbole", "versteckt": false, "sortierung": "name", "absteigend": false, "symbolGroesse": 80, "vorschaubilder": true },
   "terminal": { "schrift": "JetBrainsMono Nerd Font", "schriftGroesse": 12, "zeilenhoehe": 100, "farben": "orchard", "deckkraft": 100, "weichzeichnen": true, "innenabstand": 10, "zeiger": "strich", "blinken": false, "reiter": "oben", "reiterStil": "schlicht", "verlauf": 5000, "glocke": false, "auswahlKopiert": false, "begruessung": "aus", "shell": "" },
   "assistent": { "an": false, "anbieter": "", "ordner": [] },
+  "infrastruktur": { "an": false, "waechter": true, "minuten": 5, "nurNetzteil": true, "platteProzent": 90, "tlsTage": 14, "temperatur": 85, "akkuProzent": 15, "internetZiel": "ping.archlinux.org" },
+  "fernzugriff": { "minuten": 30, "steuern": true },
   "geschaeft": { "an": false },
   "sperre": { "an": true, "nachMinuten": 10, "beimZuklappen": true, "musik": true },
   "energie": { "bildschirmAusMinuten": 12, "schlafMinuten": 30, "schlafNurAkku": true, "nachtWaerme": 4200 }

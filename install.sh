@@ -325,6 +325,10 @@ done
 mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
 cp "$REPO"/menue/*.desktop "$HOME/.local/share/applications/"
 cp "$REPO"/menue/symbole/*.svg "$HOME/.local/share/icons/hicolor/scalable/apps/"
+# Nur die Vorlagen; eingeschaltet werden die Dienste erst in der Infrastruktur-App.
+mkdir -p "$HOME/.config/systemd/user"
+cp "$REPO"/systemd/orchard-* "$HOME/.config/systemd/user/"
+if command -v systemctl >/dev/null 2>&1; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
 if [ ! -e "$KONF/orchard/eigene.lua" ]; then
   msg "-- Eigene Anweisungen für Hyprland. Orchard überschreibt diese Datei nie.
 -- Beispiel: hl.bind(\"SUPER + G\", hl.dsp.exec_cmd(\"gimp\"))" \

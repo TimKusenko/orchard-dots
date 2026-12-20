@@ -1,0 +1,10 @@
+# Schaltet die Infrastruktur-App ein und aus. Den Abstand legt sie in orchard-waechter.timer.d/abstand.conf ab.
+[Unit]
+Description=Orchard: Geräte regelmäßig prüfen
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

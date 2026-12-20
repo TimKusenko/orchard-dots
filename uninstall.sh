@@ -62,13 +62,23 @@ if [ "$JA" -eq 0 ]; then
   esac
 fi
 
+# Dienste der Infrastruktur anhalten, solange der Helfer noch da ist: Er hängt Netzordner sauber aus.
+EINHEITEN="$HOME/.config/systemd/user"
+if command -v systemctl >/dev/null 2>&1; then
+  for e in orchard-waechter.timer orchard-fernzugriff.service "$EINHEITEN"/default.target.wants/orchard-netzordner@*.service; do
+    systemctl --user disable --now "${e##*/}" >/dev/null 2>&1 || true
+  done
+fi
+rm -f "$EINHEITEN"/orchard-*.service "$EINHEITEN"/orchard-*.timer "$EINHEITEN"/*.wants/orchard-*
+rm -rf "$EINHEITEN/orchard-waechter.timer.d"
+if command -v systemctl >/dev/null 2>&1; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
 (umask 077 && mkdir -p "$WEG/.config/quickshell")
 for f in .config/hypr .config/orchard .config/quickshell/orchard; do
   if [ -e "$HOME/$f" ] || [ -L "$HOME/$f" ]; then mv "$HOME/$f" "$WEG/$f"; fi
 done
 # Zuerst die Start-Auswahl: Danach fehlt das Skript, das den Rückweg kennt.
 if [ -f "$W/etc/orchard-start/aktiv" ]; then
-  bash "$(dirname "${BASH_SOURCE[0]}")/bin/orchard-startmenue" zurueck --ja ||
+  bash "$HOME/.local/bin/orchard-startmenue" zurueck --ja ||
     msg "Hinweis: Die Start-Auswahl ließ sich nicht zurückstellen. Siehe docs/startmenue.md." "Note: the boot menu could not be restored. See docs/startmenue.md."
 fi
 rm -rf "$HOME/.cache/orchard/geschaeft"
@@ -79,7 +89,7 @@ if [ -e "$HOME/.local/share/orchard/geschaeft.db" ]; then
   msg "Deine Geschäftsdaten bleiben in ~/.local/share/orchard (geschaeft.db und geschaeft/). Rechnungen musst du jahrelang aufbewahren." "Your business data stays in ~/.local/share/orchard (geschaeft.db and geschaeft/). Invoices must be kept for years."
 fi
 if [ -e "$HOME/.local/share/orchard/cyber" ]; then
-  msg "Der Cyber-Container bleibt. Löschen mit: bash bin/orchard-cyber entfernen" "The cyber container stays. To delete it: bash bin/orchard-cyber remove"
+  msg "Der Cyber-Container bleibt. Löschen mit: distrobox rm orchard-cyber" "The security lab container stays. To delete it: distrobox rm orchard-cyber"
 fi
 rm -f "$HOME"/.local/bin/orchard-* "$HOME"/.local/share/applications/orchard-*.desktop "$HOME"/.local/share/icons/hicolor/scalable/apps/orchard-*.svg
 for alt in ${ALT[@]+"${ALT[@]}"}; do

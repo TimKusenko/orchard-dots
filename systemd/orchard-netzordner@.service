@@ -1,0 +1,19 @@
+# Hängt einen Netzordner unter ~/Netz ein, solange der Netzspeicher da ist. Schaltet die Infrastruktur-App ein und aus.
+[Unit]
+Description=Orchard: Netzordner %i
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/orchard-infra ordner-laufen %i
+Restart=on-failure
+RestartSec=60
+# 78: falsches Passwort oder unbekanntes Gerät. Da hilft kein Wiederholen.
+RestartPreventExitStatus=78
+# Erst den Helfer beenden; er hängt aus und lässt rclone in Ruhe zu Ende schreiben.
+KillMode=mixed
+TimeoutStopSec=25
+Nice=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

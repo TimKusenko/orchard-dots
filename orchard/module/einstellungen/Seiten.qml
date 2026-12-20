@@ -121,6 +121,9 @@ Singleton {
             { w: "assistent.an", art: "schalter", de: "Assistent einschalten", en: "Turn on the assistant", hde: "Chat mit einer KI deiner Wahl. Handelt nur, wenn du jedes Mal zustimmst. Anbieter und Ordner stellst du in der App ein.", hen: "Chat with an AI of your choice. Acts only when you agree each time. Providers and folders are set in the app." }] },
         { id: "geschaeft", symbol: "storefront", de: "Geschäft", en: "Business", gruppe: "geschaeft", punkte: [
             { w: "geschaeft.an", art: "schalter", de: "Geschäft einschalten", en: "Turn on Business", hde: "Kunden, Angebote, Rechnungen, Ausgaben und Wartung. Alles bleibt auf diesem Gerät. Ausschalten löscht nichts.", hen: "Customers, quotes, invoices, expenses and maintenance. Everything stays on this device. Turning it off deletes nothing." }] },
+        { id: "infrastruktur", symbol: "dns", de: "Infrastruktur", en: "Infrastructure", gruppe: "infrastruktur", punkte: [
+            { w: "infrastruktur.nurNetzteil", art: "schalter", de: "Geräte nur am Netzteil prüfen", en: "Check devices only on mains power", hde: "Ein- und ausgeschaltet wird die Infrastruktur in ihrer App.", hen: "Infrastructure is turned on and off in its app." },
+            { w: "infrastruktur.internetZiel", art: "text", de: "Adresse für die Internetmessung", en: "Address for the internet measurement" }] },
         { id: "tasten", symbol: "keyboard", de: "Tasten", en: "Keyboard shortcuts", gruppe: "", punkte: [{ art: "tasten", de: "Tasten", en: "Keyboard shortcuts" }] },
         { id: "system", symbol: "build", de: "System", en: "System", gruppe: "", punkte: [
             { art: "befehl", befehl: ["orchard-programme"], knopf: ["Auswählen", "Choose"], de: "Programme installieren", en: "Install apps", hde: "Browser, Chat, Büro, Medien und mehr zum Ankreuzen.", hen: "Browsers, chat, office, media and more to tick." },

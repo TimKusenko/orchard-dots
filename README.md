@@ -76,7 +76,7 @@ With the one-line command, put `install.sh` before the options: `bash -c "$(curl
 | `Super + I` | Settings |
 | `Super + L` | Lock |
 | `Super + Enter` | Terminal |
-| `Super + C` / `Super + G` | Assistant / Business |
+| `Super + C` / `N` / `G` | Assistant / infrastructure / business |
 | `Super + E` / `Super + B` | Files / browser |
 | `Super + Q` / `F` / `V` | Close / fullscreen / float |
 | `Super + 1` … `9` | Workspace |

@@ -76,7 +76,7 @@ Beim Einzeiler gehört `install.sh` vor die Optionen: `bash -c "$(curl …)" ins
 | `Super + I` | Einstellungen |
 | `Super + L` | Sperren |
 | `Super + Enter` | Terminal |
-| `Super + C` / `Super + G` | Assistent / Geschäft |
+| `Super + C` / `N` / `G` | Assistent / Infrastruktur / Geschäft |
 | `Super + E` / `Super + B` | Dateien / Browser |
 | `Super + Q` / `F` / `V` | Schließen / Vollbild / schweben |
 | `Super + 1` … `9` | Arbeitsfläche |
