@@ -14,11 +14,26 @@ Orchard ist ein kompletter Desktop für Arch Linux: eine eigene Oberfläche, von
 - **Schnellzugriff** für WLAN mit Passworteingabe, Bluetooth, Ton, Helligkeit, Nachtlicht, Nicht stören, Wach bleiben und Musik
 - **Suche** für Programme, offene Fenster, Dateien, Emojis und Rechnungen
 - **Bildauswahl** mit zehn Übergängen; die Akzentfarbe kommt aus dem Bild
+- **Übersicht und Widgets**: Uhr, Wetter, Kalender, Musik, System, Notizen, Timer, Akku und deine Geräte
+- **Alle Programme** auf einen Blick
 - **Login und Sperre** im gleichen Aussehen, mit Text-Login als Rückfall
 - **Mitteilungen**, Anzeige für Lautstärke und Helligkeit, Menü zum Ausschalten und Passwort-Abfrage für Admin-Rechte
 - **Einstellungen**, in denen sich all das ändern oder abschalten lässt, auch Tastenkürzel und vier Arten von Flächen: Schlicht, Weich, Glas und Glas Plus
 
 Deutsch und Englisch richten sich nach der Sprache des Systems.
+
+### Orchards eigene Programme
+
+- **Dateien**: Reiter, Lesezeichen, Vorschau, Papierkorb, Archive, Ziehen und Ablegen. Überschreibt nie ohne Frage.
+- **Terminal-Einstellungen** für kitty: zehn Farbschemata, Schrift, Deckkraft, Reiter
+- **Assistent** *(anfangs aus)*: spricht mit OpenAI, Ollama, MLX oder jedem passenden Server, dazu mit Claude Code und Codex. Er kann dein System und freigegebene Ordner ansehen. Vor jeder Änderung fragt er.
+- **Infrastruktur** *(anfangs aus)*: Server, NAS, Dienste, Netzordner, Handy und Tablet in einer Ansicht, mit Warnungen
+- **Geschäft** *(anfangs aus)*: Kunden, Angebote, Rechnungen als PDF, Ausgaben und die Wartung von Servern und Kundenseiten. Für Deutschland gemacht; noch ohne E-Rechnung (XRechnung, ZUGFeRD) und keine Steuerberatung.
+
+### Auf Wunsch
+
+- [Eine passende Start-Auswahl](docs/startmenue.md) für GRUB, systemd-boot oder Limine, mit Rückweg
+- [Eine Cyber-Umgebung](docs/cyber.md) mit BlackArch-Werkzeugen im Container, zum Lernen und für erlaubte Tests
 
 ## Installation
 
@@ -54,11 +69,14 @@ Beim Einzeiler gehört `install.sh` vor die Optionen: `bash -c "$(curl …)" ins
 | Taste | Wirkung |
 |-------|---------|
 | `Super + Leertaste` | Suche |
+| `Super + D` | Alle Programme |
+| `Super + O` | Übersicht |
 | `Super + A` | Schnellzugriff |
 | `Super + W` | Hintergrundbilder |
 | `Super + I` | Einstellungen |
 | `Super + L` | Sperren |
 | `Super + Enter` | Terminal |
+| `Super + C` / `Super + G` | Assistent / Geschäft |
 | `Super + E` / `Super + B` | Dateien / Browser |
 | `Super + Q` / `F` / `V` | Schließen / Vollbild / schweben |
 | `Super + 1` … `9` | Arbeitsfläche |
@@ -82,7 +100,7 @@ Die Einstellungen stehen in `~/.config/orchard/einstellungen.json`. Du kannst di
 
 Neu und noch jung. Installation, Umstieg, Login, Sperre und alle Flächen sind in einer virtuellen Maschine mit aktuellem Arch getestet. WLAN, Bluetooth, Akku, Helligkeit, Ton und Schlafen brauchen echte Geräte und sind noch nicht geprüft. In der virtuellen Maschine belegt das ganze System nach dem Anmelden rund 600 MB Arbeitsspeicher.
 
-Als Nächstes geplant: eine Übersicht mit Widgets, eine Ansicht aller Programme, ein eigener Dateimanager, ein Assistent und ein Blick auf die eigenen Server.
+Assistent, Infrastruktur und Geschäft sind mit Attrappen getestet, nicht mit bezahlten Diensten oder echten Servern. Die Cyber-Umgebung und die Start-Auswahl liefen noch nicht auf echter Hardware. Halte beim Einrichten der Start-Auswahl einen Arch-USB-Stick bereit.
 
 ## Mitmachen
 

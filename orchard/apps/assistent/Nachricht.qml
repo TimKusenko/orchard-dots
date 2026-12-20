@@ -1,0 +1,300 @@
+import QtQuick
+import Quickshell
+import qs.dienste
+import qs.bausteine
+import "markdown.js" as Markdown
+
+// Eine Zeile im Verlauf: Frage, Antwort oder benutztes Werkzeug.
+Item {
+    id: wurzel
+
+    required property string rolle
+    required property string text
+    required property string name
+    required property string was
+    required property string stand
+    required property string anbieter
+    required property string modell
+    required property bool lokal
+    required property bool abgebrochen
+    required property bool live
+    property bool offen: false
+    signal verweis(string kodiert)
+
+    readonly property var stil: ({
+            akzent: String(Optik.akzent),
+            mono: "JetBrainsMono Nerd Font",
+            grund: Optik.dunkel ? "#2b2d33" : "#e3e4e9"
+        })
+    readonly property var bloecke: rolle === "assistent" ? Markdown.bloecke(text, stil) : []
+
+    function kopiere(t) {
+        Quickshell.clipboardText = t;
+    }
+
+    implicitHeight: (rolle === "nutzer" ? frage.height : rolle === "werkzeug" ? werkzeug.height : antwort.height) + 14
+    height: implicitHeight
+
+    // Frage
+    Rectangle {
+        id: frage
+        visible: wurzel.rolle === "nutzer"
+        anchors.right: parent.right
+        width: Math.min(frageText.implicitWidth + 28, parent.width * 0.82)
+        height: visible ? frageText.contentHeight + 20 : 0
+        radius: Math.min(18, Optik.rundung)
+        color: Qt.alpha(Optik.akzent, Optik.dunkel ? 0.24 : 0.18)
+        TextEdit {
+            id: frageText
+            x: 14
+            y: 10
+            width: parent.width - 28
+            text: wurzel.rolle === "nutzer" ? wurzel.text : ""
+            textFormat: TextEdit.PlainText
+            wrapMode: TextEdit.Wrap
+            readOnly: true
+            selectByMouse: true
+            color: Optik.text
+            selectionColor: Optik.akzent
+            selectedTextColor: Optik.aufAkzent
+            font.family: Optik.schrift
+            font.pixelSize: Optik.gross + 1
+        }
+    }
+
+    // Werkzeug
+    Rectangle {
+        id: werkzeug
+        visible: wurzel.rolle === "werkzeug"
+        width: parent.width
+        height: visible ? 32 + (wurzel.offen ? ergebnis.height + 12 : 0) : 0
+        radius: 10
+        color: Optik.erhoben
+        clip: true
+        Symbol {
+            x: 10
+            width: 20
+            height: 32
+            name: wurzel.stand === "ok" ? "check_circle" : wurzel.stand === "abgelehnt" ? "block" : wurzel.stand === "gesperrt" ? "lock" : "error"
+            groesse: 16
+            color: wurzel.stand === "ok" ? Optik.gut : wurzel.stand === "fehler" ? Optik.warnung : Optik.leise
+        }
+        Schrift {
+            x: 38
+            width: parent.width - 80
+            height: 32
+            text: Werkzeuge.name(wurzel.name) + (wurzel.was !== "" ? "  " + wurzel.was : "") + (wurzel.stand === "abgelehnt" ? Sprache.t("  (abgelehnt)", "  (declined)") : wurzel.stand === "gesperrt" ? Sprache.t("  (gesperrt)", "  (blocked)") : "")
+            font.family: wurzel.stil.mono
+            groesse: Optik.klein
+            leise: true
+        }
+        Symbol {
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            height: 32
+            name: wurzel.offen ? "expand_less" : "expand_more"
+            color: Optik.leise
+        }
+        MouseArea {
+            width: parent.width
+            height: 32
+            onClicked: wurzel.offen = !wurzel.offen
+        }
+        Schrift {
+            id: ergebnis
+            x: 12
+            y: 34
+            width: parent.width - 24
+            visible: wurzel.offen
+            text: wurzel.offen ? wurzel.text.slice(0, 6000) : ""
+            wrapMode: Text.WrapAnywhere
+            elide: Text.ElideNone
+            font.family: wurzel.stil.mono
+            groesse: Optik.klein
+        }
+    }
+
+    // Antwort
+    Column {
+        id: antwort
+        visible: wurzel.rolle === "assistent"
+        width: parent.width
+        spacing: 10
+        Repeater {
+            // Nur die Anzahl: Beim Streamen bleiben fertige Blöcke so stehen.
+            model: wurzel.bloecke.length
+            Loader {
+                id: halter
+                required property int index
+                readonly property var block: wurzel.bloecke[index] ?? ({ art: "" })
+                readonly property string art: block.art
+                width: antwort.width
+                sourceComponent: art === "code" ? code : art === "liste" ? liste : art === "linie" ? linie : art === "zitat" ? zitat : art === "" ? null : absatz
+                Component {
+                    id: absatz
+                    Fliess {
+                        width: halter.width
+                        text: halter.block.html ?? ""
+                        groesse: halter.art === "titel" ? Optik.gross + [10, 7, 4, 3, 2, 2][(halter.block.ebene ?? 1) - 1] : Optik.gross + 1
+                        font.weight: halter.art === "titel" ? Font.Bold : Font.Normal
+                    }
+                }
+                Component {
+                    id: zitat
+                    Item {
+                        width: halter.width
+                        implicitHeight: zitatText.implicitHeight
+                        Rectangle {
+                            width: 3
+                            height: parent.height
+                            radius: 2
+                            color: Optik.akzent
+                        }
+                        Fliess {
+                            id: zitatText
+                            x: 14
+                            width: parent.width - 14
+                            leise: true
+                            text: halter.block.html ?? ""
+                        }
+                    }
+                }
+                Component {
+                    id: linie
+                    Rectangle {
+                        width: halter.width
+                        implicitHeight: 1
+                        color: Optik.linie
+                    }
+                }
+                Component {
+                    id: liste
+                    Column {
+                        id: punkte
+                        width: halter.width
+                        spacing: 5
+                        Repeater {
+                            model: halter.block.punkte?.length ?? 0
+                            Item {
+                                id: punkt
+                                required property int index
+                                readonly property var p: halter.block.punkte?.[index] ?? ({ ebene: 0, marke: "", html: "" })
+                                width: punkte.width
+                                implicitHeight: punktText.implicitHeight
+                                Fliess {
+                                    id: marke
+                                    x: punkt.p.ebene * 18
+                                    width: Math.max(20, implicitWidth + 6)
+                                    text: punkt.p.marke
+                                    leise: true
+                                }
+                                Fliess {
+                                    id: punktText
+                                    anchors.left: marke.right
+                                    anchors.right: parent.right
+                                    text: punkt.p.html
+                                }
+                            }
+                        }
+                    }
+                }
+                Component {
+                    id: code
+                    Rectangle {
+                        width: halter.width
+                        implicitHeight: quelltext.implicitHeight + 46
+                        radius: 10
+                        color: Optik.dunkel ? Qt.rgba(0, 0, 0, 0.32) : Qt.rgba(0, 0, 0, 0.055)
+                        Schrift {
+                            x: 12
+                            height: 32
+                            text: halter.block.sprache || "Text"
+                            groesse: Optik.klein
+                            leise: true
+                        }
+                        Kopie {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            y: 3
+                            onGedrueckt: wurzel.kopiere(halter.block.text)
+                        }
+                        Flickable {
+                            x: 12
+                            y: 34
+                            width: parent.width - 24
+                            height: quelltext.implicitHeight
+                            contentWidth: quelltext.implicitWidth
+                            clip: true
+                            flickableDirection: Flickable.HorizontalFlick
+                            boundsBehavior: Flickable.StopAtBounds
+                            TextEdit {
+                                id: quelltext
+                                text: halter.block.text ?? ""
+                                textFormat: TextEdit.PlainText
+                                readOnly: true
+                                selectByMouse: true
+                                color: Optik.text
+                                selectionColor: Optik.akzent
+                                selectedTextColor: Optik.aufAkzent
+                                font.family: wurzel.stil.mono
+                                font.features: ({ calt: 0, liga: 0 }) // sonst verschmilzt „--" zu einem Strich
+                                font.pixelSize: Optik.gross
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row {
+            spacing: 8
+            visible: !wurzel.live
+            Plakette {
+                anchors.verticalCenter: parent.verticalCenter
+                lokal: wurzel.lokal
+            }
+            Schrift {
+                anchors.verticalCenter: parent.verticalCenter
+                text: wurzel.anbieter + (wurzel.modell !== "" ? " · " + wurzel.modell : "") + (wurzel.abgebrochen ? Sprache.t(" · abgebrochen", " · stopped") : "")
+                groesse: Optik.klein
+                leise: true
+            }
+            Kopie {
+                onGedrueckt: wurzel.kopiere(wurzel.text)
+            }
+        }
+    }
+
+    component Fliess: Text {
+        property bool leise: false
+        property int groesse: Optik.gross + 1
+        textFormat: Text.RichText // nur Tags aus markdown.js
+        wrapMode: Text.Wrap
+        color: leise ? Optik.leise : Optik.text
+        font.family: Optik.schrift
+        font.pixelSize: groesse
+        lineHeight: 1.2
+        onLinkActivated: ziel => wurzel.verweis(ziel)
+        HoverHandler {
+            enabled: parent.hoveredLink !== ""
+            cursorShape: Qt.PointingHandCursor
+        }
+    }
+    component Kopie: Knopf {
+        id: kopie
+        property bool fertig: false
+        implicitHeight: 26
+        flach: true
+        symbol: fertig ? "check" : "content_copy"
+        symbolGroesse: 15
+        Accessible.name: Sprache.t("Kopieren", "Copy")
+        onGedrueckt: {
+            fertig = true;
+            zurueck.restart();
+        }
+        Timer {
+            id: zurueck
+            interval: 1500
+            onTriggered: kopie.fertig = false
+        }
+    }
+}

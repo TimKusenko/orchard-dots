@@ -117,6 +117,8 @@ Singleton {
             { w: "terminal.glocke", art: "schalter", de: "Signalton", en: "Bell" },
             { w: "terminal.begruessung", art: "wahl", werte: [["aus", "Aus", "Off"], ["info", "Systemübersicht", "System overview"]], de: "Begrüßung", en: "Greeting", hde: "Die Übersicht braucht fastfetch: sudo pacman -S fastfetch", hen: "The overview needs fastfetch: sudo pacman -S fastfetch" },
             { w: "terminal.shell", art: "text", de: "Eigene Shell", en: "Custom shell", hde: "Voller Pfad, zum Beispiel /usr/bin/fish. Leer: die des Systems.", hen: "Full path, such as /usr/bin/fish. Empty: the system’s own." }] },
+        { id: "assistent", symbol: "forum", de: "Assistent", en: "Assistant", gruppe: "assistent", punkte: [
+            { w: "assistent.an", art: "schalter", de: "Assistent einschalten", en: "Turn on the assistant", hde: "Chat mit einer KI deiner Wahl. Handelt nur, wenn du jedes Mal zustimmst. Anbieter und Ordner stellst du in der App ein.", hen: "Chat with an AI of your choice. Acts only when you agree each time. Providers and folders are set in the app." }] },
         { id: "geschaeft", symbol: "storefront", de: "Geschäft", en: "Business", gruppe: "geschaeft", punkte: [
             { w: "geschaeft.an", art: "schalter", de: "Geschäft einschalten", en: "Turn on Business", hde: "Kunden, Angebote, Rechnungen, Ausgaben und Wartung. Alles bleibt auf diesem Gerät. Ausschalten löscht nichts.", hen: "Customers, quotes, invoices, expenses and maintenance. Everything stays on this device. Turning it off deletes nothing." }] },
         { id: "tasten", symbol: "keyboard", de: "Tasten", en: "Keyboard shortcuts", gruppe: "", punkte: [{ art: "tasten", de: "Tasten", en: "Keyboard shortcuts" }] },

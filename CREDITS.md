@@ -19,4 +19,7 @@ Orchard takes ideas for its look and features, but no code, from the [Caelestia 
 
 - **Wallpapers:** [ilyamiro/shell-wallpapers](https://github.com/ilyamiro/shell-wallpapers) states no licence. The images are therefore not part of this repository. `orchard-bilder` downloads them to the user's machine and verifies the SHA-256 checksum. All rights stay with the authors.
 - **[Quickshell](https://quickshell.org)** (LGPL-3.0), **[Hyprland](https://hypr.land)** (BSD-3-Clause), **[greetd](https://git.sr.ht/~kennylevinsen/greetd)** (GPL-3.0) and the other packages in `packages/pacman.txt` come from the Arch repositories.
+- **Weather:** [Open-Meteo](https://open-meteo.com) (data CC BY 4.0), only asked when a place is set.
+- **[Typst](https://typst.app)** (Apache-2.0) creates the PDFs, **[kitty](https://sw.kovidgoyal.net/kitty/)** (GPL-3.0) is the terminal.
+- **[BlackArch](https://blackarch.org)** packages are only downloaded when you set up the security lab.
 - **Fonts:** [Inter](https://rsms.me/inter/) (SIL OFL 1.1) and [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0), as Arch packages.

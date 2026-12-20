@@ -9,6 +9,7 @@
   { "id": "sperren", "taste": "SUPER + L", "art": "befehl", "ziel": "qs -c orchard ipc call sperre sperren", "de": "Bildschirm sperren", "en": "Lock the screen" },
   { "id": "terminal", "taste": "SUPER + Return", "art": "befehl", "ziel": "orchard-oeffne terminal", "de": "Terminal öffnen", "en": "Open terminal" },
   { "id": "dateien", "taste": "SUPER + E", "art": "befehl", "ziel": "orchard-oeffne dateien", "de": "Dateien öffnen", "en": "Open files" },
+  { "id": "assistent", "taste": "SUPER + C", "art": "befehl", "ziel": "orchard-app assistent", "de": "Assistent öffnen", "en": "Open assistant" },
   { "id": "geschaeft", "taste": "SUPER + G", "art": "befehl", "ziel": "orchard-app geschaeft", "de": "Geschäft öffnen", "en": "Open Business" },
   { "id": "browser", "taste": "SUPER + B", "art": "befehl", "ziel": "orchard-oeffne browser", "de": "Browser öffnen", "en": "Open browser" },
   { "id": "bildschirmfoto", "taste": "Print", "art": "befehl", "ziel": "orchard-foto bereich", "de": "Bereich fotografieren", "en": "Screenshot of an area" },

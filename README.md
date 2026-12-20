@@ -14,11 +14,26 @@ Orchard is a complete desktop for Arch Linux: its own shell, written from scratc
 - **Quick access** for Wi-Fi with password entry, Bluetooth, sound, brightness, night light, do not disturb, keep awake and music
 - **Search** for apps, open windows, files, emojis and sums
 - **Wallpaper picker** with ten transitions; the accent colour comes from the picture
+- **Overview and widgets**: clock, weather, calendar, music, system, notes, timer, battery and your devices
+- **App overview** with all installed programs
 - **Login screen and lock screen** that match, with a text login as a safety net
 - **Notifications**, a volume and brightness display, a power menu and password prompts for admin rights
 - **Settings window** where all of this can be changed or switched off, including keyboard shortcuts and four surface styles: Plain, Soft, Glass and Glass Plus
 
 English and German follow your system language.
+
+### Orchard's own apps
+
+- **Files**: tabs, bookmarks, preview, trash, archives, drag and drop. Never overwrites without asking.
+- **Terminal settings** for kitty: ten colour schemes, font, opacity, tabs
+- **Assistant** *(off by default)*: talks to OpenAI, Ollama, MLX or any compatible server, and to Claude Code and Codex. It can look at your system and at folders you share. It asks before every change.
+- **Infrastructure** *(off by default)*: your servers, NAS, services, network folders, phone and tablet in one view, with warnings
+- **Business** *(off by default)*: customers, quotes, invoices as PDF, expenses, and maintenance of servers and customer sites. Made for Germany; no e-invoices (XRechnung, ZUGFeRD) yet and no tax advice.
+
+### Optional
+
+- [A matching boot menu](docs/startmenue.md) for GRUB, systemd-boot or Limine, with a way back (in German)
+- [A security lab](docs/cyber.md) with BlackArch tools in a container, for learning and permitted tests (in German)
 
 ## Installation
 
@@ -54,11 +69,14 @@ With the one-line command, put `install.sh` before the options: `bash -c "$(curl
 | Key | Action |
 |-----|--------|
 | `Super + Space` | Search |
+| `Super + D` | All apps |
+| `Super + O` | Overview |
 | `Super + A` | Quick access |
 | `Super + W` | Wallpapers |
 | `Super + I` | Settings |
 | `Super + L` | Lock |
 | `Super + Enter` | Terminal |
+| `Super + C` / `Super + G` | Assistant / Business |
 | `Super + E` / `Super + B` | Files / browser |
 | `Super + Q` / `F` / `V` | Close / fullscreen / float |
 | `Super + 1` … `9` | Workspace |
@@ -82,7 +100,7 @@ The settings window writes `~/.config/orchard/einstellungen.json`. You can edit 
 
 New and still young. Installation, switching from another setup, login, lock screen and every panel have been tested in a virtual machine with current Arch. Wi-Fi, Bluetooth, battery, brightness, sound and sleep need real hardware and have not been checked yet. In the virtual machine the whole system uses about 600 MB of memory after login.
 
-Planned next: an overview with widgets, a full app launcher, its own file manager, an assistant and a view of your own servers.
+The assistant, infrastructure and business apps were tested with stand-ins, not with paid services or real servers. The security lab container and the boot menu have not run on real hardware yet. Keep an Arch USB stick at hand when you set up the boot menu.
 
 ## Contributing
 

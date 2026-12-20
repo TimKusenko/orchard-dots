@@ -41,6 +41,7 @@ libarchive
 glib2
 typst
 openssh
+bubblewrap
 # Schriften und Symbole
 inter-font
 ttf-material-symbols-variable

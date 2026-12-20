@@ -11,6 +11,8 @@ Item {
     property bool flach: false
     property color farbe: "transparent" // eigene Grundfarbe, z. B. für Löschen
     readonly property bool gefaerbt: farbe.a > 0
+    // Karten sind im hellen Design schon weiß; ein weißer Knopf wäre darauf nicht zu sehen.
+    readonly property color grund: Optik.dunkel ? Optik.erhoben : Qt.rgba(0, 0, 0, 0.055)
     property int symbolGroesse: 18
     property real radius: Math.min(height / 2, Optik.rundung * 0.7)
     property alias beruehrt: maus.containsMouse
@@ -39,7 +41,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: wurzel.radius
-        color: wurzel.gefaerbt ? (maus.containsMouse ? Qt.lighter(wurzel.farbe, 1.12) : wurzel.farbe) : wurzel.aktiv ? Optik.akzent : maus.containsMouse ? Optik.beruehrt : wurzel.flach ? "transparent" : Optik.erhoben
+        color: wurzel.gefaerbt ? (maus.containsMouse ? Qt.lighter(wurzel.farbe, 1.12) : wurzel.farbe) : wurzel.aktiv ? Optik.akzent : maus.containsMouse ? (Optik.dunkel ? Optik.beruehrt : Qt.rgba(0, 0, 0, 0.11)) : wurzel.flach ? "transparent" : wurzel.grund
         border.width: wurzel.activeFocus ? 2 : 0
         border.color: wurzel.aktiv ? Optik.text : Optik.akzent
         Behavior on color {

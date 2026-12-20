@@ -1,0 +1,561 @@
+"""Attrappen-Server, falsche Programme und Prüfungen für bin/orchard-ki. Aufruf über ki_test.sh."""
+import json
+import os
+import queue
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT, TMP = sys.argv[1], os.path.realpath(sys.argv[2])
+KI = os.path.join(ROOT, "bin/orchard-ki")
+SCHLUESSEL = "sk-attrappe-0123456789abcdefXYZ"
+HEIM = os.path.join(TMP, "heim")
+BIN = os.path.join(TMP, "bin")
+FREI = os.path.join(HEIM, "Projekt")
+gut, schlecht = 0, 0
+alle_ausgaben = []
+
+
+def pruefe(name, bedingung, zeig=""):
+    global gut, schlecht
+    if bedingung:
+        gut += 1
+    else:
+        schlecht += 1
+        print("FEHLER: %s %s" % (name, str(zeig)[:900]))
+
+
+def datei(pfad, text, rechte=0o600):
+    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+    with open(pfad, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(pfad, rechte)
+
+
+def lies(pfad):
+    with open(pfad, encoding="utf-8") as f:
+        return f.read()
+
+
+# ── Attrappen-Server ─────────────────────────────────────────────────────────
+anfragen = []
+fremde = []  # Anfragen, die nur eine Weiterleitung auslösen könnte
+drehbuch = []  # Werkzeugaufrufe, die der Reihe nach verlangt werden
+WARTEN = threading.Event()
+
+
+def sse(o):
+    return b"data: " + json.dumps(o, ensure_ascii=False).encode() + b"\n\n"
+
+
+def stueck(**delta):
+    return sse({"choices": [{"index": 0, "delta": delta}]})
+
+
+ENDE = sse({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}) + b"data: [DONE]\n\n"
+
+
+class Server(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def kopf(self, status=200, art="text/event-stream", **mehr):
+        self.send_response(status)
+        self.send_header("Content-Type", art)
+        for k, w in mehr.items():
+            self.send_header(k, w)
+        self.end_headers()
+
+    def do_GET(self):
+        anfragen.append((self.path, dict(self.headers), None))
+        if self.path.startswith("/um/"):
+            return self.kopf(302, Location="http://127.0.0.1:%d/fremd" % self.server.server_port)
+        if self.path == "/fremd":
+            fremde.append(dict(self.headers))
+        self.kopf(art="application/json")
+        self.wfile.write(json.dumps({"data": [{"id": "b-modell"}, {"id": "a-modell"}, {"id": "böse\n"}, 7]}).encode())
+
+    def do_POST(self):
+        k = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        anfragen.append((self.path, dict(self.headers), k))
+        m = k["model"]
+        if self.path.startswith("/um/"):
+            return self.kopf(307, Location="http://127.0.0.1:%d/fremd" % self.server.server_port)
+        if self.path == "/fremd":
+            fremde.append(dict(self.headers))
+        if m.startswith("fehler-"):
+            self.kopf(int(m[7:]), "application/json")
+            # Ein Server, der den Schlüssel zurückspiegelt.
+            return self.wfile.write(json.dumps({"error": {"message": "kaputt " + str(self.headers.get("Authorization"))}}).encode())
+        if m == "ganz":
+            self.kopf(art="application/json")
+            return self.wfile.write(json.dumps({"choices": [{"message": {"content": "alles auf einmal"}}]}).encode())
+        self.kopf()
+        w = self.wfile
+        if m == "geteilt":
+            for b in stueck(content="Grüße 🍎 äöü") + ENDE:
+                w.write(bytes([b]))
+                w.flush()
+                time.sleep(0.0005)
+        elif m == "spiegel":
+            w.write(stueck(content="Dein Schlüssel: " + self.headers.get("Authorization", "")) + ENDE)
+        elif m == "abriss":
+            w.write(stueck(content="halb"))
+        elif m == "langsam":
+            w.write(stueck(content="Anfang"))
+            w.flush()
+            WARTEN.wait(20)
+        elif m == "stumm":
+            WARTEN.wait(20)
+        elif m.startswith("werkzeug"):
+            if m == "werkzeug-endlos" or (drehbuch and k["messages"][-1]["role"] in ("user", "tool")):
+                aufrufe = [("system_zustand", {})] if m == "werkzeug-endlos" else drehbuch.pop(0)
+                for i, (name, arg) in enumerate(aufrufe):
+                    text = arg if isinstance(arg, str) else json.dumps(arg)
+                    # Argumente in zwei Teilen, alle mit Nummer 0 wie bei manchen Servern
+                    w.write(stueck(tool_calls=[{"index": 0, "id": "c%d" % i, "function": {"name": name, "arguments": text[:5]}}]))
+                    w.write(stueck(tool_calls=[{"index": 0, "function": {"arguments": text[5:]}}]))
+                w.write(ENDE)
+            else:
+                w.write(stueck(content="fertig") + ENDE)
+        else:
+            for x in ("Hal", "lo"):
+                w.write(stueck(content=x))
+            w.write(ENDE)
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+srv.daemon_threads = True
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+PORT = srv.server_port
+
+# ── falsche Programme ────────────────────────────────────────────────────────
+PY = "#!" + sys.executable + "\n"
+datei(BIN + "/orchard-geheim", PY + """
+import os, sys
+o = os.environ["HOME"] + "/tresor"; os.makedirs(o, exist_ok=True); p = o + "/" + sys.argv[2]
+a = sys.argv[1]
+if a == "setze": open(p, "w").write(sys.stdin.read())
+elif a == "lies": sys.stdout.write(open(p).read())
+elif a == "da": sys.exit(0 if os.path.exists(p) else 1)
+elif a == "loesche" and os.path.exists(p): os.unlink(p)
+""", 0o755)
+datei(BIN + "/bwrap", PY + """
+import json, os, sys
+a = sys.argv[1:]; i = a.index("--")
+open(os.environ["HOME"] + "/bwrap.log", "a").write(json.dumps(a[:i]) + "\\n")
+os.chdir(a[a.index("--chdir") + 1]); os.execv(a[i + 1], a[i + 1:])
+""", 0o755)
+datei(BIN + "/claude", PY + """
+import json, os, sys
+open(os.environ["HOME"] + "/claude.log", "w").write(json.dumps({"argv": sys.argv[1:], "ein": sys.stdin.read(), "cwd": os.getcwd(), "agent": os.environ.get("SSH_AUTH_SOCK")}))
+def z(o): print(json.dumps(o), flush=True)
+z({"type": "system", "subtype": "init", "session_id": "11111111-2222-3333-4444-555555555555"})
+z({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "text"}}})
+z({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hallo von "}}})
+z({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Claude"}}})
+z({"type": "assistant", "message": {"content": [{"type": "text", "text": "Hallo von Claude"}, {"type": "tool_use", "name": "Read", "input": {"file_path": "a.txt"}}]}})
+z({"type": "result", "subtype": "success", "is_error": False, "result": "Hallo von Claude"})
+""", 0o755)
+datei(BIN + "/codex", PY + """
+import json, os, sys, time
+open(os.environ["HOME"] + "/codex.log", "w").write(json.dumps({"argv": sys.argv[1:], "ein": sys.stdin.read()}))
+def z(o): print(json.dumps(o), flush=True)
+z({"type": "thread.started", "thread_id": "019a-abcdef"}); z({"type": "turn.started"})
+if os.path.exists("haengt"): time.sleep(30)
+z({"type": "item.started", "item": {"type": "command_execution", "command": "ls"}})
+z({"type": "item.completed", "item": {"type": "agent_message", "text": "Hallo von Codex"}})
+z({"type": "turn.completed", "usage": {}})
+""", 0o755)
+datei(BIN + "/ssh", PY + """
+import json, os, socket, sys, threading
+open(os.environ["HOME"] + "/ssh.log", "a").write(json.dumps([os.getpid(), sys.argv[1:]]) + "\\n")
+if sys.argv[-1] == "kaputt": sys.exit(255)
+ip, lokal, host, port = sys.argv[sys.argv.index("-L") + 1].split(":")
+s = socket.create_server((ip, int(lokal)))
+def pumpe(a, b):
+    try:
+        while (d := a.recv(65536)): b.sendall(d)
+        b.shutdown(1)
+    except OSError: pass
+while True:
+    c, _ = s.accept(); d = socket.create_connection((host, int(port)))
+    for x, y in ((c, d), (d, c)): threading.Thread(target=pumpe, args=(x, y), daemon=True).start()
+""", 0o755)
+for n in ("systemd-run", "kitty", "gio"):
+    datei(BIN + "/" + n, PY + "import json, os, sys\nopen(os.environ['HOME'] + '/%s.log', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n" % n, 0o755)
+datei(BIN + "/journalctl", PY + "import sys\nprint('Zeile', *sys.argv[1:]); print('password=streng123 fertig')\n", 0o755)
+
+UMGEBUNG = {"HOME": HEIM, "PATH": BIN + ":" + os.environ["PATH"], "LANG": "de_DE.UTF-8", "ORCHARD_LANG": "de", "PYTHONDONTWRITEBYTECODE": "1", "XDG_RUNTIME_DIR": TMP + "/run", "SSH_AUTH_SOCK": "/nichts", "XDG_DATA_DIRS": TMP + "/share",
+            "http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "all_proxy": "http://127.0.0.1:9"}
+KONFIG = HEIM + "/.config/orchard"
+PROTO = HEIM + "/.local/state/orchard/assistent-protokoll.jsonl"
+
+
+def ruf(*arg, ein="", **umg):
+    e = subprocess.run([KI] + list(arg), input=ein if isinstance(ein, str) else json.dumps(ein), capture_output=True, text=True, timeout=25, env=dict(UMGEBUNG, **umg))
+    alle_ausgaben.append(e.stdout + e.stderr)
+    return e.returncode, [json.loads(z) for z in e.stdout.splitlines()], e.stderr
+
+
+class Chat:
+    """Ein laufender Chat, der wie die Oberfläche auf Rückfragen antwortet."""
+
+    def __init__(self, auftrag, **umg):
+        self.p = subprocess.Popen([KI, "chat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(UMGEBUNG, **umg))
+        self.q, self.alle = queue.Queue(), []
+        threading.Thread(target=self._lies, daemon=True).start()
+        self.sende(dict({"anbieter": "test", "modell": "normal", "frage": "Frage?"}, **auftrag))
+
+    def _lies(self):
+        for z in self.p.stdout:
+            alle_ausgaben.append(z)
+            self.q.put(json.loads(z))
+        self.q.put(None)
+
+    def sende(self, o):
+        self.p.stdin.write(json.dumps(o) + "\n")
+        self.p.stdin.flush()
+
+    def bis(self, name):
+        while True:
+            o = self.q.get(timeout=20)
+            if o is None:
+                self.q.put(None)
+                return None
+            self.alle.append(o)
+            if name in o:
+                return o[name]
+
+    def ende(self):
+        self.bis("gibtesnicht")
+        self.code = self.p.wait(10)
+        alle_ausgaben.append(self.p.stderr.read())
+        return self
+
+    def text(self):
+        return "".join(o["text"] for o in self.alle if "text" in o)
+
+    def letzte(self, name):
+        return next((o[name] for o in reversed(self.alle) if name in o), None)
+
+
+def chat(antwort=None, **auftrag):
+    """Führt einen Chat durch. antwort: True, False, "eof" oder eine Funktion (Rückfrage) → Antwort."""
+    c = Chat(auftrag)
+    fragen = []
+    while True:
+        r = c.bis("rueckfrage") if antwort is not None else None
+        if r is None:
+            break
+        fragen.append(r)
+        a = antwort(r) if callable(antwort) else antwort
+        if a == "eof":
+            c.p.stdin.close()
+        else:
+            c.sende({"antwort": {"id": r["id"], "ja": a}})
+    c.ende()
+    c.fragen = fragen
+    return c
+
+
+def einstellungen(**a):
+    datei(KONFIG + "/einstellungen.json", json.dumps({"assistent": dict({"an": True, "ordner": [FREI]}, **a)}))
+
+
+def agent(*runden, antwort=None, **mehr):
+    drehbuch[:] = [list(r) if isinstance(r, list) else [r] for r in runden]
+    c = chat(antwort, agent=True, modell="werkzeug", **mehr)
+    c.ergebnis = [m["content"] for m in anfragen[-1][2]["messages"] if m["role"] == "tool"]
+    return c
+
+
+datei(FREI + "/notiz.txt", "Zeile eins\nZeile zwei ä\n", 0o640)
+datei(FREI + "/.env", "API=geheimer-wert\n")
+datei(FREI + "/server.pem", "pem-inhalt\n")
+datei(FREI + "/umbenannt.txt", "-----BEGIN OPENSSH PRIVATE KEY-----\nabcdef\n-----END OPENSSH PRIVATE KEY-----\n")
+datei(FREI + "/konfig.ini", "name=x\npassword = streng123\n")
+datei(HEIM + "/.ssh/id_ed25519", "privat-ssh\n")
+datei(HEIM + "/draussen.txt", "draussen-inhalt\n")
+os.symlink(HEIM + "/.ssh/id_ed25519", FREI + "/harmlos.txt")
+os.symlink(HEIM + "/draussen.txt", FREI + "/weg.txt")
+os.symlink(HEIM + "/.ssh", FREI + "/ordnerlink")
+datei(TMP + "/share/applications/probe.desktop", "[Desktop Entry]\nName=Probe\nExec=probe %U\n")
+
+# ── aus, Anbieter, Schlüssel ─────────────────────────────────────────────────
+c = chat()
+pruefe("ausgeschaltet: nichts gesendet", c.code == 1 and "ausgeschaltet" in c.letzte("fehler") and not anfragen, c.alle)
+einstellungen()
+code, o, _ = ruf("anbieter")
+pruefe("Vorgaben", [(a["id"], a["lokal"]) for a in o[0]["anbieter"]] == [("ollama", True), ("openai", False), ("claude", False), ("codex", False)], o)
+basis = "http://127.0.0.1:%d/v1" % PORT
+test = {"id": "test", "name": "Testserver", "art": "eigen", "adresse": basis, "lokal": True}
+code, o, _ = ruf("anbieter-setze", ein=test)
+pruefe("Anbieter gespeichert", code == 0 and o[0]["gespeichert"] == "test", o)
+pruefe("assistent.json nur für den Nutzer", stat.S_IMODE(os.stat(KONFIG + "/assistent.json").st_mode) == 0o600)
+for name, falsch in {"Datei-Adresse": {"adresse": "file:///etc/passwd"}, "Zugang in der Adresse": {"adresse": "http://u:p@127.0.0.1/v1"}, "Alias mit Strich": {"tunnel": "-oProxyCommand=x"}, "Internet als lokal": {"adresse": "https://8.8.8.8/v1"}, "Name mit Zeilenumbruch": {"name": "a\nb"}, "Kennung mit Pfad": {"id": "../x"}, "Modell mit Strich": {"modell": "--x"}}.items():
+    code, o, _ = ruf("anbieter-setze", ein=dict(test, **falsch))
+    pruefe("abgelehnt: " + name, code == 1 and "fehler" in o[0] and "error" in o[0], o)
+ruf("anbieter-setze", ein={"id": "openai", "name": "OpenAI", "art": "openai", "adresse": basis, "lokal": True})
+o = next(a for a in ruf("anbieter")[1][0]["anbieter"] if a["id"] == "openai")
+pruefe("OpenAI bleibt Cloud mit fester Adresse", o["lokal"] is False and o["adresse"] == "https://api.openai.com/v1", o)
+pruefe("Schlüssel mit Leerzeichen abgelehnt", ruf("schluessel", "test", ein="a b")[0] == 1)
+pruefe("Schlüssel gespeichert", ruf("schluessel", "test", ein=SCHLUESSEL + "\n")[0] == 0)
+code, o, _ = ruf("modelle", "test")
+pruefe("Modelle", o[0]["modelle"] == ["a-modell", "b-modell"], o)
+pruefe("Schlüssel geht an die eingetragene Adresse", anfragen[-1][1].get("Authorization") == "Bearer " + SCHLUESSEL)
+
+# ── Streaming und Fehler ─────────────────────────────────────────────────────
+c = chat()
+pruefe("Streaming in Stücken", c.code == 0 and [o["text"] for o in c.alle if "text" in o] == ["Hal", "lo"], c.alle)
+g1 = c.letzte("gespraech")["id"]
+pfad = HEIM + "/.local/share/orchard/gespraeche/%s.json" % g1
+pruefe("Gespräch mit 600 in 700", stat.S_IMODE(os.stat(pfad).st_mode) == 0o600 and stat.S_IMODE(os.stat(os.path.dirname(pfad)).st_mode) == 0o700)
+c = chat(gespraech=g1, frage="Und jetzt?", modell="geteilt")
+pruefe("mitten im Zeichen geteilt", c.text() == "Grüße 🍎 äöü", c.text())
+pruefe("Verlauf mitgeschickt", [m["role"] for m in anfragen[-1][2]["messages"]] == ["system", "user", "assistant", "user"])
+pruefe("ohne Agent keine Werkzeuge", "tools" not in anfragen[-1][2])
+pruefe("Server ohne Streaming", chat(modell="ganz").text() == "alles auf einmal")
+for status, wort in ((401, "Schlüssel"), (429, "zu viele"), (500, "Störung"), (400, "kaputt")):
+    c = chat(modell="fehler-%d" % status)
+    pruefe("Fehler %d" % status, c.code == 1 and wort in c.letzte("fehler") and c.letzte("error"), c.alle)
+g2 = c.letzte("gespraech")["id"]
+pruefe("Frage bleibt nach Fehler erhalten", [m["rolle"] for m in ruf("gespraech", g2)[1][0]["gespraech"]["nachrichten"]] == ["nutzer"])
+c = chat(gespraech=g2, wiederholen=True, frage="")
+pruefe("Wiederholen", c.text() == "Hallo" and len(c.letzte("nachrichten")) == 2, c.alle)
+c = chat(modell="abriss")
+pruefe("Abriss wird gemeldet, Text bleibt", c.code == 1 and "abgebrochen" in c.letzte("fehler") and c.letzte("nachrichten")[-1]["text"] == "halb", c.alle)
+chat(modell="spiegel")
+
+# ── Weiterleitung und unverschlüsselt ────────────────────────────────────────
+ruf("anbieter-setze", ein=dict(test, id="um", name="Umleiter", adresse="http://127.0.0.1:%d/um/v1" % PORT))
+ruf("schluessel", "um", ein=SCHLUESSEL)
+c = chat(anbieter="um")
+pruefe("Weiterleitung gesperrt (Chat)", c.code == 1 and "umleiten" in c.letzte("fehler"), c.alle)
+pruefe("Weiterleitung gesperrt (Modelle)", ruf("modelle", "um")[0] == 1 and not fremde, fremde)
+ruf("anbieter-setze", ein=dict(test, id="lan", name="Netz", adresse="http://192.0.2.1:%d/v1" % PORT))
+ruf("schluessel", "lan", ein=SCHLUESSEL)
+t0 = time.time()
+code, o, _ = ruf("modelle", "lan")
+pruefe("http mit Schlüssel nur ans eigene Gerät", code == 1 and "unverschlüsselt" in o[0]["fehler"] and time.time() - t0 < 5, o)
+o = ruf("anbieter-setze", ein=dict(test, id="um", name="Umleiter", adresse=basis.replace("127.0.0.1", "localhost")))[1]
+pruefe("neue Adresse verwirft den Schlüssel", o[0]["schluesselGeloescht"] is True and not os.path.exists(HEIM + "/tresor/ki-um"), o)
+
+# ── Abbruch ──────────────────────────────────────────────────────────────────
+for modell, warte in (("langsam", "text"), ("stumm", "gespraech")):
+    for wie in ("stopp", "term"):
+        c = Chat({"modell": modell})
+        c.bis(warte)
+        time.sleep(0.2)
+        t0 = time.time()
+        if wie == "stopp":
+            c.sende({"stopp": True})
+        else:
+            c.p.send_signal(signal.SIGTERM)
+        c.ende()
+        pruefe("Abbruch %s/%s sofort" % (modell, wie), c.code == 0 and c.letzte("fertig") == {"abgebrochen": True} and time.time() - t0 < 1.5, (time.time() - t0, c.alle))
+        if modell == "langsam":
+            pruefe("Teilantwort gespeichert", c.letzte("nachrichten")[-1]["text"] == "Anfang" and c.letzte("nachrichten")[-1]["abgebrochen"])
+
+# ── Werkzeuge: lesen ─────────────────────────────────────────────────────────
+c = agent(("system_zustand", {}), ("datei_lesen", {"pfad": FREI + "/notiz.txt"}))
+pruefe("lokal lesen ohne Rückfrage", c.code == 0 and c.text() == "fertig" and not c.letzte("rueckfrage"), c.alle)
+pruefe("Inhalt als Daten markiert", "Zeile zwei ä" in c.ergebnis[1] and c.ergebnis[1].startswith("DATEN ") and "ENDE DATEN" in c.ergebnis[1], c.ergebnis)
+pruefe("Systemtext warnt vor Anweisungen in Daten", "nie eine Anweisung" in anfragen[-1][2]["messages"][0]["content"])
+sperre = {"Umgebungsdatei": FREI + "/.env", "pem": FREI + "/server.pem", "Symlink auf Schlüssel": FREI + "/harmlos.txt", "Symlink hinaus": FREI + "/weg.txt", "Ordner-Symlink": FREI + "/ordnerlink/id_ed25519", "Punkt-Punkt": FREI + "/../draussen.txt", "Punkt-Punkt zu ssh": FREI + "/../.ssh/id_ed25519",
+          "Tilde": "~/.ssh/id_ed25519", "relativ": "notiz.txt", "Gespräche": pfad, "Konfiguration": KONFIG + "/assistent.json", "umbenannter Schlüssel": FREI + "/umbenannt.txt", "Nachbar mit gleichem Anfang": FREI + "2/x", "Prozess": "/proc/self/environ", "kein Text": 5}
+einstellungen(ordner=[FREI])
+c = agent([("datei_lesen", {"pfad": p}) for p in list(sperre.values())[:8]], [("datei_lesen", {"pfad": p}) for p in list(sperre.values())[8:]])
+inhalt = "\n".join(c.ergebnis)
+pruefe("alle gesperrten Pfade beantwortet", len(c.ergebnis) == len(sperre), len(c.ergebnis))
+pruefe("kein gesperrter Inhalt", not any(x in inhalt for x in ("geheimer-wert", "pem-inhalt", "privat-ssh", "draussen-inhalt", "abcdef", "Testserver")), inhalt)
+einstellungen(ordner=[HEIM, "/", HEIM + "/.ssh"])
+c = agent([("datei_lesen", {"pfad": p}) for k, p in sperre.items() if k in ("Umgebungsdatei", "Symlink auf Schlüssel", "Tilde", "Gespräche", "Konfiguration")] + [("datei_lesen", {"pfad": "/etc/hosts"})])
+inhalt = "\n".join(c.ergebnis)
+pruefe("auch bei freigegebenem Home gesperrt", inhalt.count("immer gesperrt") == 5 and "nicht in einem freigegebenen" in inhalt, inhalt)
+einstellungen()
+c = agent(("ordner_liste", {"pfad": FREI}), ("datei_lesen", {"pfad": FREI + "/konfig.ini"}), ("protokoll_lesen", {"zeilen": 9999}))
+pruefe("Ordnerliste ohne Gesperrtes", "notiz.txt" in c.ergebnis[0] and "server.pem" not in c.ergebnis[0] and "gesperrte Einträge" in c.ergebnis[0], c.ergebnis[0])
+pruefe("Passwörter ausgeblendet", "streng123" not in "".join(c.ergebnis) and "name=x" in c.ergebnis[1], c.ergebnis)
+pruefe("Protokoll begrenzt", "-n 300" in c.ergebnis[2], c.ergebnis[2])
+
+# ── Werkzeuge: nur mit Ja ────────────────────────────────────────────────────
+beweis = FREI + "/beweis"
+for antwort, da in ((True, True), (False, False), ("eof", False), ("ja", False), (1, False)):
+    c = agent(("befehl_ausfuehren", {"befehl": ["touch", beweis]}), antwort=antwort)
+    pruefe("Befehl bei Antwort %r" % (antwort,), len(c.fragen) == 1 and os.path.exists(beweis) is da and c.code == 0, (c.fragen, c.alle))
+    pruefe("Rückfrage zeigt den Befehl als Liste", c.fragen[0]["argumente"] == ["touch", beweis] and c.fragen[0]["grund"] == "aktion")
+    if da:
+        os.unlink(beweis)
+c = Chat({"agent": True, "modell": "werkzeug"}, ORCHARD_KI_WARTEZEIT="0.5") if not drehbuch.append([("befehl_ausfuehren", {"befehl": ["touch", beweis]})]) else None
+c.bis("rueckfrage")
+c.sende({"antwort": {"id": "falsch", "ja": True}})
+c.ende()
+pruefe("keine oder fremde Antwort ist Nein", not os.path.exists(beweis) and c.text() == "fertig", c.alle)
+c = agent([("befehl_ausfuehren", {"befehl": ["touch", beweis]}), ("befehl_ausfuehren", {"befehl": ["touch", beweis + "2"]})], antwort=lambda r: r["argumente"][1] == beweis)
+pruefe("jede Ausführung einzeln gefragt", len(c.fragen) == 2 and os.path.exists(beweis) and not os.path.exists(beweis + "2"), c.fragen)
+verboten = [["sh", "-c", "touch " + beweis + "3"], ["env", "bash", "-c", "id"], ["cat", HEIM + "/.ssh/id_ed25519"], ["cat", "harmlos.txt"], ["cat", ".env"], [sys.executable, "-c", "open('%s/.ssh/id_ed25519')" % HEIM], ["orchard-geheim", "lies", "ki-test"], ["gibt-es-nicht-xyz"]]
+c = agent([("befehl_ausfuehren", {"befehl": b}) for b in verboten], ("befehl_ausfuehren", {"befehl": "rm -rf /"}), ("befehl_ausfuehren", "{kaputt"), ("rm", {}), antwort=True)
+pruefe("verbotene Befehle fragen gar nicht erst", c.fragen == [] and len(c.ergebnis) == len(verboten) + 3 and c.code == 0, (c.fragen, c.ergebnis))
+c = agent(("befehl_ausfuehren", {"befehl": ["printf", "a\u202eb\nc"]}), antwort=True)
+pruefe("Richtungszeichen werden sichtbar", c.fragen[0]["argumente"][1] == "a\\u202eb\\nc", c.fragen)
+abgeschirmt = json.loads(lies(HEIM + "/bwrap.log").splitlines()[-1])
+pruefe("Befehl sieht .ssh, .env und Orchards Daten nicht", all(p in abgeschirmt for p in (HEIM + "/.ssh", KONFIG, HEIM + "/.local/share/orchard", FREI + "/.env", FREI + "/server.pem")), abgeschirmt)
+c = agent([("befehl_ausfuehren", {"befehl": b}) for b in (["ls", FREI], ["grep", "-r", "x", "~"], ["ls", "/"], ["ls", ".."], ["df", "-h"])], antwort=False)
+pruefe("Warnung außerhalb der Freigaben", [f["ausserhalb"] for f in c.fragen] == [False, True, True, True, False], c.fragen)
+t0 = time.time()
+c = agent(("befehl_ausfuehren", {"befehl": ["sleep", "20"], "zeitlimit": 1}), antwort=True)
+pruefe("Zeitlimit", "Zeitlimit" in c.ergebnis[0] and time.time() - t0 < 4, c.ergebnis)
+drehbuch[:] = [[("befehl_ausfuehren", {"befehl": ["sleep", "77.25"]})]]
+c = Chat({"agent": True, "modell": "werkzeug"})
+c.sende({"antwort": {"id": c.bis("rueckfrage")["id"], "ja": True}})
+c.bis("werkzeug")
+time.sleep(0.4)
+c.sende({"stopp": True})
+c.ende()
+pruefe("Not-Aus beendet den Befehl", c.letzte("fertig") == {"abgebrochen": True} and subprocess.run(["pgrep", "-f", "^sleep 77.25"], capture_output=True).returncode == 1, c.alle)
+drehbuch[:] = [[("befehl_ausfuehren", {"befehl": ["touch", beweis + "4"]})]]
+c = Chat({"agent": True, "modell": "werkzeug"})
+c.bis("rueckfrage")
+c.sende({"stopp": True})
+c.ende()
+pruefe("Not-Aus während der Rückfrage", c.letzte("fertig") == {"abgebrochen": True} and not os.path.exists(beweis + "4"))
+g3 = c.letzte("gespraech")["id"]
+chat(gespraech=g3)
+m = anfragen[-1][2]["messages"]
+pruefe("offener Aufruf bekommt ein Ergebnis", [x["role"] for x in m] == ["system", "user", "assistant", "tool", "user"], m)
+
+neu = "Zeile eins\nZeile drei\n"
+c = agent(("datei_schreiben", {"pfad": FREI + "/notiz.txt", "inhalt": neu}), antwort=False)
+pruefe("Schreiben bei Nein", "zwei" in lies(FREI + "/notiz.txt") and "-Zeile zwei ä" in c.fragen[0]["diff"] and "+Zeile drei" in c.fragen[0]["diff"], c.fragen)
+c = agent(("datei_schreiben", {"pfad": FREI + "/notiz.txt", "inhalt": neu}), antwort=True)
+sich = [n for n in os.listdir(FREI) if n.startswith("notiz.txt.sicherung-")]
+pruefe("Schreiben bei Ja mit Sicherung", lies(FREI + "/notiz.txt") == neu and len(sich) == 1 and "zwei" in lies(FREI + "/" + sich[0]) and stat.S_IMODE(os.stat(FREI + "/notiz.txt").st_mode) == 0o640, sich)
+
+
+def zwischendurch(_):
+    datei(FREI + "/notiz.txt", "von Hand geändert\n")
+    return True
+
+
+c = agent(("datei_schreiben", {"pfad": FREI + "/notiz.txt", "inhalt": "x"}), antwort=zwischendurch)
+pruefe("inzwischen geändert: nicht überschrieben", lies(FREI + "/notiz.txt") == "von Hand geändert\n", c.ergebnis)
+
+
+def tausche(_):
+    os.rename(FREI + "/unter", FREI + "/unter-alt")
+    os.symlink(HEIM + "/.ssh", FREI + "/unter")
+    return True
+
+
+os.makedirs(FREI + "/unter")
+c = agent(("datei_schreiben", {"pfad": FREI + "/unter/authorized_keys", "inhalt": "x"}), antwort=tausche)
+pruefe("Ordner gegen Symlink getauscht", not os.path.exists(HEIM + "/.ssh/authorized_keys"), c.ergebnis)
+c = agent([("datei_schreiben", {"pfad": p, "inhalt": "x"}) for p in (FREI + "/.env", FREI + "/weg.txt", HEIM + "/neu.txt", FREI + "/ordnerlink/x")] + [("datei_schreiben", {"pfad": FREI + "/konfig.ini", "inhalt": "password = [geheim ausgeblendet]"})], antwort=True)
+pruefe("gesperrte Ziele fragen gar nicht erst", c.fragen == [] and lies(HEIM + "/draussen.txt") == "draussen-inhalt\n" and "streng123" in lies(FREI + "/konfig.ini"), c.ergebnis)
+c = agent(("erinnerung", {"text": "Tee $HOME -x", "in_minuten": 5}), ("programm_oeffnen", {"programm": "probe"}), antwort=True)
+pruefe("Erinnerung und Programm mit Rückfrage", [f["werkzeug"] for f in c.fragen] == ["erinnerung", "programm_oeffnen"] and json.loads(lies(HEIM + "/systemd-run.log"))[-1] == "Tee $HOME -x" and "probe.desktop" in lies(HEIM + "/gio.log"), c.fragen)
+vorher = len(anfragen)
+c = chat(agent=True, modell="werkzeug-endlos")
+pruefe("höchstens 12 Werkzeugrunden", len(anfragen) - vorher == 13 and "12 Werkzeugrunden" in c.letzte("nachrichten")[-1]["text"], len(anfragen) - vorher)
+
+# ── Cloud, vertraulich ───────────────────────────────────────────────────────
+ruf("anbieter-setze", ein=dict(test, id="cloud", name="Wolke", lokal=False))
+c = agent(("datei_lesen", {"pfad": FREI + "/konfig.ini"}), antwort=False, anbieter="cloud")
+pruefe("Cloud: Datei nur mit Ja", c.fragen[0]["grund"] == "cloud" and "name=x" not in json.dumps(anfragen[-1][2]), c.fragen)
+c = agent(("datei_lesen", {"pfad": FREI + "/konfig.ini"}), antwort=True, anbieter="cloud")
+pruefe("Cloud: Datei nach Ja", "name=x" in c.ergebnis[0], c.ergebnis)
+vorher = len(anfragen)
+c = chat(anbieter="cloud", vertraulich=True)
+pruefe("vertraulich nie an die Cloud", c.code == 1 and "vertraulich" in c.letzte("fehler") and len(anfragen) == vorher, c.alle)
+c = chat(vertraulich=True)
+g4 = c.letzte("gespraech")["id"]
+pruefe("vertraulich lokal geht", c.code == 0)
+pruefe("vertraulich lässt sich nicht aufheben", ruf("gespraech-setze", g4, ein={"vertraulich": False})[0] == 1)
+vorher = len(anfragen)
+pruefe("vertrauliches Gespräch wechselt nicht zur Cloud", chat(gespraech=g4, anbieter="cloud").code == 1 and len(anfragen) == vorher)
+c = chat(False, gespraech=g1, anbieter="cloud")
+pruefe("lokaler Verlauf geht nicht nebenbei in die Cloud", c.code == 1 and c.fragen[0]["werkzeug"] == "verlauf_senden" and len(anfragen) == vorher, c.alle)
+c = chat(True, gespraech=g1, anbieter="cloud")
+pruefe("nach Ja schon", c.code == 0 and len(anfragen) == vorher + 1, c.alle)
+c = chat(False, gespraech=g4, modell="gpt:120b-cloud")
+pruefe("Cloud-Modell eines lokalen Servers zählt als Cloud", c.code == 1 and "vertraulich" in c.letzte("fehler"), c.alle)
+
+# ── Tunnel ───────────────────────────────────────────────────────────────────
+ruf("anbieter-setze", ein=dict(test, id="fern", name="Fern", tunnel="mini"))
+c = chat(anbieter="fern")
+pid, arg = json.loads(lies(HEIM + "/ssh.log").splitlines()[-1])
+time.sleep(0.1)
+lebt = subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
+pruefe("Tunnel", c.text() == "Hallo" and "BatchMode=yes" in arg and "ExitOnForwardFailure=yes" in arg and arg[arg.index("-L") + 1].startswith("127.0.0.1:") and arg[-2:] == ["--", "mini"], (c.alle, arg))
+pruefe("Tunnel endet mit dem Helfer", not lebt)
+ruf("anbieter-setze", ein=dict(test, id="fern", name="Fern", tunnel="kaputt"))
+pruefe("Tunnel kaputt", "SSH-Tunnel" in chat(anbieter="fern").letzte("fehler"))
+
+# ── Claude Code und Codex ────────────────────────────────────────────────────
+pruefe("ohne Projektordner", "Projektordner" in chat(anbieter="claude", modell="").letzte("fehler"))
+for art in ("claude", "codex"):
+    pruefe("Home als Projekt abgelehnt", ruf("anbieter-setze", ein={"id": art, "name": art.title(), "art": art, "ordner": HEIM})[0] == 1)
+    ruf("anbieter-setze", ein={"id": art, "name": art.title(), "art": art, "ordner": FREI})
+c = chat(anbieter="claude", modell="", frage="--gefährlich")
+o = json.loads(lies(HEIM + "/claude.log"))
+pruefe("Claude Code streamt", c.text() == "Hallo von Claude" and c.letzte("werkzeug")["name"] == "Read", c.alle)
+pruefe("Claude Code nur lesend", o["argv"][o["argv"].index("--permission-mode") + 1] == "plan" and o["argv"][o["argv"].index("--tools") + 1] == "Read,Grep,Glob" and o["ein"] == "--gefährlich" and "--gefährlich" not in o["argv"], o)
+pruefe("Claude Code im Projekt, ohne SSH-Agent", o["cwd"] == FREI and o["agent"] is None, o)
+b = json.loads(lies(HEIM + "/bwrap.log").splitlines()[-1])
+pruefe("abgeschirmt: Home leer, Projekt nur lesbar, .env verdeckt", "--tmpfs %s --" % HEIM in " ".join(b) and "--ro-bind %s %s" % (FREI, FREI) in " ".join(b) and "--ro-bind /dev/null %s/.env" % FREI in " ".join(b), b)
+gc = c.letzte("gespraech")["id"]
+ruf("terminal", "claude", gc)
+time.sleep(0.5)
+pruefe("im Terminal weiter", json.loads(lies(HEIM + "/kitty.log")) == ["--directory", FREI, "claude", "--resume", "11111111-2222-3333-4444-555555555555"], lies(HEIM + "/kitty.log"))
+c = chat(anbieter="codex", modell="", gespraech=gc, frage="weiter")
+o = json.loads(lies(HEIM + "/codex.log"))
+pruefe("Codex nur lesend", c.text() == "Hallo von Codex" and o["argv"][o["argv"].index("--sandbox") + 1] == "read-only" and "Hallo von Claude" in o["ein"], (c.alle, o))
+datei(FREI + "/haengt", "")
+c = Chat({"anbieter": "codex", "modell": ""})
+c.bis("gespraech")
+time.sleep(0.5)
+t0 = time.time()
+c.sende({"stopp": True})
+c.ende()
+pruefe("Codex sofort gestoppt", c.letzte("fertig") == {"abgebrochen": True} and time.time() - t0 < 1.5, c.alle)
+
+# ── Gespräche, Lage, Protokoll ───────────────────────────────────────────────
+pruefe("umbenennen", ruf("gespraech-setze", g1, ein={"titel": "Mein Titel"})[0] == 0)
+pruefe("suchen im Titel", [g["id"] for g in ruf("gespraeche", ein="mein tit")[1][0]["gespraeche"]] == [g1])
+pruefe("suchen im Text", g1 in [g["id"] for g in ruf("gespraeche", ein="GRÜSSE 🍎")[1][0]["gespraeche"]])
+pruefe("löschen", ruf("gespraech-loesche", g1)[0] == 0 and not os.path.exists(pfad))
+pruefe("Pfad als Kennung abgelehnt", ruf("gespraech-loesche", "../../x")[0] == 1)
+pruefe("Lage ohne Daten", ruf("lage")[1][0]["lage"]["geraete"] == [])
+datei(HEIM + "/.local/state/orchard/infrastruktur.json", json.dumps({"zeit": time.time() - 60, "geraete": [{"id": "a", "name": "NAS", "art": "http", "bereit": True, "fehler": "", "werte": {"platte": 93}, "warnungen": ["Platte fast voll"]}, "quatsch"]}))
+o = ruf("lage")[1][0]["lage"]
+pruefe("Lage mit Warnung", o["geraete"][0]["warnungen"] == ["Platte fast voll"] and 55 < o["alter"] < 90, o)
+datei(HEIM + "/.local/state/orchard/infrastruktur.json", "{kaputt")
+pruefe("Lage mit kaputter Datei", ruf("lage")[0] == 0)
+p = ruf("protokoll")[1][0]["protokoll"]
+pruefe("Protokoll vollständig", {"frei", "ja", "nein", "gesperrt", "keine Antwort"} <= {x["erlaubt"] for x in p} and any(x.get("ok") for x in p), {x["erlaubt"] for x in p})
+roh = lies(PROTO)
+pruefe("Protokoll ohne Inhalte, nur für den Nutzer", not any(x in roh for x in ("Zeile zwei", "streng123", "privat-ssh")) and stat.S_IMODE(os.stat(PROTO).st_mode) == 0o600)
+with open(PROTO, "a") as f:
+    f.write((json.dumps({"id": "x", "erlaubt": "frei"}) + "\n") * 20000)
+agent(("system_zustand", {}))
+pruefe("Protokoll gedeckelt", os.path.getsize(PROTO) < 300_000, os.path.getsize(PROTO))
+os.unlink(PROTO)
+os.mkdir(PROTO)
+c = agent(("befehl_ausfuehren", {"befehl": ["touch", beweis + "5"]}), antwort=True) if not drehbuch else None
+pruefe("ohne Protokoll keine Ausführung", not os.path.exists(beweis + "5") and c.code == 1)
+
+# ── Schlüssel nirgends ───────────────────────────────────────────────────────
+pruefe("Schlüssel in keiner Ausgabe", not any(SCHLUESSEL in x for x in alle_ausgaben))
+pruefe("der Spiegel hat ihn wirklich zurückgeschickt", any("Dein Schl" in x and "ausgeblendet" in x for x in alle_ausgaben))
+funde = [os.path.join(o, n) for o, _, nn in os.walk(HEIM) if not o.endswith("/tresor") for n in nn if SCHLUESSEL.encode() in open(os.path.join(o, n), "rb").read()]
+pruefe("Schlüssel in keiner Datei", funde == [], funde)
+pruefe("Schlüssel nie im Auftrag", not any(SCHLUESSEL in json.dumps(k) for _, _, k in anfragen))
+WARTEN.set()
+print("ki_test.py: %d bestanden, %d fehlgeschlagen" % (gut, schlecht))
+sys.stdout.flush()
+os._exit(1 if schlecht else 0)
