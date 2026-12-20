@@ -15,7 +15,8 @@ Item {
     opacity: 1 - Math.min(1, Math.abs(karte.x) / width)
 
     function bild() {
-        const i = m?.image || m?.appIcon || "";
+        // Quickshell verpackt Dateipfade als Symbolnamen.
+        const i = (m?.image || m?.appIcon || "").replace(/^image:\/\/icon\//, "");
         if (i === "")
             return "";
         return i.startsWith("/") ? Bild.url(i) : /^(file|image):/.test(i) ? i : i.includes(":") ? "" : Quickshell.iconPath(i, true);

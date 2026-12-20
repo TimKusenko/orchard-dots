@@ -5,12 +5,17 @@ import qs.dienste
 import qs.bausteine
 import qs.module.karten
 
-// Karten auf dem Schreibtisch, unter den Fenstern. Ziehen verschiebt, Rechtsklick entfernt.
+// Karten auf dem Schreibtisch, unter den Fenstern. Unter der Maus erscheint ein Griff zum Verschieben;
+// ziehen geht auch an der Karte selbst. Rechtsklick oder das Kreuz entfernt sie.
 PanelWindow {
     id: fenster
 
     readonly property var liste: Einstellungen.wert("widgets.liste", []).filter(w => w && Karten.karte(w.id))
     readonly property real oben: Flaechen.obenBelegt + 10
+    readonly property string uhrStil: {
+        const s = Einstellungen.wert("widgets.uhrStil", "karte");
+        return s === "gross" || s === "analog" ? s : "karte";
+    }
 
     visible: liste.length > 0
     anchors {
@@ -33,7 +38,12 @@ PanelWindow {
         model: teile.count > 0 ? Array.from({ length: teile.count }, (_, i) => i) : []
         Region {
             required property int modelData
-            item: teile.itemAt(modelData)
+            readonly property Item teil: teile.itemAt(modelData)
+            // Oben etwas mehr: Dort ragt der Griff über die Karte hinaus.
+            x: teil?.x ?? 0
+            y: (teil?.y ?? 0) - 13
+            width: teil?.width ?? 0
+            height: (teil?.height ?? 0) + 13
         }
     }
 
@@ -53,11 +63,13 @@ PanelWindow {
             // x und y sind Anteile der freien Fläche: passt dann auf jeden Bildschirm.
             readonly property real frei: Math.max(1, fenster.width - width - 20)
             readonly property real freiH: Math.max(1, fenster.height - height - fenster.oben - 10)
-            width: Karten.breite
-            height: Karten.hoehe(modelData.id)
+            readonly property bool eigeneUhr: modelData.id === "uhr" && fenster.uhrStil !== "karte"
+            width: eigeneUhr ? (fenster.uhrStil === "gross" ? 400 : 210) : Karten.breite
+            height: eigeneUhr ? (fenster.uhrStil === "gross" ? 176 : 210) : Karten.hoehe(modelData.id)
+            z: ziehen.active || griffZug.active ? 1 : 0
             x: 10 + Math.max(0, Math.min(1, modelData.x)) * frei
             y: fenster.oben + Math.max(0, Math.min(1, modelData.y)) * freiH
-            scale: ziehen.active ? 1.03 : 1
+            scale: ziehen.active || griffZug.active ? 1.03 : 1
             Behavior on scale {
                 NumberAnimation {
                     duration: Bewegung.effekt
@@ -65,6 +77,7 @@ PanelWindow {
             }
             Flaeche {
                 anchors.fill: parent
+                visible: !teil.eigeneUhr
                 ortX: teil.x
                 ortY: teil.y
                 schirmB: fenster.width
@@ -72,35 +85,90 @@ PanelWindow {
             }
             Loader {
                 anchors.fill: parent
-                source: Karten.quelle(teil.modelData.id)
+                source: !teil.eigeneUhr ? Karten.quelle(teil.modelData.id) : Qt.resolvedUrl(fenster.uhrStil === "gross" ? "UhrGross.qml" : "UhrAnalog.qml")
+            }
+            function legeAb() {
+                const r = v => Math.round(v * 10000) / 10000;
+                // Auf ein 10er-Raster, damit Karten leicht in einer Linie stehen.
+                const gx = Math.round((x - 10) / 10) * 10, gy = Math.round((y - fenster.oben) / 10) * 10;
+                const nx = r(Math.max(0, Math.min(1, gx / frei))), ny = r(Math.max(0, Math.min(1, gy / freiH)));
+                x = Qt.binding(() => 10 + Math.max(0, Math.min(1, teil.modelData.x)) * teil.frei);
+                y = Qt.binding(() => fenster.oben + Math.max(0, Math.min(1, teil.modelData.y)) * teil.freiH);
+                fenster.lege(modelData.id, nx, ny);
+            }
+            HoverHandler {
+                id: drauf
+                margin: 13
             }
             DragHandler {
                 id: ziehen
-                onActiveChanged: if (!active) {
-                    const r = v => Math.round(v * 10000) / 10000;
-                    // Auf ein 10er-Raster, damit Karten leicht in einer Linie stehen.
-                    const gx = Math.round((teil.x - 10) / 10) * 10, gy = Math.round((teil.y - fenster.oben) / 10) * 10;
-                    const nx = r(Math.max(0, Math.min(1, gx / teil.frei))), ny = r(Math.max(0, Math.min(1, gy / teil.freiH)));
-                    const id = teil.modelData.id;
-                    teil.x = Qt.binding(() => 10 + Math.max(0, Math.min(1, teil.modelData.x)) * teil.frei);
-                    teil.y = Qt.binding(() => fenster.oben + Math.max(0, Math.min(1, teil.modelData.y)) * teil.freiH);
-                    fenster.lege(id, nx, ny);
-                }
+                onActiveChanged: if (!active)
+                    teil.legeAb()
             }
             TapHandler {
                 acceptedButtons: Qt.RightButton
-                onTapped: weg.visible = !weg.visible
+                onTapped: leiste.fest = !leiste.fest
             }
-            Knopf {
-                id: weg
-                visible: false
+            // Griff und Kreuz, halb über der oberen Kante.
+            Rectangle {
+                id: leiste
+                property bool fest: false
+                readonly property bool da: drauf.hovered || fest || griffZug.active || ziehen.active
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 8
-                symbol: "close"
-                text: Sprache.t("Entfernen", "Remove")
-                aktiv: true
-                onGedrueckt: Einstellungen.setze("widgets.liste", fenster.liste.filter(w => w.id !== teil.modelData.id))
+                y: -13
+                width: 66
+                height: 26
+                radius: 13
+                color: Optik.dunkel ? "#d9202127" : "#e6ffffff"
+                border.width: 1
+                border.color: Optik.linie
+                opacity: da ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Bewegung.effekt
+                    }
+                }
+                Item {
+                    width: 34
+                    height: parent.height
+                    Symbol {
+                        anchors.centerIn: parent
+                        anchors.horizontalCenterOffset: 2
+                        name: "drag_indicator"
+                        rotation: 90
+                        groesse: 17
+                    }
+                    HoverHandler {
+                        cursorShape: griffZug.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    }
+                    DragHandler {
+                        id: griffZug
+                        target: teil
+                        onActiveChanged: if (!active)
+                            teil.legeAb()
+                    }
+                }
+                Item {
+                    anchors.right: parent.right
+                    width: 32
+                    height: parent.height
+                    Symbol {
+                        anchors.centerIn: parent
+                        anchors.horizontalCenterOffset: -2
+                        name: "close"
+                        groesse: 15
+                        color: wegMaus.containsMouse ? Optik.warnung : Optik.text
+                    }
+                    MouseArea {
+                        id: wegMaus
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: Sprache.t("Entfernen", "Remove")
+                        onClicked: Einstellungen.setze("widgets.liste", fenster.liste.filter(w => w.id !== teil.modelData.id))
+                    }
+                }
             }
         }
     }

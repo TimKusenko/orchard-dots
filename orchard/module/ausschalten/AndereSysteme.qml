@@ -3,14 +3,14 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 
-// „Neu starten in …“: andere Systeme und die Firmware-Einstellungen. Wie beim Ausschalten muss man halten.
+// „Neu starten in …“: andere Systeme und die Firmware-Einstellungen. Wie beim Ausschalten bestätigt der zweite Druck.
 // Sucht erst, wenn aktiv gesetzt wird. Ohne Treffer ist die Höhe 0. gewaehlt() kommt kurz vor dem Neustart.
 FocusScope {
     id: wurzel
 
     property bool aktiv: false
     property var eintraege: []
-    readonly property int zeile: 40
+    readonly property int zeile: 44
     signal gewaehlt
 
     implicitWidth: 536
@@ -58,24 +58,27 @@ FocusScope {
             required property var modelData
             required property int index
             readonly property bool geht: modelData.art !== "hinweis"
-            property real voll: 0
+            property bool scharf: false
+            property real seit: 0
             width: ListView.view.width
             height: wurzel.zeile
-            radius: 12
-            clip: true
-            color: !geht ? "transparent" : maus.containsMouse ? Optik.beruehrt : Optik.erhoben
+            radius: height / 2
+            color: scharf ? Optik.warnung : !geht ? "transparent" : maus.containsMouse ? Optik.beruehrt : Optik.erhoben
             border.width: activeFocus ? 2 : 0
             border.color: Optik.akzent
             Accessible.role: geht ? Accessible.Button : Accessible.StaticText
             Accessible.name: name.text
 
             function druecke() {
-                if (geht)
-                    fuellen.restart();
-            }
-            function lasse() {
-                fuellen.stop();
-                voll = 0;
+                if (!geht)
+                    return;
+                // Ein Doppelklick ist keine Bestätigung.
+                if (scharf && Date.now() - seit < 400)
+                    return;
+                if (scharf)
+                    wurzel.starte(modelData);
+                scharf = !scharf;
+                seit = Date.now();
             }
             Keys.onPressed: e => {
                 if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
@@ -84,33 +87,22 @@ FocusScope {
                     e.accepted = true;
                 }
             }
-            Keys.onReleased: e => {
-                if (!e.isAutoRepeat)
-                    lasse();
-            }
             onActiveFocusChanged: if (!activeFocus)
-                lasse()
-            NumberAnimation {
-                id: fuellen
-                target: punkt
-                property: "voll"
-                from: 0
-                to: 1
-                duration: 900
-                onFinished: {
-                    punkt.voll = 0;
-                    wurzel.starte(punkt.modelData);
-                }
+                scharf = false
+            Timer {
+                interval: 4000
+                running: punkt.scharf
+                onTriggered: punkt.scharf = false
             }
-            Rectangle {
-                width: parent.width * punkt.voll
-                height: parent.height
-                radius: 12
-                color: Optik.warnung
+            Behavior on color {
+                ColorAnimation {
+                    duration: Bewegung.effekt
+                }
             }
             Symbol {
                 id: bild
-                x: 12
+                x: 16
+                color: punkt.scharf ? "#ffffff" : Optik.text
                 anchors.verticalCenter: parent.verticalCenter
                 name: punkt.modelData.art === "firmware" ? "memory" : punkt.geht ? "restart_alt" : "info"
                 groesse: 20
@@ -123,10 +115,11 @@ FocusScope {
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 leise: !punkt.geht
+                color: punkt.scharf ? "#ffffff" : leise ? Optik.leise : Optik.text
                 text: {
                     const e = punkt.modelData;
-                    if (punkt.voll > 0)
-                        return Sprache.t("Halten …", "Hold …");
+                    if (punkt.scharf)
+                        return Sprache.t("Noch einmal drücken zum Bestätigen", "Press again to confirm");
                     if (e.art === "firmware")
                         return Sprache.t("Firmware-Einstellungen (BIOS)", "Firmware settings (BIOS)");
                     return punkt.geht ? e.titel : Sprache.t(e.titel + " – beim Start auswählen", e.titel + " – choose it when starting");
@@ -137,14 +130,12 @@ FocusScope {
                 anchors.fill: parent
                 enabled: punkt.geht
                 hoverEnabled: true
-                preventStealing: true
-                onPressed: {
+                onClicked: {
+                    Klang.spiele("klick");
                     liste.currentIndex = punkt.index;
                     punkt.forceActiveFocus();
                     punkt.druecke();
                 }
-                onReleased: punkt.lasse()
-                onCanceled: punkt.lasse()
             }
         }
     }

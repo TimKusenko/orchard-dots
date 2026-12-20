@@ -36,29 +36,49 @@ Scope {
                 passwort.text = "";
             }
             Item {
+                id: karte
                 anchors.centerIn: parent
-                width: 400
-                height: spalte.implicitHeight + 44
+                width: 420
+                height: spalte.implicitHeight + 52
+                property real auf: 0
+                Component.onCompleted: auf = 1
+                opacity: auf
+                scale: 0.94 + 0.06 * auf
+                Behavior on auf {
+                    NumberAnimation {
+                        duration: Bewegung.oeffnen
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Bewegung.federnd
+                    }
+                }
                 Keys.onEscapePressed: fenster.ablauf?.cancelAuthenticationRequest()
                 Flaeche {
                     anchors.fill: parent
-                    deckung: 0.88
-                    ortX: parent.x
-                    ortY: parent.y
+                    deckung: Math.max(0.6, Optik.deckung)
+                    ortX: karte.x
+                    ortY: karte.y
                     schirmB: fenster.width
                     schirmH: fenster.height
                 }
                 ColumnLayout {
                     id: spalte
                     anchors.centerIn: parent
-                    width: parent.width - 44
-                    spacing: 12
+                    width: parent.width - 52
+                    spacing: 14
                     RowLayout {
-                        spacing: 12
-                        Symbol {
-                            name: "admin_panel_settings"
-                            groesse: 38
-                            color: Optik.akzent
+                        spacing: 14
+                        Rectangle {
+                            implicitWidth: 52
+                            implicitHeight: 52
+                            radius: 26
+                            color: Qt.alpha(Optik.akzent, 0.22)
+                            Symbol {
+                                anchors.centerIn: parent
+                                name: "admin_panel_settings"
+                                groesse: 28
+                                voll: true
+                                color: Optik.akzent
+                            }
                         }
                         Schrift {
                             Layout.fillWidth: true
@@ -83,6 +103,7 @@ Scope {
                     Suchfeld {
                         id: passwort
                         Layout.fillWidth: true
+                        implicitHeight: 42
                         symbol: "key"
                         geheim: !(fenster.ablauf?.responseVisible ?? false)
                         hinweis: (fenster.ablauf?.selectedIdentity?.displayName ?? "") + " – " + Sprache.t("Passwort", "Password")
@@ -98,12 +119,16 @@ Scope {
                         wrapMode: Text.Wrap
                     }
                     RowLayout {
-                        Layout.alignment: Qt.AlignRight
+                        spacing: 10
                         Knopf {
+                            Layout.fillWidth: true
+                            implicitHeight: 40
                             text: Sprache.t("Abbrechen", "Cancel")
                             onGedrueckt: fenster.ablauf?.cancelAuthenticationRequest()
                         }
                         Knopf {
+                            Layout.fillWidth: true
+                            implicitHeight: 40
                             text: Sprache.t("Erlauben", "Allow")
                             aktiv: true
                             enabled: passwort.text !== ""

@@ -105,7 +105,7 @@ Scope {
         WlSessionLockSurface {
             id: flaeche
             color: Optik.grund
-            Sperrbild {
+            Sperransicht {
                 id: bild
                 anchors.fill: parent
                 eingabe: wurzel.eingabe

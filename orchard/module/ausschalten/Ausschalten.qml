@@ -2,157 +2,84 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Gefährliches muss man halten: Der Knopf füllt sich, loslassen bricht ab. Mit Enter geht es auch.
+// Sperren und Schlafen gehen sofort; was Programme beendet, fragt nach: Der zweite Druck bestätigt.
 Klappe {
     id: fenster
+
+    readonly property var tasten: [
+        { tat: "sperren", symbol: "lock", text: Sprache.t("Sperren", "Lock"), hinweis: Sprache.t("Alles läuft weiter, nur der Bildschirm ist zu", "Everything keeps running, only the screen is locked"), da: Einstellungen.wert("sperre.an", true) },
+        { tat: "schlafen", symbol: "bedtime", text: Sprache.t("Schlafen", "Sleep"), hinweis: Sprache.t("Spart Strom und ist sofort wieder da", "Saves power and is back instantly"), da: true },
+        { tat: "abmelden", symbol: "logout", text: Sprache.t("Abmelden", "Log out"), hinweis: Sprache.t("Beendet alle Programme und zeigt den Login", "Closes all apps and shows the login"), fragt: true, da: true },
+        { tat: "neustart", symbol: "restart_alt", text: Sprache.t("Neustart", "Restart"), hinweis: Sprache.t("Beendet alle Programme und startet neu", "Closes all apps and restarts"), fragt: true, da: true },
+        { tat: "ausschalten", symbol: "power_settings_new", text: Sprache.t("Ausschalten", "Shut down"), hinweis: Sprache.t("Beendet alle Programme und schaltet aus", "Closes all apps and turns the computer off"), fragt: true, da: true }
+    ].filter(t => t.da)
+    readonly property var gewaehlt: {
+        for (let i = 0; i < knoepfe.count; i++)
+            if (knoepfe.itemAt(i)?.activeFocus)
+                return knoepfe.itemAt(i);
+        return null;
+    }
 
     name: "ausschalten"
     lage: "mitte"
     schleier: true
-    breite: 560
-    hoehe: 158 + (andere.implicitHeight > 0 ? andere.implicitHeight + 20 : 0)
-    onGeoeffnet: reihe.children[0].forceActiveFocus()
+    breite: reihe.width + 56
+    hoehe: 28 + 124 + 18 + 22 + 22 + (andere.implicitHeight > 0 ? andere.implicitHeight + 18 : 0)
+    onGeoeffnet: {
+        for (let i = 0; i < knoepfe.count; i++)
+            knoepfe.itemAt(i).scharf = false;
+        Qt.callLater(() => knoepfe.itemAt(0)?.forceActiveFocus());
+    }
 
     Row {
         id: reihe
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 20
-        spacing: 12
-
-        component Taste: FocusScope {
-            id: taste
-            property string symbol
-            property string text
-            property string tat
-            property int halten: 0
-            property real voll: 0
-            width: 94
-            height: 118
-            activeFocusOnTab: true
-            Accessible.role: Accessible.Button
-            Accessible.name: text
-            function los() {
-                fuellen.stop();
-                voll = 0;
-                Flaechen.schliesse();
-                if (tat === "sperren")
-                    Energie.sperren();
-                else
-                    Energie.tue(tat);
-            }
-            function druecke() {
-                if (halten === 0)
-                    los();
-                else
-                    fuellen.restart();
-            }
-            function lasse() {
-                fuellen.stop();
-                voll = 0;
-            }
-            Keys.onPressed: e => {
-                if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
-                    if (!e.isAutoRepeat)
-                        druecke();
-                    e.accepted = true;
-                } else if (e.key === Qt.Key_Right || e.key === Qt.Key_Left) {
-                    nextItemInFocusChain(e.key === Qt.Key_Right).forceActiveFocus();
-                    e.accepted = true;
-                } else if (e.key === Qt.Key_Down && andere.visible) {
-                    andere.forceActiveFocus();
-                    e.accepted = true;
+        y: 28
+        spacing: 10
+        Repeater {
+            id: knoepfe
+            model: fenster.tasten
+            RundeTaste {
+                required property var modelData
+                required property int index
+                focus: index === 0 // gilt beim ersten Öffnen, später setzt ihn onGeoeffnet
+                symbol: modelData.symbol
+                text: modelData.text
+                hinweis: modelData.hinweis
+                fragt: modelData.fragt ?? false
+                // Die Knöpfe kommen nacheinander herein.
+                opacity: fenster.offen ? Math.max(0, Math.min(1, fenster.auf * 1.8 - index * 0.16)) : 1
+                Keys.onDownPressed: if (andere.visible)
+                    andere.forceActiveFocus()
+                onBestaetigt: {
+                    Flaechen.schliesse();
+                    if (modelData.tat === "sperren")
+                        Energie.sperren();
+                    else
+                        Energie.tue(modelData.tat);
                 }
             }
-            Keys.onReleased: e => {
-                if (!e.isAutoRepeat)
-                    lasse();
-            }
-            NumberAnimation {
-                id: fuellen
-                target: taste
-                property: "voll"
-                from: 0
-                to: 1
-                duration: taste.halten
-                onFinished: taste.los()
-            }
-            Rectangle {
-                id: kreis
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 84
-                height: 84
-                radius: 26
-                color: tasteMaus.containsMouse ? Optik.beruehrt : Optik.erhoben
-                border.width: taste.activeFocus ? 2 : 0
-                border.color: Optik.akzent
-                Rectangle {
-                    anchors.bottom: parent.bottom
-                    width: parent.width
-                    height: parent.height * taste.voll
-                    radius: Math.min(26, height / 2)
-                    color: Optik.warnung
-                }
-                Symbol {
-                    anchors.centerIn: parent
-                    name: taste.symbol
-                    groesse: 34
-                }
-            }
-            Schrift {
-                anchors.top: kreis.bottom
-                anchors.topMargin: 8
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: taste.voll > 0 ? Sprache.t("Halten …", "Hold …") : taste.text
-            }
-            MouseArea {
-                id: tasteMaus
-                anchors.fill: parent
-                hoverEnabled: true
-                onPressed: {
-                    taste.forceActiveFocus();
-                    taste.druecke();
-                }
-                onReleased: taste.lasse()
-                onCanceled: taste.lasse()
-            }
         }
-        Taste {
-            symbol: "lock"
-            text: Sprache.t("Sperren", "Lock")
-            tat: "sperren"
-            visible: Einstellungen.wert("sperre.an", true)
-        }
-        Taste {
-            symbol: "bedtime"
-            text: Sprache.t("Schlafen", "Sleep")
-            tat: "schlafen"
-        }
-        Taste {
-            symbol: "logout"
-            text: Sprache.t("Abmelden", "Log out")
-            tat: "abmelden"
-            halten: 700
-        }
-        Taste {
-            symbol: "restart_alt"
-            text: Sprache.t("Neustart", "Restart")
-            tat: "neustart"
-            halten: 900
-        }
-        Taste {
-            symbol: "power_settings_new"
-            text: Sprache.t("Ausschalten", "Shut down")
-            tat: "ausschalten"
-            halten: 900
-        }
+    }
+    Schrift {
+        id: zeile
+        anchors.top: reihe.bottom
+        anchors.topMargin: 18
+        width: parent.width
+        height: 22
+        horizontalAlignment: Text.AlignHCenter
+        readonly property bool scharf: fenster.gewaehlt?.scharf ?? false
+        leise: !scharf
+        color: scharf ? Optik.warnung : Optik.leise
+        font.weight: scharf ? Font.DemiBold : Font.Normal
+        text: scharf ? Sprache.t("Noch einmal drücken zum Bestätigen", "Press again to confirm") : fenster.gewaehlt?.hinweis ?? ""
     }
     AndereSysteme {
         id: andere
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: reihe.bottom
-        anchors.topMargin: 20
-        width: implicitWidth
+        anchors.top: zeile.bottom
+        anchors.topMargin: 14
+        width: reihe.width
         height: implicitHeight
         aktiv: fenster.offen
         onGewaehlt: Flaechen.schliesse()

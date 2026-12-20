@@ -2,9 +2,10 @@ import QtQuick
 import Quickshell
 import qs.dienste
 import qs.bausteine
+import qs.module.dock
 import "../suche/Treffer.js" as Treffer
 
-// Alle Programme als großes Gitter. Rechtsklick: ans Dock heften oder ausblenden.
+// Alle Programme als großes Gitter, zum Scrollen oder seitenweise. Rechtsklick: ans Dock heften oder ausblenden.
 Klappe {
     id: fenster
 
@@ -33,10 +34,17 @@ Klappe {
     name: "programme"
     lage: "mitte"
     schleier: true
-    breite: Math.min(1180, width * 0.8)
-    readonly property int proReihe: Math.max(1, Math.floor((breite - 40) / kachel))
+    readonly property bool seitenweise: Einstellungen.wert("programme.ansicht", "scrollen") === "seiten"
+    readonly property int proReihe: Math.max(1, Math.floor((Math.min(1160, width * 0.82) - 40) / kachel))
+    breite: proReihe * kachel + 40
     // So hoch wie nötig; beim Tippen bleibt die Höhe stehen, damit nichts springt.
-    hoehe: Math.min(760, height * 0.78, 130 + Math.max(2, Math.ceil(Programme.alle.length / proReihe)) * (kachel + 6))
+    hoehe: {
+        const oben = 146 + (seitenweise ? 26 : 0);
+        const reihen = Math.max(2, Math.ceil(Programme.alle.length / proReihe));
+        const platz = Math.min(780, height * 0.8) - oben;
+        // Seiten zeigen nur ganze Reihen.
+        return oben + (seitenweise ? Math.min(reihen, Math.max(1, Math.floor(platz / kachel))) * kachel : Math.min(reihen * kachel, platz));
+    }
 
     function passt(p, g) {
         return (p.categories ?? []).some(k => g.k.indexOf(k) >= 0);
@@ -51,29 +59,33 @@ Klappe {
         feld.text = "";
         gruppe = "";
         menue.programm = null;
-        gitter.currentIndex = 0;
-        gitter.positionViewAtBeginning();
+        gitter.nachVorn();
         feld.feld.forceActiveFocus();
     }
-    onListeChanged: gitter.currentIndex = 0
+    onListeChanged: gitter.nachVorn()
 
     Suchfeld {
         id: feld
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 18
-        width: Math.min(380, parent.width - 40)
+        y: 20
+        width: Math.min(460, parent.width - 40)
+        height: 44
+        groesse: Optik.gross + 2
         hinweis: Sprache.t("Programme suchen", "Search apps")
-        onAngenommen: fenster.nimm(fenster.liste[gitter.currentIndex])
+        onAngenommen: fenster.nimm(fenster.liste[gitter.auswahl])
         feld.Keys.onPressed: e => {
-            const alt = gitter.currentIndex;
             if (e.key === Qt.Key_Down)
-                gitter.moveCurrentIndexDown();
+                gitter.gehe(gitter.spalten);
             else if (e.key === Qt.Key_Up)
-                gitter.moveCurrentIndexUp();
+                gitter.gehe(-gitter.spalten);
             else if (e.key === Qt.Key_Tab || e.key === Qt.Key_Right && feld.text === "")
-                gitter.moveCurrentIndexRight();
+                gitter.gehe(1);
             else if (e.key === Qt.Key_Backtab || e.key === Qt.Key_Left && feld.text === "")
-                gitter.moveCurrentIndexLeft();
+                gitter.gehe(-1);
+            else if (e.key === Qt.Key_PageDown)
+                gitter.blaettere(1);
+            else if (e.key === Qt.Key_PageUp)
+                gitter.blaettere(-1);
             else
                 return;
             e.accepted = true;
@@ -83,7 +95,7 @@ Klappe {
         id: reihe
         anchors {
             top: feld.bottom
-            topMargin: 12
+            topMargin: 14
             horizontalCenter: parent.horizontalCenter
         }
         visible: feld.text === ""
@@ -94,6 +106,7 @@ Klappe {
             Knopf {
                 required property var modelData
                 height: 32
+                radius: 16
                 flach: true
                 text: Sprache.t(modelData.de, modelData.en)
                 aktiv: fenster.gruppe === modelData.id
@@ -101,102 +114,29 @@ Klappe {
             }
         }
     }
-    GridView {
+    Programmgitter {
         id: gitter
-        readonly property int reihen: Math.max(1, Math.floor((parent.width - 40) / fenster.kachel))
         anchors {
             top: reihe.bottom
             bottom: parent.bottom
+            left: parent.left
+            right: parent.right
             topMargin: 12
-            bottomMargin: 14
-            horizontalCenter: parent.horizontalCenter
+            bottomMargin: 12
+            leftMargin: 20
+            rightMargin: 20
         }
-        width: reihen * fenster.kachel
-        cellWidth: fenster.kachel
-        cellHeight: fenster.kachel + 6
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: Bewegung.effekt
-        highlight: Item {
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 4
-                radius: Optik.rundung * 0.8
-                color: Qt.alpha(Optik.akzent, 0.28)
-            }
-        }
-        model: ScriptModel {
-            values: fenster.liste
-        }
-        delegate: Item {
-            id: kachel
-            required property var modelData
-            required property int index
-            width: fenster.kachel
-            height: fenster.kachel + 6
-            Accessible.role: Accessible.Button
-            Accessible.name: modelData.name
-            Accessible.onPressAction: fenster.nimm(modelData)
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 4
-                radius: Optik.rundung * 0.8
-                color: Optik.beruehrt
-                visible: maus.containsMouse
-            }
-            Image {
-                id: bild
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 13
-                width: Math.round(fenster.kachel * 0.5)
-                height: width
-                source: Programme.symbol(kachel.modelData)
-                sourceSize: Qt.size(width * 2, height * 2)
-                asynchronous: true
-                scale: maus.pressed ? 0.9 : 1
-                Behavior on scale {
-                    NumberAnimation {
-                        duration: Bewegung.effekt
-                    }
-                }
-            }
-            Schrift {
-                anchors {
-                    top: bild.bottom
-                    topMargin: 7
-                    left: parent.left
-                    right: parent.right
-                    margins: 8
-                }
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignTop
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
-                groesse: Optik.klein + 1
-                text: kachel.modelData.name
-            }
-            MouseArea {
-                id: maus
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: e => {
-                    if (e.button === Qt.LeftButton) {
-                        Klang.spiele("klick");
-                        fenster.nimm(kachel.modelData);
-                        return;
-                    }
-                    const p = mapToItem(menue.parent, e.x, e.y);
-                    menue.programm = kachel.modelData;
-                    menue.x = Math.min(p.x, menue.parent.width - menue.width - 10);
-                    menue.y = Math.min(p.y, menue.parent.height - menue.height - 10);
-                }
-            }
-        }
+        liste: fenster.liste
+        kachel: fenster.kachel
+        symbol: Math.max(28, Math.min(fenster.kachel - 44, Einstellungen.wert("programme.symbolGroesse", 60)))
+        seitenweise: fenster.seitenweise
+        auf: fenster.offen ? fenster.auf : 1
+        onGewaehlt: p => fenster.nimm(p)
+        onMenueGewuenscht: (p, x, y) => menue.zeige(p, mapToItem(menue.parent, x, y))
     }
     Schrift {
         anchors.centerIn: gitter
-        visible: gitter.count === 0
+        visible: fenster.liste.length === 0
         leise: true
         text: Sprache.t("Nichts gefunden.", "Nothing found.")
     }
@@ -206,38 +146,58 @@ Klappe {
         acceptedButtons: Qt.AllButtons
         onPressed: menue.programm = null
     }
-    Rectangle {
+    Item {
         id: menue
         property var programm: null
         readonly property bool fest: programm !== null && Einstellungen.wert("dock.angeheftet", []).indexOf(programm.id) >= 0
         readonly property bool weg: programm !== null && fenster.versteckt.indexOf(programm.id) >= 0
         visible: programm !== null
-        width: 210
-        height: eintraege.implicitHeight + 12
-        radius: 12
-        color: Optik.dunkel ? "#2a2c33" : "#ffffff"
-        border.width: 1
-        border.color: Optik.linie
+        width: 220
+        height: eintraege.implicitHeight + 16
+        function zeige(p, ort) {
+            programm = p;
+            x = Math.max(10, Math.min(ort.x, parent.width - width - 10));
+            y = Math.max(10, Math.min(ort.y, parent.height - height - 10));
+        }
         function schalte(pfad) {
             const id = programm.id, l = Einstellungen.wert(pfad, []);
             Einstellungen.setze(pfad, l.indexOf(id) >= 0 ? l.filter(x => x !== id) : l.concat([id]));
             programm = null;
         }
+        Flaeche {
+            anchors.fill: parent
+            radius: Math.min(Optik.rundung, 22)
+            // Glas auf Glas: etwas dichter, damit die Kacheln darunter nicht stören.
+            deckung: Math.max(0.82, Optik.deckung)
+            ortX: (fenster.width - fenster.breite) / 2 + menue.x
+            ortY: (fenster.height - fenster.hoehe) / 2 + menue.y
+            schirmB: fenster.width
+            schirmH: fenster.height
+        }
         Column {
             id: eintraege
-            x: 6
-            y: 6
-            width: parent.width - 12
-            Knopf {
+            x: 8
+            y: 8
+            spacing: 2
+            width: parent.width - 16
+            MenueZeile {
                 width: parent.width
-                flach: true
+                symbol: "open_in_new"
+                text: Sprache.t("Öffnen", "Open")
+                onGedrueckt: {
+                    const p = menue.programm;
+                    menue.programm = null;
+                    fenster.nimm(p);
+                }
+            }
+            MenueZeile {
+                width: parent.width
                 symbol: "keep"
                 text: menue.fest ? Sprache.t("Vom Dock lösen", "Remove from dock") : Sprache.t("Ans Dock heften", "Pin to dock")
                 onGedrueckt: menue.schalte("dock.angeheftet")
             }
-            Knopf {
+            MenueZeile {
                 width: parent.width
-                flach: true
                 symbol: menue.weg ? "visibility" : "visibility_off"
                 text: menue.weg ? Sprache.t("Wieder zeigen", "Show again") : Sprache.t("Ausblenden", "Hide")
                 onGedrueckt: menue.schalte("programme.versteckt")
