@@ -1,0 +1,2191 @@
+#!/usr/bin/env python3
+"""Rechnungen, Kunden, Ausgaben und Wartung für Orchard.
+
+    orchard-geschaeft [--vorlagen <ordner>] <befehl>   Eingabe: ein JSON-Objekt über stdin
+
+Beträge sind immer ganze Cent, Mengen ganze Tausendstel. Ausgestelltes ändert niemand mehr,
+dafür sorgen Trigger in der Datenbank.
+"""
+
+import calendar
+import collections
+import csv
+import fcntl
+import hashlib
+import http.client
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+
+HOME = Path.home()
+BASIS = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "orchard"
+DB = BASIS / "geschaeft.db"
+ORDNER = BASIS / "geschaeft"
+SICHERUNGEN = ORDNER / "sicherungen"
+NUMMERN = ORDNER / "nummern.json"
+KENNUNG = 0x4F524742  # application_id: an ihr erkennt „Einspielen" eine eigene Datenbank
+SAETZE = (19, 7, 0)
+HINWEIS_19 = "Steuerfrei nach § 19 UStG (Kleinunternehmerregelung). Es wird keine Umsatzsteuer berechnet."
+DEUTSCH = (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").startswith("de")
+VORLAGEN = None
+
+
+class Fehler(Exception):
+    def __init__(self, de, en, **mehr):
+        super().__init__(de)
+        self.de, self.en, self.mehr = de, en, mehr
+
+
+def t(de, en):
+    return de if DEUTSCH else en
+
+
+def aus(o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def heute():
+    h = os.environ.get("ORCHARD_HEUTE")  # nur für Tests (Jahreswechsel)
+    return date.fromisoformat(h) if h else date.today()
+
+
+def jetzt():
+    return datetime.combine(heute(), datetime.now().time()).isoformat(timespec="seconds")
+
+
+# ── Eingaben ────────────────────────────────────────────────────────────────
+
+def text(wert, laenge=200, mehrzeilig=False):
+    s = str(wert if wert is not None else "").replace("\r\n", "\n").replace("\r", "\n")
+    s = "".join(z for z in s if z == "\n" or z == "\t" or (ord(z) >= 32 and not 0x7F <= ord(z) < 0xA0 and not 0xD800 <= ord(z) < 0xE000))
+    if not mehrzeilig:
+        s = " ".join(s.split())
+    s = s.strip()
+    if len(s) > laenge:
+        raise Fehler(f"Text zu lang (höchstens {laenge} Zeichen): {s[:40]}…", f"Text too long (at most {laenge} characters): {s[:40]}…")
+    return s
+
+
+def zahl(wert, was_de, was_en):
+    """„1.234,56", „1234,5", „1234.56" → Decimal. Mehrdeutiges wird abgelehnt statt geraten."""
+    s = re.sub(r"[\s\u202f\u00a0€]", "", str(wert if wert is not None else "")).replace("−", "-")
+    kern = s[1:] if s[:1] == "-" else s
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+,\d+|\d{1,3}(\.\d{3}){2,}", kern):
+        kern = kern.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"\d{1,3}(,\d{3})+\.\d+|\d{1,3}(,\d{3}){2,}", kern):
+        kern = kern.replace(",", "")
+    elif re.fullmatch(r"\d{1,3}\.\d{3}", kern) and not kern.startswith("0.") or (not DEUTSCH and re.fullmatch(r"[1-9]\d{0,2},\d{3}", kern)):
+        raise Fehler(f"{was_de}: „{s}“ ist nicht eindeutig. Bitte ohne Tausenderpunkt schreiben, zum Beispiel 1234 oder 1,5.",
+                     f"{was_en}: “{s}” is ambiguous. Please write it without a thousands separator, e.g. 1234 or 1.5.")
+    elif re.fullmatch(r"\d+([.,]\d+)?", kern):
+        kern = kern.replace(",", ".")
+    else:
+        raise Fehler(f"{was_de}: bitte eine Zahl eingeben.", f"{was_en}: please enter a number.")
+    return Decimal(("-" if s[:1] == "-" else "") + kern)
+
+
+def cent(wert, was_de="Betrag", was_en="Amount"):
+    d = zahl(wert, was_de, was_en) * 100
+    if d != d.to_integral_value():
+        raise Fehler(f"{was_de}: höchstens zwei Nachkommastellen.", f"{was_en}: at most two decimals.")
+    if abs(d) > 10**10:
+        raise Fehler(f"{was_de}: zu groß.", f"{was_en}: too large.")
+    return int(d)
+
+
+def milli(wert):
+    d = zahl(wert, "Menge", "Quantity") * 1000
+    if d != d.to_integral_value():
+        raise Fehler("Menge: höchstens drei Nachkommastellen.", "Quantity: at most three decimals.")
+    if not 0 < d <= 10**9:
+        raise Fehler("Menge: muss größer als 0 und höchstens 1 000 000 sein.", "Quantity: must be above 0 and at most 1 000 000.")
+    return int(d)
+
+
+def datum(wert, was_de="Datum", was_en="Date", pflicht=True):
+    s = str(wert or "").strip()
+    if not s and not pflicht:
+        return None
+    m = re.fullmatch(r"(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})", s)
+    try:
+        d = date(int(m[3]), int(m[2]), int(m[1])) if m else date.fromisoformat(s) if re.fullmatch(r"\d{4}-\d\d-\d\d", s) else None
+    except ValueError:
+        d = None
+    if d is None or not 2000 <= d.year <= 2199:
+        raise Fehler(f"{was_de}: bitte als TT.MM.JJJJ eingeben.", f"{was_en}: please enter as DD.MM.YYYY.")
+    return d.isoformat()
+
+
+def ganz(wert, von, bis, was_de, was_en):
+    try:
+        n = int(str(wert).strip())
+    except ValueError:
+        n = None
+    if n is None or not von <= n <= bis:
+        raise Fehler(f"{was_de}: bitte eine ganze Zahl von {von} bis {bis}.", f"{was_en}: please enter a whole number from {von} to {bis}.")
+    return n
+
+
+def kennzahl(d, feld="id"):
+    w = d.get(feld)
+    if not isinstance(w, int) or isinstance(w, bool) or w <= 0:
+        raise Fehler("Es fehlt die Angabe, worum es geht.", "Missing which entry this is about.")
+    return w
+
+
+# ── Rechnen ─────────────────────────────────────────────────────────────────
+
+def runde(d):
+    """Kaufmännisch: die Hälfte immer weg von der Null, auch bei Minusbeträgen."""
+    return int(Decimal(d).quantize(Decimal(1), ROUND_HALF_UP))
+
+
+def anteil(wert, teil, ganzes):
+    return runde(Decimal(wert) * teil / ganzes) if ganzes else 0
+
+
+def summen(positionen, kleinunternehmer):
+    """Zeilen runden, je Steuersatz zusammenzählen, dann die Steuer je Satz runden."""
+    je = {}
+    zeilen = []
+    for p in positionen:
+        netto = runde(Decimal(p["menge_milli"]) * p["preis_cent"] / 1000)
+        satz = 0 if kleinunternehmer else p["satz"]
+        je[satz] = je.get(satz, 0) + netto
+        zeilen.append(netto)
+    saetze = [{"satz": s, "netto_cent": je[s], "steuer_cent": runde(Decimal(je[s]) * s / 100)} for s in sorted(je, reverse=True)]
+    netto = sum(zeilen)
+    steuer = sum(s["steuer_cent"] for s in saetze)
+    return {"zeilen": zeilen, "saetze": saetze, "netto_cent": netto, "steuer_cent": steuer, "brutto_cent": netto + steuer}
+
+
+def geld_de(c):
+    v, c = ("−" if c < 0 else ""), abs(c)
+    return f"{v}{c // 100:,}".replace(",", ".") + f",{c % 100:02d} €"
+
+
+def geld_feld(c):
+    return f"{'-' if c < 0 else ''}{abs(c) // 100},{abs(c) % 100:02d}"
+
+
+def menge_de(m):
+    v, m = ("−" if m < 0 else ""), abs(m)
+    rest = f"{m % 1000:03d}".rstrip("0")
+    return f"{v}{m // 1000}" + (f",{rest}" if rest else "")
+
+
+def tag_de(iso):
+    return f"{iso[8:10]}.{iso[5:7]}.{iso[:4]}" if iso else ""
+
+
+def monate_weiter(iso, n):
+    d = date.fromisoformat(iso)
+    m = d.year * 12 + d.month - 1 + n
+    j, m = m // 12, m % 12 + 1
+    return date(j, m, min(d.day, calendar.monthrange(j, m)[1])).isoformat()
+
+
+# ── Datenbank ───────────────────────────────────────────────────────────────
+
+SCHEMA = ["""
+CREATE TABLE firma (id INTEGER PRIMARY KEY CHECK (id = 1), daten TEXT NOT NULL);
+CREATE TABLE kunden (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK (name <> ''), ansprechpartner TEXT NOT NULL DEFAULT '',
+  strasse TEXT NOT NULL DEFAULT '', plz TEXT NOT NULL DEFAULT '', ort TEXT NOT NULL DEFAULT '', land TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '', telefon TEXT NOT NULL DEFAULT '', ust_id TEXT NOT NULL DEFAULT '',
+  notizen TEXT NOT NULL DEFAULT '', archiviert INTEGER NOT NULL DEFAULT 0, erstellt TEXT NOT NULL);
+CREATE TABLE vertraege (
+  id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL REFERENCES kunden(id), titel TEXT NOT NULL,
+  positionen TEXT NOT NULL, steuerhinweis TEXT NOT NULL DEFAULT '', monate INTEGER NOT NULL CHECK (monate BETWEEN 1 AND 60),
+  anker TEXT NOT NULL, anzahl INTEGER NOT NULL DEFAULT 0, ende TEXT, aktiv INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE belege (
+  id INTEGER PRIMARY KEY, art TEXT NOT NULL CHECK (art IN ('rechnung', 'angebot', 'storno')),
+  status TEXT NOT NULL DEFAULT 'entwurf' CHECK (status IN ('entwurf', 'ausgestellt')),
+  nummer TEXT UNIQUE, datum TEXT, kunde_id INTEGER NOT NULL REFERENCES kunden(id),
+  titel TEXT NOT NULL DEFAULT '', einleitung TEXT NOT NULL DEFAULT '', schluss TEXT NOT NULL DEFAULT '',
+  leistung_von TEXT, leistung_bis TEXT, gueltig_bis TEXT, zahlungsziel INTEGER, steuerhinweis TEXT NOT NULL DEFAULT '',
+  vertrag_id INTEGER REFERENCES vertraege(id), angebot_id INTEGER REFERENCES belege(id),
+  storno_von INTEGER UNIQUE REFERENCES belege(id), grund TEXT NOT NULL DEFAULT '',
+  netto_cent INTEGER, steuer_cent INTEGER, brutto_cent INTEGER, faellig_am TEXT,
+  daten TEXT, pdf_datei TEXT, pdf_sha256 TEXT, erstellt TEXT NOT NULL, ausgestellt_am TEXT,
+  CHECK (status = 'entwurf' OR (nummer IS NOT NULL AND datum IS NOT NULL AND daten IS NOT NULL AND pdf_datei IS NOT NULL
+    AND length(pdf_sha256) = 64 AND typeof(netto_cent) = 'integer' AND typeof(steuer_cent) = 'integer'
+    AND brutto_cent = netto_cent + steuer_cent)));
+CREATE TABLE positionen (
+  id INTEGER PRIMARY KEY, beleg_id INTEGER NOT NULL REFERENCES belege(id) ON DELETE CASCADE, pos INTEGER NOT NULL,
+  text TEXT NOT NULL, einheit TEXT NOT NULL DEFAULT '', menge_milli INTEGER NOT NULL CHECK (typeof(menge_milli) = 'integer'),
+  preis_cent INTEGER NOT NULL CHECK (typeof(preis_cent) = 'integer'), satz INTEGER NOT NULL CHECK (satz IN (19, 7, 0)));
+CREATE INDEX positionen_beleg ON positionen (beleg_id);
+CREATE TABLE zahlungen (
+  id INTEGER PRIMARY KEY, beleg_id INTEGER NOT NULL REFERENCES belege(id), datum TEXT NOT NULL,
+  cent INTEGER NOT NULL CHECK (typeof(cent) = 'integer' AND cent <> 0), notiz TEXT NOT NULL DEFAULT '', erstellt TEXT NOT NULL);
+CREATE INDEX zahlungen_beleg ON zahlungen (beleg_id);
+CREATE TABLE nummernkreis (kreis TEXT NOT NULL, jahr INTEGER NOT NULL, letzte INTEGER NOT NULL, PRIMARY KEY (kreis, jahr));
+CREATE TABLE entscheide (beleg_id INTEGER PRIMARY KEY REFERENCES belege(id), entscheid TEXT NOT NULL CHECK (entscheid IN ('angenommen', 'abgelehnt')), datum TEXT NOT NULL);
+CREATE TABLE ausgaben (
+  id INTEGER PRIMARY KEY, datum TEXT NOT NULL, lieferant TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, kategorie TEXT NOT NULL DEFAULT '',
+  brutto_cent INTEGER NOT NULL CHECK (typeof(brutto_cent) = 'integer'), vorsteuer_cent INTEGER NOT NULL DEFAULT 0 CHECK (typeof(vorsteuer_cent) = 'integer'),
+  datei TEXT, sha256 TEXT, geloescht TEXT, erstellt TEXT NOT NULL);
+CREATE TABLE systeme (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK (name <> ''), kunde_id INTEGER REFERENCES kunden(id),
+  webadresse TEXT NOT NULL DEFAULT '', ssh TEXT NOT NULL DEFAULT '', art TEXT NOT NULL DEFAULT '',
+  intervall_tage INTEGER NOT NULL DEFAULT 0, letzte_wartung TEXT, zeitlimit_min INTEGER NOT NULL DEFAULT 60,
+  sicherung TEXT NOT NULL DEFAULT '', aktualisierung TEXT NOT NULL DEFAULT '', pruefung TEXT NOT NULL DEFAULT '', rueckweg TEXT NOT NULL DEFAULT '',
+  notizen TEXT NOT NULL DEFAULT '', zustand TEXT, archiviert INTEGER NOT NULL DEFAULT 0, erstellt TEXT NOT NULL);
+CREATE TABLE laeufe (
+  id INTEGER PRIMARY KEY, system_id INTEGER NOT NULL REFERENCES systeme(id), art TEXT NOT NULL CHECK (art IN ('wartung', 'rueckweg')),
+  bezug INTEGER REFERENCES laeufe(id), status TEXT NOT NULL, schritt TEXT NOT NULL DEFAULT '', beginn TEXT NOT NULL, ende TEXT,
+  befehle TEXT NOT NULL, schritte TEXT NOT NULL DEFAULT '[]', ausgabe TEXT NOT NULL DEFAULT '', erledigt TEXT);
+CREATE INDEX laeufe_system ON laeufe (system_id);
+
+-- Ausgestelltes ist unveränderlich. Auch „INSERT OR REPLACE" und „UPDATE OR REPLACE" kommen nicht daran vorbei.
+CREATE TRIGGER beleg_neu BEFORE INSERT ON belege WHEN NEW.status <> 'entwurf' OR NEW.nummer IS NOT NULL
+  OR EXISTS (SELECT 1 FROM belege WHERE status = 'ausgestellt' AND (id = NEW.id OR (storno_von IS NOT NULL AND storno_von = NEW.storno_von)))
+  BEGIN SELECT RAISE(ABORT, 'ausgestellt: unveränderlich'); END;
+CREATE TRIGGER beleg_fest BEFORE UPDATE ON belege WHEN OLD.status = 'ausgestellt' OR NEW.id <> OLD.id OR NEW.art <> OLD.art
+  OR EXISTS (SELECT 1 FROM belege WHERE id <> OLD.id AND status = 'ausgestellt' AND (nummer = NEW.nummer OR (storno_von IS NOT NULL AND storno_von = NEW.storno_von)))
+  BEGIN SELECT RAISE(ABORT, 'ausgestellt: unveränderlich'); END;
+CREATE TRIGGER beleg_bleibt BEFORE DELETE ON belege WHEN OLD.status = 'ausgestellt'
+  BEGIN SELECT RAISE(ABORT, 'ausgestellt: unveränderlich'); END;
+CREATE TRIGGER position_neu BEFORE INSERT ON positionen
+  WHEN (SELECT status FROM belege WHERE id = NEW.beleg_id) = 'ausgestellt'
+    OR (SELECT b.status FROM positionen p JOIN belege b ON b.id = p.beleg_id WHERE p.id = NEW.id) = 'ausgestellt'
+  BEGIN SELECT RAISE(ABORT, 'ausgestellt: unveränderlich'); END;
+CREATE TRIGGER position_fest BEFORE UPDATE ON positionen WHEN NEW.id <> OLD.id
+    OR EXISTS (SELECT 1 FROM belege WHERE id IN (OLD.beleg_id, NEW.beleg_id) AND status = 'ausgestellt')
+  BEGIN SELECT RAISE(ABORT, 'ausgestellt: unveränderlich'); END;
+CREATE TRIGGER position_bleibt BEFORE DELETE ON positionen
+  WHEN (SELECT status FROM belege WHERE id = OLD.beleg_id) = 'ausgestellt'
+  BEGIN SELECT RAISE(ABORT, 'ausgestellt: unveränderlich'); END;
+CREATE TRIGGER zahlung_neu BEFORE INSERT ON zahlungen
+  WHEN NOT EXISTS (SELECT 1 FROM belege WHERE id = NEW.beleg_id AND art = 'rechnung' AND status = 'ausgestellt')
+    OR EXISTS (SELECT 1 FROM zahlungen WHERE id = NEW.id)
+  BEGIN SELECT RAISE(ABORT, 'Zahlung nur zu ausgestellter Rechnung'); END;
+CREATE TRIGGER zahlung_fest BEFORE UPDATE ON zahlungen BEGIN SELECT RAISE(ABORT, 'Zahlung: unveränderlich'); END;
+CREATE TRIGGER zahlung_bleibt BEFORE DELETE ON zahlungen BEGIN SELECT RAISE(ABORT, 'Zahlung: unveränderlich'); END;
+CREATE TRIGGER nummer_neu BEFORE INSERT ON nummernkreis WHEN EXISTS (SELECT 1 FROM nummernkreis WHERE kreis = NEW.kreis AND jahr = NEW.jahr AND letzte > NEW.letzte)
+  BEGIN SELECT RAISE(ABORT, 'Nummern laufen nur vorwärts'); END;
+CREATE TRIGGER nummer_fest BEFORE UPDATE ON nummernkreis WHEN NEW.letzte < OLD.letzte OR NEW.kreis <> OLD.kreis OR NEW.jahr <> OLD.jahr
+  BEGIN SELECT RAISE(ABORT, 'Nummern laufen nur vorwärts'); END;
+CREATE TRIGGER nummer_bleibt BEFORE DELETE ON nummernkreis BEGIN SELECT RAISE(ABORT, 'Nummern laufen nur vorwärts'); END;
+"""]
+
+
+def kaputt():
+    return Fehler("Die Datenbank ist beschädigt. Es wurde nichts geändert. Unter „Firmendaten“ kannst du eine Sicherung einspielen.",
+                  "The database is damaged. Nothing was changed. You can restore a backup under “Company”.", kaputt=True)
+
+
+def ordner_anlegen():
+    BASIS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for o in (ORDNER, SICHERUNGEN, ORDNER / "rechnungen", ORDNER / "belege", ORDNER / "berichte", ORDNER / "laeufe"):
+        o.mkdir(exist_ok=True, mode=0o700)
+        os.chmod(o, 0o700)
+
+
+def sperre(pfad, art, sekunden):
+    """Dateisperre mit Zeitlimit. Fällt mit dem Prozess weg, auch bei Absturz."""
+    f = open(pfad, "a+", encoding="utf-8")
+    ende = time.monotonic() + sekunden
+    while True:
+        try:
+            fcntl.flock(f, art | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.monotonic() >= ende:
+                f.close()
+                return None
+            time.sleep(0.05)
+
+
+def verbinde(pfad):
+    con = sqlite3.connect(str(pfad), timeout=60, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA recursive_triggers = ON")
+    return con
+
+
+def migriere(con, vorher=None):
+    stand = con.execute("PRAGMA user_version").fetchone()[0]
+    if stand > len(SCHEMA):
+        raise Fehler("Die Datenbank stammt von einer neueren Orchard-Version. Bitte Orchard aktualisieren.",
+                     "The database was written by a newer Orchard version. Please update Orchard.")
+    if stand == len(SCHEMA):
+        return
+    if stand and vorher:
+        vorher()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        stand = con.execute("PRAGMA user_version").fetchone()[0]
+        for teil in SCHEMA[stand:]:
+            befehl = ""
+            for z in teil.splitlines():
+                befehl += z + "\n"
+                if sqlite3.complete_statement(befehl):
+                    con.execute(befehl)
+                    befehl = ""
+        con.execute(f"PRAGMA user_version = {len(SCHEMA)}")
+        con.execute(f"PRAGMA application_id = {KENNUNG}")
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
+def kopiere_db(quelle, ziel):
+    """Über die Backup-Schnittstelle von SQLite, danach geprüft und als eine einzelne Datei."""
+    neu = sqlite3.connect(str(ziel), isolation_level=None)
+    try:
+        quelle.backup(neu)
+        neu.execute("PRAGMA journal_mode = DELETE")
+        if neu.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise kaputt()
+    finally:
+        neu.close()
+    os.chmod(ziel, 0o600)
+
+
+def sichern(con, name):
+    """Legt die Sicherung an, wenn es sie noch nicht gibt. os.link überschreibt nie, der Erste gewinnt."""
+    ziel = SICHERUNGEN / name
+    if ziel.exists():
+        return
+    with tempfile.TemporaryDirectory(dir=SICHERUNGEN, prefix=".neu-") as t_:
+        kopiere_db(con, Path(t_) / "db")
+        try:
+            os.link(Path(t_) / "db", ziel)
+        except FileExistsError:
+            return
+    alte = sorted(p for p in SICHERUNGEN.iterdir() if re.fullmatch(r"geschaeft-\d{4}-\d\d-\d\d\.db", p.name))
+    for p in alte[:-30]:
+        p.unlink()
+
+
+def ungestoert():
+    """Ab hier nicht mehr abbrechen lassen: Datei und Datenbank gehören zusammen."""
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+
+
+class Datenbank:
+    """with Datenbank() as con: lesen.  with Datenbank(True) as con: eine Transaktion, vorher Tagessicherung."""
+
+    def __init__(self, schreiben=False):
+        self.schreiben = schreiben
+        self.con = self.zu = None
+
+    def __enter__(self):
+        da = DB.exists() and DB.stat().st_size > 0
+        if not da and NUMMERN.exists():
+            raise Fehler("Die Datenbank fehlt, obwohl es schon Belege gab. Unter „Firmendaten“ kannst du eine Sicherung einspielen.",
+                         "The database is missing although documents were issued. You can restore a backup under “Company”.", kaputt=True)
+        if not da and not self.schreiben:
+            self.con = verbinde(":memory:")
+            migriere(self.con)
+            return self.con
+        ordner_anlegen()
+        self.zu = sperre(ORDNER / ".sperre", fcntl.LOCK_SH, 60)
+        if self.zu is None:
+            raise Fehler("Gerade wird eine Sicherung eingespielt. Bitte gleich noch einmal.", "A backup is being restored. Please try again in a moment.")
+        try:
+            self.con = verbinde(DB)
+            os.chmod(DB, 0o600)
+            self.con.execute("PRAGMA journal_mode = WAL")
+            self.con.execute("PRAGMA synchronous = FULL")
+            migriere(self.con, lambda: sichern(self.con, f"vor-umbau-{int(time.time())}.db"))
+            if self.schreiben:
+                if da:
+                    sichern(self.con, f"geschaeft-{heute().isoformat()}.db")
+                self.con.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            self._schliessen()
+            raise
+        return self.con
+
+    def __exit__(self, art, wert, spur):
+        try:
+            if self.con.in_transaction:
+                self.con.execute("ROLLBACK" if art else "COMMIT")
+        finally:
+            self._schliessen()
+
+    def _schliessen(self):
+        if self.con:
+            self.con.close()
+        if self.zu:
+            self.zu.close()
+
+
+def eine(con, sql, *werte):
+    z = con.execute(sql, werte).fetchone()
+    return dict(z) if z else None
+
+
+def alle(con, sql, *werte):
+    return [dict(z) for z in con.execute(sql, werte)]
+
+
+def hole(con, tabelle, nr):
+    z = eine(con, f"SELECT * FROM {tabelle} WHERE id = ?", nr)
+    if not z:
+        raise Fehler("Diesen Eintrag gibt es nicht mehr.", "This entry no longer exists.")
+    return z
+
+
+def speichere(con, tabelle, nr, werte):
+    if nr:
+        hole(con, tabelle, nr)
+        con.execute(f"UPDATE {tabelle} SET {', '.join(k + ' = ?' for k in werte)} WHERE id = ?", (*werte.values(), nr))
+        return nr
+    werte = {**werte, "erstellt": jetzt()} if tabelle != "vertraege" else werte
+    return con.execute(f"INSERT INTO {tabelle} ({', '.join(werte)}) VALUES ({', '.join('?' * len(werte))})", tuple(werte.values())).lastrowid
+
+
+def schreibe_datei(pfad, inhalt, rechte=0o600):
+    fd, neu = tempfile.mkstemp(dir=pfad.parent, prefix=".neu-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(inhalt)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(neu, rechte)
+        os.replace(neu, pfad)
+    except BaseException:
+        Path(neu).unlink(missing_ok=True)
+        raise
+
+
+# ── Firma und Kunden ────────────────────────────────────────────────────────
+
+FIRMA = {"name": "", "inhaber": "", "strasse": "", "plz": "", "ort": "", "land": "", "email": "", "telefon": "", "webseite": "",
+         "steuernummer": "", "ust_id": "", "kleinunternehmer": False, "iban": "", "bic": "", "bank": "",
+         "zahlungsziel": 14, "muster_rechnung": "RE-{JJJJ}-{NNN}", "muster_angebot": "AN-{JJJJ}-{NNN}"}
+
+
+def firma(con):
+    z = eine(con, "SELECT daten FROM firma WHERE id = 1")
+    return {**FIRMA, **(json.loads(z["daten"]) if z else {})}
+
+
+def muster_pruefen(m):
+    m = text(m, 40)
+    rest = re.sub(r"\{JJJJ\}|\{JJ\}|\{N{1,8}\}", "", m)
+    if len(re.findall(r"\{N{1,8}\}", m)) != 1 or not re.search(r"\{JJ(JJ)?\}", m) or not re.fullmatch(r"[A-Za-z0-9ÄÖÜäöüß/_. -]*", rest):
+        raise Fehler("Nummernmuster: braucht das Jahr {JJJJ} oder {JJ} und genau einmal die laufende Nummer, zum Beispiel {NNN}. Sonst nur Buchstaben, Ziffern und - / _ .",
+                     "Number pattern: needs the year {JJJJ} or {JJ} and exactly one running number such as {NNN}. Otherwise only letters, digits and - / _ .")
+    return m
+
+
+def iban_pruefen(s):
+    s = re.sub(r"\s", "", text(s, 50)).upper()
+    if s and (not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}", s) or int("".join(str(int(z, 36)) for z in s[4:] + s[:4])) % 97 != 1):
+        raise Fehler("Die IBAN stimmt nicht (Prüfziffer). Bitte noch einmal vergleichen.", "The IBAN is not valid (check digits). Please compare it again.")
+    return " ".join(s[i:i + 4] for i in range(0, len(s), 4))
+
+
+def mail_pruefen(s):
+    s = text(s)
+    if s and not re.fullmatch(r"[^\s@<>,;\"'-][^\s@<>,;\"']*@[^\s@<>,;\"']+\.[^\s@<>,;\"']+", s):
+        raise Fehler("Die E-Mail-Adresse sieht nicht richtig aus.", "The e-mail address does not look right.")
+    return s
+
+
+def b_firma(d):
+    with Datenbank() as con:
+        f = firma(con)
+        j = heute().year
+        z = {k: (eine(con, "SELECT letzte FROM nummernkreis WHERE kreis = ? AND jahr = ?", k, j) or {"letzte": 0})["letzte"] + 1 for k in ("rechnung", "angebot")}
+        aus({"firma": f, "naechste": z, "jahr": j, "leer": eine(con, "SELECT 1 FROM firma") is None, "ordner": str(ORDNER), "typst": shutil.which("typst") is not None})
+
+
+def b_firma_speichern(d):
+    with Datenbank(True) as con:
+        f = firma(con)
+        ein = d.get("firma") or {}
+        for k, vorgabe in FIRMA.items():
+            if k in ein and isinstance(vorgabe, str):
+                f[k] = text(ein[k])
+        f["kleinunternehmer"] = ein.get("kleinunternehmer", f["kleinunternehmer"]) is True
+        f["zahlungsziel"] = ganz(ein.get("zahlungsziel", f["zahlungsziel"]), 0, 365, "Zahlungsziel", "Payment term")
+        f["iban"], f["email"] = iban_pruefen(f["iban"]), mail_pruefen(f["email"])
+        f["muster_rechnung"], f["muster_angebot"] = muster_pruefen(f["muster_rechnung"]), muster_pruefen(f["muster_angebot"])
+        if re.sub(r"N+", "N", f["muster_rechnung"]) == re.sub(r"N+", "N", f["muster_angebot"]):
+            raise Fehler("Rechnungen und Angebote brauchen verschiedene Nummernmuster.", "Invoices and quotes need different number patterns.")
+        con.execute("INSERT INTO firma VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET daten = excluded.daten", (json.dumps(f, ensure_ascii=False),))
+        for kreis, n in (d.get("naechste") or {}).items():
+            if kreis not in ("rechnung", "angebot"):
+                continue
+            n = ganz(n, 1, 9999999, "Nächste Nummer", "Next number")
+            alt = eine(con, "SELECT letzte FROM nummernkreis WHERE kreis = ? AND jahr = ?", kreis, heute().year)
+            if n - 1 < (alt["letzte"] if alt else 0):
+                raise Fehler(f"Die nächste Nummer muss mindestens {alt['letzte'] + 1} sein, kleinere sind schon vergeben.",
+                             f"The next number must be at least {alt['letzte'] + 1}, lower ones are already used.")
+            if n > 1 or alt:
+                zaehler_auf(con, kreis, heute().year, n - 1)
+    aus({"ok": True})
+
+
+KUNDE = ("name", "ansprechpartner", "strasse", "plz", "ort", "land", "email", "telefon", "ust_id")
+
+
+def b_kunden(d):
+    with Datenbank() as con:
+        kunden = alle(con, "SELECT * FROM kunden WHERE archiviert = 0 OR ? ORDER BY name COLLATE NOCASE", d.get("alle") is True)
+        offen = collections.Counter()
+        for b in belege(con, "b.art = 'rechnung' AND b.status = 'ausgestellt'"):
+            offen[b["kunde_id"]] += b["offen_cent"]
+        aus({"kunden": [{**k, "offen_cent": offen[k["id"]]} for k in kunden]})
+
+
+def b_kunde(d):
+    with Datenbank() as con:
+        nr = kennzahl(d)
+        aus({"kunde": hole(con, "kunden", nr), "belege": belege(con, "b.kunde_id = ?", nr),
+             "systeme": alle(con, "SELECT id, name, art, webadresse FROM systeme WHERE kunde_id = ? AND archiviert = 0 ORDER BY name", nr),
+             "vertraege": vertraege(con, "v.kunde_id = ?", nr)})
+
+
+def b_kunde_speichern(d):
+    k = d.get("kunde") or {}
+    werte = {f: text(k.get(f)) for f in KUNDE}
+    werte["email"] = mail_pruefen(werte["email"])
+    werte["notizen"] = text(k.get("notizen"), 20000, True)
+    if not werte["name"]:
+        raise Fehler("Der Kunde braucht einen Namen.", "The customer needs a name.")
+    with Datenbank(True) as con:
+        nr = speichere(con, "kunden", k.get("id"), {**werte, "archiviert": 0})
+    aus({"ok": True, "id": nr})
+
+
+def loesche_oder_archiviere(tabelle, nr):
+    with Datenbank(True) as con:
+        hole(con, tabelle, nr)
+        try:
+            con.execute(f"DELETE FROM {tabelle} WHERE id = ?", (nr,))
+            archiviert = False
+        except sqlite3.IntegrityError:
+            con.execute(f"UPDATE {tabelle} SET archiviert = 1 WHERE id = ?", (nr,))
+            archiviert = True
+    aus({"ok": True, "archiviert": archiviert})
+
+
+def b_kunde_loeschen(d):
+    loesche_oder_archiviere("kunden", kennzahl(d))
+
+
+# ── Belege ──────────────────────────────────────────────────────────────────
+
+def belege(con, wo="1", *werte):
+    """Liste mit Zustand und offenem Betrag. Beides wird immer aus den Buchungen berechnet, nie gespeichert."""
+    ku = firma(con)["kleinunternehmer"]
+    h = heute().isoformat()
+    liste = alle(con, f"""SELECT b.id, b.art, b.status, b.nummer, b.datum, b.kunde_id, k.name AS kunde, b.titel, b.faellig_am, b.gueltig_bis, b.storno_von,
+        b.angebot_id, b.vertrag_id, b.netto_cent, b.steuer_cent, b.brutto_cent, b.erstellt, s.nummer AS storno_nummer, s.id AS storno_id, e.entscheid,
+        (SELECT COALESCE(SUM(cent), 0) FROM zahlungen z WHERE z.beleg_id = b.id) AS bezahlt_cent
+        FROM belege b JOIN kunden k ON k.id = b.kunde_id LEFT JOIN belege s ON s.storno_von = b.id AND s.status = 'ausgestellt' LEFT JOIN entscheide e ON e.beleg_id = b.id
+        WHERE {wo} ORDER BY b.status = 'ausgestellt', b.datum DESC, b.id DESC""", *werte)
+    for b in liste:
+        b["offen_cent"] = b["erstatten_cent"] = 0
+        if b["status"] == "entwurf":
+            s = summen(positionen(con, b["id"]), ku)
+            b.update({k: s[k] for k in ("netto_cent", "steuer_cent", "brutto_cent")}, zustand="entwurf")
+        elif b["art"] == "storno":
+            b["zustand"] = "storno"
+        elif b["art"] == "angebot":
+            b["zustand"] = b["entscheid"] or ("abgelaufen" if b["gueltig_bis"] and b["gueltig_bis"] < h else "offen")
+        elif b["storno_id"]:
+            b["zustand"], b["erstatten_cent"] = "storniert", b["bezahlt_cent"]
+        else:
+            b["offen_cent"] = b["brutto_cent"] - b["bezahlt_cent"]
+            b["zustand"] = ("bezahlt" if b["offen_cent"] <= 0 else "ueberfaellig" if b["faellig_am"] and b["faellig_am"] < h
+                            else "teilbezahlt" if b["bezahlt_cent"] else "offen")
+    return liste
+
+
+def positionen(con, nr):
+    return alle(con, "SELECT text, einheit, menge_milli, preis_cent, satz FROM positionen WHERE beleg_id = ? ORDER BY pos", nr)
+
+
+def positionen_lesen(roh, streng=True):
+    """Streng: erster Fehler bricht ab. Sonst je Zeile ein Fehler für die Anzeige."""
+    if not isinstance(roh, list) or len(roh) > 200:
+        raise Fehler("Höchstens 200 Positionen.", "At most 200 items.")
+    fertig, fehler = [], []
+    for i, p in enumerate(roh, 1):
+        try:
+            satz = p.get("satz", 19)
+            if satz not in SAETZE:
+                raise Fehler("Steuersatz: 19, 7 oder 0.", "Tax rate: 19, 7 or 0.")
+            fertig.append({"text": text(p.get("text"), 4000, True), "einheit": text(p.get("einheit"), 30), "menge_milli": milli(p.get("menge")),
+                           "preis_cent": cent(p.get("preis"), "Einzelpreis", "Unit price"), "satz": satz})
+            fehler.append(None)
+        except Fehler as e:
+            if streng:
+                raise Fehler(f"Position {i}: {e.de}", f"Item {i}: {e.en}") from None
+            fertig.append({"text": "", "einheit": "", "menge_milli": 0, "preis_cent": 0, "satz": 0})
+            fehler.append({"de": e.de, "en": e.en})
+    return (fertig, fehler) if not streng else fertig
+
+
+def pos_feld(p):
+    return {**p, "menge": menge_de(p["menge_milli"]), "preis": geld_feld(p["preis_cent"])}
+
+
+def b_rechne(d):
+    pos, fehler = positionen_lesen(d.get("positionen") or [], False)
+    aus({**summen(pos, d.get("kleinunternehmer") is True), "fehler_zeilen": fehler})
+
+
+def b_belege(d):
+    arten = {"angebot": "b.art = 'angebot'", "rechnung": "b.art <> 'angebot'"}
+    with Datenbank() as con:
+        aus({"belege": belege(con, arten.get(d.get("art"), "1"))})
+
+
+def b_beleg(d):
+    nr = kennzahl(d)
+    with Datenbank() as con:
+        hole(con, "belege", nr)
+        kopf = belege(con, "b.id = ?", nr)[0]
+        voll = hole(con, "belege", nr)
+        daten = json.loads(voll.pop("daten") or "null")
+        ku = daten["kleinunternehmer"] if daten else firma(con)["kleinunternehmer"]
+        pos = positionen(con, nr)
+        folge = eine(con, "SELECT id FROM belege WHERE angebot_id = ? AND NOT EXISTS (SELECT 1 FROM belege s WHERE s.storno_von = belege.id) ORDER BY id DESC", nr)
+        fertig = voll["status"] == "ausgestellt"
+        aus({"beleg": {**voll, **kopf, "empfaenger": (daten or {}).get("kunde") or hole(con, "kunden", voll["kunde_id"])}, "positionen": [pos_feld(p) for p in pos],
+             "summen": summen(pos, ku), "kleinunternehmer": ku, "zahlungen": alle(con, "SELECT * FROM zahlungen WHERE beleg_id = ? ORDER BY datum, id", nr),
+             "folge_id": folge["id"] if folge else None, "fehlt": [] if fertig else fehlt(con, voll, pos)})
+
+
+def b_beleg_speichern(d):
+    b = d.get("beleg") or {}
+    pos = positionen_lesen(b.get("positionen") or [])
+    werte = {"kunde_id": kennzahl(b, "kunde_id"), "titel": text(b.get("titel")), "einleitung": text(b.get("einleitung"), 4000, True), "schluss": text(b.get("schluss"), 4000, True),
+             "leistung_von": datum(b.get("leistung_von"), "Leistung von", "Service from", False), "leistung_bis": datum(b.get("leistung_bis"), "Leistung bis", "Service until", False),
+             "gueltig_bis": datum(b.get("gueltig_bis"), "Gültig bis", "Valid until", False), "steuerhinweis": text(b.get("steuerhinweis"), 500),
+             "zahlungsziel": None if b.get("zahlungsziel") in (None, "") else ganz(b["zahlungsziel"], 0, 365, "Zahlungsziel", "Payment term")}
+    if werte["leistung_bis"] and (not werte["leistung_von"] or werte["leistung_bis"] < werte["leistung_von"]):
+        raise Fehler("Leistungszeitraum: Das Ende liegt vor dem Anfang.", "Service period: the end is before the start.")
+    with Datenbank(True) as con:
+        hole(con, "kunden", werte["kunde_id"])
+        nr = b.get("id")
+        if nr:
+            nur_entwurf(hole(con, "belege", nr))
+        else:
+            if b.get("art") not in ("rechnung", "angebot"):
+                raise Fehler("Unbekannte Belegart.", "Unknown document type.")
+            werte["art"] = b["art"]
+        nr = speichere(con, "belege", nr, werte)
+        setze_positionen(con, nr, pos)
+    aus({"ok": True, "id": nr})
+
+
+def setze_positionen(con, nr, pos):
+    con.execute("DELETE FROM positionen WHERE beleg_id = ?", (nr,))
+    con.executemany("INSERT INTO positionen (beleg_id, pos, text, einheit, menge_milli, preis_cent, satz) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [(nr, i, p["text"], p["einheit"], p["menge_milli"], p["preis_cent"], p["satz"]) for i, p in enumerate(pos, 1)])
+
+
+def nur_entwurf(b):
+    if b["status"] != "entwurf":
+        raise Fehler(f"{b['nummer']} ist ausgestellt und lässt sich nicht mehr ändern. Eine Rechnung kannst du stornieren.",
+                     f"{b['nummer']} has been issued and can no longer be changed. You can cancel an invoice.")
+
+
+def b_beleg_loeschen(d):
+    with Datenbank(True) as con:
+        nr = kennzahl(d)
+        nur_entwurf(hole(con, "belege", nr))
+        con.execute("DELETE FROM belege WHERE id = ?", (nr,))
+    aus({"ok": True})
+
+
+def fehlt(con, b, pos):
+    """Pflichtangaben nach § 14 Abs. 4 UStG. Leere Liste = darf ausgestellt werden."""
+    f, k = firma(con), hole(con, "kunden", b["kunde_id"])
+    m = []
+
+    def wenn(bedingung, wo, de, en):
+        if bedingung:
+            m.append({"wo": wo, "de": de, "en": en})
+
+    wenn(not f["name"], "firma", "Dein Name oder Firmenname", "Your name or company name")
+    wenn(not (f["strasse"] and f["plz"] and f["ort"]), "firma", "Deine vollständige Anschrift", "Your full address")
+    wenn(not (k["strasse"] and k["plz"] and k["ort"]), "kunde", "Vollständige Anschrift des Kunden", "Full address of the customer")
+    wenn(not pos, "beleg", "Mindestens eine Position", "At least one item")
+    wenn(any(not p["text"] for p in pos), "beleg", "Beschreibung bei jeder Position", "A description for every item")
+    if b["art"] != "angebot":
+        wenn(not (f["steuernummer"] or f["ust_id"]), "firma", "Deine Steuernummer oder USt-IdNr.", "Your tax number or VAT ID")
+        wenn(not b["leistung_von"], "beleg", "Zeitpunkt der Leistung", "Date of the service")
+        wenn(bool(pos) and not f["kleinunternehmer"] and any(p["satz"] == 0 for p in pos) and not b["steuerhinweis"], "beleg",
+             "Grund für 0 % Steuer (Hinweis auf die Befreiung)", "Reason for 0 % tax (note on the exemption)")
+    if pos:
+        wenn(summen(pos, f["kleinunternehmer"])["brutto_cent"] <= 0, "beleg", "Ein Gesamtbetrag über 0 €", "A total above €0")
+    return m
+
+
+def zaehler_auf(con, kreis, jahr, n):
+    con.execute("INSERT INTO nummernkreis VALUES (?, ?, ?) ON CONFLICT (kreis, jahr) DO UPDATE SET letzte = excluded.letzte", (kreis, jahr, n))
+
+
+def neue_nummer(con, kreis, jahr, muster):
+    z = eine(con, "SELECT letzte FROM nummernkreis WHERE kreis = ? AND jahr = ?", kreis, jahr)
+    n = z["letzte"] if z else 0
+    while True:
+        n += 1
+        nummer = muster.replace("{JJJJ}", str(jahr)).replace("{JJ}", f"{jahr % 100:02d}")
+        nummer = re.sub(r"\{(N+)\}", lambda m: str(n).zfill(len(m[1])), nummer)
+        # Nur nach einem Wechsel des Musters kann es sie schon geben.
+        if not eine(con, "SELECT 1 FROM belege WHERE nummer = ?", nummer):
+            zaehler_auf(con, kreis, jahr, n)
+            return nummer
+
+
+def merke_nummern(con):
+    """Zweitschrift der Zähler: Nach dem Einspielen einer alten Sicherung wird keine Nummer zweimal vergeben."""
+    stand = {f"{z['kreis']}-{z['jahr']}": z["letzte"] for z in alle(con, "SELECT * FROM nummernkreis")}
+    for k, n in lies_nummern().items():
+        stand[k] = max(n, stand.get(k, 0))
+    try:
+        schreibe_datei(NUMMERN, json.dumps(stand).encode())
+    except OSError:
+        pass  # nur die Zweitschrift; der Beleg selbst ist schon sicher gespeichert
+
+
+def lies_nummern():
+    try:
+        roh = json.loads(NUMMERN.read_text(encoding="utf-8"))
+        return {k: int(n) for k, n in roh.items() if re.fullmatch(r"(rechnung|angebot)-\d{4}", k)}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def stelle_aus(con, nr, erwartet=None, schnappschuss=None):
+    """In der offenen Transaktion: Nummer, Beträge, PDF und Prüfsumme. Scheitert etwas, ist auch die Nummer wieder frei."""
+    b = hole(con, "belege", nr)
+    nur_entwurf(b)
+    pos = positionen(con, nr)
+    tag = heute().isoformat()
+    if schnappschuss is None:
+        m = fehlt(con, b, pos)
+        if m:
+            raise Fehler("Es fehlen Pflichtangaben: " + "; ".join(x["de"] for x in m), "Required details are missing: " + "; ".join(x["en"] for x in m), fehlt=m)
+        f = firma(con)
+        k = hole(con, "kunden", b["kunde_id"])
+        schnappschuss = {"firma": f, "kunde": {x: k[x] for x in KUNDE}, "kleinunternehmer": f["kleinunternehmer"]}
+    letzter = eine(con, "SELECT MAX(datum) AS d FROM belege WHERE status = 'ausgestellt'")["d"]
+    if letzter and letzter > tag:
+        raise Fehler(f"Das Datum des Geräts ({tag_de(tag)}) liegt vor dem letzten Beleg ({tag_de(letzter)}). Bitte die Uhr prüfen.",
+                     f"The date of this device ({tag_de(tag)}) is before the last document ({tag_de(letzter)}). Please check the clock.")
+    s = summen(pos, schnappschuss["kleinunternehmer"])
+    if erwartet is not None and erwartet != s["brutto_cent"]:
+        raise Fehler("Der Entwurf hat sich inzwischen geändert. Bitte noch einmal ansehen.", "The draft has changed in the meantime. Please look at it again.")
+    kreis = "angebot" if b["art"] == "angebot" else "rechnung"
+    nummer = neue_nummer(con, kreis, int(tag[:4]), firma(con)["muster_" + kreis])
+    ziel = b["zahlungsziel"] if b["zahlungsziel"] is not None else schnappschuss["firma"]["zahlungsziel"]
+    faellig = (date.fromisoformat(tag) + timedelta(days=ziel)).isoformat() if b["art"] == "rechnung" else None
+    daten = {**schnappschuss, "art": b["art"], "nummer": nummer, "datum": tag, "faellig_am": faellig, "positionen": pos, **s,
+             **{x: b[x] for x in ("titel", "einleitung", "schluss", "leistung_von", "leistung_bis", "gueltig_bis", "steuerhinweis", "grund")}}
+    if b["storno_von"]:
+        o = hole(con, "belege", b["storno_von"])
+        daten["zu"] = {"nummer": o["nummer"], "datum": o["datum"]}
+    pdf = setze_pdf(druckdaten(daten))
+    archiv = ORDNER / "rechnungen"
+    name = re.sub(r"[^A-Za-z0-9ÄÖÜäöüß_.-]+", "-", nummer).strip(".") or f"beleg-{nr}"
+    if eine(con, "SELECT 1 FROM belege WHERE pdf_datei = ?", f"{name}.pdf"):
+        name += f"-{nr}"
+    pfad = archiv / f"{name}.pdf"
+    if pfad.exists():  # Rest eines Absturzes oder einer eingespielten Sicherung: aufheben, nie überschreiben
+        pfad.rename(archiv / f"{name}.alt-{int(time.time() * 1000)}.pdf")
+    ungestoert()
+    schreibe_datei(pfad, pdf, 0o400)
+    try:
+        con.execute("""UPDATE belege SET status = 'ausgestellt', nummer = ?, datum = ?, faellig_am = ?, netto_cent = ?, steuer_cent = ?, brutto_cent = ?,
+            daten = ?, pdf_datei = ?, pdf_sha256 = ?, ausgestellt_am = ? WHERE id = ?""",
+                    (nummer, tag, faellig, s["netto_cent"], s["steuer_cent"], s["brutto_cent"], json.dumps(daten, ensure_ascii=False), pfad.name, hashlib.sha256(pdf).hexdigest(), jetzt(), nr))
+        con.execute("COMMIT")
+    except BaseException:
+        if con.in_transaction:
+            pfad.unlink(missing_ok=True)
+        raise
+    merke_nummern(con)
+    return nummer
+
+
+def b_beleg_ausstellen(d):
+    with Datenbank(True) as con:
+        nummer = stelle_aus(con, kennzahl(d), d.get("erwartet_cent"))
+    aus({"ok": True, "nummer": nummer})
+
+
+def b_storno(d):
+    with Datenbank(True) as con:
+        o = hole(con, "belege", kennzahl(d))
+        if o["art"] != "rechnung" or o["status"] != "ausgestellt":
+            raise Fehler("Stornieren geht nur bei ausgestellten Rechnungen.", "Only issued invoices can be cancelled.")
+        if eine(con, "SELECT 1 FROM belege WHERE storno_von = ?", o["id"]):
+            raise Fehler("Diese Rechnung ist schon storniert.", "This invoice is already cancelled.")
+        alt = json.loads(o["daten"])
+        nr = speichere(con, "belege", None, {"art": "storno", "kunde_id": o["kunde_id"], "titel": o["titel"], "storno_von": o["id"], "grund": text(d.get("grund"), 500),
+                                             **{x: o[x] for x in ("leistung_von", "leistung_bis", "steuerhinweis")}})
+        setze_positionen(con, nr, [{**p, "menge_milli": -p["menge_milli"]} for p in alt["positionen"]])
+        nummer = stelle_aus(con, nr, -o["brutto_cent"], {k: alt[k] for k in ("firma", "kunde", "kleinunternehmer")})
+    aus({"ok": True, "id": nr, "nummer": nummer})
+
+
+def b_zahlung(d):
+    nr, c = kennzahl(d), cent(d.get("betrag"))
+    tag = datum(d.get("datum") or heute().isoformat())
+    if tag > heute().isoformat():
+        raise Fehler("Das Datum der Zahlung liegt in der Zukunft.", "The payment date is in the future.")
+    with Datenbank(True) as con:
+        hole(con, "belege", nr)
+        b = belege(con, "b.id = ?", nr)[0]
+        if b["art"] != "rechnung" or b["status"] != "ausgestellt":
+            raise Fehler("Zahlungen gehören zu ausgestellten Rechnungen.", "Payments belong to issued invoices.")
+        if c == 0:
+            raise Fehler("Der Betrag darf nicht 0 sein.", "The amount must not be 0.")
+        if c > b["offen_cent"]:
+            raise Fehler(f"Das ist mehr als offen ist ({geld_de(b['offen_cent'])}).", f"That is more than the open amount ({geld_de(b['offen_cent'])}).")
+        if b["bezahlt_cent"] + c < 0:
+            raise Fehler(f"Zurückgebucht werden kann höchstens, was bezahlt wurde ({geld_de(b['bezahlt_cent'])}).",
+                         f"You can reverse at most what was paid ({geld_de(b['bezahlt_cent'])}).")
+        con.execute("INSERT INTO zahlungen (beleg_id, datum, cent, notiz, erstellt) VALUES (?, ?, ?, ?, ?)", (nr, tag, c, text(d.get("notiz")), jetzt()))
+        b = belege(con, "b.id = ?", nr)[0]
+    aus({"ok": True, "offen_cent": b["offen_cent"], "zustand": b["zustand"]})
+
+
+def b_umwandeln(d):
+    with Datenbank(True) as con:
+        a = hole(con, "belege", kennzahl(d))
+        if a["art"] != "angebot" or a["status"] != "ausgestellt":
+            raise Fehler("Umwandeln geht nur bei ausgestellten Angeboten.", "Only issued quotes can be turned into an invoice.")
+        if eine(con, "SELECT 1 FROM belege b WHERE angebot_id = ? AND NOT EXISTS (SELECT 1 FROM belege s WHERE s.storno_von = b.id)", a["id"]):
+            raise Fehler("Zu diesem Angebot gibt es schon eine Rechnung.", "There already is an invoice for this quote.")
+        nr = speichere(con, "belege", None, {"art": "rechnung", "angebot_id": a["id"], "zahlungsziel": a["zahlungsziel"],
+                                             **{x: a[x] for x in ("kunde_id", "titel", "leistung_von", "leistung_bis", "steuerhinweis")}})
+        setze_positionen(con, nr, positionen(con, a["id"]))
+        entscheide(con, a["id"], "angenommen")
+    aus({"ok": True, "id": nr})
+
+
+def entscheide(con, nr, was):
+    con.execute("INSERT INTO entscheide VALUES (?, ?, ?) ON CONFLICT (beleg_id) DO UPDATE SET entscheid = excluded.entscheid, datum = excluded.datum", (nr, was, heute().isoformat()))
+
+
+def b_entscheid(d):
+    if d.get("entscheid") not in ("angenommen", "abgelehnt"):
+        raise Fehler("Angenommen oder abgelehnt?", "Accepted or declined?")
+    with Datenbank(True) as con:
+        a = hole(con, "belege", kennzahl(d))
+        if a["art"] != "angebot" or a["status"] != "ausgestellt":
+            raise Fehler("Das geht nur bei ausgestellten Angeboten.", "This only works for issued quotes.")
+        entscheide(con, a["id"], d["entscheid"])
+    aus({"ok": True})
+
+
+# ── Wiederkehrende Rechnungen ───────────────────────────────────────────────
+
+def vertraege(con, wo="1", *werte):
+    liste = alle(con, f"SELECT v.*, k.name AS kunde FROM vertraege v JOIN kunden k ON k.id = v.kunde_id WHERE {wo} ORDER BY v.aktiv DESC, k.name COLLATE NOCASE", *werte)
+    ku = firma(con)["kleinunternehmer"]
+    for v in liste:
+        pos = json.loads(v["positionen"])
+        v["naechste"] = monate_weiter(v["anker"], v["anzahl"] * v["monate"])
+        v["brutto_cent"] = summen(pos, ku)["brutto_cent"]
+        v["positionen"] = [pos_feld(p) for p in pos]
+        v["beendet"] = bool(v["ende"] and v["naechste"] > v["ende"])
+    return liste
+
+
+def b_vertraege(d):
+    with Datenbank() as con:
+        aus({"vertraege": vertraege(con)})
+
+
+def b_vertrag_speichern(d):
+    v = d.get("vertrag") or {}
+    pos = positionen_lesen(v.get("positionen") or [])
+    if not pos or any(not p["text"] for p in pos):
+        raise Fehler("Der Vertrag braucht mindestens eine Position mit Beschreibung.", "The contract needs at least one item with a description.")
+    naechste = datum(v.get("naechste"), "Nächste Rechnung", "Next invoice")
+    werte = {"kunde_id": kennzahl(v, "kunde_id"), "titel": text(v.get("titel")), "positionen": json.dumps(pos, ensure_ascii=False), "steuerhinweis": text(v.get("steuerhinweis"), 500),
+             "monate": ganz(v.get("monate"), 1, 60, "Abstand in Monaten", "Interval in months"), "ende": datum(v.get("ende"), "Ende", "End", False), "aktiv": int(v.get("aktiv", True) is not False)}
+    with Datenbank(True) as con:
+        hole(con, "kunden", werte["kunde_id"])
+        alt = vertraege(con, "v.id = ?", v["id"])[0] if v.get("id") else None
+        # Nur bei geändertem Termin neu zählen, damit der 31. auch nach dem Februar der 31. bleibt.
+        if not alt or alt["naechste"] != naechste or alt["monate"] != werte["monate"]:
+            werte.update(anker=naechste, anzahl=0)
+        nr = speichere(con, "vertraege", v.get("id"), werte)
+    aus({"ok": True, "id": nr})
+
+
+def b_vertrag_loeschen(d):
+    with Datenbank(True) as con:
+        nr = kennzahl(d)
+        con.execute("UPDATE belege SET vertrag_id = NULL WHERE vertrag_id = ? AND status = 'entwurf'", (nr,))
+        try:
+            con.execute("DELETE FROM vertraege WHERE id = ?", (nr,))
+        except sqlite3.IntegrityError:
+            con.execute("UPDATE vertraege SET aktiv = 0 WHERE id = ?", (nr,))
+    aus({"ok": True})
+
+
+def faellige_vertraege(con):
+    h = heute().isoformat()
+    return [v for v in vertraege(con, "v.aktiv = 1") if v["naechste"] <= h and not v["beendet"]]
+
+
+def b_vertraege_entwerfen(d):
+    """Erzeugt für jeden fälligen Zeitraum einen Entwurf. Ausgestellt wird nie von selbst."""
+    with Datenbank() as con:
+        if not faellige_vertraege(con):
+            aus({"ok": True, "neu": 0})
+            return
+    neu = 0
+    with Datenbank(True) as con:
+        h = heute().isoformat()
+        for v in faellige_vertraege(con):
+            n = v["anzahl"]
+            for _ in range(60):
+                von = monate_weiter(v["anker"], n * v["monate"])
+                if von > h or (v["ende"] and von > v["ende"]):
+                    break
+                bis = (date.fromisoformat(monate_weiter(v["anker"], (n + 1) * v["monate"])) - timedelta(days=1)).isoformat()
+                nr = speichere(con, "belege", None, {"art": "rechnung", "kunde_id": v["kunde_id"], "titel": v["titel"], "vertrag_id": v["id"], "leistung_von": von, "leistung_bis": bis, "steuerhinweis": v["steuerhinweis"]})
+                setze_positionen(con, nr, v["positionen"])
+                n += 1
+                neu += 1
+            con.execute("UPDATE vertraege SET anzahl = ? WHERE id = ?", (n, v["id"]))
+    aus({"ok": True, "neu": neu})
+
+
+# ── PDF ─────────────────────────────────────────────────────────────────────
+
+def vorlage():
+    for o in (VORLAGEN, Path(__file__).resolve().parent.parent / "orchard/vorlagen", Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "quickshell/orchard/vorlagen"):
+        if o and (Path(o) / "rechnung.typ").is_file():
+            return Path(o) / "rechnung.typ"
+    raise Fehler("Die Vorlage für PDFs fehlt. Bitte Orchard neu installieren.", "The PDF template is missing. Please reinstall Orchard.")
+
+
+def setze_pdf(daten):
+    """Nutzertext geht nur als JSON-Datei an typst, nie als Quelltext. typst sieht nur den Temp-Ordner."""
+    typst = shutil.which("typst")
+    if not typst:
+        raise Fehler("Für PDFs fehlt das Programm typst. Installieren: sudo pacman -S typst", "The program typst is needed for PDFs. Install it: sudo pacman -S typst", typst=True)
+    quelle = vorlage()
+    with tempfile.TemporaryDirectory(prefix="orchard-pdf-") as ordner:
+        o = Path(ordner)
+        shutil.copyfile(quelle, o / "vorlage.typ")
+        (o / "daten.json").write_text(json.dumps(daten, ensure_ascii=False), encoding="utf-8")
+        try:
+            r = subprocess.run([typst, "compile", "--root", ordner, "--input", "daten=/daten.json", str(o / "vorlage.typ"), str(o / "aus.pdf")],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            raise Fehler("Das PDF wurde nicht rechtzeitig fertig.", "The PDF was not ready in time.") from None
+        try:
+            pdf = (o / "aus.pdf").read_bytes()
+        except OSError:
+            pdf = b""
+        if r.returncode or not pdf.startswith(b"%PDF"):
+            print(r.stderr.decode("utf-8", "replace")[:2000], file=sys.stderr)
+            raise Fehler("Das PDF ließ sich nicht erzeugen. Es wurde nichts ausgestellt.", "The PDF could not be created. Nothing was issued.")
+        return pdf
+
+
+def zeitraum(von, bis):
+    return tag_de(von) + (f" bis {tag_de(bis)}" if bis and bis != von else "")
+
+
+def druckdaten(d):
+    """Alles fertig formatiert; die Vorlage setzt nur noch."""
+    f, k, art = d["firma"], d["kunde"], d["art"]
+    ku = d["kleinunternehmer"]
+    info = [["Datum", tag_de(d["datum"])]]
+    if art == "storno":
+        info.append(["Zu Rechnung", f"{d['zu']['nummer']} vom {tag_de(d['zu']['datum'])}"])
+    if d["leistung_von"]:
+        info.append(["Leistungszeitraum" if d["leistung_bis"] and d["leistung_bis"] != d["leistung_von"] else "Leistungsdatum", zeitraum(d["leistung_von"], d["leistung_bis"])])
+    if art == "angebot" and d["gueltig_bis"]:
+        info.append(["Gültig bis", tag_de(d["gueltig_bis"])])
+    if k["ust_id"]:
+        info.append(["Ihre USt-IdNr.", k["ust_id"]])
+    hinweise = []
+    if ku:
+        hinweise.append(HINWEIS_19)
+    elif d["steuerhinweis"]:
+        hinweise.append(d["steuerhinweis"])
+    if art == "storno":
+        hinweise.append(f"Diese Stornorechnung hebt die Rechnung {d['zu']['nummer']} vom {tag_de(d['zu']['datum'])} vollständig auf." + (f" Grund: {d['grund']}" if d["grund"] else ""))
+    if art == "rechnung":
+        hinweise.append("Zahlbar sofort ohne Abzug." if d["faellig_am"] == d["datum"] else f"Zahlbar ohne Abzug bis zum {tag_de(d['faellig_am'])}.")
+    summe = []
+    if not ku:
+        summe.append(["Nettobetrag", geld_de(d["netto_cent"])])
+        for s in d["saetze"]:
+            summe.append([f"Umsatzsteuer {s['satz']} % auf {geld_de(s['netto_cent'])}", geld_de(s["steuer_cent"])])
+    return {"art": art, "kopie": d.get("kopie", False), "entwurf": d.get("entwurf", False), "titel": {"rechnung": "Rechnung", "angebot": "Angebot", "storno": "Stornorechnung"}[art],
+            "nummer": d["nummer"], "betreff": d["titel"], "absender": absender(f), "an": anschrift(k), "info": info, "einleitung": d["einleitung"], "schluss": d["schluss"],
+            "steuerspalte": not ku and len(d["saetze"]) > 1,
+            "positionen": [{"text": p["text"], "menge": f"{menge_de(p['menge_milli'])} {p['einheit']}".strip(), "preis": geld_de(p["preis_cent"]), "satz": f"{p['satz']} %", "netto": geld_de(n)} for p, n in zip(d["positionen"], d["zeilen"])],
+            "summe": summe, "gesamt": ["Gesamtbetrag", geld_de(d["brutto_cent"])], "hinweise": hinweise, "fuss": fusszeile(f, art == "rechnung")}
+
+
+def absender(f):
+    return {"name": f["name"], "zeile": " · ".join(x for x in (f["name"], f["strasse"], f"{f['plz']} {f['ort']}".strip()) if x)}
+
+
+def anschrift(k):
+    return [x for x in (k["name"], k["ansprechpartner"], k["strasse"], f"{k['plz']} {k['ort']}".strip(), k["land"]) if x]
+
+
+def fusszeile(f, bank=True):
+    steuer = [x for x in (f["steuernummer"] and f"Steuernummer {f['steuernummer']}", f["ust_id"] and f"USt-IdNr. {f['ust_id']}") if x]
+    return [[x for x in (f["name"], f["inhaber"], f["strasse"], f"{f['plz']} {f['ort']}".strip(), f["land"]) if x],
+            [x for x in (f["email"], f["telefon"], f["webseite"]) if x] + steuer,
+            [x for x in (f["bank"], f["iban"] and f"IBAN {f['iban']}", f["bic"] and f"BIC {f['bic']}") if x] if bank else []]
+
+
+def pruefsumme(pfad):
+    h = hashlib.sha256()
+    with open(pfad, "rb") as f:
+        while teil := f.read(1 << 20):
+            h.update(teil)
+    return h.hexdigest()
+
+
+def beleg_pdf(nr, kopie=False):
+    """Pfad zum PDF: bei Ausgestelltem die geprüfte Archivdatei, beim Entwurf eine Vorschau."""
+    with Datenbank() as con:
+        b = hole(con, "belege", nr)
+        if b["status"] == "ausgestellt":
+            pfad = ORDNER / "rechnungen" / b["pdf_datei"]
+            if not kopie:
+                if not pfad.is_file():
+                    raise Fehler(f"Die archivierte Datei {b['pdf_datei']} fehlt. Du kannst eine Kopie erzeugen.", f"The archived file {b['pdf_datei']} is missing. You can create a copy.", archiv=True)
+                if pruefsumme(pfad) != b["pdf_sha256"]:
+                    raise Fehler(f"Achtung: {b['pdf_datei']} wurde nach dem Ausstellen verändert. Du kannst eine Kopie aus den Daten erzeugen.",
+                                 f"Careful: {b['pdf_datei']} was modified after it was issued. You can create a copy from the stored data.", archiv=True)
+                return b, pfad
+            daten, name = {**json.loads(b["daten"]), "kopie": True}, f"{pfad.stem}-Kopie.pdf"
+        else:
+            f, k = firma(con), hole(con, "kunden", b["kunde_id"])
+            pos = positionen(con, nr)
+            tag = heute().isoformat()
+            ziel = b["zahlungsziel"] if b["zahlungsziel"] is not None else f["zahlungsziel"]
+            daten = {**b, "firma": f, "kunde": k, "kleinunternehmer": f["kleinunternehmer"], "nummer": "Entwurf", "entwurf": True, "datum": tag, "positionen": pos, **summen(pos, f["kleinunternehmer"]),
+                     "faellig_am": (date.fromisoformat(tag) + timedelta(days=ziel)).isoformat()}
+            name = f"Entwurf-{nr}.pdf"
+    pdf = setze_pdf(druckdaten(daten))
+    ablage = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "orchard/geschaeft"
+    ablage.mkdir(parents=True, exist_ok=True, mode=0o700)
+    schreibe_datei(ablage / name, pdf)
+    return b, ablage / name
+
+
+def starte(befehl, fehlt_de, fehlt_en):
+    if not shutil.which(befehl[0]):
+        raise Fehler(fehlt_de, fehlt_en)
+    subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def oeffne(pfad):
+    starte(["xdg-open", str(pfad)], "Zum Öffnen fehlt xdg-open. Installieren: sudo pacman -S xdg-utils", "xdg-open is missing. Install it: sudo pacman -S xdg-utils")
+
+
+def b_pdf(d):
+    _, pfad = beleg_pdf(kennzahl(d), d.get("kopie") is True)
+    if d.get("oeffnen") is True:
+        oeffne(pfad)
+    aus({"ok": True, "pfad": str(pfad)})
+
+
+def b_ordner(d):
+    o = {"rechnungen": ORDNER / "rechnungen", "belege": ORDNER / "belege", "berichte": ORDNER / "berichte", "sicherungen": SICHERUNGEN}.get(d.get("was"), ORDNER)
+    ordner_anlegen()
+    oeffne(o)
+    aus({"ok": True, "pfad": str(o)})
+
+
+def b_mail(d):
+    """Öffnet das Mailprogramm mit Text und Anhang. Gesendet wird nur vom Nutzer."""
+    b, pfad = beleg_pdf(kennzahl(d))
+    if b["status"] != "ausgestellt":
+        raise Fehler("Bitte zuerst ausstellen.", "Please issue it first.")
+    daten = json.loads(b["daten"])
+    with Datenbank() as con:
+        an = mail_pruefen(hole(con, "kunden", b["kunde_id"])["email"])
+    art = {"rechnung": "die Rechnung", "angebot": "das Angebot", "storno": "die Stornorechnung"}[b["art"]]
+    betreff = f"{ {'rechnung': 'Rechnung', 'angebot': 'Angebot', 'storno': 'Stornorechnung'}[b['art']] } {b['nummer']}"
+    inhalt = f"Guten Tag,\n\nanbei erhalten Sie {art} {b['nummer']} vom {tag_de(b['datum'])} über {geld_de(b['brutto_cent'])}.\n\nMit freundlichen Grüßen\n{daten['firma']['inhaber'] or daten['firma']['name']}\n"
+    starte(["xdg-email", "--utf8", "--subject", betreff, "--body", inhalt, "--attach", str(pfad)] + ([an] if an else []),
+           "Zum Vorbereiten fehlt xdg-email. Installieren: sudo pacman -S xdg-utils", "xdg-email is missing. Install it: sudo pacman -S xdg-utils")
+    aus({"ok": True, "pfad": str(pfad)})
+
+
+# ── Ausgaben ────────────────────────────────────────────────────────────────
+
+def b_ausgaben(d):
+    with Datenbank() as con:
+        aus({"ausgaben": [{**a, "brutto": geld_feld(a["brutto_cent"]), "vorsteuer": geld_feld(a["vorsteuer_cent"])} for a in alle(con, "SELECT * FROM ausgaben WHERE geloescht IS NULL ORDER BY datum DESC, id DESC")],
+             "kategorien": [z["kategorie"] for z in alle(con, "SELECT DISTINCT kategorie FROM ausgaben WHERE kategorie <> '' AND geloescht IS NULL ORDER BY kategorie COLLATE NOCASE")],
+             "kleinunternehmer": firma(con)["kleinunternehmer"]})
+
+
+def b_ausgabe_speichern(d):
+    a = d.get("ausgabe") or {}
+    werte = {"datum": datum(a.get("datum")), "lieferant": text(a.get("lieferant")), "text": text(a.get("text"), 500), "kategorie": text(a.get("kategorie"), 60), "brutto_cent": cent(a.get("brutto"))}
+    if not werte["text"]:
+        raise Fehler("Bitte kurz beschreiben, wofür das war.", "Please describe briefly what it was for.")
+    if werte["brutto_cent"] == 0:
+        raise Fehler("Der Betrag darf nicht 0 sein.", "The amount must not be 0.")
+    neu = None
+    ordner_anlegen()
+    if a.get("quelle"):
+        ungestoert()
+        neu, summe = beleg_kopieren(str(a["quelle"]), werte["datum"])
+        werte.update(datei=neu.name, sha256=summe)
+    try:
+        with Datenbank(True) as con:
+            brutto = werte["brutto_cent"]
+            v = 0 if firma(con)["kleinunternehmer"] or a.get("vorsteuer") in (None, "") else cent(a["vorsteuer"], "Vorsteuer", "Input tax")
+            # Höchstens 19 % können darin stecken; ein Cent Luft für Rundung auf dem Beleg.
+            if v and (v < 0) != (brutto < 0) or abs(v) > anteil(abs(brutto), 19, 119) + 1:
+                raise Fehler("Die Vorsteuer passt nicht zum Betrag (höchstens 19 % sind darin enthalten).", "The input tax does not fit the amount (at most 19 % can be included).")
+            nr = speichere(con, "ausgaben", a.get("id"), {**werte, "vorsteuer_cent": v})
+    except BaseException:
+        if neu:
+            neu.unlink(missing_ok=True)
+        raise
+    aus({"ok": True, "id": nr})
+
+
+def b_vorsteuer(d):
+    satz = d.get("satz")
+    if satz not in SAETZE:
+        raise Fehler("Steuersatz: 19, 7 oder 0.", "Tax rate: 19, 7 or 0.")
+    aus({"vorsteuer": geld_feld(anteil(cent(d.get("brutto")), satz, 100 + satz))})
+
+
+def beleg_kopieren(quelle, tag):
+    if quelle.startswith("file://"):
+        quelle = urllib.parse.unquote(urllib.parse.urlsplit(quelle).path)
+    q = Path(quelle).expanduser()
+    if not q.is_file():
+        raise Fehler("Die Belegdatei gibt es nicht.", "The receipt file does not exist.")
+    if q.stat().st_size > 50 * 2**20:
+        raise Fehler("Die Belegdatei ist größer als 50 MB.", "The receipt file is larger than 50 MB.")
+    name = re.sub(r"[^A-Za-z0-9ÄÖÜäöüß_.-]+", "-", q.stem).strip("-.")[:60] or "Beleg"
+    endung = re.sub(r"[^A-Za-z0-9.]", "", q.suffix)[:8]
+    for i in range(1, 1000):
+        ziel = ORDNER / "belege" / f"{tag}-{name}{'' if i == 1 else f'-{i}'}{endung}"
+        try:
+            with open(q, "rb") as rein, open(ziel, "xb") as raus:
+                shutil.copyfileobj(rein, raus)
+                raus.flush()
+                os.fsync(raus.fileno())
+            return ziel, pruefsumme(ziel)
+        except FileExistsError:
+            continue
+        except OSError:
+            ziel.unlink(missing_ok=True)
+            raise
+    raise Fehler("Zu viele Belege mit diesem Namen.", "Too many receipts with this name.")
+
+
+def b_ausgabe_loeschen(d):
+    """Nimmt die Ausgabe aus allen Summen. Zeile und Belegdatei bleiben erhalten (Aufbewahrungspflicht)."""
+    with Datenbank(True) as con:
+        hole(con, "ausgaben", kennzahl(d))
+        con.execute("UPDATE ausgaben SET geloescht = ? WHERE id = ?", (jetzt(), d["id"]))
+    aus({"ok": True})
+
+
+def b_ausgabe_oeffnen(d):
+    with Datenbank() as con:
+        a = hole(con, "ausgaben", kennzahl(d))
+    pfad = ORDNER / "belege" / (a["datei"] or "")
+    if not a["datei"] or not pfad.is_file():
+        raise Fehler("Die Belegdatei fehlt.", "The receipt file is missing.")
+    oeffne(pfad)
+    aus({"ok": True, "pfad": str(pfad)})
+
+
+# ── Systeme ─────────────────────────────────────────────────────────────────
+
+BEFEHLE = ("sicherung", "aktualisierung", "pruefung", "rueckweg")
+OFFENE_LAEUFE = ("unklar", "sicherung_fehler", "update_fehler", "pruefung_fehler", "rueckweg_fehler")
+
+
+def leer(befehl):
+    """Nur Leerzeilen, Kommentare oder „true" sind keine Sicherung."""
+    return all(not z or z.startswith("#") or z in ("true", ":", "exit 0") for z in (x.strip() for x in befehl.splitlines()))
+
+
+def lauf_sperre(system, sekunden=0.0):
+    return sperre(ORDNER / "laeufe" / f"system-{system}.sperre", fcntl.LOCK_EX, sekunden)
+
+
+def raeume_laeufe():
+    """Steht ein Lauf auf „läuft", aber kein Prozess hält die Sperre, wurde er abgebrochen: Ergebnis unklar."""
+    with Datenbank() as con:
+        offen = alle(con, "SELECT id, system_id FROM laeufe WHERE status = 'laeuft'")
+    for z in offen:
+        f = lauf_sperre(z["system_id"])
+        if f:
+            try:
+                with Datenbank(True) as con:
+                    con.execute("UPDATE laeufe SET status = 'unklar', ende = ? WHERE id = ? AND status = 'laeuft'", (jetzt(), z["id"]))
+            finally:
+                f.close()
+
+
+def systeme(con, wo="s.archiviert = 0", *werte):
+    h = heute()
+    liste = alle(con, f"SELECT s.*, k.name AS kunde FROM systeme s LEFT JOIN kunden k ON k.id = s.kunde_id WHERE {wo} ORDER BY s.name COLLATE NOCASE", *werte)
+    for s in liste:
+        s["zustand"] = json.loads(s["zustand"] or "null")
+        s["faellig_am"] = None
+        if s["intervall_tage"]:
+            s["faellig_am"] = (date.fromisoformat(s["letzte_wartung"]) + timedelta(days=s["intervall_tage"])).isoformat() if s["letzte_wartung"] else h.isoformat()
+        s["faellig"] = bool(s["faellig_am"] and s["faellig_am"] <= h.isoformat())
+        s["kann_warten"] = bool(s["ssh"]) and not leer(s["sicherung"]) and not leer(s["aktualisierung"])
+        s["offene_laeufe"] = alle(con, f"SELECT id, art, status, schritt, beginn FROM laeufe WHERE system_id = ? AND erledigt IS NULL AND status IN ({', '.join('?' * (len(OFFENE_LAEUFE) + 1))}) ORDER BY id DESC",
+                                  s["id"], "laeuft", *OFFENE_LAEUFE)
+        s["warnungen"] = system_warnungen(s)
+    return liste
+
+
+def system_warnungen(s):
+    w = []
+    for lauf in s["offene_laeufe"]:
+        tag = tag_de(lauf["beginn"][:10])
+        de, en = {"unklar": (f"Lauf vom {tag} wurde abgebrochen: unklar, bitte prüfen", f"run of {tag} was interrupted: unclear, please check"),
+                  "sicherung_fehler": (f"Sicherung am {tag} gescheitert, Update nicht gestartet", f"backup failed on {tag}, update not started"),
+                  "update_fehler": (f"Update am {tag} gescheitert", f"update failed on {tag}"),
+                  "pruefung_fehler": (f"Prüfung nach dem Update am {tag} gescheitert", f"check after the update failed on {tag}"),
+                  "rueckweg_fehler": (f"Rückweg am {tag} gescheitert", f"rollback failed on {tag}")}.get(lauf["status"], (None, None))
+        if de:
+            w.append({"de": f"{s['name']}: {de}", "en": f"{s['name']}: {en}", "lauf": lauf["id"]})
+    z = s["zustand"] or {}
+    if z.get("web") and not z["web"]["ok"]:
+        w.append({"de": f"{s['name']}: Webseite war nicht in Ordnung", "en": f"{s['name']}: website had a problem"})
+    if z.get("tls") and z["tls"].get("bis"):
+        tage = (date.fromisoformat(z["tls"]["bis"]) - heute()).days
+        if tage < 14:
+            w.append({"de": f"{s['name']}: Zertifikat " + ("ist abgelaufen" if tage < 0 else f"läuft in {tage} Tagen ab"), "en": f"{s['name']}: certificate " + ("has expired" if tage < 0 else f"expires in {tage} days")})
+    elif z.get("tls") and z["tls"].get("fehler"):
+        w.append({"de": f"{s['name']}: Zertifikat ungültig", "en": f"{s['name']}: certificate is not valid"})
+    if z.get("ssh") and not z["ssh"]["ok"]:
+        w.append({"de": f"{s['name']}: ssh hat nicht geantwortet", "en": f"{s['name']}: ssh did not answer"})
+    if (z.get("ssh") or {}).get("platte", 0) >= 90:
+        w.append({"de": f"{s['name']}: Platte zu {z['ssh']['platte']} % voll", "en": f"{s['name']}: disk {z['ssh']['platte']} % full"})
+    return w
+
+
+def b_systeme(d):
+    raeume_laeufe()
+    with Datenbank() as con:
+        aus({"systeme": systeme(con)})
+
+
+def b_system(d):
+    raeume_laeufe()
+    nr = kennzahl(d)
+    with Datenbank() as con:
+        hole(con, "systeme", nr)
+        laeufe = alle(con, "SELECT id, art, bezug, status, schritt, beginn, ende, erledigt, schritte FROM laeufe WHERE system_id = ? ORDER BY id DESC LIMIT 100", nr)
+        aus({"system": systeme(con, "s.id = ?", nr)[0], "laeufe": [{**x, "schritte": json.loads(x["schritte"])} for x in laeufe]})
+
+
+def b_system_speichern(d):
+    s = d.get("system") or {}
+    werte = {"name": text(s.get("name")), "kunde_id": s.get("kunde_id") or None, "webadresse": text(s.get("webadresse"), 500), "ssh": text(s.get("ssh")), "art": text(s.get("art"), 60),
+             "intervall_tage": ganz(s.get("intervall_tage") or 0, 0, 3650, "Wartung alle … Tage", "Maintenance every … days"),
+             "letzte_wartung": datum(s.get("letzte_wartung"), "Letzte Wartung", "Last maintenance", False),
+             "zeitlimit_min": ganz(s.get("zeitlimit_min") or 60, 1, 1440, "Zeitlimit je Schritt", "Time limit per step"),
+             "notizen": text(s.get("notizen"), 20000, True), "archiviert": 0, **{b: text(s.get(b), 8000, True) for b in BEFEHLE}}
+    if not werte["name"]:
+        raise Fehler("Das System braucht einen Namen.", "The system needs a name.")
+    if werte["webadresse"]:
+        if "://" not in werte["webadresse"]:
+            werte["webadresse"] = "https://" + werte["webadresse"]
+        web_adresse(werte["webadresse"])
+    if werte["ssh"] and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@:-]*", werte["ssh"]):
+        raise Fehler("ssh-Alias: nur Buchstaben, Ziffern und . _ - @ :", "ssh alias: only letters, digits and . _ - @ :")
+    for b in BEFEHLE:
+        if werte[b].startswith("-"):
+            raise Fehler("Ein Befehl darf nicht mit „-“ anfangen.", "A command must not start with “-”.")
+    if not leer(werte["aktualisierung"]) and leer(werte["sicherung"]):
+        raise Fehler("Ohne Sicherungsbefehl kein Update. Bitte zuerst den Befehl für die Sicherung eintragen.", "No update without a backup command. Please enter the backup command first.")
+    with Datenbank(True) as con:
+        alt = hole(con, "systeme", s["id"]) if s.get("id") else {}
+        if any(alt.get(f) != werte[f] for f in ("webadresse", "ssh")):
+            werte["zustand"] = None  # alte Prüfwerte gehören zum alten Ziel
+        nr = speichere(con, "systeme", s.get("id"), werte)
+    aus({"ok": True, "id": nr})
+
+
+def b_system_loeschen(d):
+    nr = kennzahl(d)
+    f = lauf_sperre(nr) if (ORDNER / "laeufe").is_dir() else None
+    if f is None:
+        raise Fehler("Hier läuft gerade eine Wartung.", "Maintenance is running here.")
+    loesche_oder_archiviere("systeme", nr)
+
+
+def web_adresse(url):
+    try:
+        u = urllib.parse.urlsplit(url)
+        gut = u.scheme in ("http", "https") and u.hostname and not re.search(r"[\s\x00-\x1f]", url) and (u.port is None or u.port > 0)
+    except ValueError:
+        gut = False
+    if not gut:
+        raise Fehler("Die Webadresse muss mit http:// oder https:// anfangen.", "The web address must start with http:// or https://.")
+    return u
+
+
+def pruefe_web(url):
+    start = time.monotonic()
+    ziel = url
+    try:
+        anfrage = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; Orchard)", "Accept": "text/html,*/*"})
+        with urllib.request.urlopen(anfrage, timeout=10) as a:
+            a.read(1)
+            code, ziel = a.status, a.url
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        return {"ok": False, "fehler": str(getattr(e, "reason", e))[:200]}, ziel
+    return {"ok": 200 <= code < 400, "code": code, "ms": round((time.monotonic() - start) * 1000)}, ziel
+
+
+def pruefe_tls(url):
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https":
+        return None
+    try:
+        with socket.create_connection((u.hostname, u.port or 443), timeout=10) as s, ssl.create_default_context().wrap_socket(s, server_hostname=u.hostname) as t_:
+            ende = ssl.cert_time_to_seconds(t_.getpeercert()["notAfter"])
+        return {"bis": datetime.fromtimestamp(ende).date().isoformat()}
+    except (OSError, ValueError, KeyError) as e:
+        return {"fehler": str(getattr(e, "verify_message", "") or e)[:200]}
+
+
+SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
+# Nur lesend. Jede Zeile „name wert".
+LAGE = """export LC_ALL=C
+echo "platte $(df -P / | awk 'NR==2 {print $5}' | tr -d %)"
+echo "laufzeit $(cut -d. -f1 /proc/uptime)"
+if command -v apt-get >/dev/null 2>&1; then echo "updates $(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -c '^Inst')"
+elif command -v dnf >/dev/null 2>&1; then echo "updates $(dnf -q -C check-update 2>/dev/null | grep -c '^[A-Za-z0-9]')"
+elif command -v pacman >/dev/null 2>&1; then echo "updates $(pacman -Qu 2>/dev/null | grep -c .)"
+elif command -v apk >/dev/null 2>&1; then echo "updates $(apk version -l '<' 2>/dev/null | grep -c '<')"; fi
+if [ -f /var/run/reboot-required ]; then echo "neustart 1"; fi"""
+
+
+def ssh_da():
+    if not shutil.which("ssh"):
+        raise Fehler("Es fehlt ssh. Installieren: sudo pacman -S openssh", "ssh is missing. Install it: sudo pacman -S openssh")
+
+
+def pruefe_ssh(alias):
+    try:
+        r = subprocess.run(SSH + ["--", alias, "sh -c " + shlex.quote(LAGE)], stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "fehler": t("keine Antwort", "no answer")}
+    if r.returncode == 255:
+        zeilen = [z for z in saeubern(r.stderr.decode("utf-8", "replace")).splitlines() if z.strip()]
+        return {"ok": False, "fehler": (zeilen[-1] if zeilen else t("keine Verbindung", "no connection"))[:200]}
+    werte = {}
+    for z in r.stdout.decode("utf-8", "replace").splitlines():
+        name, _, w = z.partition(" ")
+        if name in ("platte", "laufzeit", "updates", "neustart") and w.strip().isdigit():
+            werte[name] = int(w)
+    return {"ok": bool(werte), **werte} if werte else {"ok": False, "fehler": t("unerwartete Antwort", "unexpected answer")}
+
+
+def lage(s):
+    """Webseite, Zertifikat und ssh gleichzeitig; nach 50 s zählt, was da ist."""
+    erg = {"zeit": jetzt()}
+
+    def web():
+        erg["web"], ziel = pruefe_web(s["webadresse"])
+        erg["tls"] = pruefe_tls(ziel)
+
+    def fern():
+        erg["ssh"] = pruefe_ssh(s["ssh"])
+
+    faeden = [threading.Thread(target=f, daemon=True) for f in ([web] if s["webadresse"] else []) + ([fern] if s["ssh"] else [])]
+    for f in faeden:
+        f.start()
+    ende = time.monotonic() + 50
+    for f in faeden:
+        f.join(max(0, ende - time.monotonic()))
+    nichts = {"ok": False, "fehler": t("keine Antwort", "no answer")}
+    return {"web": nichts if s["webadresse"] else None, "tls": None, "ssh": nichts if s["ssh"] else None, **erg}
+
+
+def b_system_pruefen(d):
+    nr = kennzahl(d)
+    with Datenbank() as con:
+        s = hole(con, "systeme", nr)
+    if not s["webadresse"] and not s["ssh"]:
+        raise Fehler("Es gibt weder Webadresse noch ssh-Alias zum Prüfen.", "There is neither a web address nor an ssh alias to check.")
+    if s["ssh"]:
+        ssh_da()
+    z = lage(s)
+    with Datenbank(True) as con:
+        con.execute("UPDATE systeme SET zustand = ? WHERE id = ?", (json.dumps(z, ensure_ascii=False), nr))
+    aus({"ok": True, "zustand": z})
+
+
+# ── Wartung: Sicherung → Update → Prüfung, sonst Rückweg ────────────────────
+
+def saeubern(s):
+    s = re.sub(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])", "", s).replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(z for z in s if z in "\n\t" or (ord(z) >= 32 and not 0x7F <= ord(z) < 0xA0))
+
+
+class Abbruch(Exception):
+    pass
+
+
+class Mitschrift:
+    """Live-Ausgabe in eine Datei (zum Mitlesen) und gedeckelt im Speicher (für das Protokoll)."""
+
+    GRENZE = 60_000
+
+    def __init__(self, pfad):
+        self.f = open(pfad, "w", encoding="utf-8")
+        self.teile, self.in_datei = [], 0
+        self.kopf, self.ende = "", collections.deque()
+        self.endlaenge, self.weg = 0, 0
+
+    def schritt(self, titel):
+        self._ablegen()
+        self.teile.append(f"── {titel} ──\n")
+        self._datei(f"── {titel} ──\n")
+
+    def zeile(self, s):
+        s = saeubern(s)
+        if not s:
+            return
+        self._datei(s)
+        if len(self.kopf) < self.GRENZE // 3:
+            self.kopf += s
+            return
+        self.ende.append(s)
+        self.endlaenge += len(s)
+        while self.endlaenge > self.GRENZE * 2 // 3 and len(self.ende) > 1:
+            n = len(self.ende.popleft())
+            self.endlaenge -= n
+            self.weg += n
+
+    def _datei(self, s):
+        if self.in_datei < 2_000_000:
+            self.in_datei += len(s)
+            try:
+                self.f.write(s)
+                self.f.flush()
+            except OSError:
+                self.in_datei = 2_000_000
+
+    def _ablegen(self):
+        if self.weg:
+            self.kopf += f"\n[… {self.weg} Zeichen ausgelassen …]\n"
+        stueck = self.kopf + "".join(self.ende)
+        if stueck and not stueck.endswith("\n"):
+            stueck += "\n"
+            self._datei("\n")
+        self.teile.append(stueck)
+        self.kopf, self.ende, self.endlaenge, self.weg = "", collections.deque(), 0, 0
+
+    def alles(self):
+        self._ablegen()
+        return "".join(self.teile)
+
+
+def fuehre_aus(alias, befehl, sekunden, mit):
+    """Führt den Befehl des Nutzers auf dem System aus. Ergebnis: Exit-Code oder None bei Zeitablauf."""
+    p = subprocess.Popen(SSH + ["--", alias, befehl], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    zu_spaet = threading.Event()
+
+    def ablauf():
+        zu_spaet.set()
+        beende(p)
+
+    uhr = threading.Timer(sekunden, ablauf)
+    uhr.daemon = True
+    uhr.start()
+    try:
+        rest = b""
+        while teil := p.stdout.read1(8192):
+            rest += teil
+            # Nur ganze Zeilen weitergeben, damit kein Umlaut und keine Steuerfolge zerreißt.
+            schnitt = max(rest.rfind(b"\n"), rest.rfind(b"\r")) + 1
+            if schnitt or len(rest) > 16384:
+                schnitt = schnitt or len(rest)
+                mit.zeile(rest[:schnitt].decode("utf-8", "replace"))
+                rest = rest[schnitt:]
+        mit.zeile(rest.decode("utf-8", "replace"))
+        code = p.wait()
+    except BaseException:
+        beende(p)
+        raise
+    finally:
+        uhr.cancel()
+    return None if zu_spaet.is_set() else code
+
+
+def beende(p):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+            p.wait(3)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+        except OSError:
+            return
+
+
+def lauf_beginnen(d, art):
+    """Gemeinsamer Anfang: Was bestätigt wurde, muss genau das sein, was jetzt läuft."""
+    ssh_da()
+    nr = kennzahl(d, "system")
+    raeume_laeufe()
+    ordner_anlegen()
+    zu = lauf_sperre(nr, 2)
+    if not zu:
+        raise Fehler("Auf diesem System läuft schon eine Wartung.", "Maintenance is already running on this system.")
+    try:
+        with Datenbank(True) as con:
+            s = hole(con, "systeme", nr)
+            plan = {"ssh": s["ssh"], "webadresse": s["webadresse"], "zeitlimit_min": s["zeitlimit_min"], **{b: s[b] for b in BEFEHLE}}
+            if not s["ssh"]:
+                raise Fehler("Für die Wartung fehlt der ssh-Alias.", "The ssh alias is missing.")
+            bestaetigt = d.get("bestaetigt") or {}
+            noetig = ("ssh", "sicherung", "aktualisierung", "pruefung") if art == "wartung" else ("ssh", "rueckweg", "pruefung")
+            if any(bestaetigt.get(x) != plan[x] for x in noetig):
+                raise Fehler("Die Befehle haben sich seit der Rückfrage geändert. Bitte noch einmal ansehen.", "The commands changed since you confirmed. Please look at them again.")
+            offen = alle(con, f"SELECT id, status FROM laeufe WHERE system_id = ? AND erledigt IS NULL AND status IN ({', '.join('?' * len(OFFENE_LAEUFE))}) ORDER BY id DESC", nr, *OFFENE_LAEUFE)
+            bezug = None
+            if art == "wartung":
+                if leer(s["sicherung"]):
+                    raise Fehler("Ohne Sicherungsbefehl kein Update.", "No update without a backup command.")
+                if leer(s["aktualisierung"]):
+                    raise Fehler("Es ist kein Befehl für das Update eingetragen.", "There is no update command.")
+                # Sonst würde ein kaputter Zustand die gute Sicherung überschreiben.
+                if any(x["status"] != "sicherung_fehler" for x in offen):
+                    raise Fehler("Der letzte Lauf ist noch nicht geklärt. Bitte zuerst prüfen und als erledigt markieren.", "The last run is still unresolved. Please check it and mark it as done first.")
+            else:
+                bezug = kennzahl(d, "bezug")
+                if leer(s["rueckweg"]):
+                    raise Fehler("Es ist kein Befehl für den Rückweg eingetragen.", "There is no rollback command.")
+                if hole(con, "laeufe", bezug)["system_id"] != nr:
+                    raise Fehler("Dieser Lauf gehört zu einem anderen System.", "This run belongs to another system.")
+            lauf = con.execute("INSERT INTO laeufe (system_id, art, bezug, status, beginn, befehle) VALUES (?, ?, ?, 'laeuft', ?, ?)", (nr, art, bezug, jetzt(), json.dumps(plan, ensure_ascii=False))).lastrowid
+    except BaseException:
+        zu.close()
+        raise
+    # Ab hier eigener Prozess: Schließt der Nutzer das Fenster, läuft das Update trotzdem sauber zu Ende.
+    if os.fork():
+        aus({"lauf": lauf})
+        return
+    code = 1
+    try:
+        os.setsid()
+        nichts = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(nichts, fd)
+        zu.seek(0)
+        zu.truncate()
+        zu.write(str(os.getpid()))
+        zu.flush()
+        lauf_ausfuehren(lauf, nr, art, bezug, plan)
+        code = 0
+    finally:
+        os._exit(code)
+
+
+def lauf_ausfuehren(lauf, nr, art, bezug, plan):
+    schritte = []
+    log = ORDNER / "laeufe" / f"{lauf}.log"
+    mit = Mitschrift(log)
+    grenze = plan["zeitlimit_min"] * 60
+
+    def abbruch(*_):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise Abbruch
+
+    def stand(schritt):
+        # Steht vor jedem Schritt fest in der Datenbank. Klappt das nicht, beginnt der Schritt nicht.
+        with Datenbank(True) as con:
+            con.execute("UPDATE laeufe SET schritt = ?, schritte = ? WHERE id = ?", (schritt, json.dumps(schritte), lauf))
+
+    def schritt(name, titel, befehl):
+        stand(name)
+        mit.schritt(titel)
+        start = time.monotonic()
+        code = fuehre_aus(plan["ssh"], befehl, grenze, mit)
+        if code is None:
+            mit.zeile("[Zeitlimit erreicht, abgebrochen]\n")
+        schritte.append({"name": name, "ok": code == 0, "code": code, "sekunden": round(time.monotonic() - start)})
+        return code
+
+    def pruefung():
+        """None: es gab nichts zu prüfen."""
+        gut = None
+        if not leer(plan["pruefung"]):
+            gut = schritt("pruefung", "Prüfung", plan["pruefung"]) == 0
+        if plan["webadresse"] and gut is not False:
+            if gut is None:
+                stand("pruefung")
+            web, _ = pruefe_web(plan["webadresse"])
+            mit.zeile(f"Webseite {plan['webadresse']}: {web.get('code') or web.get('fehler')}\n")
+            schritte.append({"name": "webseite", "ok": web["ok"], "code": web.get("code"), "sekunden": round(web.get("ms", 0) / 1000)})
+            gut = web["ok"]
+        return gut
+
+    status = "unklar"
+    try:
+        signal.signal(signal.SIGTERM, abbruch)
+        if art == "wartung":
+            if schritt("sicherung", "Sicherung", plan["sicherung"]) != 0:
+                status = "sicherung_fehler"
+            else:
+                code = schritt("aktualisierung", "Update", plan["aktualisierung"])
+                if code is None or code in (255, -15, -9):
+                    status = "unklar"  # Verbindung weg: niemand weiß, wie weit das Update kam
+                elif code != 0:
+                    status = "update_fehler"
+                else:
+                    status = {True: "ok", False: "pruefung_fehler", None: "ungeprueft"}[pruefung()]
+        else:
+            code = schritt("rueckweg", "Rückweg", plan["rueckweg"])
+            if code is None or code in (255, -15, -9):
+                status = "unklar"
+            elif code != 0:
+                status = "rueckweg_fehler"
+            else:
+                status = {True: "ok", False: "rueckweg_fehler", None: "ungeprueft"}[pruefung()]
+    except Abbruch:
+        status = "unklar"
+        mit.zeile("\n[Abgebrochen]\n")
+    except Exception as e:  # auch das endet als „unklar", nie still
+        status = "unklar"
+        mit.zeile(f"\n[Fehler: {type(e).__name__}]\n")
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    with Datenbank(True) as con:
+        con.execute("UPDATE laeufe SET status = ?, ende = ?, schritte = ?, ausgabe = ? WHERE id = ?", (status, jetzt(), json.dumps(schritte), mit.alles(), lauf))
+        if status in ("ok", "ungeprueft"):
+            if art == "wartung":
+                con.execute("UPDATE systeme SET letzte_wartung = ? WHERE id = ?", (heute().isoformat(), nr))
+                con.execute("UPDATE laeufe SET erledigt = ? WHERE system_id = ? AND id < ? AND erledigt IS NULL AND status = 'sicherung_fehler'", (jetzt(), nr, lauf))
+            elif status == "ok":
+                con.execute("UPDATE laeufe SET erledigt = ? WHERE erledigt IS NULL AND (id = ? OR (bezug = ? AND id <> ?))", (jetzt(), bezug, bezug, lauf))
+    log.unlink(missing_ok=True)
+
+
+def b_wartung(d):
+    lauf_beginnen(d, "wartung")
+
+
+def b_rueckweg(d):
+    lauf_beginnen(d, "rueckweg")
+
+
+def b_lauf_abbrechen(d):
+    with Datenbank() as con:
+        z = hole(con, "laeufe", kennzahl(d))
+    f = lauf_sperre(z["system_id"])
+    if f:  # niemand hält die Sperre: es läuft nichts
+        f.close()
+        raeume_laeufe()
+    elif z["status"] == "laeuft":
+        try:
+            os.kill(int((ORDNER / "laeufe" / f"system-{z['system_id']}.sperre").read_text()), signal.SIGTERM)
+        except (OSError, ValueError):
+            raise Fehler("Der Lauf ließ sich nicht abbrechen.", "The run could not be stopped.") from None
+    aus({"ok": True})
+
+
+def lauf_voll(con, nr):
+    z = hole(con, "laeufe", nr)
+    return {**z, "schritte": json.loads(z["schritte"]), "befehle": json.loads(z["befehle"])}
+
+
+def b_lauf_folgen(d):
+    """Gibt die Ausgabe weiter, bis der Lauf zu Ende ist. Beenden stört den Lauf nicht."""
+    nr = kennzahl(d)
+    f, letzter = None, None
+    while True:
+        raeume_laeufe()
+        with Datenbank() as con:
+            z = lauf_voll(con, nr)
+        fertig = z["status"] != "laeuft"
+        if z["schritt"] != letzter and not fertig:
+            letzter = z["schritt"]
+            aus({"schritt": letzter})
+        for _ in range(1 if fertig else 4):
+            if f is None:
+                try:
+                    f = open(ORDNER / "laeufe" / f"{nr}.log", encoding="utf-8", errors="replace")
+                except OSError:
+                    pass
+            while f and (stueck := f.read(16384)):
+                aus({"ausgabe": stueck})
+            if not fertig:
+                time.sleep(0.25)
+        if fertig:
+            aus({"fertig": z})
+            return
+
+
+def b_lauf(d):
+    raeume_laeufe()
+    with Datenbank() as con:
+        aus({"lauf": lauf_voll(con, kennzahl(d))})
+
+
+def b_lauf_erledigt(d):
+    raeume_laeufe()
+    with Datenbank(True) as con:
+        z = hole(con, "laeufe", kennzahl(d))
+        if z["status"] == "laeuft":
+            raise Fehler("Der Lauf ist noch nicht zu Ende.", "The run has not finished yet.")
+        con.execute("UPDATE laeufe SET erledigt = ? WHERE id = ? AND erledigt IS NULL", (jetzt(), z["id"]))
+    aus({"ok": True})
+
+
+def b_bericht(d):
+    """Wartungsbericht für den Kunden: was wann mit welchem Ergebnis, ohne Befehle und Ausgaben."""
+    with Datenbank() as con:
+        z = lauf_voll(con, kennzahl(d))
+        if z["status"] == "laeuft":
+            raise Fehler("Der Lauf ist noch nicht zu Ende.", "The run has not finished yet.")
+        s = systeme(con, "s.id = ?", z["system_id"])[0]
+        f = firma(con)
+        k = hole(con, "kunden", s["kunde_id"]) if s["kunde_id"] else None
+    if not f["name"]:
+        raise Fehler("Bitte zuerst deinen Namen unter „Firmendaten“ eintragen.", "Please enter your name under “Company” first.")
+    namen = {"sicherung": "Sicherung", "aktualisierung": "Aktualisierung", "pruefung": "Funktionsprüfung", "webseite": "Webseite erreichbar", "rueckweg": "Wiederherstellung"}
+
+    def dauer(x):
+        return "unter 1 Minute" if x < 60 else f"{round(x / 60)} Minuten" if x >= 90 else "1 Minute"
+
+    ergebnis = {"ok": "Alle Schritte waren erfolgreich.", "ungeprueft": "Die Schritte liefen durch. Eine automatische Prüfung ist nicht eingerichtet.",
+                "sicherung_fehler": "Die Sicherung ist nicht gelungen. Deshalb wurde nichts verändert.", "update_fehler": "Die Aktualisierung ist nicht gelungen.",
+                "pruefung_fehler": "Nach der Aktualisierung war die Prüfung nicht erfolgreich.", "rueckweg_fehler": "Die Wiederherstellung ist nicht vollständig gelungen.",
+                "unklar": "Der Lauf wurde unterbrochen. Das Ergebnis wird geprüft."}[z["status"]]
+    tag = z["beginn"][:10]
+    info = [["Datum", tag_de(tag)], ["Beginn", z["beginn"][11:16] + " Uhr"]] + ([["Adresse", s["webadresse"]]] if s["webadresse"] else [])
+    lagebericht = []
+    stand = s["zustand"] or {}
+    if stand:
+        if (stand.get("web") or {}).get("ok"):
+            lagebericht.append(["Antwortzeit der Webseite", f"{stand['web']['ms']} ms"])
+        if (stand.get("tls") or {}).get("bis"):
+            lagebericht.append(["Zertifikat gültig bis", tag_de(stand["tls"]["bis"])])
+        if "platte" in (stand.get("ssh") or {}):
+            lagebericht.append(["Belegter Speicherplatz", f"{stand['ssh']['platte']} %"])
+        if "updates" in (stand.get("ssh") or {}):
+            lagebericht.append(["Ausstehende Aktualisierungen", str(stand["ssh"]["updates"])])
+        if lagebericht:
+            lagebericht.insert(0, ["Stand", f"{tag_de(stand['zeit'][:10])}, {stand['zeit'][11:16]} Uhr"])
+    pdf = setze_pdf({"art": "bericht", "titel": "Wartungsbericht" if z["art"] == "wartung" else "Bericht zur Wiederherstellung", "nummer": "", "entwurf": False, "kopie": False,
+                     "betreff": s["name"], "absender": absender(f), "an": anschrift(k) if k else [], "info": info,
+                     "schritte": [[namen[x["name"]], "erfolgreich" if x["ok"] else "nicht erfolgreich", dauer(x["sekunden"])] for x in z["schritte"]],
+                     "ergebnis": ergebnis, "lage": lagebericht, "schluss": text(d.get("bemerkung"), 4000, True), "fuss": fusszeile(f, False)})
+    ordner_anlegen()
+    name = re.sub(r"[^A-Za-z0-9ÄÖÜäöüß_-]+", "-", s["name"]).strip("-")[:60] or "System"
+    pfad = ORDNER / "berichte" / f"Wartung-{name}-{tag}-{z['id']}.pdf"
+    schreibe_datei(pfad, pdf)
+    if d.get("oeffnen") is True:
+        oeffne(pfad)
+    aus({"ok": True, "pfad": str(pfad)})
+
+
+# ── Überblick und Suche ─────────────────────────────────────────────────────
+
+def monatswerte(con, jahr):
+    """Nach Zahlungsdatum und ohne Umsatzsteuer. Der Steueranteil jeder Teilzahlung wird so geteilt,
+    dass die Teile zusammen genau die Steuer der Rechnung ergeben."""
+    monate = [{"einnahmen_cent": 0, "ausgaben_cent": 0, "ust_cent": 0, "vorsteuer_cent": 0} for _ in range(12)]
+    bisher = collections.Counter()
+    for z in alle(con, "SELECT z.beleg_id, z.datum, z.cent, b.steuer_cent, b.brutto_cent FROM zahlungen z JOIN belege b ON b.id = z.beleg_id ORDER BY z.datum, z.id"):
+        vor = anteil(bisher[z["beleg_id"]], z["steuer_cent"], z["brutto_cent"])
+        bisher[z["beleg_id"]] += z["cent"]
+        ust = anteil(bisher[z["beleg_id"]], z["steuer_cent"], z["brutto_cent"]) - vor
+        if int(z["datum"][:4]) == jahr:
+            m = monate[int(z["datum"][5:7]) - 1]
+            m["einnahmen_cent"] += z["cent"] - ust
+            m["ust_cent"] += ust
+    for a in alle(con, "SELECT datum, brutto_cent, vorsteuer_cent FROM ausgaben WHERE geloescht IS NULL AND substr(datum, 1, 4) = ?", str(jahr)):
+        m = monate[int(a["datum"][5:7]) - 1]
+        m["ausgaben_cent"] += a["brutto_cent"] - a["vorsteuer_cent"]
+        m["vorsteuer_cent"] += a["vorsteuer_cent"]
+    for m in monate:
+        m["gewinn_cent"] = m["einnahmen_cent"] - m["ausgaben_cent"]
+    return monate
+
+
+def kurzwerte(con):
+    rechnungen = belege(con, "b.art = 'rechnung' AND b.status = 'ausgestellt'")
+    sys_ = systeme(con)
+    warnungen = [w for s in sys_ for w in s["warnungen"]]
+    warnungen += [{"de": f"{r['nummer']}: {geld_de(r['erstatten_cent'])} zurückzahlen (storniert)", "en": f"{r['nummer']}: refund {geld_de(r['erstatten_cent'])} (cancelled)", "beleg": r["id"]} for r in rechnungen if r["erstatten_cent"]]
+    return rechnungen, sys_, warnungen
+
+
+def b_kurz(d):
+    raeume_laeufe()
+    with Datenbank() as con:
+        r, s, w = kurzwerte(con)
+    aus({"offen_cent": sum(x["offen_cent"] for x in r), "ueberfaellig": sum(x["zustand"] == "ueberfaellig" for x in r),
+         "wartungen_faellig": sum(x["faellig"] for x in s), "warnungen": [t(x["de"], x["en"]) for x in w]})
+
+
+def b_ueberblick(d):
+    raeume_laeufe()
+    with Datenbank() as con:
+        jahr = ganz(d.get("jahr") or heute().year, 2000, 2199, "Jahr", "Year")
+        r, s, w = kurzwerte(con)
+        offen = [x for x in r if x["offen_cent"] > 0]
+        jahre = {heute().year, jahr} | {int(z["j"]) for z in alle(con, "SELECT DISTINCT substr(datum, 1, 4) AS j FROM zahlungen UNION SELECT DISTINCT substr(datum, 1, 4) FROM ausgaben WHERE geloescht IS NULL")}
+        monate = monatswerte(con, jahr)
+        bald = (heute() + timedelta(days=14)).isoformat()
+        f = firma(con)
+        aus({"jahr": jahr, "jahre": sorted(jahre), "monate": monate, "summe": {k: sum(m[k] for m in monate) for k in monate[0]}, "kleinunternehmer": f["kleinunternehmer"],
+             "offen_cent": sum(x["offen_cent"] for x in offen), "offen": sorted(offen, key=lambda x: x["faellig_am"] or ""),
+             "ueberfaellig_cent": sum(x["offen_cent"] for x in r if x["zustand"] == "ueberfaellig"), "ueberfaellig": sum(x["zustand"] == "ueberfaellig" for x in r),
+             "entwuerfe": con.execute("SELECT COUNT(*) FROM belege WHERE status = 'entwurf'").fetchone()[0],
+             "wartungen": [{k: x[k] for k in ("id", "name", "kunde", "faellig_am", "faellig")} for x in sorted((x for x in s if x["faellig_am"] and x["faellig_am"] <= bald), key=lambda x: x["faellig_am"])],
+             "warnungen": w, "firma_fehlt": not (f["name"] and f["strasse"] and f["plz"] and f["ort"] and (f["steuernummer"] or f["ust_id"]))})
+
+
+def b_suche(d):
+    worte = text(d.get("text")).casefold().split()
+    treffer = []
+    if worte:
+        def passt(*felder):
+            alles = " ".join(str(f) for f in felder if f).casefold()
+            return all(w in alles for w in worte)
+
+        with Datenbank() as con:
+            for k in alle(con, "SELECT * FROM kunden ORDER BY name COLLATE NOCASE"):
+                if passt(*(k[f] for f in KUNDE), k["notizen"]):
+                    treffer.append({"art": "kunde", "id": k["id"], "titel": k["name"], "text": k["ort"]})
+            pos = collections.defaultdict(list)
+            for p in alle(con, "SELECT beleg_id, text FROM positionen"):
+                pos[p["beleg_id"]].append(p["text"])
+            for b in belege(con):
+                if passt(b["nummer"], b["kunde"], b["titel"], geld_feld(b["brutto_cent"]), tag_de(b["datum"]), *pos[b["id"]]):
+                    treffer.append({"art": b["art"], "id": b["id"], "titel": b["nummer"] or t("Entwurf", "Draft"), "text": " · ".join(x for x in (b["kunde"], b["titel"]) if x), "cent": b["brutto_cent"]})
+            for a in alle(con, "SELECT * FROM ausgaben WHERE geloescht IS NULL ORDER BY datum DESC"):
+                if passt(a["text"], a["lieferant"], a["kategorie"], geld_feld(a["brutto_cent"]), tag_de(a["datum"])):
+                    treffer.append({"art": "ausgabe", "id": a["id"], "titel": a["text"], "text": " · ".join(x for x in (tag_de(a["datum"]), a["lieferant"]) if x), "cent": a["brutto_cent"]})
+            for s in systeme(con):
+                if passt(s["name"], s["kunde"], s["webadresse"], s["ssh"], s["art"], s["notizen"]):
+                    treffer.append({"art": "system", "id": s["id"], "titel": s["name"], "text": s["webadresse"] or s["ssh"]})
+    aus({"treffer": treffer[:200]})
+
+
+# ── Export und Sicherungen ──────────────────────────────────────────────────
+
+def zelle(w):
+    """Text, den eine Tabelle als Formel lesen würde, bekommt einen Apostroph davor."""
+    return "'" + w if type(w) is str and w[:1] in ("=", "+", "-", "@", "\t") else "" if w is None else w
+
+
+def b_export(d):
+    ziel = Path(text(d.get("ordner"), 1000)).expanduser() if d.get("ordner") else dokumente()
+    if not ziel.is_dir():
+        raise Fehler("Den Zielordner gibt es nicht.", "The target folder does not exist.")
+    if not DB.exists():
+        raise Fehler("Es gibt noch nichts zu exportieren.", "There is nothing to export yet.")
+    ordner_anlegen()
+    pfad = ziel / f"orchard-geschaeft-{heute().isoformat()}-{datetime.now():%H%M%S}.zip"
+    with tempfile.TemporaryDirectory(dir=ORDNER, prefix=".export-") as t_:
+        kopie = Path(t_) / "geschaeft.db"
+        with Datenbank() as con:
+            kopiere_db(con, kopie)
+        con = verbinde(kopie)
+        fd, neu = tempfile.mkstemp(dir=ziel, prefix=".orchard-")
+        try:
+            with os.fdopen(fd, "wb") as roh, zipfile.ZipFile(roh, "w", zipfile.ZIP_DEFLATED) as z:
+                z.write(kopie, "geschaeft.db")
+                for name, (kopf, zeilen) in tabellen(con).items():
+                    puffer = io.StringIO()
+                    w = csv.writer(puffer, delimiter=";", lineterminator="\r\n")
+                    w.writerow(kopf)
+                    w.writerows([zelle(x) for x in zeile] for zeile in zeilen)
+                    z.writestr(f"{name}.csv", "\ufeff" + puffer.getvalue())
+                for unter in ("rechnungen", "belege", "berichte"):
+                    for p in sorted((ORDNER / unter).iterdir()):
+                        if p.is_file() and not p.name.startswith("."):
+                            z.write(p, f"{unter}/{p.name}")
+            os.replace(neu, pfad)
+        except BaseException:
+            Path(neu).unlink(missing_ok=True)
+            raise
+        finally:
+            con.close()
+    if d.get("zeigen") is True:
+        oeffne(ziel)
+    aus({"ok": True, "pfad": str(pfad)})
+
+
+def dokumente():
+    try:
+        zeilen = (Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "user-dirs.dirs").read_text(encoding="utf-8")
+        o = Path(re.search(r'^XDG_DOCUMENTS_DIR="(.+)"', zeilen, re.M)[1].replace("$HOME", str(HOME)))
+        return o if o.is_dir() else HOME
+    except (OSError, TypeError):
+        return next((HOME / n for n in ("Dokumente", "Documents") if (HOME / n).is_dir()), HOME)
+
+
+class Betrag(str):
+    """Eine Zahl als Text: darf mit Minus anfangen, ohne als Formel entschärft zu werden."""
+
+
+def tabellen(con):
+    def g(c):
+        return Betrag(geld_feld(c)) if c is not None else None
+
+    liste = belege(con)
+    return {
+        "rechnungen": (["Nummer", "Art", "Zustand", "Datum", "Fällig am", "Kunde", "Titel", "Netto", "Umsatzsteuer", "Brutto", "Bezahlt", "Offen", "Storniert durch", "PDF", "SHA-256"],
+                       [[b["nummer"], b["art"], b["zustand"], tag_de(b["datum"]), tag_de(b["faellig_am"]), b["kunde"], b["titel"], g(b["netto_cent"]), g(b["steuer_cent"]), g(b["brutto_cent"]), g(b["bezahlt_cent"]), g(b["offen_cent"]), b["storno_nummer"],
+                         *eine(con, "SELECT pdf_datei, pdf_sha256 FROM belege WHERE id = ?", b["id"]).values()] for b in liste]),
+        "positionen": (["Beleg", "Pos", "Beschreibung", "Menge", "Einheit", "Einzelpreis", "Steuersatz", "Netto"],
+                       [[p["nummer"] or f"Entwurf {p['beleg_id']}", p["pos"], p["text"], Betrag(menge_de(p["menge_milli"]).replace("−", "-")), p["einheit"], g(p["preis_cent"]), p["satz"], g(runde(Decimal(p["menge_milli"]) * p["preis_cent"] / 1000))]
+                        for p in alle(con, "SELECT p.*, b.nummer FROM positionen p JOIN belege b ON b.id = p.beleg_id ORDER BY p.beleg_id, p.pos")]),
+        "zahlungen": (["Rechnung", "Datum", "Betrag", "Notiz"], [[z["nummer"], tag_de(z["datum"]), g(z["cent"]), z["notiz"]] for z in alle(con, "SELECT z.*, b.nummer FROM zahlungen z JOIN belege b ON b.id = z.beleg_id ORDER BY z.datum, z.id")]),
+        "ausgaben": (["Datum", "Lieferant", "Beschreibung", "Kategorie", "Brutto", "Vorsteuer", "Beleg", "SHA-256", "Gelöscht am"],
+                     [[tag_de(a["datum"]), a["lieferant"], a["text"], a["kategorie"], g(a["brutto_cent"]), g(a["vorsteuer_cent"]), a["datei"], a["sha256"], a["geloescht"]] for a in alle(con, "SELECT * FROM ausgaben ORDER BY datum, id")]),
+        "kunden": ([x.capitalize() for x in KUNDE] + ["Notizen"], [[k[x] for x in KUNDE] + [k["notizen"]] for k in alle(con, "SELECT * FROM kunden ORDER BY name")]),
+        "systeme": (["Name", "Kunde", "Webadresse", "ssh", "Art", "Intervall in Tagen", "Letzte Wartung"], [[s["name"], s["kunde"], s["webadresse"], s["ssh"], s["art"], s["intervall_tage"], tag_de(s["letzte_wartung"])] for s in systeme(con, "1")]),
+        "wartungen": (["System", "Art", "Beginn", "Ende", "Ergebnis"], [[x["name"], x["art"], x["beginn"], x["ende"], x["status"]] for x in alle(con, "SELECT l.*, s.name FROM laeufe l JOIN systeme s ON s.id = l.system_id ORDER BY l.id")]),
+    }
+
+
+def sicherungszeit(p):
+    """Nach dem Zeitpunkt im Namen: Die Dateizeit stimmt nach dem Kopieren auf ein anderes Gerät nicht mehr."""
+    return re.sub(r"\D", "", p.name).ljust(14, "0")
+
+
+def b_sicherungen(d):
+    liste = [p for p in SICHERUNGEN.glob("*.db") if p.is_file()] if SICHERUNGEN.is_dir() else []
+    aus({"sicherungen": [{"pfad": str(p), "name": p.name, "zeit": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="minutes"), "bytes": p.stat().st_size} for p in sorted(liste, key=sicherungszeit, reverse=True)]})
+
+
+def sicherung_auspacken(quelle, ordner):
+    """Eigene Sicherung (.db) oder Export (.zip) → geprüfte, aktuelle Kopie im Temp-Ordner."""
+    if str(quelle).startswith("file://"):
+        quelle = urllib.parse.unquote(urllib.parse.urlsplit(str(quelle)).path)
+    q = Path(quelle).expanduser()
+    fremd = Fehler("Das ist keine Sicherung von Orchard oder sie ist beschädigt.", "This is not an Orchard backup, or it is damaged.")
+    if not q.is_file():
+        raise Fehler("Die Datei gibt es nicht.", "The file does not exist.")
+    roh = ordner / "roh.db"
+    if zipfile.is_zipfile(q):
+        try:
+            with zipfile.ZipFile(q) as z, z.open("geschaeft.db") as rein, open(roh, "wb") as raus:
+                shutil.copyfileobj(rein, raus)
+        except (KeyError, zipfile.BadZipFile, OSError):
+            raise fremd from None
+    else:
+        shutil.copyfile(q, roh)
+    neu = ordner / "neu.db"
+    try:
+        con = verbinde(roh)
+        try:
+            if con.execute("PRAGMA application_id").fetchone()[0] != KENNUNG:
+                raise fremd
+            kopiere_db(con, neu)
+        finally:
+            con.close()
+        con = verbinde(neu)
+        try:
+            migriere(con)
+            if con.execute("PRAGMA foreign_key_check").fetchone():
+                raise fremd
+        finally:
+            con.close()
+    except sqlite3.Error:
+        raise fremd from None
+    return q, neu
+
+
+def inhalt(con):
+    return {"kunden": con.execute("SELECT COUNT(*) FROM kunden").fetchone()[0], "ausgaben": con.execute("SELECT COUNT(*) FROM ausgaben WHERE geloescht IS NULL").fetchone()[0],
+            "nummern": [z["nummer"] for z in alle(con, "SELECT nummer FROM belege WHERE status = 'ausgestellt' ORDER BY id")], "entwuerfe": con.execute("SELECT COUNT(*) FROM belege WHERE status = 'entwurf'").fetchone()[0]}
+
+
+def b_sicherung_pruefen(d):
+    """Für die Rückfrage: Was ist drin, und welche ausgestellten Belege würden fehlen?"""
+    ordner_anlegen()
+    with tempfile.TemporaryDirectory(dir=ORDNER, prefix=".pruefen-") as t_:
+        _, neu = sicherung_auspacken(d.get("datei") or "", Path(t_))
+        con = verbinde(neu)
+        drin = inhalt(con)
+        con.close()
+    try:
+        with Datenbank() as con:
+            jetzt_da = inhalt(con)
+    except (Fehler, sqlite3.Error):
+        jetzt_da = None
+    n = drin.pop("nummern")
+    aus({"ok": True, **drin, "belege": len(n), "fehlen": [x for x in jetzt_da["nummern"] if x not in n] if jetzt_da else None})
+
+
+def b_einspielen(d):
+    ordner_anlegen()
+    with tempfile.TemporaryDirectory(dir=BASIS, prefix=".einspielen-") as t_:
+        q, neu = sicherung_auspacken(d.get("datei") or "", Path(t_))
+        # Sperren der laufenden Wartungen zuerst: ihr Protokoll darf nicht verschwinden.
+        for p in (ORDNER / "laeufe").glob("system-*.sperre"):
+            f = sperre(p, fcntl.LOCK_EX, 0)
+            if f is None:
+                raise Fehler("Gerade läuft eine Wartung. Bitte danach einspielen.", "Maintenance is running. Please restore afterwards.")
+            f.close()
+        zu = sperre(ORDNER / ".sperre", fcntl.LOCK_EX, 30)
+        if zu is None:
+            raise Fehler("Die Datenbank ist gerade in Benutzung. Bitte gleich noch einmal.", "The database is in use. Please try again in a moment.")
+        with zu:
+            zeit = f"{datetime.now():%Y-%m-%d-%H%M%S}"
+            zaehler = lies_nummern()
+            if DB.exists():
+                alt = SICHERUNGEN / f"vor-einspielen-{zeit}.db"
+                try:
+                    con = verbinde(DB)
+                    try:
+                        for z in alle(con, "SELECT * FROM nummernkreis"):
+                            k = f"{z['kreis']}-{z['jahr']}"
+                            zaehler[k] = max(z["letzte"], zaehler.get(k, 0))
+                        kopiere_db(con, alt)
+                    finally:
+                        con.close()
+                except (sqlite3.Error, Fehler):
+                    # Beschädigt: unverändert zur Seite legen, nicht wegwerfen.
+                    alt.unlink(missing_ok=True)
+                    for e in ("", "-wal", "-shm"):
+                        if Path(f"{DB}{e}").exists():
+                            shutil.copyfile(f"{DB}{e}", SICHERUNGEN / f"beschaedigt-{zeit}.db{e}.alt")
+            con = verbinde(neu)
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                for k, n in zaehler.items():
+                    kreis, jahr = k.rsplit("-", 1)
+                    da = eine(con, "SELECT letzte FROM nummernkreis WHERE kreis = ? AND jahr = ?", kreis, int(jahr))
+                    if n > (da["letzte"] if da else 0):
+                        zaehler_auf(con, kreis, int(jahr), n)
+                con.execute("COMMIT")
+                merke_nummern(con)
+            finally:
+                con.close()
+            if zipfile.is_zipfile(q):
+                dateien_auspacken(q, zeit)
+            os.chmod(neu, 0o600)
+            with open(neu, "rb") as f:
+                os.fsync(f.fileno())
+            # Erst das alte WAL weg, sonst würde es auf die neue Datei angewendet.
+            for e in ("-wal", "-shm"):
+                Path(f"{DB}{e}").unlink(missing_ok=True)
+            os.replace(neu, DB)
+            fd = os.open(BASIS, os.O_RDONLY)
+            os.fsync(fd)
+            os.close(fd)
+    raeume_laeufe()
+    aus({"ok": True})
+
+
+def dateien_auspacken(q, zeit):
+    with zipfile.ZipFile(q) as z:
+        for i in z.infolist():
+            m = re.fullmatch(r"(rechnungen|belege|berichte)/([^/\\\x00]+)", i.filename)
+            if not m or m[2].startswith(".") or i.file_size > 200 * 2**20:
+                continue
+            ziel = ORDNER / m[1] / m[2]
+            inhalt_ = z.read(i)
+            if ziel.exists():
+                if ziel.read_bytes() == inhalt_:
+                    continue
+                ziel.rename(ziel.with_name(f"{ziel.stem}.alt-{zeit}{ziel.suffix}"))
+            schreibe_datei(ziel, inhalt_, 0o400 if m[1] == "rechnungen" else 0o600)
+
+
+# ── Start ───────────────────────────────────────────────────────────────────
+
+BEFEHLE_CLI = {n[2:].replace("_", "-"): f for n, f in list(globals().items()) if n.startswith("b_") and callable(f)}
+
+
+def main():
+    global VORLAGEN
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # räumt Temp-Ordner auf und rollt zurück
+    args = sys.argv[1:]
+    if args[:1] == ["--vorlagen"] and len(args) > 1:
+        VORLAGEN, args = Path(args[1]), args[2:]
+    if args[:1] in (["-h"], ["--help"]):
+        print(t("Aufruf: ", "Usage: ") + "orchard-geschaeft [--vorlagen <ordner>] <" + "|".join(BEFEHLE_CLI) + ">   (JSON: stdin)")
+        return 0
+    if len(args) != 1 or args[0] not in BEFEHLE_CLI:
+        aus({"fehler": "Unbekannter Befehl.", "error": "Unknown command."})
+        return 1
+    try:
+        roh = "" if sys.stdin is None or sys.stdin.isatty() or args[0] == "kurz" else sys.stdin.read(5_000_000)
+        try:
+            d = json.loads(roh) if roh.strip() else {}
+        except ValueError:
+            d = None
+        if not isinstance(d, dict):
+            raise Fehler("Die Eingabe ist kein JSON-Objekt.", "The input is not a JSON object.")
+        BEFEHLE_CLI[args[0]](d)
+        return 0
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        return 1
+    except Fehler as e:
+        f = e
+    except sqlite3.IntegrityError as e:
+        f = Fehler("Das lässt sich nicht ändern: " + str(e), "This cannot be changed: " + str(e))
+    except sqlite3.OperationalError as e:
+        f = Fehler("Die Datenbank ist gerade nicht erreichbar: " + str(e), "The database is not available right now: " + str(e))
+        if "malformed" in str(e) or "disk image" in str(e):
+            f = kaputt()
+    except sqlite3.DatabaseError:
+        f = kaputt()
+    except OSError as e:
+        f = Fehler(f"Datei oder Ordner nicht benutzbar: {e.strerror or e}", f"File or folder not usable: {e.strerror or e}")
+    aus({"fehler": f.de, "error": f.en, **f.mehr})
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

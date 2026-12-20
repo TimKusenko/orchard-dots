@@ -1,0 +1,172 @@
+//@ pragma UseQApplication
+//@ pragma AppId orchard-geschaeft
+//@ pragma IconTheme Papirus-Dark
+//@ pragma Env QT_QUICK_CONTROLS_STYLE=Basic
+
+import QtQuick
+import Quickshell
+import qs.dienste
+import qs.bausteine
+import qs.apps.geschaeft
+
+// Kunden, Angebote, Rechnungen, Ausgaben und Wartung. Argument: <seite> oder <seite>:<nummer>.
+ShellRoot {
+    AppFenster {
+        id: fenster
+
+        titel: Sprache.t("Geschäft", "Business")
+        seiten: Geschaeft.an ? [
+            { id: "ueberblick", symbol: "space_dashboard", de: "Überblick", en: "Overview" },
+            { id: "kunden", symbol: "group", de: "Kunden", en: "Customers" },
+            { id: "angebote", symbol: "request_quote", de: "Angebote", en: "Quotes" },
+            { id: "rechnungen", symbol: "receipt_long", de: "Rechnungen", en: "Invoices" },
+            { id: "wiederkehrend", symbol: "event_repeat", de: "Wiederkehrend", en: "Recurring" },
+            { id: "ausgaben", symbol: "shopping_bag", de: "Ausgaben", en: "Expenses" },
+            { id: "systeme", symbol: "dns", de: "Systeme", en: "Systems" },
+            { id: "firma", symbol: "badge", de: "Firmendaten", en: "Company" }] : []
+        unten: Suchfeld {
+            id: suche
+            visible: Geschaeft.an
+            height: visible ? implicitHeight : 0
+            width: parent.width
+            hinweis: Sprache.t("Überall suchen", "Search everything")
+            feld.Keys.onEscapePressed: text = ""
+        }
+
+        function gehe(arg) {
+            const [s, nr] = arg.split(":");
+            if (s === "lauf" || seiten.some(x => x.id === s))
+                zeige(s, parseInt(nr) || 0);
+        }
+        // Seiten entstehen beim ersten Besuch und behalten danach ihren Stand.
+        function zeige(s, nr) {
+            suche.text = "";
+            const ziel = s === "lauf" ? "systeme" : s;
+            seite = ziel;
+            const p = ansichten.fuer(ziel);
+            if (s === "lauf")
+                p.zeigeLauf(nr);
+            else if (p && p.zeige)
+                p.zeige(nr);
+        }
+        onGerufen: arg => gehe(arg)
+        onSeiteChanged: suche.text = ""
+
+        Connections {
+            target: Geschaeft
+            function onOeffne(seite, id) {
+                fenster.zeige(seite, id);
+            }
+            function onNeu(seite, kunde) {
+                fenster.seite = seite;
+                ansichten.fuer(seite).neu(kunde);
+            }
+        }
+
+        Aus {
+            anchors.fill: parent
+            visible: !Geschaeft.an
+        }
+        Item {
+            id: ansichten
+            anchors.fill: parent
+            visible: Geschaeft.an && suche.text.trim() === ""
+
+            function fuer(id) {
+                for (let i = 0; i < lader.count; i++)
+                    if (lader.itemAt(i).modelData[0] === id)
+                        return lader.itemAt(i).item;
+                return null;
+            }
+            Repeater {
+                id: lader
+                model: Geschaeft.an ? [["ueberblick", ueberblick], ["kunden", kunden], ["angebote", angebote], ["rechnungen", rechnungen], ["wiederkehrend", vertraege], ["ausgaben", ausgaben], ["systeme", systeme], ["firma", firma]] : []
+                Loader {
+                    required property var modelData
+                    readonly property bool dran: fenster.seite === modelData[0]
+                    anchors.fill: parent
+                    visible: dran
+                    active: false
+                    sourceComponent: modelData[1]
+                    onDranChanged: if (dran)
+                        active = true
+                    Component.onCompleted: if (dran)
+                        active = true
+                }
+            }
+        }
+        Component {
+            id: ueberblick
+            Ueberblick {}
+        }
+        Component {
+            id: kunden
+            Kunden {}
+        }
+        Component {
+            id: angebote
+            Belege {
+                art: "angebot"
+            }
+        }
+        Component {
+            id: rechnungen
+            Belege {
+                art: "rechnung"
+            }
+        }
+        Component {
+            id: vertraege
+            Vertraege {}
+        }
+        Component {
+            id: ausgaben
+            Ausgaben {}
+        }
+        Component {
+            id: systeme
+            Systeme {}
+        }
+        Component {
+            id: firma
+            Firma {}
+        }
+        Loader {
+            anchors.fill: parent
+            active: Geschaeft.an && suche.text.trim() !== ""
+            sourceComponent: Suchergebnis {
+                text: suche.text
+            }
+        }
+
+        Meldung {}
+        Rueckfrage {
+            id: rueckfrage
+            Component.onCompleted: Geschaeft.rueckfrage = rueckfrage
+        }
+
+        // Beim Öffnen und Einschalten: fällige Verträge als Entwurf anlegen, dann die gewünschte Seite.
+        function beginne() {
+            if (!Geschaeft.an)
+                return;
+            seite = "ueberblick";
+            Geschaeft.hole("vertraege-entwerfen", {}, o => {
+                if (o.neu > 0) {
+                    Geschaeft.stand++;
+                    Geschaeft.melde(o.neu === 1 ? Sprache.t("1 Entwurf aus deinen Verträgen angelegt.", "1 draft created from your contracts.") : Sprache.t("%1 Entwürfe aus deinen Verträgen angelegt.", "%1 drafts created from your contracts.").arg(o.neu), true);
+                }
+            });
+        }
+        Connections {
+            target: Geschaeft
+            function onAnChanged() {
+                Qt.callLater(fenster.beginne);
+            }
+        }
+        Component.onCompleted: Qt.callLater(() => {
+            beginne();
+            if (Geschaeft.an && argument !== "")
+                gehe(argument);
+        })
+    }
+}

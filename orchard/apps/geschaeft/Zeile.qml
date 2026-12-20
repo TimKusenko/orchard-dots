@@ -1,0 +1,87 @@
+import QtQuick
+import QtQuick.Layouts
+import qs.dienste
+import qs.bausteine
+
+// Anklickbare Zeile in einer Liste.
+Rectangle {
+    id: wurzel
+
+    property string symbol: ""
+    property string titel: ""
+    property string text: ""
+    property string wert: ""
+    property string neben: ""
+    property string zustand: ""
+    property color ton: Optik.text
+    signal gewaehlt
+
+    Layout.fillWidth: true
+    implicitWidth: 300
+    implicitHeight: 54
+    radius: Math.max(6, Optik.rundung - 6)
+    color: maus.containsMouse ? Optik.beruehrt : Optik.erhoben
+    border.width: activeFocus ? 2 : 0
+    border.color: Optik.akzent
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Button
+    Accessible.name: [titel, text, wert, zustand !== "" ? Geschaeft.name(zustand) : ""].join(" ")
+    Accessible.onPressAction: wurzel.gewaehlt()
+    Keys.onReturnPressed: wurzel.gewaehlt()
+    Keys.onSpacePressed: wurzel.gewaehlt()
+
+    MouseArea {
+        id: maus
+        anchors.fill: parent
+        hoverEnabled: true
+        onClicked: wurzel.gewaehlt()
+    }
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        spacing: 12
+        Symbol {
+            visible: wurzel.symbol !== ""
+            name: wurzel.symbol
+            color: wurzel.ton
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 1
+            Schrift {
+                Layout.fillWidth: true
+                text: wurzel.titel
+                color: wurzel.ton
+            }
+            Schrift {
+                Layout.fillWidth: true
+                visible: text !== ""
+                text: wurzel.text
+                leise: true
+                groesse: Optik.klein
+            }
+        }
+        Marke {
+            visible: wurzel.zustand !== ""
+            zustand: wurzel.zustand
+        }
+        ColumnLayout {
+            visible: wurzel.wert !== "" || wurzel.neben !== ""
+            Layout.minimumWidth: 90
+            spacing: 1
+            Schrift {
+                Layout.alignment: Qt.AlignRight
+                visible: text !== ""
+                text: wurzel.wert
+            }
+            Schrift {
+                Layout.alignment: Qt.AlignRight
+                visible: text !== ""
+                text: wurzel.neben
+                leise: true
+                groesse: Optik.klein
+            }
+        }
+    }
+}

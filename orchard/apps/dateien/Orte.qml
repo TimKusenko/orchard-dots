@@ -1,0 +1,195 @@
+import QtQuick
+import Quickshell
+import qs.dienste
+import qs.bausteine
+import "Pfad.js" as Pfad
+
+// Seitenleiste: eigene Ordner, Lesezeichen, Geräte, Netzorte, Papierkorb.
+Rectangle {
+    id: wurzel
+
+    property string pfad: ""
+    property var abschnitte: ({})
+    property string beschaeftigt: "" // Gerät, das gerade ein- oder ausgehängt wird
+    signal gehe(string pfad)
+    signal menue(var ort, real x, real y)
+    signal abgelegt(var daten, string ziel, real x, real y)
+    signal meldung(string text, bool schlimm)
+
+    color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.035) : Qt.rgba(0, 0, 0, 0.035)
+
+    readonly property var zeilen: {
+        const l = [];
+        const dazu = (kopf, orte) => {
+            if (orte.length === 0)
+                return;
+            if (kopf !== "")
+                l.push({ kopf: kopf });
+            for (const o of orte)
+                l.push(o);
+        };
+        dazu("", (abschnitte.persoenlich ?? []).map(o => ({ art: "ordner", symbol: o.symbol, name: Sprache.t(o.de, o.en), pfad: o.pfad })));
+        dazu("", [{ art: "papierkorb", symbol: "delete", name: Sprache.t("Papierkorb", "Trash"), pfad: "papierkorb:" }]);
+        dazu(Sprache.t("Lesezeichen", "Bookmarks"), (abschnitte.lesezeichen ?? []).map(o => ({ art: "lesezeichen", symbol: "bookmark", name: Pfad.zeige(o.name), pfad: o.pfad })));
+        dazu(Sprache.t("Geräte", "Devices"), (abschnitte.geraete ?? []).map(o => ({ art: "geraet", symbol: o.wechsel ? "usb" : "hard_drive", name: Pfad.zeige(o.name) || Pfad.groesse(o.groesse, Sprache.gebiet), pfad: o.pfad, geraet: o.geraet })));
+        dazu(Sprache.t("Netzwerk", "Network"), (abschnitte.netz ?? []).map(o => ({ art: "netz", symbol: "lan", name: Pfad.zeige(o.name), pfad: o.pfad })));
+        return l;
+    }
+    // Die tiefste passende Zeile leuchtet; der persönliche Ordner nur, wenn er selbst offen ist.
+    readonly property string hier: zeilen.reduce((b, z) => z.pfad && (z.pfad === pfad || z.symbol !== "home" && Pfad.in_(pfad, z.pfad)) && z.pfad.length > b.length ? z.pfad : b, "")
+
+    property double _gelesen: 0
+    function lies() {
+        _gelesen = Date.now();
+        orte.rufe(["orchard-dateien", "orte", "-"], "{}");
+    }
+    function liesWennAlt() {
+        if (Date.now() - _gelesen > 4000)
+            lies();
+    }
+    function lesezeichen(auftrag) {
+        merken.rufe(["orchard-dateien", "lesezeichen", "-"], Pfad.json(auftrag));
+    }
+    function _nimm(o) {
+        if (o.abschnitt)
+            abschnitte = Object.assign({}, abschnitte, { [o.abschnitt]: o.orte });
+    }
+    function geraet(g, ein) {
+        if (beschaeftigt !== "")
+            return;
+        beschaeftigt = g.geraet;
+        haenger.ein = ein;
+        // Das Fenster darf nicht selbst im Laufwerk stehen.
+        if (!ein && Pfad.in_(pfad, g.pfad))
+            gehe(Quickshell.env("HOME"));
+        haenger.rufe(["orchard-dateien", ein ? "einhaengen" : "aushaengen", "-"], Pfad.json({ geraet: g.geraet }));
+    }
+
+    Component.onCompleted: lies()
+    Ruf {
+        id: orte
+        onZeile: o => wurzel._nimm(o)
+    }
+    Ruf {
+        id: merken
+        onZeile: o => wurzel._nimm(o)
+        onFertig: (code, meldung) => {
+            if (code !== 0)
+                wurzel.meldung(meldung, true);
+        }
+    }
+    Ruf {
+        id: haenger
+        property bool ein: false
+        onZeile: o => {
+            if (ein && o.ergebnis?.ziel)
+                wurzel.gehe(o.ergebnis.ziel);
+        }
+        onFertig: (code, meldung) => {
+            wurzel.beschaeftigt = "";
+            if (code !== 0)
+                wurzel.meldung(meldung, true);
+            else if (!ein)
+                wurzel.meldung(Sprache.t("Das Laufwerk kann jetzt abgezogen werden.", "The drive can be unplugged now."), false);
+            wurzel.lies();
+        }
+    }
+
+    Schrift {
+        id: kopf
+        x: 20
+        y: 14
+        text: Sprache.t("Dateien", "Files")
+        groesse: Optik.gross + 5
+        font.weight: Font.Bold
+    }
+    ListView {
+        anchors {
+            fill: parent
+            topMargin: 48
+            leftMargin: 8
+            rightMargin: 8
+            bottomMargin: 8
+        }
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        model: wurzel.zeilen
+        delegate: Item {
+            id: zeile
+            required property var modelData
+            readonly property bool istKopf: modelData.kopf !== undefined
+            readonly property bool eingehaengt: modelData.art === "geraet" && modelData.pfad !== ""
+            width: ListView.view.width
+            height: istKopf ? 34 : 38
+            Schrift {
+                visible: zeile.istKopf
+                x: 12
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 4
+                text: zeile.modelData.kopf ?? ""
+                leise: true
+                groesse: Optik.klein
+            }
+            Reiter {
+                visible: !zeile.istKopf
+                anchors.fill: parent
+                symbol: zeile.modelData.symbol ?? ""
+                text: zeile.modelData.name ?? ""
+                an: !!zeile.modelData.pfad && wurzel.hier === zeile.modelData.pfad
+                opacity: wurzel.beschaeftigt !== "" && wurzel.beschaeftigt === zeile.modelData.geraet ? 0.5 : 1
+                onGewaehlt: {
+                    if (zeile.modelData.art === "geraet" && !zeile.eingehaengt)
+                        wurzel.geraet(zeile.modelData, true);
+                    else
+                        wurzel.gehe(zeile.modelData.pfad);
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                enabled: !zeile.istKopf
+                onClicked: m => {
+                    const p = mapToItem(wurzel, m.x, m.y);
+                    wurzel.menue(zeile.modelData, p.x, p.y);
+                }
+            }
+            Knopf {
+                visible: zeile.eingehaengt
+                anchors {
+                    right: parent.right
+                    rightMargin: 5
+                    verticalCenter: parent.verticalCenter
+                }
+                width: 28
+                height: 28
+                flach: true
+                symbol: "eject"
+                symbolGroesse: 16
+                Accessible.name: Sprache.t("Aushängen", "Unmount")
+                onGedrueckt: wurzel.geraet(zeile.modelData, false)
+            }
+            DropArea {
+                id: ablage
+                anchors.fill: parent
+                enabled: !!zeile.modelData.pfad
+                keys: ["text/uri-list"]
+                onDropped: d => {
+                    const uris = d.getDataAsString("text/uri-list").split(/\r?\n/).filter(u => u.startsWith("file:"));
+                    const p = mapToItem(wurzel, d.x, d.y);
+                    d.accept(Qt.CopyAction);
+                    if (uris.length > 0)
+                        wurzel.abgelegt(uris, zeile.modelData.pfad, p.x, p.y);
+                }
+            }
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                visible: ablage.containsDrag
+                radius: 10
+                color: "transparent"
+                border.width: 2
+                border.color: Optik.akzent
+            }
+        }
+    }
+}

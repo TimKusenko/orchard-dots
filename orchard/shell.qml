@@ -19,6 +19,7 @@ import qs.module.einstellungen
 import qs.module.uebersicht
 import qs.module.widgets
 import qs.module.programme
+import qs.module.terminal
 
 // Jede Fläche hängt an ihrem Schalter: aus heißt, sie wird gar nicht geladen.
 ShellRoot {
@@ -102,4 +103,5 @@ ShellRoot {
     Einblendungen {}
     Sperre {}
     Polkit {}
+    Terminal {}
 }

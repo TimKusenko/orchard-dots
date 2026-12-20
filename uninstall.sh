@@ -71,6 +71,10 @@ if [ -f "$W/etc/orchard-start/aktiv" ]; then
   bash "$(dirname "${BASH_SOURCE[0]}")/bin/orchard-startmenue" zurueck --ja ||
     msg "Hinweis: Die Start-Auswahl ließ sich nicht zurückstellen. Siehe docs/startmenue.md." "Note: the boot menu could not be restored. See docs/startmenue.md."
 fi
+rm -rf "$HOME/.cache/orchard/geschaeft"
+if [ -e "$HOME/.local/share/orchard/geschaeft.db" ]; then
+  msg "Deine Geschäftsdaten bleiben in ~/.local/share/orchard (geschaeft.db und geschaeft/). Rechnungen musst du jahrelang aufbewahren." "Your business data stays in ~/.local/share/orchard (geschaeft.db and geschaeft/). Invoices must be kept for years."
+fi
 if [ -e "$HOME/.local/share/orchard/cyber" ]; then
   msg "Der Cyber-Container bleibt. Löschen mit: bash bin/orchard-cyber entfernen" "The cyber container stays. To delete it: bash bin/orchard-cyber remove"
 fi

@@ -39,6 +39,7 @@ if type(belegung) ~= "table" then belegung = { layout = "us", variante = "" } en
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
 hl.env("QT_QPA_PLATFORM", "wayland;xcb")
+hl.env("KITTY_CONFIG_DIRECTORY", heim .. "/.config/orchard/kitty")
 hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
 hl.env("PATH", heim .. "/.local/bin:" .. (os.getenv("PATH") or "/usr/local/bin:/usr/bin"))
 

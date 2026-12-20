@@ -15,6 +15,9 @@
   "programme": { "an": true, "groesse": 112, "versteckt": [] },
   "klang": { "an": true, "lautstaerke": 35, "klicks": true, "regler": true, "mitteilungen": true, "sperre": true },
   "bild": { "datei": "", "ordner": "~/Pictures/Wallpapers", "uebergang": "zufall", "dauer": 900, "favoriten": [] },
+  "dateien": { "ansicht": "symbole", "versteckt": false, "sortierung": "name", "absteigend": false, "symbolGroesse": 80, "vorschaubilder": true },
+  "terminal": { "schrift": "JetBrainsMono Nerd Font", "schriftGroesse": 12, "zeilenhoehe": 100, "farben": "orchard", "deckkraft": 100, "weichzeichnen": true, "innenabstand": 10, "zeiger": "strich", "blinken": false, "reiter": "oben", "reiterStil": "schlicht", "verlauf": 5000, "glocke": false, "auswahlKopiert": false, "begruessung": "aus", "shell": "" },
+  "geschaeft": { "an": false },
   "sperre": { "an": true, "nachMinuten": 10, "beimZuklappen": true, "musik": true },
   "energie": { "bildschirmAusMinuten": 12, "schlafMinuten": 30, "schlafNurAkku": true, "nachtWaerme": 4200 }
 }

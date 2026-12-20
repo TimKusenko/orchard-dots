@@ -36,6 +36,11 @@ python
 # Programme
 kitty
 thunar
+udisks2
+libarchive
+glib2
+typst
+openssh
 # Schriften und Symbole
 inter-font
 ttf-material-symbols-variable

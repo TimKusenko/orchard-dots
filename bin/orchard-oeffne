@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # orchard-oeffne terminal|dateien|browser – öffnet das erste vorhandene Programm dieser Art.
 set -uo pipefail
+[ "${1:-}" = dateien ] && command -v orchard-app >/dev/null 2>&1 && exec orchard-app dateien
 case "${1:-}" in
   terminal) liste="${TERMINAL:-} kitty foot ghostty alacritty konsole gnome-terminal xterm" ;;
   dateien) liste="dolphin nautilus thunar nemo pcmanfm-qt" ;;
