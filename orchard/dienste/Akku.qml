@@ -31,6 +31,13 @@ Singleton {
         const min = Math.round(s / 60), h = Math.floor(min / 60), m = min % 60;
         return (h > 0 ? h + " h " : "") + m + " min";
     }
+    // Wie viel der Akku noch fasst, in Prozent des Neuzustands; 0 = unbekannt.
+    readonly property var _zelle: UPower.devices.values.find(g => g.isLaptopBattery) ?? null
+    readonly property int gesundheit: da && _zelle?.healthSupported ? Math.round(_zelle.healthPercentage) : 0
+    readonly property real watt: da ? Math.abs(geraet.changeRate) : 0
+    readonly property bool voll: da && (geraet.state === UPowerDeviceState.FullyCharged || laedt && prozent >= 100)
+    // „noch 3 h 10 min", „voll in 40 min", „Voll", „Lädt"
+    readonly property string zustand: !da ? Sprache.t("Netzbetrieb", "Plugged in") : voll ? Sprache.t("Voll geladen", "Fully charged") : laedt ? (rest !== "" ? Sprache.t("voll in ", "full in ") + rest : Sprache.t("Lädt", "Charging")) : rest !== "" ? Sprache.t("noch ", "") + rest + Sprache.t("", " left") : Sprache.t("Akkubetrieb", "On battery")
     readonly property string symbol: {
         if (laedt)
             return "battery_charging_full";

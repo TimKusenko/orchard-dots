@@ -6,7 +6,7 @@
   "leiste": { "an": true, "lage": "oben", "form": "voll", "abstand": 8, "hoehe": 38, "titel": true, "sekunden": false, "datum": true, "arbeitsflaechen": 5, "tray": true, "akkuProzent": true },
   "raender": { "oben": true, "links": true, "rechts": true, "breite": 40, "verzoegerung": 120, "imVollbild": false, "linksKarten": ["uhr", "system", "mitteilungen", "geraete"], "rechtsKarten": ["akku", "wlan", "bluetooth", "ton"] },
   "dock": { "an": true, "groesse": 48, "vergroessern": true, "faktor": 1.4, "automatischAusblenden": false, "angeheftet": ["orchard-dateien", "kitty", "firefox", "orchard-einstellungen"] },
-  "schnellzugriff": { "an": true, "wlan": true, "bluetooth": true, "nachtlicht": true, "wach": true, "ruhe": true, "musik": true },
+  "schnellzugriff": { "an": true, "seite": "rechts", "breite": 384, "spalten": 4, "reglerArt": "senkrecht", "haftet": false, "beschriftung": true, "verlauf": true, "kacheln": [{ "id": "wlan", "groesse": "breit" }, { "id": "bluetooth", "groesse": "breit" }, { "id": "musik", "groesse": "gross" }, { "id": "helligkeit", "groesse": "klein" }, { "id": "ton", "groesse": "klein" }, { "id": "ruhe", "groesse": "klein" }, { "id": "nachtlicht", "groesse": "klein" }, { "id": "dunkel", "groesse": "klein" }, { "id": "wach", "groesse": "klein" }, { "id": "energieprofil", "groesse": "breit" }, { "id": "foto", "groesse": "klein" }, { "id": "timer", "groesse": "klein" }] },
   "anzeige": { "an": true, "dauer": 1600 },
   "suche": { "an": true, "dateien": true, "emojis": true, "rechnen": true, "treffer": 8 },
   "mitteilungen": { "an": true, "dauer": 6000, "verlauf": 50, "ruhe": false },

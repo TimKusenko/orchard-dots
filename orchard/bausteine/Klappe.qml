@@ -98,9 +98,9 @@ PanelWindow {
         id: flaeche
         focus: true
         width: Math.min(fenster.breite, fenster.width - 2 * fenster.abstand)
-        height: Math.min(fenster.hoehe, fenster.height - (fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben + 24 : fenster.obenFrei + Flaechen.untenBelegt + fenster.abstand))
+        height: Math.min(fenster.hoehe, fenster.height - (fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben + 24 : fenster.haengt ? Flaechen.obenBelegt + Flaechen.untenBelegt + 2 * Optik.rundung : fenster.obenFrei + Flaechen.untenBelegt + fenster.abstand))
         x: fenster.lage === "rechts" ? fenster.width - width - fenster.abstand : fenster.lage === "links" ? fenster.abstand : Math.round((fenster.width - width) / 2)
-        y: fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben : fenster.lage === "mitte" || fenster.haengt ? Math.round((fenster.height - height) / 2) : fenster.obenFrei
+        y: fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben : fenster.lage === "mitte" ? Math.round((fenster.height - height) / 2) : fenster.haengt ? Math.round((fenster.height + Flaechen.obenBelegt - Flaechen.untenBelegt - height) / 2) : fenster.obenFrei
         opacity: fenster.haengt ? 1 : Math.min(1, fenster.auf * 1.4)
         scale: fenster.haengt ? 1 : 0.94 + 0.06 * fenster.auf
         transformOrigin: fenster.lage === "rechts" ? Item.TopRight : fenster.lage === "links" ? Item.TopLeft : fenster.lage === "oben" ? Item.Top : Item.Center

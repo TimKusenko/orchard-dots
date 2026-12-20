@@ -5,7 +5,8 @@ import Quickshell
 import qs.dienste
 
 // Alle Karten für Übersicht und Schreibtisch. Eine neue Karte: Datei Karte<Name>.qml und eine Zeile hier.
-// h: Höhe in Einheiten (1 = 112 px, 2 = 234 px). Breite ist immer gleich.
+// h: Höhe in Einheiten (1 = 112 px, 2 = 234 px), px: eigene Höhe. Breite ist immer gleich.
+// Hat die Karte selbst eine implicitHeight, richtet sich der Bildschirmrand danach.
 Singleton {
     readonly property int breite: 250
     readonly property int einheit: 112
@@ -18,7 +19,14 @@ Singleton {
         { id: "system", h: 2, symbol: "monitoring", de: "System", en: "System" },
         { id: "notizen", h: 1, symbol: "sticky_note_2", de: "Notizen", en: "Notes" },
         { id: "timer", h: 1, symbol: "timer", de: "Timer", en: "Timer" },
-        { id: "akku", h: 1, symbol: "battery_full", de: "Akku", en: "Battery" },
+        { id: "akku", px: 158, symbol: "battery_full", de: "Akku", en: "Battery" },
+        { id: "wlan", px: 234, symbol: "wifi", de: "WLAN", en: "Wi-Fi" },
+        { id: "bluetooth", px: 142, symbol: "bluetooth", de: "Bluetooth", en: "Bluetooth" },
+        { id: "ton", px: 112, symbol: "volume_up", de: "Ton", en: "Sound" },
+        { id: "helligkeit", px: 112, symbol: "light_mode", de: "Helligkeit", en: "Brightness" },
+        { id: "mitteilungen", px: 196, symbol: "notifications", de: "Mitteilungen", en: "Notifications" },
+        { id: "schalter", px: 148, symbol: "toggle_on", de: "Schalter", en: "Toggles" },
+        { id: "assistent", h: 2, symbol: "auto_awesome", de: "Assistent", en: "Assistant" },
         { id: "geraete", h: 1, symbol: "dns", de: "Geräte", en: "Devices" }
     ]
 
@@ -26,8 +34,8 @@ Singleton {
         return alle.find(k => k.id === id) ?? null;
     }
     function hoehe(id) {
-        const h = karte(id)?.h ?? 1;
-        return h * einheit + (h - 1) * luecke;
+        const k = karte(id), h = k?.h ?? 1;
+        return k?.px ?? h * einheit + (h - 1) * luecke;
     }
     // Erster freier Platz auf dem Schreibtisch, als Anteil der freien Fläche wie in Widgets.qml.
     function platz(id, liste) {
@@ -54,9 +62,9 @@ Singleton {
             if (!k || l.some(x => x.id === id))
                 continue;
             const s = voll.indexOf(Math.min(...voll));
-            l.push({ id: id, x: s * (breite + luecke), y: voll[s] * (einheit + luecke), hoehe: hoehe(id) });
-            voll[s] += k.h;
+            l.push({ id: id, x: s * (breite + luecke), y: voll[s], hoehe: hoehe(id) });
+            voll[s] += hoehe(id) + luecke;
         }
-        return { teile: l, hoehe: Math.max(0, ...voll) * (einheit + luecke) - luecke };
+        return { teile: l, hoehe: Math.max(0, Math.max(0, ...voll) - luecke) };
     }
 }

@@ -22,12 +22,15 @@ networkmanager
 bluez
 bluez-utils
 upower
+power-profiles-daemon
 brightnessctl
 playerctl
 # Werkzeuge der Shell
 wl-clipboard
 grim
 slurp
+wf-recorder
+hyprpicker
 libnotify
 curl
 git

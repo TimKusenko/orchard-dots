@@ -3,8 +3,9 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.UPower
 
-// Nachtlicht, Wachhalten, Sperren und Ausschalten.
+// Nachtlicht, Energieprofil, Wachhalten, Sperren und Ausschalten.
 Singleton {
     id: wurzel
 
@@ -25,6 +26,27 @@ Singleton {
         };
         if (befehle[was])
             Quickshell.execDetached(befehle[was]);
+    }
+
+    // Energieprofil: braucht power-profiles-daemon (oder einen Ersatz mit demselben Busnamen).
+    property bool profilDa: false
+    readonly property var profile: [
+        { id: PowerProfile.PowerSaver, symbol: "eco", de: "Sparsam", en: "Saver" },
+        { id: PowerProfile.Balanced, symbol: "balance", de: "Ausgewogen", en: "Balanced" },
+        { id: PowerProfile.Performance, symbol: "bolt", de: "Leistung", en: "Performance" }
+    ].filter(p => p.id !== PowerProfile.Performance || PowerProfiles.hasPerformanceProfile)
+    readonly property var profil: profilDa ? profile.find(p => p.id === PowerProfiles.profile) ?? profile[1] : profile[1]
+    function setzeProfil(id) {
+        if (profilDa)
+            PowerProfiles.profile = id;
+    }
+    function naechstesProfil() {
+        setzeProfil(profile[(profile.indexOf(profil) + 1) % profile.length].id);
+    }
+    Process {
+        running: true
+        command: ["sh", "-c", "cd /usr/share/dbus-1/system-services && ls net.hadess.PowerProfiles.service org.freedesktop.UPower.PowerProfiles.service 2>/dev/null | grep -q ."]
+        onExited: rc => wurzel.profilDa = rc === 0
     }
 
     Process {

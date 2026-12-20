@@ -15,6 +15,11 @@ Singleton {
     readonly property bool stumm: da ? ausgang.audio.muted : false
     readonly property bool mikroStumm: mikroDa ? eingang.audio.muted : false
     readonly property var ausgaenge: Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio)
+    readonly property var eingaenge: Pipewire.nodes.values.filter(n => !n.isSink && !n.isStream && n.audio)
+    // Programme, die gerade Ton ausgeben. Ihre Lautstärke wird nur verfolgt, solange jemand zuschaut.
+    readonly property var programme: Pipewire.nodes.values.filter(n => n.isStream && n.isSink && n.audio)
+    property int zuschauer: 0
+    readonly property real mikroLaut: mikroDa ? eingang.audio.volume : 0
     readonly property string symbol: !da || stumm || laut <= 0.001 ? "volume_off" : laut < 0.34 ? "volume_mute" : laut < 0.67 ? "volume_down" : "volume_up"
 
     function setze(v) {
@@ -31,11 +36,30 @@ Singleton {
         if (mikroDa)
             eingang.audio.muted = !eingang.audio.muted;
     }
+    function setzeMikro(v) {
+        if (!mikroDa)
+            return;
+        eingang.audio.muted = false;
+        eingang.audio.volume = Math.max(0, Math.min(1, v));
+    }
     function nimm(knoten) {
         Pipewire.preferredDefaultAudioSink = knoten;
     }
+    function nimmEingang(knoten) {
+        Pipewire.preferredDefaultAudioSource = knoten;
+    }
+    function name(knoten) {
+        return knoten?.description || knoten?.nickname || knoten?.name || "";
+    }
+    function programmName(knoten) {
+        return knoten.properties["application.name"] || knoten.properties["media.name"] || name(knoten);
+    }
+    function geraeteSymbol(knoten) {
+        const n = (knoten.name + " " + name(knoten)).toLowerCase();
+        return /hdmi|displayport/.test(n) ? "tv" : /blue|head|kopfh/.test(n) ? "headphones" : /usb/.test(n) ? "usb" : knoten.isSink ? "speaker" : "mic";
+    }
 
     PwObjectTracker {
-        objects: [wurzel.ausgang, wurzel.eingang]
+        objects: [wurzel.ausgang, wurzel.eingang].concat(wurzel.zuschauer > 0 ? wurzel.programme : [])
     }
 }
