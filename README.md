@@ -4,8 +4,9 @@
 
 Orchard is a complete desktop for Arch Linux: its own shell, written from scratch with [Quickshell](https://quickshell.org) on top of [Hyprland](https://hypr.land). It is meant to look calm, react fast and run well on old laptops.
 
-<p align="center"><img src="docs/bilder/desktop.jpg" alt="Desktop with quick access" width="49%"> <img src="docs/bilder/suche.jpg" alt="Search" width="49%"></p>
-<p align="center"><img src="docs/bilder/einstellungen.jpg" alt="Settings" width="49%"> <img src="docs/bilder/sperre.jpg" alt="Lock screen" width="49%"></p>
+<p align="center"><img src="docs/bilder/desktop.jpg" alt="Overview at the top edge" width="49%"> <img src="docs/bilder/schnellzugriff.jpg" alt="Quick access" width="49%"></p>
+<p align="center"><img src="docs/bilder/wetter.jpg" alt="Weather" width="49%"> <img src="docs/bilder/suche.jpg" alt="Search" width="49%"></p>
+<p align="center"><img src="docs/bilder/einstellungen.jpg" alt="Settings with the bar builder" width="49%"> <img src="docs/bilder/sperre.jpg" alt="Lock screen" width="49%"></p>
 
 ## What you get
 
@@ -101,7 +102,7 @@ The settings window writes `~/.config/orchard/einstellungen.json`. You can edit 
 
 ## Status
 
-New and still young. Installation, switching from another setup, login, lock screen and every panel have been tested in a virtual machine with current Arch. Wi-Fi, Bluetooth, battery, brightness, sound and sleep need real hardware and have not been checked yet. In the virtual machine the whole system uses about 600 MB of memory after login.
+New and still young. Installation, switching from another setup, login, lock screen and every panel have been tested in a virtual machine with current Arch. Wi-Fi, Bluetooth, battery, brightness, sound and sleep need real hardware and have not been checked yet. In the virtual machine the whole system uses about 750 MB of memory after login.
 
 The assistant, infrastructure and business apps were tested with stand-ins, not with paid services or real servers. The security lab container and the boot menu have not run on real hardware yet. Keep an Arch USB stick at hand when you set up the boot menu.
 
