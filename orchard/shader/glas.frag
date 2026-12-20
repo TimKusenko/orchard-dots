@@ -75,7 +75,7 @@ void main() {
     farbe = mix(farbe, farbton.rgb, farbton.a);
     // Text bleibt überall lesbar: dunkles Glas wird nie zu hell, helles nie zu dunkel.
     float l = dot(farbe, vec3(0.2126, 0.7152, 0.0722));
-    farbe = dunkel > 0.5 ? farbe * mix(1.0, min(1.0, 0.40 / max(l, 0.001)), 0.85)
+    farbe = dunkel > 0.5 ? farbe * mix(1.0, min(1.0, 0.44 / max(l, 0.001)), 0.7)
                          : mix(farbe, vec3(1.0), clamp((0.66 - l) / max(1.0 - l, 0.001), 0.0, 1.0) * 0.92);
 
     float zu = 1.0 - offen * (1.0 - 0.75 * t * t);

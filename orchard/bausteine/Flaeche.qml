@@ -14,6 +14,7 @@ Item {
     property real schirmH: 1080
     property real deckung: Optik.deckung
     property string haftet: ""
+    property size bildMass: Optik.bildMass
     readonly property bool mitGpu: GraphicsInfo.api !== GraphicsInfo.Software
     readonly property bool mitGlas: Optik.glas && mitGpu
     readonly property point richtung: haftet === "oben" ? Qt.point(0, -1) : haftet === "unten" ? Qt.point(0, 1) : haftet === "links" ? Qt.point(-1, 0) : haftet === "rechts" ? Qt.point(1, 0) : Qt.point(0, 0)
@@ -64,10 +65,10 @@ Item {
             Image {
                 id: klein
                 visible: false
-                width: Optik.bildMass.width
-                height: Optik.bildMass.height
+                width: wurzel.bildMass.width
+                height: wurzel.bildMass.height
                 source: Bild.quelle
-                sourceSize: Optik.bildMass
+                sourceSize: wurzel.bildMass
                 fillMode: Image.PreserveAspectCrop
                 smooth: true
                 asynchronous: true
@@ -84,7 +85,7 @@ Item {
                 sourceItem: klein
                 live: true // zeichnet nur neu, wenn sich das Bild ändert
                 smooth: true
-                textureSize: Optik.bildMass
+                textureSize: wurzel.bildMass
                 visible: false
             }
             ShaderEffect {
@@ -100,8 +101,8 @@ Item {
                 property point haft: wurzel.richtung
                 property point ort: Qt.point(wurzel.ortX - wurzel.polster.width, wurzel.ortY - wurzel.polster.height)
                 property size schirm: Qt.size(Math.max(1, wurzel.schirmB), Math.max(1, wurzel.schirmH))
-                property size bildMass: Optik.bildMass
-                property color toenung: Qt.alpha(Optik.grund, wurzel.deckung)
+                property size bildMass: wurzel.bildMass
+                property color toenung: Qt.alpha(Optik.glasGrund, wurzel.deckung)
                 property color farbton: Qt.alpha(Optik.akzent, Optik.farbton)
                 property real glanz: Optik.glanzStaerke
                 property real saettigung: Optik.saettigung

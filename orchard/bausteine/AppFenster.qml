@@ -35,12 +35,14 @@ FloatingWindow {
     FensterGrund {
         anchors.fill: parent
     }
-    Rectangle {
+    Karte {
         id: rand
         visible: fenster.seiten.length > 0
+        x: visible ? 10 : 0
+        y: 10
         width: visible ? 208 : 0
-        height: parent.height
-        color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.035) : Qt.rgba(0, 0, 0, 0.035)
+        height: parent.height - 20
+        radius: Optik.kartenRundung + 2
         Schrift {
             id: kopf
             x: 20

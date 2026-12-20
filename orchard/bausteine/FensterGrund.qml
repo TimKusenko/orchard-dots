@@ -10,6 +10,7 @@ Rectangle {
         visible: Optik.glas
         anchors.fill: parent
         radius: 0
+        bildMass: Optik.bildMass.width > 56 ? Qt.size(56, 32) : Optik.bildMass
         schirmB: wurzel.width
         schirmH: wurzel.height
         deckung: Math.max(0.58, Math.min(0.97, Optik.deckung + 0.22))

@@ -37,6 +37,11 @@ Singleton {
     }
 
     readonly property color grund: dunkel ? "#17181c" : "#f5f5f8"
+    // Tönung des Glases: ein Hauch der Bildfarbe, damit sie nicht kalt wirkt.
+    readonly property color glasGrund: {
+        const m = dunkel ? 0.12 : 0.05;
+        return Qt.rgba(grund.r * (1 - m) + ausBild.r * m, grund.g * (1 - m) + ausBild.g * m * 0.8, grund.b * (1 - m) + ausBild.b * m, 1);
+    }
     readonly property real _karte: _teil("karten", 45) * 2
     readonly property color erhoben: dunkel ? Qt.rgba(1, 1, 1, 0.09 * _karte) : Qt.rgba(1, 1, 1, Math.min(0.9, 0.55 * _karte))
     readonly property color kartenLinie: dunkel ? Qt.rgba(1, 1, 1, 0.1 * glanzStaerke) : Qt.rgba(1, 1, 1, Math.min(1, 0.6 * glanzStaerke))

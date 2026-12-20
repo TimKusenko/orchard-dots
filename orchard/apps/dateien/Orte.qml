@@ -5,7 +5,7 @@ import qs.bausteine
 import "Pfad.js" as Pfad
 
 // Seitenleiste: eigene Ordner, Lesezeichen, Geräte, Netzorte, Papierkorb.
-Rectangle {
+Karte {
     id: wurzel
 
     property string pfad: ""
@@ -16,7 +16,7 @@ Rectangle {
     signal abgelegt(var daten, string ziel, real x, real y)
     signal meldung(string text, bool schlimm)
 
-    color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.035) : Qt.rgba(0, 0, 0, 0.035)
+    radius: Optik.kartenRundung + 2
 
     readonly property var zeilen: {
         const l = [];

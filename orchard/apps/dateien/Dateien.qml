@@ -307,15 +307,17 @@ FocusScope {
     // --- Aufbau ---
     Orte {
         id: orte
+        x: 10
+        y: 10
         width: Math.max(170, Math.min(208, wurzel.width * 0.22))
-        height: parent.height
+        height: parent.height - 20
         pfad: ordner.pfad
         onGehe: p => {
             ordner.gehe(p);
             ansicht.forceActiveFocus();
         }
-        onMenue: (o, x, y) => wurzel.menueOrt(o, x, y)
-        onAbgelegt: (u, z, x, y) => wurzel.abgelegt(u, z, x, y)
+        onMenue: (o, x, y) => wurzel.menueOrt(o, x + orte.x, y + orte.y)
+        onAbgelegt: (u, z, x, y) => wurzel.abgelegt(u, z, x + orte.x, y + orte.y)
         onMeldung: (t, s) => wurzel.melde(t, s)
     }
     Item {
