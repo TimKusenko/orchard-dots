@@ -35,7 +35,7 @@ Singleton {
 
     Timer {
         interval: wurzel.takt
-        running: wurzel.gebraucht > 0
+        running: wurzel.gebraucht > 0 && !Flaechen.gesperrt
         repeat: true
         triggeredOnStart: true
         onTriggered: {
@@ -48,7 +48,7 @@ Singleton {
     }
     Timer {
         interval: 60000
-        running: wurzel.gebraucht > 0
+        running: wurzel.gebraucht > 0 && !Flaechen.gesperrt
         repeat: true
         triggeredOnStart: true
         onTriggered: df.running = true

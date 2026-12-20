@@ -23,9 +23,10 @@ import qs.module.terminal
 
 // Jede Fläche hängt an ihrem Schalter: aus heißt, sie wird gar nicht geladen.
 ShellRoot {
-    // Beide Dienste arbeiten nur im Hintergrund; hier werden sie geladen.
+    // Diese Dienste arbeiten nur im Hintergrund; hier werden sie geladen.
     readonly property var hypr: Hypr
     readonly property var login: Login
+    readonly property var akku: Akku // warnt auch ohne Leiste
 
     Variants {
         model: Quickshell.screens

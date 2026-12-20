@@ -208,6 +208,15 @@ PanelWindow {
         }
         Knopf {
             Layout.preferredHeight: fenster.height - 8
+            visible: Geraete.fern !== null
+            farbe: (Geraete.fern?.verbunden ?? 0) > 0 ? Optik.warnung : "transparent"
+            flach: true
+            symbol: "screen_share"
+            Accessible.name: Sprache.t("Fernzugriff ist an", "Remote access is on")
+            onGedrueckt: Quickshell.execDetached(["orchard-app", "infrastruktur", "fernzugriff"])
+        }
+        Knopf {
+            Layout.preferredHeight: fenster.height - 8
             visible: Geraete.warnungen.length > 0
             flach: true
             symbol: "warning"

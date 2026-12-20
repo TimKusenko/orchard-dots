@@ -11,6 +11,7 @@ Singleton {
     id: wurzel
 
     property string offen: ""
+    property bool gesperrt: false // dann sieht niemand Karten und Widgets
     property string bildschirm: "" // wo sie aufging; die Maus darf danach auf den anderen wandern
     property string seite: "" // Unterseite, z. B. für die Einstellungen
     readonly property var bekannt: ["suche", "schnellzugriff", "bilder", "einstellungen", "ausschalten", "uebersicht", "programme"]

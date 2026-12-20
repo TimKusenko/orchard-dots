@@ -8,6 +8,7 @@ Item {
     readonly property var s: Medien.spieler
     readonly property real laenge: s?.lengthSupported ? s.length : 0
     property real ort: 0
+    onLaengeChanged: ort = s?.position ?? 0
     function zeit(t) {
         const n = Math.max(0, Math.floor(t));
         return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
@@ -16,7 +17,7 @@ Item {
     // MPRIS meldet die Stelle nicht von selbst; nachfragen nur, solange man sie sieht.
     Timer {
         interval: 1000
-        running: Medien.da && wurzel.laenge > 0
+        running: (wurzel.s?.isPlaying ?? false) && wurzel.laenge > 0 && !Flaechen.gesperrt
         repeat: true
         triggeredOnStart: true
         onTriggered: wurzel.ort = wurzel.s?.position ?? 0

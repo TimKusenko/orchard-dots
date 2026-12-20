@@ -10,7 +10,7 @@ S="$T/stubs"
 mkdir -p "$S"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$S/$1" && chmod +x "$S/$1"; }
 # $DB ist die Liste der installierten Pakete, $LOG alle Aufrufe. KAPUTT=<muster> lässt einen Aufruf scheitern.
-stub sudo 'exec "$@"'
+stub sudo 'if [ "$1" = -v ]; then [ "${KAPUTT:-}" != "sudo -v" ]; exit; fi; exec "$@"'
 stub chown 'exit 0'
 stub install 'a=(); while [ $# -gt 0 ]; do case "$1" in -o | -g | -m) shift ;; -d) ;; *) a+=("$1") ;; esac; shift; done; mkdir -p "${a[@]}"'
 stub pacman '
@@ -143,6 +143,9 @@ echo eigen >"$H/.config/hypr/monitore.lua"
 lauf install.sh --ja --ohne-bilder
 assert_eq "Aktualisieren lässt eigene Dateien in hypr/" eigen "$(cat "$H/.config/hypr/monitore.lua" 2>/dev/null)"
 # Als wäre das Verschieben mittendrin abgebrochen: Der Rest liegt in einer zweiten Ablage.
+KAPUTT="sudo -v" lauf uninstall.sh --ja
+assert_eq "Entfernen ohne Passwort ändert nichts" "1 eigen" "$RC $(cat "$H/.config/hypr/monitore.lua")"
+assert_file "$H/.local/bin/orchard-start"
 B="$H/.local/share/orchard-dots-backup/alt-99999999-000000"
 mkdir -p "$B/.config/foot"
 mv "$A/.config/foot/foot.ini" "$B/.config/foot/foot.ini"
@@ -154,6 +157,8 @@ assert_eq "Rückweg: nennt die entfernten Pakete" ja "$(hat "caelestia-shell")"
 assert_eq "Rückweg: Ablagen sind erledigt" 0 "$(find "$H/.local/share/orchard-dots-backup" -maxdepth 1 -name 'alt-*' | wc -l | tr -d ' ')"
 assert_eq "Rückweg: alter Hyprland-Ordner" alt "$(cat "$H/.config/hypr/hyprland.lua")"
 assert_eq "Rückweg: Firefox-Datei" u "$(cat "$H/.mozilla/firefox/x.default/user.js")"
+lauf uninstall.sh --ja
+assert_eq "Rückweg: noch einmal starten räumt nichts Eigenes weg" "0 alt" "$RC $(cat "$H/.config/hypr/hyprland.lua")"
 assert_eq "Rückweg: sddm" sddm.service "$(dm)"
 assert_eq "Rückweg: greetd-Einstellung" original "$(cat "$W/etc/greetd/config.toml")"
 
@@ -171,6 +176,13 @@ for stelle in "pacman -Syu" "pacman -Sw" "pacman -R " "Hyprland"; do
   assert_eq "Abbruch bei $stelle: Fehler gemeldet" 1 "$RC"
   assert_eq "Abbruch bei $stelle: alter Desktop unverändert" "alt c sddm.service 1" \
     "$(cat "$H/.config/hypr/hyprland.lua" "$H/.config/caelestia/shell.json" | tr '\n' ' ')$(dm) $(grep -cx caelestia-shell "$DB")"
+  if [ "$n" = 1 ]; then
+    cp -R "$H" "$H.kopie"
+    HOME_ALT="$H" H="$H.kopie"
+    lauf uninstall.sh --ja
+    assert_eq "Entfernen nach Abbruch lässt den alten Desktop" "0 alt" "$RC $(cat "$H/.config/hypr/hyprland.lua")"
+    H="$HOME_ALT"
+  fi
   lauf install.sh --ja --ohne-bilder
   assert_eq "nach Abbruch bei $stelle: zweiter Lauf wird fertig" "0 nein" "$RC $(hat '✗')"
 done

@@ -459,6 +459,17 @@ class PapierkorbEigen(Basis):
             self.schreibe("t/info/x.trashinfo", "[Trash Info]\nPath=" + pfad + "\nDeletionDate=quatsch\n")
             self.assertEqual(D.lies_info(self.p("t/files/x"), "/stick"), (soll, 0))
 
+    def test_verknuepfung_auf_einem_stick_zeigt_nie_nach_aussen(self):
+        self.schreibe("stick/da/x", "1")
+        self.schreibe("aussen/x", "1")
+        os.symlink(self.p("aussen"), self.p("stick/a"))
+        for pfad, soll in (("a/neu", ""), ("a/tief/neu", ""), ("da/neu", self.p("stick/da/neu"))):
+            self.schreibe("t/info/x.trashinfo", "[Trash Info]\nPath=" + pfad + "\n")
+            self.assertEqual(D.lies_info(self.p("t/files/x"), self.p("stick"))[0], soll)
+
+    def test_ntfs_ist_kein_netzordner(self):
+        self.assertEqual([D.ist_netz(a) for a in ("fuseblk", "fuse.sshfs", "nfs4", "ext4")], [False, True, True, False])
+
 
 @unittest.skipUnless(LINUX and shutil.which("gio"), "braucht gio unter Linux")
 class PapierkorbGio(PapierkorbEigen):

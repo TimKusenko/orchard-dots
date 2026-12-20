@@ -305,6 +305,7 @@ Scope {
     }
     Ruf {
         id: setzRuf
+        reihe: true
         onFertig: (code, meldung) => {
             if (code !== 0)
                 wurzel.fehler = meldung;

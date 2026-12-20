@@ -216,12 +216,11 @@ Karte {
                 model: Karten.alle
                 Knopf {
                     required property var modelData
-                    required property int index
                     symbol: modelData.symbol
                     text: Sprache.t(modelData.de, modelData.en)
                     aktiv: wurzel.wert.some(w => w.id === modelData.id)
                     // Neue Karten landen nebeneinander, nicht übereinander.
-                    onGedrueckt: Einstellungen.setze(wurzel.p.w, aktiv ? wurzel.wert.filter(w => w.id !== modelData.id) : wurzel.wert.concat([{ id: modelData.id, x: 0.02 + 0.2 * (index % 5), y: 0.06 + 0.42 * Math.floor(index / 5) }]))
+                    onGedrueckt: Einstellungen.setze(wurzel.p.w, aktiv ? wurzel.wert.filter(w => w.id !== modelData.id) : wurzel.wert.concat([Karten.platz(modelData.id, wurzel.wert)]))
                 }
             }
         }

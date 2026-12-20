@@ -5,10 +5,13 @@ import qs.dienste
 
 // Ruft einen Helfer auf und liest seine JSON-Zeilen. Geheimes nur über eingabe (stdin), nie als Argument.
 // Kommt ein neuer Ruf, während der alte läuft, wird der alte beendet und der neue danach gestartet.
+// Mit reihe: true laufen alle nacheinander zu Ende – für Rufe, die etwas speichern oder löschen.
 Scope {
     id: wurzel
 
-    readonly property bool laeuft: prozess.running || _naechster !== null
+    property bool reihe: false
+    readonly property bool laeuft: prozess.running || _naechster !== null || _warten.length > 0
+    property var _warten: []
     property var _naechster: null
     property string _meldung: ""
     property string _eingabe: ""
@@ -17,16 +20,26 @@ Scope {
 
     function rufe(befehl, eingabe) {
         const n = { befehl: befehl, eingabe: eingabe ?? "" };
-        if (prozess.running) {
+        if (reihe && laeuft)
+            _warten = _warten.concat([n]);
+        else if (prozess.running) {
             _naechster = n;
             prozess.signal(15);
         } else
             _starte(n);
     }
     function abbrechen() {
+        _warten = [];
         _naechster = null;
         if (prozess.running)
             prozess.signal(15);
+    }
+    function _weiter() {
+        if (prozess.running || _naechster !== null || _warten.length === 0)
+            return;
+        const n = _warten[0];
+        _starte(n);
+        _warten = _warten.slice(1);
     }
     function _starte(n) {
         _naechster = null;
@@ -71,8 +84,10 @@ Scope {
         onExited: code => {
             if (wurzel._naechster !== null)
                 Qt.callLater(() => wurzel._naechster !== null && wurzel._starte(wurzel._naechster));
-            else
+            else {
                 wurzel.fertig(code, wurzel._meldung);
+                Qt.callLater(wurzel._weiter);
+            }
         }
     }
 }

@@ -156,6 +156,17 @@ class Rechnen(unittest.TestCase):
         for s in ("0", "-1", "1,2345", "1.500"):
             with self.assertRaises(g.Fehler, msg=s):
                 g.milli(s)
+        g.DEUTSCH = False
+        try:
+            self.assertEqual([g.milli(x) for x in ("1.125", "1,5")], [1125, 1500])
+            self.assertEqual(g.milli(g.pos_feld({"menge_milli": 1125, "preis_cent": 1})["menge"]), 1125)
+            for s in ("1,125",):
+                with self.assertRaises(g.Fehler, msg=s):
+                    g.milli(s)
+            with self.assertRaises(g.Fehler):
+                g.cent("1.125")
+        finally:
+            g.DEUTSCH = True
 
     def test_monate(self):
         self.assertEqual([g.monate_weiter("2026-01-31", n) for n in (1, 2, 13)], ["2026-02-28", "2026-03-31", "2027-02-28"])

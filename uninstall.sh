@@ -37,8 +37,16 @@ for d in "$SICHER"/alt-*/; do
   if [ -f "$d/pakete.txt" ]; then PAKETE="$PAKETE $(tr '\n' ' ' <"$d/pakete.txt")"; fi
 done
 vorher="$(cat "$W/etc/orchard-login/vorher" 2>/dev/null || true)"
-msg "Entfernt: ~/.config/quickshell/orchard, ~/.config/hypr, ~/.config/orchard, ~/.local/bin/orchard-*, Orchards Login" \
-  "Removes: ~/.config/quickshell/orchard, ~/.config/hypr, ~/.config/orchard, ~/.local/bin/orchard-*, Orchard's login"
+# Nur Orchards eigene Hyprland-Einrichtung wegräumen. Brach die Installation vorher ab oder ist die
+# alte schon wieder da, gehört der Ordner dem Nutzer.
+WEGRAEUMEN=(.config/orchard .config/quickshell/orchard)
+hypr=""
+if grep -qs '^-- Orchard – Hyprland-Einrichtung' "$HOME/.config/hypr/hyprland.lua"; then
+  WEGRAEUMEN+=(.config/hypr)
+  hypr=" ~/.config/hypr,"
+fi
+msg "Entfernt: ~/.config/quickshell/orchard,$hypr ~/.config/orchard, ~/.local/bin/orchard-*, Orchards Login" \
+  "Removes: ~/.config/quickshell/orchard,$hypr ~/.config/orchard, ~/.local/bin/orchard-*, Orchard's login"
 if [ "${#ALT[@]}" -gt 0 ]; then msg "Holt zurück: ${ALT[*]}" "Restores: ${ALT[*]}"; else msg "Vorherige Einstellungen gab es nicht." "There were no earlier settings."; fi
 case "$vorher" in
   "") ;;
@@ -62,6 +70,10 @@ if [ "$JA" -eq 0 ]; then
   esac
 fi
 
+# Das Passwort zuerst: Scheitert es, ist noch nichts verändert.
+if [ -d "$W/usr/share/orchard-login" ] || [ -f "$W/etc/orchard-start/aktiv" ]; then
+  sudo -v || fehler "Ohne sudo geht es nicht – nichts geändert." "This needs sudo – nothing changed."
+fi
 # Dienste der Infrastruktur anhalten, solange der Helfer noch da ist: Er hängt Netzordner sauber aus.
 EINHEITEN="$HOME/.config/systemd/user"
 if command -v systemctl >/dev/null 2>&1; then
@@ -73,7 +85,7 @@ rm -f "$EINHEITEN"/orchard-*.service "$EINHEITEN"/orchard-*.timer "$EINHEITEN"/*
 rm -rf "$EINHEITEN/orchard-waechter.timer.d"
 if command -v systemctl >/dev/null 2>&1; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
 (umask 077 && mkdir -p "$WEG/.config/quickshell")
-for f in .config/hypr .config/orchard .config/quickshell/orchard; do
+for f in "${WEGRAEUMEN[@]}"; do
   if [ -e "$HOME/$f" ] || [ -L "$HOME/$f" ]; then mv "$HOME/$f" "$WEG/$f"; fi
 done
 # Zuerst die Start-Auswahl: Danach fehlt das Skript, das den Rückweg kennt.
@@ -103,10 +115,6 @@ for alt in ${ALT[@]+"${ALT[@]}"}; do
     cp -PpR "$alt/$f" "$HOME/$f"
   done <"$alt/liste.txt"
 done
-# Erledigt: Ein späteres Installieren und Entfernen soll nicht wieder bei diesem Stand landen.
-for d in "$SICHER"/alt-*/; do
-  if [ -d "$d" ]; then mv "$d" "$SICHER/zurueckgeholt-$(basename "$d")"; fi
-done
 if [ -d "$W/usr/share/orchard-login" ]; then
   msg "Login zurückstellen (sudo) …" "Restoring the login (sudo) …"
   if [ -n "$vorher" ]; then
@@ -116,6 +124,10 @@ if [ -d "$W/usr/share/orchard-login" ]; then
   if [ -f "$W/etc/greetd/config.toml.vor-orchard" ]; then sudo mv "$W/etc/greetd/config.toml.vor-orchard" "$W/etc/greetd/config.toml"; fi
   sudo rm -rf "$W/usr/share/orchard-login" "$W/var/lib/orchard-login" "$W/var/lib/orchard-aussehen" "$W/etc/orchard-login"
 fi
+# Erledigt: Ein späteres Installieren und Entfernen soll nicht wieder bei diesem Stand landen.
+for d in "$SICHER"/alt-*/; do
+  if [ -d "$d" ]; then mv "$d" "$SICHER/zurueckgeholt-$(basename "$d")"; fi
+done
 msg "Fertig. Deine Orchard-Einstellungen liegen in $WEG. Bitte neu starten." "Done. Your Orchard settings are in $WEG. Please restart."
 if [ -n "${PAKETE// /}" ]; then
   msg "Diese Pakete hatte Orchard entfernt; für den alten Desktop brauchst du sie wieder:

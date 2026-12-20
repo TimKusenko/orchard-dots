@@ -2,6 +2,7 @@
 # orchard-infra – Geräte prüfen, Netzwerk ansehen, Netzordner und Fernzugriff.
 # Gibt JSON-Zeilen aus. Fehler: {"fehler": "deutsch", "error": "english"} und Exit 1.
 # Aufrufe: siehe BEFEHLE am Ende. Geheimes läuft nur über orchard-geheim.
+import contextlib
 import fcntl
 import hashlib
 import hmac
@@ -1965,6 +1966,14 @@ def b_fern_aus():
     aus({"an": False})
 
 
+def sag_leiste():
+    """Die Leiste zeigt, dass der Fernzugriff an ist, und liest dafür stand.json neu."""
+    try:
+        lauf(["qs", "-c", "orchard", "ipc", "call", "fernzugriff", "neu"], frist=4)
+    except Fehler:
+        pass
+
+
 def b_fern_laufen(adresse, minuten, steuern):
     """Dienst hinter dem Fernzugriff: wayvnc mit Anmeldung und Verschlüsselung, Mitteilung bei jeder Verbindung."""
     de = deutsch()
@@ -2002,7 +2011,11 @@ def b_fern_laufen(adresse, minuten, steuern):
     bis = int(time.time()) + int(minuten) * 60
     stand = {"adresse": adresse, "port": 5900, "bis": bis, "steuern": steuern == "1", "verbunden": 0,
              "fingerabdruck": hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem[pem.index("-----BEGIN CERT"):])).hexdigest()}
-    schreibe(FERN + "/stand.json", stand)
+    def zeige():
+        schreibe(FERN + "/stand.json", stand)
+        sag_leiste()
+
+    zeige()
     melde("Fernzugriff ist an" if de else "Remote access is on", (f"Bis {time.strftime('%H:%M', time.localtime(bis))} Uhr auf {adresse}" if de else f"Until {time.strftime('%H:%M', time.localtime(bis))} on {adresse}"))
 
     def lausche():
@@ -2018,7 +2031,7 @@ def b_fern_laufen(adresse, minuten, steuern):
             art, n = m.get("method"), (m.get("params") or {}).get("connection_count")
             if art in ("client-connected", "client-disconnected") and isinstance(n, int):
                 stand["verbunden"] = n
-                schreibe(FERN + "/stand.json", stand)
+                zeige()
                 if art == "client-connected":
                     # Ein schlafender Bildschirm liefert nur Grau.
                     lauf(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "on" })'], frist=4)
@@ -2026,6 +2039,9 @@ def b_fern_laufen(adresse, minuten, steuern):
 
     threading.Thread(target=lausche, daemon=True).start()
     p.wait()
+    with contextlib.suppress(OSError):
+        os.unlink(FERN + "/stand.json")
+    sag_leiste()
     melde("Fernzugriff ist aus" if de else "Remote access is off", "")
 
 

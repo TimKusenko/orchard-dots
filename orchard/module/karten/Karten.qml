@@ -29,6 +29,19 @@ Singleton {
         const h = karte(id)?.h ?? 1;
         return h * einheit + (h - 1) * luecke;
     }
+    // Erster freier Platz auf dem Schreibtisch, als Anteil der freien Fläche wie in Widgets.qml.
+    function platz(id, liste) {
+        const b = Quickshell.screens[0].width, h = Quickshell.screens[0].height;
+        const oben = (Einstellungen.wert("leiste.an", true) ? Einstellungen.wert("leiste.hoehe", 34) : 0) + 10;
+        const frei = Math.max(1, b - breite - 20), freiH = k => Math.max(1, h - hoehe(k) - oben - 10);
+        const da = liste.filter(w => karte(w.id)).map(w => ({ x: w.x * frei, y: w.y * freiH(w.id), h: hoehe(w.id) }));
+        const eigen = hoehe(id);
+        for (let x = 0; x <= frei; x += breite + luecke)
+            for (let y = 0; y <= freiH(id); y += luecke)
+                if (da.every(w => x >= w.x + breite + 5 || w.x >= x + breite + 5 || y >= w.y + w.h + 5 || w.y >= y + eigen + 5))
+                    return { id: id, x: x / frei, y: y / freiH(id) };
+        return { id: id, x: 0.5, y: 0.5 };
+    }
     function quelle(id) {
         return karte(id) ? Qt.resolvedUrl("Karte" + id[0].toUpperCase() + id.slice(1) + ".qml") : "";
     }

@@ -227,8 +227,12 @@ def einhaengungen():
     return liste
 
 
+def ist_netz(art):
+    return art.startswith(NETZARTEN) and art != "fuseblk"  # fuseblk ist eine echte Platte, etwa NTFS
+
+
 def netzpunkte():
-    return [p for p, art, _ in einhaengungen() if art.startswith(NETZARTEN)]
+    return [p for p, art, _ in einhaengungen() if ist_netz(art)]
 
 
 def im_netz(p, punkte):
@@ -756,7 +760,7 @@ def muelltonnen():
     uid = os.getuid()
     liste = [(heim_tonne(), None)]
     for punkt, art, quelle in einhaengungen():
-        if not quelle.startswith("/dev/") or art.startswith(NETZARTEN):
+        if not quelle.startswith("/dev/") or ist_netz(art):
             continue
         for t in (os.path.join(punkt, ".Trash", str(uid)), os.path.join(punkt, f".Trash-{uid}")):
             try:
@@ -800,7 +804,10 @@ def lies_info(p, oben):
                     if oben is None and u.startswith("/"):
                         ursprung = u
                     elif oben is not None and not u.startswith("/") and ".." not in u.split("/"):
-                        ursprung = os.path.join(oben, u)
+                        # Auch über eine Verknüpfung auf dem Stick darf nichts außerhalb landen.
+                        ziel, stick = os.path.realpath(os.path.dirname(os.path.join(oben, u))), os.path.realpath(oben)
+                        if os.path.commonpath((ziel, stick)) == stick:
+                            ursprung = os.path.join(oben, u)
                 elif z.startswith(b"DeletionDate=") and not zeit:
                     try:
                         zeit = int(datetime.fromisoformat(z[13:].decode().strip()).timestamp())

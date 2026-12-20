@@ -63,6 +63,11 @@ Scope {
             wurzel.sperren();
         }
     }
+    Binding {
+        target: Flaechen
+        property: "gesperrt"
+        value: sperre.locked
+    }
     IpcHandler {
         target: "sperre"
         function sperren(): void {

@@ -12,6 +12,9 @@ Scope {
     readonly property string ordner: Einstellungen.ordner + "/kitty"
     property var schemata: []
     property bool fastfetch: false
+    readonly property var pfad: /^\/[A-Za-z0-9._+\/-]+$/
+    readonly property string wunschShell: passt(Einstellungen.wert("terminal.shell", ""), pfad)
+    property string shell: "" // erst, wenn es das Programm wirklich gibt; sonst ginge kein Terminal mehr auf
     property bool _bereit: false
     readonly property string begruessung: Einstellungen.wert("terminal.begruessung", "aus")
 
@@ -67,8 +70,6 @@ Scope {
         z.push("enable_audio_bell " + (janein("glocke", false) ? "yes" : "no"));
         z.push("copy_on_select " + (janein("auswahlKopiert", false) ? "clipboard" : "no"));
 
-        const pfad = /^\/[A-Za-z0-9._+\/-]+$/;
-        const shell = passt(Einstellungen.wert("terminal.shell", ""), pfad);
         if (begruessung === "info" && fastfetch)
             z.push("shell kitten run-shell --shell=" + (shell || passt(Quickshell.env("SHELL"), pfad) || "/bin/bash") + " fastfetch");
         else if (shell !== "")
@@ -111,6 +112,26 @@ Scope {
             if (wurzel.begruessung === "info")
                 sucht.running = true;
             spaeter.restart();
+        }
+    }
+    onWunschShellChanged: pruefeShell()
+    function pruefeShell() {
+        shell = "";
+        if (wunschShell === "" || shellPruefer.running)
+            return; // läuft sie noch, prüft sie danach den neuen Wert
+        shellPruefer.geprueft = wunschShell;
+        shellPruefer.command = ["sh", "-c", '[ -f "$1" ] && [ -x "$1" ]', "sh", wunschShell];
+        shellPruefer.running = true;
+    }
+    Component.onCompleted: pruefeShell()
+    Process {
+        id: shellPruefer
+        property string geprueft: ""
+        onExited: code => {
+            if (geprueft !== wurzel.wunschShell)
+                Qt.callLater(wurzel.pruefeShell);
+            else if (code === 0)
+                wurzel.shell = geprueft;
         }
     }
     Process {

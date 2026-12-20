@@ -85,7 +85,7 @@ def text(wert, laenge=200, mehrzeilig=False):
     return s
 
 
-def zahl(wert, was_de, was_en):
+def zahl(wert, was_de, was_en, menge=False):
     """„1.234,56", „1234,5", „1234.56" → Decimal. Mehrdeutiges wird abgelehnt statt geraten."""
     s = re.sub(r"[\s\u202f\u00a0€]", "", str(wert if wert is not None else "")).replace("−", "-")
     kern = s[1:] if s[:1] == "-" else s
@@ -93,6 +93,8 @@ def zahl(wert, was_de, was_en):
         kern = kern.replace(".", "").replace(",", ".")
     elif re.fullmatch(r"\d{1,3}(,\d{3})+\.\d+|\d{1,3}(,\d{3}){2,}", kern):
         kern = kern.replace(",", "")
+    elif menge and not DEUTSCH and re.fullmatch(r"\d+\.\d{3}", kern):
+        pass  # Mengen haben drei Nachkommastellen, und im Englischen ist der Punkt das Komma
     elif re.fullmatch(r"\d{1,3}\.\d{3}", kern) and not kern.startswith("0.") or (not DEUTSCH and re.fullmatch(r"[1-9]\d{0,2},\d{3}", kern)):
         raise Fehler(f"{was_de}: „{s}“ ist nicht eindeutig. Bitte ohne Tausenderpunkt schreiben, zum Beispiel 1234 oder 1,5.",
                      f"{was_en}: “{s}” is ambiguous. Please write it without a thousands separator, e.g. 1234 or 1.5.")
@@ -113,7 +115,7 @@ def cent(wert, was_de="Betrag", was_en="Amount"):
 
 
 def milli(wert):
-    d = zahl(wert, "Menge", "Quantity") * 1000
+    d = zahl(wert, "Menge", "Quantity", True) * 1000
     if d != d.to_integral_value():
         raise Fehler("Menge: höchstens drei Nachkommastellen.", "Quantity: at most three decimals.")
     if not 0 < d <= 10**9:
@@ -648,7 +650,8 @@ def positionen_lesen(roh, streng=True):
 
 
 def pos_feld(p):
-    return {**p, "menge": menge_de(p["menge_milli"]), "preis": geld_feld(p["preis_cent"])}
+    m = menge_de(p["menge_milli"])
+    return {**p, "menge": m if DEUTSCH else m.replace(",", "."), "preis": geld_feld(p["preis_cent"])}
 
 
 def b_rechne(d):

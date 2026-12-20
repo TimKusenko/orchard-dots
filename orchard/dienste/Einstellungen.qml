@@ -17,6 +17,7 @@ Singleton {
     property string fehler: ""
     property bool bereit: false
     property string _zuletzt: ""
+    property var _offen: [] // geändert, aber noch nicht gespeichert
 
     function _hole(baum, teile) {
         let k = baum;
@@ -39,35 +40,49 @@ Singleton {
     }
 
     function setze(name, neu) {
-        const teile = name.split(".");
-        const kopie = JSON.parse(JSON.stringify(eigene));
-        let k = kopie;
-        for (let i = 0; i < teile.length - 1; i++) {
-            if (k[teile[i]] === null || typeof k[teile[i]] !== "object" || Array.isArray(k[teile[i]]))
-                k[teile[i]] = {};
-            k = k[teile[i]];
-        }
-        k[teile[teile.length - 1]] = neu;
-        eigene = kopie;
-        speichern.restart();
+        _aendere(name, neu);
     }
-
     // Ein Wert („leiste.hoehe") oder eine ganze Gruppe („leiste") zurück auf die Vorgabe.
     function zuruecksetzen(name) {
-        const teile = name.split(".");
-        const kopie = JSON.parse(JSON.stringify(eigene));
-        const eltern = teile.length > 1 ? _hole(kopie, teile.slice(0, -1)) : kopie;
-        if (eltern && typeof eltern === "object")
-            delete eltern[teile[teile.length - 1]];
-        eigene = kopie;
+        _aendere(name, undefined);
+    }
+    function _aendere(name, neu) {
+        _offen.push([name, neu]);
+        eigene = _mit(eigene, [[name, neu]]);
         speichern.restart();
+    }
+    // Kopie des Baums mit den Änderungen; undefined entfernt.
+    function _mit(baum, aenderungen) {
+        const kopie = JSON.parse(JSON.stringify(baum));
+        for (const [name, neu] of aenderungen) {
+            const teile = name.split(".");
+            const letzter = teile.pop();
+            let k = kopie;
+            for (const t of teile) {
+                if (k[t] === null || typeof k[t] !== "object" || Array.isArray(k[t])) {
+                    if (neu === undefined) {
+                        k = null;
+                        break;
+                    }
+                    k[t] = {};
+                }
+                k = k[t];
+            }
+            if (k === null)
+                continue;
+            if (neu === undefined)
+                delete k[letzter];
+            else
+                k[letzter] = neu;
+        }
+        return kopie;
     }
 
     function _lies(text) {
         if (text === _zuletzt)
             return;
         // Eine eigene, noch nicht gespeicherte Änderung hat Vorrang.
-        if (speichern.running)
+        if (_offen.length > 0)
             return;
         try {
             const neu = text.trim() === "" ? {} : JSON.parse(text);
@@ -89,6 +104,14 @@ Singleton {
             // Eine kaputte Datei nicht überschreiben, sondern daneben aufheben.
             if (wurzel.fehler !== "")
                 Quickshell.execDetached(["cp", "-n", wurzel.pfad, wurzel.pfad + ".kaputt-" + Date.now()]);
+            // Orchards Programme schreiben dieselbe Datei: frisch lesen und nur das Eigene einmischen.
+            datei.reload();
+            try {
+                const jetzt = JSON.parse(datei.text());
+                if (jetzt !== null && typeof jetzt === "object" && !Array.isArray(jetzt))
+                    wurzel.eigene = wurzel._mit(jetzt, wurzel._offen);
+            } catch (e) {} // keine oder kaputte Datei: der Stand im Speicher gilt
+            wurzel._offen = [];
             wurzel.fehler = "";
             wurzel._zuletzt = JSON.stringify(wurzel.eigene, null, 2) + "\n";
             datei.setText(wurzel._zuletzt);

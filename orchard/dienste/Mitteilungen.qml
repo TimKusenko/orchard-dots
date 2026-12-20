@@ -36,7 +36,8 @@ Singleton {
             m.tracked = true;
             m.closed.connect(() => wurzel.neu = wurzel.neu.filter(n => n !== m));
             const dringend = m.urgency === NotificationUrgency.Critical;
-            if (Einstellungen.wert("mitteilungen.an", true) && (!wurzel.ruhe || dringend)) {
+            // Dringendes kommt immer: leerer Akku oder jemand, der den Bildschirm sieht.
+            if (dringend || Einstellungen.wert("mitteilungen.an", true) && !wurzel.ruhe) {
                 const alle = [m].concat(wurzel.neu);
                 wurzel.neu = alle.slice(0, 4);
                 if (m.hints["suppress-sound"] !== true)

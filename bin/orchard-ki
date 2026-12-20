@@ -576,8 +576,9 @@ def speichere_gespraech(g, neu=False):
             return  # inzwischen gelöscht: nicht wieder anlegen
         # Titel und Schalter können sich in der Oberfläche geändert haben, während die Antwort lief.
         alt = lies_json(pfad, {})
-        for k in ("titel", "agent", "vertraulich"):
+        for k in ("titel", "agent"):
             g[k] = alt.get(k, g.get(k))
+        g["vertraulich"] = g.get("vertraulich") is True or alt.get("vertraulich") is True  # kommt nur dazu, geht nie weg
     g["geaendert"] = int(time.time())
     schreibe(pfad, ohne_schluessel(json.dumps(g, ensure_ascii=False)))
 
@@ -860,6 +861,8 @@ def w_protokoll_lesen(e):
 # ── Werkzeuge: nur nach einem Ja ─────────────────────────────────────────────
 SCHALEN = {"sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "ash", "tcsh", "csh", "nu", "busybox"}
 HUELLEN = {"env", "nohup", "setsid", "timeout", "nice", "ionice", "xargs", "time", "stdbuf", "setpriv", "unshare", "systemd-run", "find", "parallel", "script", "watch", "sudo", "doas", "run0", "pkexec"}
+# Damit liefe ein Befehl außerhalb der Abschirmung weiter: Ein anderer Dienst startet ihn dann.
+AUSBRUCH = {"systemd-run", "busctl", "gdbus", "dbus-send", "dbus-run-session", "dbus-launch", "hyprctl", "qs", "quickshell", "crontab", "at", "batch"}
 GEHEIM_PROGRAMME = {"orchard-geheim", "orchard-ki", "systemd-creds", "secret-tool", "pass", "gpg", "gpg2", "ssh-add", "ssh-keygen", "kwallet-query", "kwalletcli", "op", "bw", "age", "sops"}
 
 
@@ -878,6 +881,8 @@ def v_befehl(e):
         namen |= {os.path.basename(x) for x in argv[1:]}
     if namen & SCHALEN:
         raise Gesperrt(t("Eine Shell ist nicht erlaubt. Bitte das Programm direkt mit seinen Argumenten angeben.", "A shell is not allowed. Please name the program directly with its arguments."))
+    if namen & AUSBRUCH:
+        raise Gesperrt(t("Dieses Programm kann Befehle an der Abschirmung vorbei starten und ist gesperrt.", "This program can start commands outside the sandbox and is blocked."))
     if namen & GEHEIM_PROGRAMME:
         raise Gesperrt(t("Programme, die Schlüssel verwalten, sind gesperrt.", "Programs that manage keys are blocked."))
     frei = freigaben()
@@ -945,6 +950,10 @@ def verdeckt():
             b += ["--tmpfs", z]
         elif os.path.isfile(z):
             b += ["--ro-bind", "/dev/null", z]
+    # Ohne die Sockets von systemd, D-Bus, Hyprland und SSH-Agent lässt sich außerhalb nichts starten.
+    laufzeit = os.path.realpath(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid())
+    if os.path.isdir(laufzeit):
+        b += ["--tmpfs", laufzeit]
     for f in freigaben():
         b += verdecke_schluessel(f)
     return b + ["--chdir"]
@@ -1631,6 +1640,10 @@ def cmd_chat():
         g = {"id": secrets.token_hex(8), "titel": titel_aus(frage), "erstellt": int(time.time()), "agent": o.get("agent") is True, "vertraulich": o.get("vertraulich") is True, "nachrichten": []}
     else:
         g = lade_gespraech(o["gespraech"])
+        # Die Oberfläche zeigt „Vertraulich“: Das gilt, auch wenn das Speichern vorher nicht geklappt hat.
+        if o.get("vertraulich") is True and not g.get("vertraulich"):
+            g["vertraulich"] = True
+            speichere_gespraech(g)
     if o.get("wiederholen") is True:
         while g["nachrichten"] and g["nachrichten"][-1]["rolle"] != "nutzer":
             g["nachrichten"].pop()
