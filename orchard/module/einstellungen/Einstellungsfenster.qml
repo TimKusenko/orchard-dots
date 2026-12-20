@@ -8,15 +8,44 @@ import qs.bausteine
 FloatingWindow {
     id: fenster
 
-    property string seite: Flaechen.seite !== "" ? Flaechen.seite : "aussehen"
+    property string seite: "aussehen"
+    readonly property bool sucht: suche.text.trim() !== ""
     readonly property var aktuell: Seiten.liste.find(s => s.id === seite) ?? Seiten.liste[0]
-    readonly property var punkte: suche.text.trim() !== "" ? Seiten.suche(suche.text) : aktuell.punkte
+    // Gruppen: jede Überschrift beginnt eine neue Karte.
+    readonly property var gruppen: {
+        const l = [];
+        for (const p of sucht ? Seiten.suche(suche.text) : aktuell.punkte) {
+            if (p.art === "gruppe" || l.length === 0)
+                l.push({ kopf: p.art === "gruppe" ? p : null, punkte: [] });
+            if (p.art !== "gruppe")
+                l[l.length - 1].punkte.push(p);
+        }
+        return l;
+    }
+
+    // Flaechen.seite darf „leiste" oder „leiste/leiste.hoehe" heißen; das Zweite hebt die Zeile hervor.
+    property string ziel: ""
+    function springe() {
+        const t = Flaechen.seite.split("/");
+        if (t[0] !== "" && Seiten.liste.some(s => s.id === t[0]))
+            seite = t[0];
+        ziel = t[1] ?? "";
+    }
+    Component.onCompleted: springe()
+    Connections {
+        target: Flaechen
+        function onSeiteChanged() {
+            if (Flaechen.offen === "einstellungen" && Flaechen.seite !== "")
+                fenster.springe();
+        }
+    }
+    onSeiteChanged: rolle.contentY = 0
 
     title: Sprache.t("Einstellungen", "Settings")
-    implicitWidth: 900
-    implicitHeight: 640
+    implicitWidth: 960
+    implicitHeight: 660
     minimumSize: Qt.size(640, 420)
-    color: Optik.grund
+    color: "transparent"
     onVisibleChanged: if (!visible && Flaechen.offen === "einstellungen")
         Flaechen.schliesse()
 
@@ -26,68 +55,98 @@ FloatingWindow {
         enabled: fenster.seite === "tasten"
     }
 
-    RowLayout {
+    FensterGrund {
         anchors.fill: parent
-        spacing: 0
-        Rectangle {
-            Layout.preferredWidth: 224
-            Layout.fillHeight: true
-            color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.035) : Qt.rgba(0, 0, 0, 0.035)
-            Suchfeld {
-                id: suche
-                x: 12
-                y: 14
-                width: parent.width - 24
-                hinweis: Sprache.t("Suchen", "Search")
-                feld.Keys.onEscapePressed: text === "" ? Flaechen.schliesse() : text = ""
+    }
+    Karte {
+        id: rand
+        x: 12
+        y: 12
+        width: 226
+        height: parent.height - 24
+        radius: Optik.kartenRundung + 2
+        Suchfeld {
+            id: suche
+            x: 10
+            y: 10
+            width: parent.width - 20
+            hinweis: Sprache.t("Suchen", "Search")
+            feld.Keys.onEscapePressed: text === "" ? Flaechen.schliesse() : text = ""
+        }
+        ListView {
+            id: seitenListe
+            anchors {
+                fill: parent
+                topMargin: 54
+                leftMargin: 8
+                rightMargin: 8
+                bottomMargin: 8
             }
-            ListView {
-                anchors {
-                    top: suche.bottom
-                    topMargin: 10
-                    left: parent.left
-                    right: parent.right
-                    bottom: parent.bottom
-                    leftMargin: 8
-                    rightMargin: 8
-                }
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: Seiten.liste
-                delegate: Reiter {
-                    required property var modelData
-                    width: ListView.view.width
-                    symbol: modelData.symbol
-                    text: Sprache.t(modelData.de, modelData.en)
-                    an: fenster.seite === modelData.id && suche.text === ""
-                    onGewaehlt: {
-                        suche.text = "";
-                        fenster.seite = modelData.id;
-                        rolle.contentY = 0;
-                    }
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: Seiten.liste
+            currentIndex: Seiten.liste.findIndex(s => s.id === fenster.seite)
+            delegate: SeitenReiter {
+                required property var modelData
+                required property int index
+                width: ListView.view.width
+                kopf: index > 0 && Seiten.liste[index - 1].bereich === modelData.bereich ? "" : Sprache.t(Seiten.bereiche[modelData.bereich][0], Seiten.bereiche[modelData.bereich][1])
+                symbol: modelData.symbol
+                farbe: modelData.farbe
+                text: Sprache.t(modelData.de, modelData.en)
+                an: fenster.seite === modelData.id && !fenster.sucht
+                onGewaehlt: {
+                    suche.text = "";
+                    fenster.ziel = "";
+                    fenster.seite = modelData.id;
                 }
             }
         }
-        Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+    }
+    Flickable {
+        id: rolle
+        anchors {
+            fill: parent
+            leftMargin: rand.width + 24
+        }
+        contentHeight: spalte.height + 32
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        Column {
+            id: spalte
+            x: Math.max(8, Math.round((rolle.width - width) / 2) - 4)
+            width: Math.min(rolle.width - 28, 900)
+            topPadding: 18
+            spacing: 10
+
             RowLayout {
-                id: kopf
-                x: 24
-                y: 16
-                width: parent.width - 48
-                height: 36
+                width: parent.width
+                height: 44
+                spacing: 12
+                Rectangle {
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 38
+                    radius: 12
+                    visible: !fenster.sucht
+                    color: fenster.aktuell.farbe
+                    Symbol {
+                        anchors.centerIn: parent
+                        name: fenster.aktuell.symbol
+                        groesse: 22
+                        voll: true
+                        color: "#ffffff"
+                    }
+                }
                 Schrift {
                     Layout.fillWidth: true
-                    text: suche.text.trim() !== "" ? Sprache.t("Treffer", "Results") : Sprache.t(fenster.aktuell.de, fenster.aktuell.en)
-                    groesse: 21
+                    text: fenster.sucht ? Sprache.t("Treffer", "Results") : Sprache.t(fenster.aktuell.de, fenster.aktuell.en)
+                    groesse: 23
                     font.weight: Font.Bold
                 }
                 Knopf {
-                    visible: fenster.aktuell.gruppe !== "" && suche.text.trim() === ""
-                    flach: true
+                    visible: !fenster.sucht && fenster.aktuell.punkte.some(p => p.w)
                     symbol: "undo"
-                    text: Sprache.t("Zurücksetzen", "Reset")
+                    text: Sprache.t("Seite zurücksetzen", "Reset page")
                     onGedrueckt: {
                         for (const p of fenster.aktuell.punkte)
                             if (p.w)
@@ -95,34 +154,44 @@ FloatingWindow {
                     }
                 }
             }
-            Flickable {
-                id: rolle
-                anchors {
-                    top: kopf.bottom
-                    topMargin: 12
-                    left: parent.left
-                    right: parent.right
-                    bottom: parent.bottom
-                }
-                contentHeight: spalte.height + 24
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
+            Schrift {
+                visible: fenster.sucht && fenster.gruppen.length === 0
+                leise: true
+                text: Sprache.t("Nichts gefunden.", "Nothing found.")
+            }
+            Repeater {
+                model: fenster.gruppen
                 Column {
-                    id: spalte
-                    x: 24
-                    width: rolle.width - 48
-                    spacing: 8
+                    id: gruppe
+                    required property var modelData
+                    width: spalte.width
+                    spacing: 6
                     Schrift {
-                        visible: fenster.punkte.length === 0
-                        leise: true
-                        text: Sprache.t("Nichts gefunden.", "Nothing found.")
+                        visible: gruppe.modelData.kopf !== null
+                        topPadding: 8
+                        leftPadding: 6
+                        font.weight: Font.DemiBold
+                        text: gruppe.modelData.kopf ? Sprache.t(gruppe.modelData.kopf.de, gruppe.modelData.kopf.en) : ""
                     }
-                    Repeater {
-                        model: fenster.punkte
-                        Punkt {
-                            required property var modelData
-                            width: spalte.width
-                            p: modelData
+                    Karte {
+                        width: parent.width
+                        height: zeilen.height
+                        visible: zeilen.height > 0
+                        Column {
+                            id: zeilen
+                            width: parent.width
+                            Repeater {
+                                model: gruppe.modelData.punkte
+                                Punkt {
+                                    id: zeile
+                                    required property var modelData
+                                    width: zeilen.width
+                                    p: modelData
+                                    gesucht: fenster.ziel !== "" && modelData.w === fenster.ziel
+                                    Component.onCompleted: if (gesucht)
+                                        Qt.callLater(() => rolle.contentY = Math.max(0, Math.min(rolle.contentHeight - rolle.height, zeile.mapToItem(spalte, 0, 0).y - 120)))
+                                }
+                            }
                         }
                     }
                 }

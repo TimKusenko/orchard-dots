@@ -17,6 +17,7 @@ Singleton {
             ["rundung", Math.max(0, Optik.rundung - 6)],
             ["blur", Optik.stufe === "weich" || Optik.stufe === "glasplus"],
             ["flaechen_blur", Optik.stufe === "weich" || Optik.stufe === "glasplus"],
+            ["blur_groesse", 3 + Math.round(Math.max(0, Math.min(100, Einstellungen.wert("optik.unschaerfe", 55))) / 12)],
             ["animationen", Bewegung.an],
             ["tempo", Math.max(0.25, Bewegung.tempo)],
             ["skalierung", JSON.stringify(/^(auto|[0-9.]+)$/.test(f("skalierung", "auto")) ? f("skalierung", "auto") : "auto")],

@@ -58,7 +58,7 @@ hl.config({
         rounding = wert("rundung", 12),
         rounding_power = 2.4,
         shadow = { enabled = wert("schatten", false), range = 14, render_power = 3, color = "rgba(00000055)" },
-        blur = { enabled = wert("blur", true), size = 6, passes = 2, vibrancy = 0.18, popups = false },
+        blur = { enabled = wert("blur", true), size = wert("blur_groesse", 6), passes = 2, vibrancy = 0.18, popups = false },
     },
     animations = { enabled = wert("animationen", true) },
     dwindle = { preserve_split = true },

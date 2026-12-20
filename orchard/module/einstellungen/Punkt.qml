@@ -5,15 +5,36 @@ import qs.dienste
 import qs.bausteine
 import qs.module.karten
 
-// Eine Zeile in den Einstellungen.
-Karte {
+// Eine Zeile in den Einstellungen. p.wenn: ["optik.stufe", "glas", …] zeigt sie nur bei diesen Werten.
+Item {
     id: wurzel
 
     property var p: ({})
     readonly property var wert: p.w ? Einstellungen.wert(p.w) : undefined
     readonly property string titel: Sprache.t(p.de ?? "", p.en ?? "")
 
-    implicitHeight: spalte.implicitHeight + 24
+    property bool gesucht: false // aus der Suche angesprungen
+    readonly property bool eigen: p.w !== undefined && JSON.stringify(wert) !== JSON.stringify(Einstellungen._hole(Einstellungen.vorgaben, p.w.split(".")))
+
+    visible: !p.wenn || p.wenn.slice(1).indexOf(Einstellungen.wert(p.wenn[0])) >= 0
+    implicitHeight: spalte.implicitHeight + 26
+
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 4
+        radius: Math.max(6, Optik.kartenRundung - 4)
+        color: "transparent"
+        border.width: wurzel.gesucht ? 2 : 0
+        border.color: Optik.akzent
+    }
+    Rectangle {
+        visible: wurzel.y > 0
+        x: 16
+        width: parent.width - 32
+        height: 1
+        color: Optik.linie
+        opacity: 0.7
+    }
 
     ColumnLayout {
         id: spalte
@@ -21,17 +42,27 @@ Karte {
             left: parent.left
             right: parent.right
             verticalCenter: parent.verticalCenter
-            margins: 14
+            margins: 16
         }
         spacing: 8
 
         RowLayout {
             Layout.fillWidth: true
-            visible: wurzel.p.art !== "tasten" && wurzel.p.art !== "info"
+            visible: ["tasten", "info", "bau"].indexOf(wurzel.p.art) < 0
             spacing: 12
             Schrift {
                 Layout.fillWidth: true
                 text: wurzel.titel
+            }
+            Knopf {
+                visible: wurzel.eigen
+                Layout.preferredHeight: 26
+                flach: true
+                symbol: "undo"
+                symbolGroesse: 15
+                opacity: 0.6
+                Accessible.name: Sprache.t("Auf die Vorgabe zurück", "Back to the default")
+                onGedrueckt: Einstellungen.zuruecksetzen(wurzel.p.w)
             }
             Loader {
                 sourceComponent: wurzel.p.art === "schalter" ? schalter : wurzel.p.art === "regler" ? regler : wurzel.p.art === "text" || wurzel.p.art === "farbe" ? feld : wurzel.p.art === "bilder" ? bilder : wurzel.p.art === "befehl" ? befehl : null
@@ -47,9 +78,9 @@ Karte {
         }
         Loader {
             Layout.fillWidth: true
-            active: ["wahl", "tasten", "info", "karten", "widgets"].indexOf(wurzel.p.art) >= 0
+            active: ["wahl", "tasten", "info", "karten", "widgets", "bau", "reihe"].indexOf(wurzel.p.art) >= 0
             visible: active
-            sourceComponent: wurzel.p.art === "wahl" ? wahl : wurzel.p.art === "tasten" ? tasten : wurzel.p.art === "karten" ? karten : wurzel.p.art === "widgets" ? widgets : info
+            sourceComponent: wurzel.p.art === "wahl" ? wahl : wurzel.p.art === "tasten" ? tasten : wurzel.p.art === "karten" ? karten : wurzel.p.art === "widgets" ? widgets : wurzel.p.art === "bau" ? bau : wurzel.p.art === "reihe" ? reihe : info
         }
     }
 
@@ -150,6 +181,65 @@ Karte {
                     text: Sprache.t(modelData[1], modelData[2])
                     aktiv: wurzel.wert === modelData[0]
                     onGedrueckt: Einstellungen.setze(wurzel.p.w, modelData[0])
+                }
+            }
+        }
+    }
+    // Eigener Baukasten aus einer Datei (p.datei), z. B. Glas-Vorschau oder Leiste.
+    Component {
+        id: bau
+        Loader {
+            source: Qt.resolvedUrl(wurzel.p.datei + ".qml")
+        }
+    }
+    // Auswahl mit Reihenfolge aus festen Werten: gespeichert wird die Liste der Kennungen.
+    Component {
+        id: reihe
+        ColumnLayout {
+            id: folge
+            readonly property var namen: wurzel.p.werte.map(w => w[0])
+            readonly property var gewaehlt: wurzel.wert.filter(k => namen.indexOf(k) >= 0)
+            spacing: 2
+            function tausche(i, j) {
+                const l = gewaehlt.slice();
+                [l[i], l[j]] = [l[j], l[i]];
+                Einstellungen.setze(wurzel.p.w, l);
+            }
+            Repeater {
+                model: folge.gewaehlt.concat(folge.namen.filter(k => folge.gewaehlt.indexOf(k) < 0))
+                RowLayout {
+                    id: fz
+                    required property string modelData
+                    required property int index
+                    readonly property bool an: index < folge.gewaehlt.length
+                    readonly property var w: wurzel.p.werte.find(x => x[0] === modelData)
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 36
+                    spacing: 8
+                    Schrift {
+                        Layout.fillWidth: true
+                        text: Sprache.t(fz.w[1], fz.w[2])
+                        leise: !fz.an
+                    }
+                    Knopf {
+                        flach: true
+                        symbol: "arrow_upward"
+                        visible: fz.an && fz.index > 0
+                        Accessible.name: Sprache.t("Nach oben", "Move up")
+                        onGedrueckt: folge.tausche(fz.index, fz.index - 1)
+                    }
+                    Knopf {
+                        flach: true
+                        symbol: "arrow_downward"
+                        visible: fz.index < folge.gewaehlt.length - 1
+                        Accessible.name: Sprache.t("Nach unten", "Move down")
+                        onGedrueckt: folge.tausche(fz.index, fz.index + 1)
+                    }
+                    Schalter {
+                        an: fz.an
+                        name: Sprache.t(fz.w[1], fz.w[2])
+                        onUmgeschaltet: neu => Einstellungen.setze(wurzel.p.w, neu ? folge.gewaehlt.concat([fz.modelData]) : folge.gewaehlt.filter(x => x !== fz.modelData))
+                    }
                 }
             }
         }

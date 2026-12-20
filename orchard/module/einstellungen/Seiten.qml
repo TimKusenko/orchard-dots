@@ -7,17 +7,50 @@ import qs.dienste
 // Alle Einstellungen als Liste. Eine neue Einstellung braucht nur eine Zeile hier und eine Vorgabe in standard.json.
 // art: schalter, regler (von, bis, schritt, einheit), wahl (werte: [[wert, de, en], …]), text, farbe, tasten, bilder, karten, widgets, befehl (befehl: im Terminal, knopf: [de, en]), info
 Singleton {
-    readonly property var liste: [
+    // wenn: ["name", wert, …]: nur bei diesen Werten zeigen; gruppe: Zwischenüberschrift; bau: eigene Datei; reihe: Auswahl mit Reihenfolge
+    readonly property var bereiche: ({ optik: ["Optik", "Look"], flaechen: ["Oberfläche", "Desktop"], apps: ["Programme", "Apps"], system: ["System", "System"] })
+    readonly property var _zuordnung: ({
+            aussehen: ["optik", "#b05ce0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"],
+            leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
+            assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"],
+            fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
+        })
+    readonly property var liste: Object.keys(_zuordnung).map(id => {
+        const s = _alle.find(x => x.id === id);
+        return s ? Object.assign({ bereich: _zuordnung[id][0], farbe: _zuordnung[id][1] }, s) : null;
+    }).filter(s => s !== null)
+    readonly property var _alle: [
         { id: "aussehen", symbol: "palette", de: "Aussehen", en: "Appearance", gruppe: "optik", punkte: [
             { w: "optik.modus", art: "wahl", de: "Modus", en: "Mode", werte: [["dunkel", "Dunkel", "Dark"], ["hell", "Hell", "Light"]] },
-            { w: "optik.stufe", art: "wahl", de: "Optik", en: "Surfaces", hde: "Schlicht ist am sparsamsten. Glas bricht das Hintergrundbild am Rand. Glas Plus zeigt zusätzlich die Fenster dahinter weichgezeichnet und braucht die meiste Leistung.", hen: "Plain uses the least power. Glass bends the wallpaper at the edges. Glass Plus also blurs the windows behind and needs the most power.", werte: [["schlicht", "Schlicht", "Plain"], ["weich", "Weich", "Soft"], ["glas", "Glas", "Glass"], ["glasplus", "Glas Plus", "Glass Plus"]] },
-            { w: "optik.durchsichtig", art: "regler", de: "Durchsichtigkeit", en: "Transparency", von: 0, bis: 100, schritt: 5, einheit: "%" },
             { w: "optik.akzent", art: "wahl", de: "Akzentfarbe", en: "Accent colour", werte: [["auto", "Aus dem Bild", "From the wallpaper"], ["fest", "Fest", "Fixed"]] },
-            { w: "optik.akzentFarbe", art: "farbe", de: "Feste Farbe", en: "Fixed colour" },
-            { w: "optik.rundung", art: "regler", de: "Rundung", en: "Roundness", von: 0, bis: 36, schritt: 1, einheit: "px" },
+            { w: "optik.akzentFarbe", art: "farbe", de: "Feste Farbe", en: "Fixed colour", wenn: ["optik.akzent", "fest"] },
+            { w: "optik.rundung", art: "regler", de: "Rundung", en: "Roundness", von: 0, bis: 48, schritt: 1, einheit: "px" },
+            { art: "gruppe", de: "Schrift und Sprache", en: "Font and language" },
             { w: "optik.schrift", art: "text", de: "Schriftart", en: "Font" },
             { w: "optik.schriftGroesse", art: "regler", de: "Schriftgröße", en: "Font size", von: 10, bis: 20, schritt: 1, einheit: "px" },
             { w: "sprache", art: "wahl", de: "Sprache", en: "Language", werte: [["auto", "Wie das System", "Same as system"], ["de", "Deutsch", "Deutsch"], ["en", "English", "English"]] }] },
+        { id: "glas", symbol: "blur_on", de: "Glas", en: "Glass", gruppe: "optik", punkte: [
+            { art: "bau", datei: "GlasProbe", de: "Vorschau und Vorlagen", en: "Preview and presets" },
+            { art: "gruppe", de: "Optik", en: "Surfaces" },
+            { w: "optik.stufe", art: "wahl", de: "Art der Flächen", en: "Kind of surface", hde: "Schlicht ist am sparsamsten. Weich zeichnet alles dahinter weich. Glas bricht das Hintergrundbild wie eine Linse. Glas Plus zeigt zusätzlich die Fenster dahinter und braucht die meiste Leistung.", hen: "Plain uses the least power. Soft blurs whatever is behind. Glass bends the wallpaper like a lens. Glass Plus also shows the windows behind and needs the most power.", werte: [["schlicht", "Schlicht", "Plain"], ["weich", "Weich", "Soft"], ["glas", "Glas", "Glass"], ["glasplus", "Glas Plus", "Glass Plus"]] },
+            { w: "optik.durchsichtig", art: "regler", de: "Durchsichtigkeit", en: "Transparency", von: 0, bis: 100, schritt: 1, einheit: "%", wenn: ["optik.stufe", "weich", "glas", "glasplus"] },
+            { w: "optik.unschaerfe", art: "regler", de: "Unschärfe", en: "Blur", von: 0, bis: 100, schritt: 1, einheit: "%", wenn: ["optik.stufe", "weich", "glas", "glasplus"] },
+            { w: "optik.brechung", art: "regler", de: "Lichtbrechung am Rand", en: "Refraction at the edge", von: 0, bis: 100, schritt: 1, einheit: "%", wenn: ["optik.stufe", "glas", "glasplus"] },
+            { w: "optik.glanz", art: "regler", de: "Glanz", en: "Shine", von: 0, bis: 100, schritt: 1, einheit: "%", wenn: ["optik.stufe", "glas", "glasplus"] },
+            { w: "optik.saettigung", art: "regler", de: "Farbkraft", en: "Vividness", von: 0, bis: 250, schritt: 5, einheit: "%", wenn: ["optik.stufe", "glas", "glasplus"] },
+            { w: "optik.farbton", art: "regler", de: "Färbung mit der Akzentfarbe", en: "Tint with the accent colour", von: 0, bis: 100, schritt: 1, einheit: "%", wenn: ["optik.stufe", "glas", "glasplus"] },
+            { w: "optik.karten", art: "regler", de: "Helligkeit der Karten", en: "Brightness of the cards", von: 0, bis: 100, schritt: 1, einheit: "%" }] },
+        { id: "raender", symbol: "open_in_full", de: "Bildschirmränder", en: "Screen edges", gruppe: "raender", punkte: [
+            { w: "raender.oben", art: "schalter", de: "Oben: Dashboard", en: "Top: dashboard", hde: "Maus an den Rand fahren genügt, kein Klick.", hen: "Just move the pointer to the edge, no click needed." },
+            { w: "raender.links", art: "schalter", de: "Links: Infos", en: "Left: info" },
+            { w: "raender.rechts", art: "schalter", de: "Rechts: Infos", en: "Right: info" },
+            { w: "raender.verzoegerung", art: "regler", de: "Verzögerung", en: "Delay", von: 0, bis: 1000, schritt: 20, einheit: "ms" },
+            { w: "raender.breite", art: "regler", de: "Empfindlicher Teil des Randes", en: "Active part of the edge", von: 10, bis: 100, schritt: 5, einheit: "%" },
+            { w: "raender.imVollbild", art: "schalter", de: "Auch im Vollbild", en: "Also in full screen" },
+            { art: "gruppe", de: "Karten links", en: "Cards on the left" },
+            { w: "raender.linksKarten", art: "karten", de: "Karten", en: "Cards" },
+            { art: "gruppe", de: "Karten rechts", en: "Cards on the right" },
+            { w: "raender.rechtsKarten", art: "karten", de: "Karten", en: "Cards" }] },
         { id: "bewegung", symbol: "animation", de: "Bewegung", en: "Motion", gruppe: "bewegung", punkte: [
             { w: "bewegung.tempo", art: "regler", de: "Tempo", en: "Speed", hde: "0 schaltet alle Animationen aus.", hen: "0 turns all animations off.", von: 0, bis: 3, schritt: 0.25, einheit: "×" }] },
         { id: "bild", symbol: "wallpaper", de: "Hintergrundbild", en: "Wallpaper", gruppe: "bild", punkte: [
@@ -140,8 +173,8 @@ Singleton {
         const l = [];
         for (const s of liste)
             for (const p of s.punkte)
-                if ([p.de, p.en, p.hde, p.hen, s.de, s.en].some(t => t && t.toLowerCase().includes(f)))
-                    l.push(p);
+                if (p.art !== "gruppe" && [p.de, p.en, p.hde, p.hen, s.de, s.en].some(t => t && t.toLowerCase().includes(f)))
+                    l.push(Object.assign({ seite: s.id }, p));
         return l;
     }
 }

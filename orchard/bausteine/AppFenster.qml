@@ -21,7 +21,7 @@ FloatingWindow {
     implicitWidth: 1040
     implicitHeight: 680
     minimumSize: Qt.size(640, 420)
-    color: Optik.grund
+    color: "transparent"
     onVisibleChanged: if (!visible)
         Qt.quit()
 
@@ -32,6 +32,9 @@ FloatingWindow {
         }
     }
 
+    FensterGrund {
+        anchors.fill: parent
+    }
     Rectangle {
         id: rand
         visible: fenster.seiten.length > 0

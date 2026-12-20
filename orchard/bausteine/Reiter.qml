@@ -22,7 +22,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: 2
-        radius: 10
+        radius: Math.min(height / 2, Optik.rundung * 0.6)
         color: wurzel.an ? Optik.akzent : maus.containsMouse ? Optik.beruehrt : "transparent"
         border.width: wurzel.activeFocus ? 2 : 0
         border.color: Optik.text
