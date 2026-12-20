@@ -9,16 +9,19 @@ Orchard is a complete desktop for Arch Linux: its own shell, written from scratc
 
 ## What you get
 
-- **Top bar** with workspaces, window title, clock, tray, Wi-Fi, sound and battery
-- **Dock** with magnification, pinned and running apps
-- **Quick access** for Wi-Fi with password entry, Bluetooth, sound, brightness, night light, do not disturb, keep awake and music
-- **Search** for apps, open windows, files, emojis and sums
-- **Wallpaper picker** with ten transitions; the accent colour comes from the picture
-- **Overview and widgets**: clock, weather, calendar, music, system, notes, timer, battery and your devices. The weather comes from open-meteo.com; without a place of your own, the city of your time zone is used. Turn it off in Settings → Overview
-- **App overview** with all installed programs
+- **Bar** you build yourself: 30 items to drag around, four shapes, four presets, top or bottom, small info panels on hover
+- **Overview**: move the mouse to the top edge, no click needed. Four tabs: Dashboard, Media, Weather and Performance
+- **Screen edges**: clock, system load and notifications on the left; battery, Wi-Fi, Bluetooth and sound on the right. You choose the cards
+- **Quick access** with 32 tiles to arrange, and pages for Wi-Fi, Bluetooth, sound, display, power and timer
+- **Search** for apps, open windows, files, settings, emojis, sums and units, with a preview
+- **Assistant** at the edge: answers questions about memory, storage or slow programs without AI. For everything else you choose a provider; nothing is sent before that
+- **Dock** with magnification, pinned and running apps, at the bottom, left or right
+- **Wallpaper picker** as a slanted strip with colour filters, favourites and ten transitions; the accent colour comes from the picture
+- **Widgets**, all apps at a glance, notifications, a volume and brightness display and a power menu
 - **Login screen and lock screen** that match, with a text login as a safety net
-- **Notifications**, a volume and brightness display, a power menu and password prompts for admin rights
-- **Settings window** where all of this can be changed or switched off, including keyboard shortcuts and four surface styles: Plain, Soft, Glass and Glass Plus
+- **Adjustable glass**: transparency, blur, refraction, shine, colour and corner radius, with a preview and six presets. Four surface styles: Plain (the lightest), Soft, Glass and Glass Plus
+
+Almost everything can be changed or switched off in the settings, including keyboard shortcuts. The weather comes from open-meteo.com. Without a place of your own, the city of your time zone is used; turn it off in Settings → Overview.
 
 English and German follow your system language.
 
@@ -26,7 +29,7 @@ English and German follow your system language.
 
 - **Files**: tabs, bookmarks, preview, trash, archives, drag and drop. Never overwrites without asking.
 - **Terminal settings** for kitty: ten colour schemes, font, opacity, tabs
-- **Assistant** *(off by default)*: talks to OpenAI, Ollama, MLX or any compatible server, and to Claude Code and Codex. It can look at your system and at folders you share. It asks before every change.
+- **Assistant**, also as a window: talks to OpenAI, Ollama, MLX or any compatible server, and to Claude Code and Codex. It can look at your system and at folders you share. It asks before every change.
 - **Infrastructure** *(off by default)*: your servers, NAS, services, network folders, phone and tablet in one view, with warnings
 - **Business** *(off by default)*: customers, quotes, invoices as PDF, expenses, and maintenance of servers and customer sites. Made for Germany; no e-invoices (XRechnung, ZUGFeRD) yet and no tax advice.
 

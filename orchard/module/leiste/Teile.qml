@@ -45,7 +45,7 @@ Singleton {
 
     // Vorgaben, falls standard.json einen Wert nicht kennt.
     readonly property var vorgabe: ({
-            links: ["menue", "suche", "programme", "arbeitsflaechen", "medien", "titel"],
+            links: ["menue", "suche", "assistent", "programme", "arbeitsflaechen", "medien", "titel"],
             mitte: ["uhr", "datum", "timer", "wetter"],
             rechts: ["tray", "geraete", "fern", "auslastung", "netz", "bluetooth", "ton", "akku", "mitteilungen"],
             form: "inseln",

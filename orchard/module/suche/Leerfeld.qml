@@ -12,7 +12,7 @@ Column {
     property int spalte: 0
     property bool nummern: false
     readonly property var apps: Programme.beliebteste(Math.max(4, Math.min(9, Math.floor(width / (symbolGroesse + 44)))))
-    readonly property var vorschlaege: Programme.fenster.slice(0, 2).map(f => ({ text: f.title || f.appId, bild: Programme.symbol(Programme.eintrag(f.appId), f.appId), tue: () => f.activate() })).concat(Ki.an ? Ki.schnell.slice(0, 4 - Math.min(2, Programme.fenster.length)).map(q => ({ text: Sprache.t(q.frageDe, q.frageEn), symbol: q.symbol, tue: () => Ki.auskunft(q.id, true) })) : []).slice(0, width < 640 ? 2 : 4)
+    readonly property var vorschlaege: Programme.fenster.slice(0, 2).map(f => ({ text: (f.title || "").length > 2 ? f.title : Programme.eintrag(f.appId)?.name ?? f.appId, bild: Programme.symbol(Programme.eintrag(f.appId), f.appId), tue: () => f.activate() })).concat(Ki.an ? Ki.schnell.slice(0, 4 - Math.min(2, Programme.fenster.length)).map(q => ({ text: Sprache.t(q.frageDe, q.frageEn), symbol: q.symbol, tue: () => Ki.auskunft(q.id, true) })) : []).slice(0, width < 640 ? 2 : 4)
     readonly property int proReihe: width < 640 ? 3 : 4
     readonly property var kacheln: Aktionen.kacheln.slice(0, proReihe * 2)
     readonly property var reihen: [apps.length, vorschlaege.length, Math.min(proReihe, kacheln.length), Math.max(0, kacheln.length - proReihe)]

@@ -9,16 +9,19 @@ Orchard ist ein kompletter Desktop für Arch Linux: eine eigene Oberfläche, von
 
 ## Was dabei ist
 
-- **Leiste** oben mit Arbeitsflächen, Fenstertitel, Uhr, Programm-Symbolen, WLAN, Ton und Akku
-- **Dock** mit Vergrößerung, angehefteten und laufenden Programmen
-- **Schnellzugriff** für WLAN mit Passworteingabe, Bluetooth, Ton, Helligkeit, Nachtlicht, Nicht stören, Wach bleiben und Musik
-- **Suche** für Programme, offene Fenster, Dateien, Emojis und Rechnungen
-- **Bildauswahl** mit zehn Übergängen; die Akzentfarbe kommt aus dem Bild
-- **Übersicht und Widgets**: Uhr, Wetter, Kalender, Musik, System, Notizen, Timer, Akku und deine Geräte. Das Wetter kommt von open-meteo.com; ohne eingetragenen Ort wird die Stadt deiner Zeitzone abgefragt. Abschalten: Einstellungen → Übersicht
-- **Alle Programme** auf einen Blick
+- **Leiste** als Baukasten: 30 Bausteine zum Ziehen, vier Formen, vier Vorlagen, oben oder unten, kleine Infos beim Überfahren
+- **Übersicht**: Maus an den oberen Rand, ohne Klick. Vier Reiter: Dashboard, Medien, Wetter und Auslastung
+- **Seitenränder**: links Uhr, Auslastung und Mitteilungen, rechts Akku, WLAN, Bluetooth und Ton. Die Karten wählst du selbst
+- **Schnellzugriff** mit 32 Kacheln zum Anordnen und eigenen Seiten für WLAN, Bluetooth, Ton, Bildschirm, Energie und Timer
+- **Suche** für Programme, offene Fenster, Dateien, Einstellungen, Emojis, Rechnungen und Einheiten, mit Vorschau
+- **Assistent** am Rand: beantwortet Fragen zu Speicher, Platz oder langsamen Programmen ohne KI. Für alles andere wählst du einen Anbieter; vorher wird nichts gesendet
+- **Dock** mit Vergrößerung, angehefteten und laufenden Programmen, unten, links oder rechts
+- **Bildauswahl** als schräger Streifen mit Farbfiltern, Favoriten und zehn Übergängen; die Akzentfarbe kommt aus dem Bild
+- **Widgets**, alle Programme auf einen Blick, Mitteilungen, Anzeige für Lautstärke und Helligkeit, Menü zum Ausschalten
 - **Login und Sperre** im gleichen Aussehen, mit Text-Login als Rückfall
-- **Mitteilungen**, Anzeige für Lautstärke und Helligkeit, Menü zum Ausschalten und Passwort-Abfrage für Admin-Rechte
-- **Einstellungen**, in denen sich all das ändern oder abschalten lässt, auch Tastenkürzel und vier Arten von Flächen: Schlicht, Weich, Glas und Glas Plus
+- **Glas zum Einstellen**: Durchsichtigkeit, Unschärfe, Lichtbrechung, Glanz, Farbe und Rundung, mit Vorschau und sechs Vorlagen. Vier Arten von Flächen: Schlicht (am sparsamsten), Weich, Glas und Glas Plus
+
+Fast alles lässt sich in den Einstellungen ändern oder abschalten, auch die Tastenkürzel. Das Wetter kommt von open-meteo.com. Ohne eingetragenen Ort wird die Stadt deiner Zeitzone abgefragt; abschalten kannst du es unter Einstellungen → Übersicht.
 
 Deutsch und Englisch richten sich nach der Sprache des Systems.
 
@@ -26,7 +29,7 @@ Deutsch und Englisch richten sich nach der Sprache des Systems.
 
 - **Dateien**: Reiter, Lesezeichen, Vorschau, Papierkorb, Archive, Ziehen und Ablegen. Überschreibt nie ohne Frage.
 - **Terminal-Einstellungen** für kitty: zehn Farbschemata, Schrift, Deckkraft, Reiter
-- **Assistent** *(anfangs aus)*: spricht mit OpenAI, Ollama, MLX oder jedem passenden Server, dazu mit Claude Code und Codex. Er kann dein System und freigegebene Ordner ansehen. Vor jeder Änderung fragt er.
+- **Assistent**, auch als Fenster: spricht mit OpenAI, Ollama, MLX oder jedem passenden Server, dazu mit Claude Code und Codex. Er kann dein System und freigegebene Ordner ansehen. Vor jeder Änderung fragt er.
 - **Infrastruktur** *(anfangs aus)*: Server, NAS, Dienste, Netzordner, Handy und Tablet in einer Ansicht, mit Warnungen
 - **Geschäft** *(anfangs aus)*: Kunden, Angebote, Rechnungen als PDF, Ausgaben und die Wartung von Servern und Kundenseiten. Für Deutschland gemacht; noch ohne E-Rechnung (XRechnung, ZUGFeRD) und keine Steuerberatung.
 
