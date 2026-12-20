@@ -14,6 +14,13 @@ dev/vm/vm.sh bild /tmp/probe.png      # Wayland-Bild
 dev/vm/vm.sh zuruecksetzen            # sauberer Stand, VM ist danach aus
 ```
 
+Selbst ausprobieren, im eigenen Fenster mit Maus, Tastatur und Ton:
+
+```sh
+dev/vm/vm.sh start --fenster          # ⌥ ist die Super-Taste, Strg+⌥+G gibt die Maus frei
+dev/vm/vm.sh stopp
+```
+
 Hyprland neu starten: `vm.sh ssh sudo systemctl stop orchard-desktop`, dann `vm.sh desktop`.
 
 Den echten Login prüfen (Benutzer `test`, Passwort `test`):
@@ -28,5 +35,5 @@ Programme, die über SSH in die laufende Sitzung sollen, brauchen
 `XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1`; `hyprctl` zusätzlich `-i 0`.
 
 Nicht prüfbar: echte Grafikkarte und deren Tempo (hier rechnet llvmpipe auf der CPU),
-WLAN, Bluetooth, Akku, Helligkeit, Ton, Deckel und Ruhezustand sowie Pakete, die es
+WLAN, Bluetooth, Akku, Helligkeit, Deckel und Ruhezustand sowie Pakete, die es
 nur für x86_64 gibt.

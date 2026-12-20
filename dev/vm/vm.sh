@@ -35,7 +35,8 @@ hilfe() {
 Benutzung: vm.sh <befehl>
 
   anlegen                  VM einmalig bauen (lädt etwa 1 GB plus Pakete)
-  start                    VM starten und auf SSH warten
+  start [--fenster]        VM starten und auf SSH warten; mit Fenster zum Selbstbedienen
+                           (⌥ ist die Super-Taste, Strg+⌥+G gibt die Maus frei)
   stopp                    VM sauber herunterfahren
   ssh [befehl]             Befehl in der VM ausführen oder Sitzung öffnen
   kopiere <quelle> <ziel>  Datei oder Ordner vom Mac in die VM kopieren (rsync)
@@ -209,17 +210,29 @@ KONFIG
 }
 
 start() {
-    local firmware versuch=0
+    local firmware versuch=0 fenster=0 anzeige=(-display none -daemonize)
+    case "${1:-}" in
+        --fenster) fenster=1 ;;
+        "") ;;
+        *) abbruch "Unbekannte Option: $1" ;;
+    esac
     muss_existieren
-    if laeuft; then meldung "Die VM läuft schon."; return 0; fi
+    if laeuft; then meldung "Die VM läuft schon. Für ein Fenster erst: vm.sh stopp"; return 0; fi
     [ "$speicher" -le 4096 ] || abbruch "Höchstens 4096 MB Arbeitsspeicher erlaubt."
     [ "$kerne" -le 6 ] || abbruch "Höchstens 6 Kerne erlaubt."
     platz_pruefen 0
     firmware=$(firmware_ordner)
     rm -f "$monitor" "$pid_datei"
     sed -i '' "s/^    Port .*/    Port $port/" "$ssh_konfig"
-    qemu-system-aarch64 -name orchard-vm -machine virt -accel hvf -cpu host \
-        -smp "$kerne" -m "$speicher" -display none -daemonize \
+    if [ "$fenster" -eq 1 ]; then
+        # shellcheck disable=SC2054 # das Komma gehört zu QEMU
+        # ⌘ und ⌥ getauscht: ⌘+Leertaste gehört auf dem Mac schon der Suche.
+        anzeige=(-display 'cocoa,zoom-to-fit=on,swap-opt-cmd=on'
+            -audiodev coreaudio,id=ton -device intel-hda -device hda-output,audiodev=ton)
+    fi
+    qemu_starten() {
+        qemu-system-aarch64 "${anzeige[@]}" -name orchard-vm -machine virt -accel hvf -cpu host \
+        -smp "$kerne" -m "$speicher" \
         -pidfile "$pid_datei" -serial "file:$lager/konsole.log" \
         -monitor "unix:$monitor,server=on,wait=off" \
         -drive "if=pflash,format=raw,readonly=on,file=$firmware/edk2-aarch64-code.fd" \
@@ -230,6 +243,14 @@ start() {
         -device qemu-xhci -device usb-kbd -device usb-tablet \
         -netdev "user,id=netz,hostfwd=tcp:127.0.0.1:$port-:22" \
         -device virtio-net-pci,netdev=netz -device virtio-rng-pci
+    }
+    if [ "$fenster" -eq 1 ]; then
+        # Fenster und -daemonize vertragen sich auf dem Mac nicht.
+        (trap '' HUP; qemu_starten </dev/null >"$lager/qemu.log" 2>&1 &)
+        sleep 2
+    else
+        qemu_starten
+    fi
     meldung "VM startet, warte auf SSH …"
     until vm_ssh true 2>/dev/null; do
         versuch=$((versuch + 1))
@@ -410,7 +431,8 @@ loeschen() {
 befehl="${1:-hilfe}"
 [ $# -eq 0 ] || shift
 case "$befehl" in
-    anlegen | start | stopp | desktop | zuruecksetzen | loeschen) "$befehl" ;;
+    start) start "$@" ;;
+    anlegen | stopp | desktop | zuruecksetzen | loeschen) "$befehl" ;;
     kopiere | bild | taste | tippe) "$befehl" "$@" ;;
     ssh) muss_laufen; vm_ssh "$@" ;;
     hilfe | -h | --help) hilfe ;;
