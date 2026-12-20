@@ -24,6 +24,13 @@ ShellRoot {
         function nimm(text) {
             if (text.trim() === "")
                 return;
+            // Aus der Fläche der Oberfläche: dasselbe Gespräch hier weiterführen.
+            const kennung = /^gespraech:([0-9a-f]{16})$/.exec(text);
+            if (kennung) {
+                zentrale.oeffne(kennung[1]);
+                bereich = "chat";
+                return;
+            }
             const geheim = text.startsWith("vertraulich:");
             zentrale.neu();
             zentrale.vertraulich = geheim;
@@ -69,8 +76,11 @@ ShellRoot {
                 color: Qt.rgba(0, 0, 0, 0.4)
             }
             Rectangle {
-                width: rand.width
-                height: parent.height
+                x: 10
+                y: 10
+                width: rand.width - 10
+                height: parent.height - 20
+                radius: Optik.kartenRundung + 2
                 color: Optik.grund
             }
         }

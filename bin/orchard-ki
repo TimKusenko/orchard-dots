@@ -6,6 +6,7 @@
   orchard-ki gespraeche (Suchtext über stdin) | gespraech <id> | gespraech-setze <id> (JSON über stdin) | gespraech-loesche <id>
   orchard-ki chat (erste Zeile: Auftrag als JSON, danach {"antwort": {"id", "ja"}} oder {"stopp": true})
   orchard-ki lage | protokoll | terminal <id> [gespräch]
+  orchard-ki auskunft speicher|platz|prozesse|ip|warnungen [nummer] (fester Text, ohne KI und ohne Netz)
 
 Sicherheit hängt nie am Modell: Was etwas ändert, läuft nur nach einem „ja" auf die gezeigte Rückfrage.
 """
@@ -1606,6 +1607,112 @@ def cmd_terminal(kennung, gespraech=""):
     gib({"geoeffnet": True})
 
 
+# ── Auskünfte ohne KI ────────────────────────────────────────────────────────
+def komma(x, stellen=1):
+    s = "%.*f" % (stellen, x)
+    return s.replace(".", ",") if DEUTSCH else s
+
+
+def menge(b):
+    return "%s GB" % komma(b / 1e9, 0 if b >= 1e11 else 1) if b >= 1e9 else "%d MB" % round(b / 1e6)
+
+
+def prozessliste():
+    """Programme nach Arbeitsspeicher, gleichnamige zusammengezählt: {Name: [Byte, CPU-Prozent, Anzahl]}."""
+    kerne, summe = os.cpu_count() or 1, {}
+    for z in (lauf_kurz(["ps", "-eo", "rss=,pcpu=,comm="]) or "").splitlines():
+        t3 = z.split(None, 2)
+        if len(t3) < 3 or t3[2] == "ps":
+            continue
+        try:
+            name = {"qs": t("Orchard (Oberfläche)", "Orchard (desktop)"), "xdg-desktop-por": "xdg-desktop-portal"}.get(t3[2].strip(), sichtbar(t3[2])[:40])
+            e = summe.setdefault(name, [0, 0.0, 0])
+            e[0] += int(t3[0]) * 1024
+            e[1] += float(t3[1]) / kerne
+            e[2] += 1
+        except ValueError:
+            continue
+    return summe
+
+
+def auskunft_speicher():
+    with open("/proc/meminfo") as f:
+        m = {z.split(":")[0]: int(z.split()[1]) * 1024 for z in f}
+    ganz, frei = m["MemTotal"], m["MemAvailable"]
+    oben = sorted(prozessliste().items(), key=lambda x: -x[1][0])[:4]
+    werte = [[n, menge(w[0]), w[0] / ganz] for n, w in oben]
+    if m.get("SwapTotal"):
+        swap = m["SwapTotal"] - m["SwapFree"]
+        werte.append([t("Ausgelagert", "Swapped out"), menge(swap), swap / m["SwapTotal"]])
+    return {"gross": t("%s frei", "%s free") % menge(frei), "zeile": t("von %s Arbeitsspeicher", "of %s memory") % menge(ganz), "anteil": 1 - frei / ganz, "gut": frei / ganz > 0.1, "werte": werte}
+
+
+def auskunft_platz():
+    d = shutil.disk_usage(HEIM)
+    werte, gesehen = [], set()
+    for z in (lauf_kurz(["df", "-B1", "-l", "--output=source,size,used,target"]) or "").splitlines()[1:]:
+        x = z.split(None, 3)
+        if len(x) == 4 and x[0].startswith("/dev/") and x[0] not in gesehen and x[1].isdigit() and int(x[1]) > 0:
+            gesehen.add(x[0])
+            werte.append([sichtbar(x[3]), t("%s von %s belegt", "%s of %s used") % (menge(int(x[2])), menge(int(x[1]))), int(x[2]) / int(x[1])])
+    return {"gross": t("%s frei", "%s free") % menge(d.free), "zeile": t("auf der Platte mit deinen Dateien", "on the disk with your files"), "anteil": 1 - d.free / d.total, "gut": d.free / d.total > 0.08, "werte": werte[:5]}
+
+
+def auskunft_prozesse():
+    p = sorted(prozessliste().items(), key=lambda x: -(x[1][1] + x[1][0] / 2e8))[:6]
+    if not p:
+        raise Fehler("Die Liste der Programme ist nicht lesbar.", "The list of programs is not readable.")
+    last = os.getloadavg()[0] / (os.cpu_count() or 1)
+    lage = t("Der Computer hat gerade wenig zu tun.", "The computer has little to do right now.") if last < 0.5 else t("Der Computer ist gut beschäftigt.", "The computer is fairly busy.") if last < 1.1 else t("Es warten mehr Aufgaben, als der Prozessor schafft.", "More tasks are waiting than the processor can handle.")
+    return {"gross": p[0][0], "zeile": lage, "gut": last < 1.1, "werte": [[n + (" ×%d" % w[2] if w[2] > 1 else ""), "%s %%  ·  %s" % (komma(w[1]), menge(w[0])), min(1.0, w[1] / 100)] for n, w in p]}
+
+
+def auskunft_ip():
+    try:
+        karten = json.loads(lauf_kurz(["ip", "-j", "addr"]) or "[]")
+        wege = json.loads(lauf_kurz(["ip", "-j", "route", "show", "default"]) or "[]")
+    except ValueError:
+        karten, wege = [], []
+    haupt = wege[0].get("dev") if wege else None
+    werte, gross = [], ""
+    for k in sorted(karten, key=lambda k: k.get("ifname") != haupt):
+        for a in k.get("addr_info", []):
+            if a.get("scope") == "global" and a.get("family") == "inet":
+                gross = gross or a["local"]
+                werte.append([sichtbar(k["ifname"]), a["local"], None])
+    if wege and wege[0].get("gateway"):
+        werte.append([t("Router", "Router"), wege[0]["gateway"], None])
+    werte.append([t("Name im Netz", "Name on the network"), sichtbar(socket.gethostname()), None])
+    return {"gross": gross or t("Nicht verbunden", "Not connected"), "zeile": t("Adresse im eigenen Netz. Die öffentliche Adresse wird nicht abgefragt.", "Address in your own network. The public address is not looked up."), "gut": bool(gross), "werte": werte[:6]}
+
+
+def auskunft_warnungen():
+    werte = [[g["name"], w, None] for g in lies_lage()["geraete"] for w in ([g["fehler"]] if g["fehler"] else []) + g["warnungen"]]
+    for art, wo in (([], t("Systemdienst", "System service")), (["--user"], t("Dein Dienst", "Your service"))):
+        for z in (lauf_kurz(["systemctl"] + art + ["--failed", "--plain", "--no-legend", "--no-pager"]) or "").splitlines():
+            if z.split():
+                werte.append([wo, sichtbar(z.split()[0]), None])
+    d = shutil.disk_usage(HEIM)
+    if d.free / d.total < 0.08:
+        werte.append([t("Platte", "Disk"), t("nur noch %s frei", "only %s free") % menge(d.free), None])
+    if not werte:
+        return {"gross": t("Alles in Ordnung", "Everything is fine"), "zeile": t("Kein Dienst ist ausgefallen, kein Gerät meldet etwas.", "No service has failed, no device reports anything."), "gut": True, "werte": []}
+    return {"gross": t("%d Hinweise", "%d notes") % len(werte) if len(werte) > 1 else t("Ein Hinweis", "One note"), "zeile": t("Geräte aus der Infrastruktur und Dienste dieses Computers", "Devices from Infrastructure and services of this computer"), "gut": False, "werte": werte[:8]}
+
+
+AUSKUENFTE = {"speicher": auskunft_speicher, "platz": auskunft_platz, "prozesse": auskunft_prozesse, "ip": auskunft_ip, "warnungen": auskunft_warnungen}
+
+
+def cmd_auskunft(was, nr="0"):
+    if was not in AUSKUENFTE:
+        raise Fehler("Diese Auskunft gibt es nicht.", "There is no such answer.")
+    try:
+        o = AUSKUENFTE[was]()
+    except (OSError, KeyError, ValueError, IndexError, TypeError):
+        raise Fehler("Das lässt sich auf diesem Computer nicht auslesen.", "This cannot be read on this computer.") from None
+    gib({"auskunft": o, "nr": nr[:10]})
+
+
 # ── Chat ─────────────────────────────────────────────────────────────────────
 def lausche():
     while True:
@@ -1721,6 +1828,7 @@ BEFEHLE = {
     "schluessel": (cmd_schluessel, 1, 1), "schluessel-loesche": (cmd_schluessel_loesche, 1, 1), "modelle": (cmd_modelle, 1, 1),
     "gespraeche": (cmd_gespraeche, 0, 0), "gespraech": (lambda k: gib({"gespraech": lade_gespraech(k)}), 1, 1), "gespraech-setze": (cmd_gespraech_setze, 1, 1), "gespraech-loesche": (cmd_gespraech_loesche, 1, 1),
     "chat": (cmd_chat, 0, 0), "lage": (lambda: gib({"lage": lies_lage()}), 0, 0), "protokoll": (cmd_protokoll, 0, 0), "terminal": (cmd_terminal, 1, 2),
+    "auskunft": (cmd_auskunft, 1, 2),
 }
 
 

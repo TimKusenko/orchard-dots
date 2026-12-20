@@ -156,10 +156,19 @@ Singleton {
             { w: "klang.sperre", art: "schalter", de: "Beim Entsperren", en: "On unlock" }] },
         { id: "suche", symbol: "search", de: "Suche", en: "Search", gruppe: "suche", punkte: [
             { w: "suche.an", art: "schalter", de: "Suche benutzen", en: "Use search" },
+            { art: "gruppe", de: "Aussehen", en: "Look" },
+            { w: "suche.lage", art: "wahl", de: "Lage", en: "Position", werte: [["oben", "Oben", "Top"], ["mitte", "Mitte", "Middle"], ["unten", "Unten", "Bottom"]] },
+            { w: "suche.haftet", art: "schalter", de: "Aus dem Rand wachsen", en: "Grow out of the edge", wenn: ["suche.lage", "oben", "unten"] },
+            { w: "suche.breite", art: "regler", de: "Breite", en: "Width", von: 480, bis: 1100, schritt: 20, einheit: "px" },
+            { w: "suche.symbolGroesse", art: "regler", de: "Größe der Symbole", en: "Icon size", von: 28, bis: 72, schritt: 4, einheit: "px" },
+            { w: "suche.vorschau", art: "schalter", de: "Vorschau neben der Liste", en: "Preview beside the list", hde: "Bild, Größe und weitere Aktionen zum gewählten Treffer. Ab 620 px Breite.", hen: "Picture, size and more actions for the selected result. From a width of 620 px." },
+            { art: "gruppe", de: "Was gefunden wird", en: "What is found" },
+            { w: "suche.gruppen", art: "reihe", de: "Gruppen und ihre Reihenfolge", en: "Groups and their order", werte: [["rechnen", "Rechnen und Einheiten", "Calculator and units"], ["programme", "Programme", "Apps"], ["fenster", "Offene Fenster", "Open windows"], ["aktionen", "Aktionen", "Actions"], ["einstellungen", "Einstellungen", "Settings"], ["dateien", "Dateien", "Files"], ["assistent", "Assistent", "Assistant"], ["web", "Internet", "Web"]] },
             { w: "suche.treffer", art: "regler", de: "Programme in der Liste", en: "Apps in the list", von: 3, bis: 20, schritt: 1, einheit: "" },
-            { w: "suche.dateien", art: "schalter", de: "Dateien", en: "Files" },
-            { w: "suche.rechnen", art: "schalter", de: "Rechnen", en: "Calculator" },
-            { w: "suche.emojis", art: "schalter", de: "Emojis mit :", en: "Emojis with :" }] },
+            { w: "suche.emojis", art: "schalter", de: "Emojis mit :", en: "Emojis with :" },
+            { art: "gruppe", de: "Im Internet suchen", en: "Search the web" },
+            { w: "suche.webSeite", art: "wahl", de: "Suchseite", en: "Search site", werte: [["https://duckduckgo.com/?q=%s", "DuckDuckGo", "DuckDuckGo"], ["https://www.startpage.com/do/search?q=%s", "Startpage", "Startpage"], ["https://www.google.com/search?q=%s", "Google", "Google"]] },
+            { w: "suche.webSeite", art: "text", de: "Eigene Suchseite", en: "Your own search site", hde: "Adresse mit %s an der Stelle des Suchworts. Ohne %s gilt DuckDuckGo.", hen: "Address with %s where the search term goes. Without %s, DuckDuckGo is used." }] },
         { id: "mitteilungen", symbol: "notifications", de: "Mitteilungen", en: "Notifications", gruppe: "mitteilungen", punkte: [
             { w: "mitteilungen.an", art: "schalter", de: "Einblenden", en: "Show pop-ups" },
             { w: "mitteilungen.ruhe", art: "schalter", de: "Nicht stören", en: "Do not disturb" },
@@ -203,7 +212,11 @@ Singleton {
             { w: "terminal.begruessung", art: "wahl", werte: [["aus", "Aus", "Off"], ["info", "Systemübersicht", "System overview"]], de: "Begrüßung", en: "Greeting", hde: "Die Übersicht braucht fastfetch: sudo pacman -S fastfetch", hen: "The overview needs fastfetch: sudo pacman -S fastfetch" },
             { w: "terminal.shell", art: "text", leer: true, de: "Eigene Shell", en: "Custom shell", hde: "Voller Pfad, zum Beispiel /usr/bin/fish. Leer: die des Systems.", hen: "Full path, such as /usr/bin/fish. Empty: the system’s own." }] },
         { id: "assistent", symbol: "forum", de: "Assistent", en: "Assistant", gruppe: "assistent", punkte: [
-            { w: "assistent.an", art: "schalter", de: "Assistent einschalten", en: "Turn on the assistant", hde: "Chat mit einer KI deiner Wahl. Handelt nur, wenn du jedes Mal zustimmst. Anbieter und Ordner stellst du in der App ein.", hen: "Chat with an AI of your choice. Acts only when you agree each time. Providers and folders are set in the app." }] },
+            { w: "assistent.an", art: "schalter", de: "Assistent zeigen", en: "Show the assistant", hde: "Chat mit einer KI deiner Wahl. Gesendet wird erst, wenn du einen Anbieter gewählt hast. Ordner und Rechte stellst du in der App ein.", hen: "Chat with an AI of your choice. Nothing is sent before you have chosen a provider. Folders and permissions are set in the app." },
+            { w: "assistent.seite", art: "wahl", de: "Seite", en: "Side", werte: [["links", "Links", "Left"], ["rechts", "Rechts", "Right"]] },
+            { w: "assistent.breite", art: "regler", de: "Breite", en: "Width", von: 360, bis: 600, schritt: 20, einheit: "px" },
+            { w: "assistent.verlauf", art: "schalter", de: "Gespräche behalten", en: "Keep conversations", hde: "Aus: Beim Schließen wird das Gespräch gelöscht.", hen: "Off: the conversation is deleted when you close it." },
+            { w: "assistent.schnellfragen", art: "reihe", de: "Schnellfragen ohne KI", en: "Quick questions without AI", werte: [["akku", "Akku", "Battery"], ["speicher", "Speicher", "Memory"], ["platz", "Platz", "Storage"], ["prozesse", "Langsam?", "Slow?"], ["ip", "Adresse", "Address"], ["warnungen", "Warnungen", "Warnings"]] }] },
         { id: "geschaeft", symbol: "storefront", de: "Geschäft", en: "Business", gruppe: "geschaeft", punkte: [
             { w: "geschaeft.an", art: "schalter", de: "Geschäft einschalten", en: "Turn on Business", hde: "Kunden, Angebote, Rechnungen, Ausgaben und Wartung. Alles bleibt auf diesem Gerät. Ausschalten löscht nichts.", hen: "Customers, quotes, invoices, expenses and maintenance. Everything stays on this device. Turning it off deletes nothing." }] },
         { id: "infrastruktur", symbol: "dns", de: "Infrastruktur", en: "Infrastructure", gruppe: "infrastruktur", punkte: [

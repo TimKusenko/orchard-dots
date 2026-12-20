@@ -30,6 +30,7 @@ Scope {
     property string fehler: ""
     property var modelle: ({})
     property string modellFehler: ""
+    readonly property bool modelleLaden: modellRuf.laeuft
 
     readonly property bool laeuft: prozess.running
     readonly property bool sicht: laeuft && lauf === aktuell
@@ -38,6 +39,11 @@ Scope {
     readonly property bool programm: wahl !== null && (wahl.art === "claude" || wahl.art === "codex")
     readonly property bool lokal: wahl !== null && istLokal(wahl, modell)
     readonly property bool bereit: wahl !== null && (programm ? wahl.vorhanden && wahl.schirm && (wahl.ordner ?? "") !== "" : modell !== "" && (wahl.art !== "openai" || wahl.schluessel))
+
+    // Der Helfer sendet nur, wenn „an" ausdrücklich in der Datei steht. Einen Anbieter zu wählen, ist dieses Ja.
+    readonly property bool _jaFehlt: Einstellungen.wert("assistent.an", true) && Einstellungen.wert("assistent.anbieter", "") !== "" && Einstellungen._hole(Einstellungen.eigene, ["assistent", "an"]) !== true
+    on_JaFehltChanged: if (_jaFehlt)
+        Qt.callLater(() => Einstellungen.setze("assistent.an", true))
 
     property string _strom: ""
     property string _puffer: ""
