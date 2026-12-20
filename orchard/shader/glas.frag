@@ -71,6 +71,8 @@ void main() {
     }
     float grau = dot(farbe, vec3(0.2126, 0.7152, 0.0722));
     farbe = max(mix(vec3(grau), farbe, saettigung), 0.0);
+    // Sehr helle Stellen nehmen die Akzentfarbe an; abgedunkelt wirkt blasses Gelb sonst grün.
+    farbe = mix(farbe, farbton.rgb, dunkel * smoothstep(0.7, 0.95, dot(farbe, vec3(0.2126, 0.7152, 0.0722))) * 0.5);
     farbe = mix(farbe, toenung.rgb, toenung.a);
     farbe = mix(farbe, farbton.rgb, farbton.a);
     // Text bleibt überall lesbar: dunkles Glas wird nie zu hell, helles nie zu dunkel.

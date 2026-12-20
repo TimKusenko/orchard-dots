@@ -1,59 +1,162 @@
 import QtQuick
+import QtQuick.Window
 import Quickshell
 import qs.dienste
 import qs.bausteine
-import qs.module.karten
 
-// Klappt unter der Uhr auf. Welche Karten und in welcher Reihenfolge: Einstellungen → Übersicht.
+// Wächst oben aus dem Rand: Reiter Dashboard, Medien, Wetter, Auslastung.
+// Geladen ist immer nur der sichtbare Reiter (beim Wechsel kurz auch der vorige).
 Klappe {
     id: fenster
 
-    readonly property int spalten: Math.max(1, Math.min(4, Einstellungen.wert("uebersicht.spalten", 3)))
-    readonly property var plan: Karten.ordne(Einstellungen.wert("uebersicht.karten", []), spalten)
-    readonly property int rand: 12
+    readonly property real mass: Math.max(80, Math.min(130, Einstellungen.wert("uebersicht.groesse", 100))) / 100
+    readonly property bool skaliert: mass !== 1 // Schrift.qml und Symbol.qml zeichnen dann Kurven statt fertiger Pixel
+    readonly property int rand: 16
+    readonly property int innen: 770
+    readonly property var alle: [
+        { id: "dashboard", symbol: "dashboard", text: Sprache.t("Dashboard", "Dashboard"), datei: "SeiteDashboard.qml" },
+        { id: "medien", symbol: "queue_music", text: Sprache.t("Medien", "Media"), datei: "SeiteMedien.qml" },
+        { id: "wetter", symbol: "partly_cloudy_day", text: Sprache.t("Wetter", "Weather"), datei: "SeiteWetter.qml" },
+        { id: "auslastung", symbol: "speed", text: Sprache.t("Auslastung", "Performance"), datei: "SeiteAuslastung.qml" }
+    ]
+    readonly property var reiter: {
+        const ids = Einstellungen.wert("uebersicht.reiter", ["dashboard", "medien", "wetter", "auslastung"]);
+        const l = ids.filter((id, i) => ids.indexOf(id) === i).map(id => alle.find(r => r.id === id)).filter(r => r);
+        return l.length > 0 ? l : [alle[0]];
+    }
+
+    property string gewaehlt: "" // zuletzt offener Reiter, nur im Speicher
+    readonly property int stelle: Math.max(0, reiter.findIndex(r => r.id === gewaehlt))
+    readonly property string seite: (reiter[stelle] ?? reiter[0])?.id ?? "dashboard"
+    property string vorige: ""
+    property int richtung: 1
+    property real inhaltHoehe: 360
 
     name: "uebersicht"
     lage: "oben"
     haftet: true
-    breite: spalten * (Karten.breite + Karten.luecke) - Karten.luecke + 2 * rand
-    hoehe: Math.max(80, plan.hoehe + 2 * rand)
+    breite: Math.round((innen + 2 * rand) * mass)
+    hoehe: Math.round((leiste.hoehe + inhaltHoehe + rand) * mass)
 
-    Flickable {
-        anchors.fill: parent
-        anchors.margins: fenster.rand
-        contentHeight: fenster.plan.hoehe
-        clip: contentHeight > height
-        boundsBehavior: Flickable.StopAtBounds
-        Schrift {
-            visible: fenster.plan.teile.length === 0
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 18
-            leise: true
-            text: Sprache.t("Karten gibt es in den Einstellungen → Übersicht.", "Add cards in Settings → Overview.")
+    function waehle(id) {
+        const neu = reiter.findIndex(r => r.id === id);
+        if (neu < 0 || id === seite)
+            return;
+        richtung = neu > stelle ? 1 : -1;
+        vorige = Bewegung.an && auf > 0.5 ? seite : "";
+        gewaehlt = id;
+        gleiten.restart();
+    }
+    function weiter(schritt) {
+        waehle(reiter[(stelle + schritt + reiter.length) % reiter.length].id);
+    }
+    function springe() {
+        const start = Einstellungen.wert("uebersicht.start", "zuletzt");
+        if (reiter.some(r => r.id === Flaechen.seite))
+            waehle(Flaechen.seite);
+        else if (start !== "zuletzt")
+            waehle(start);
+    }
+    onGeoeffnet: springe()
+    Component.onCompleted: springe()
+    Connections {
+        target: Flaechen
+        function onSeiteChanged() {
+            if (fenster.offen && Flaechen.seite !== "")
+                fenster.springe();
         }
-        Repeater {
-            model: ScriptModel {
-                values: fenster.plan.teile
-                objectProp: "id"
+    }
+
+    Item {
+        id: rahmen
+        width: parent.width / fenster.mass
+        height: parent.height / fenster.mass
+        scale: fenster.mass
+        transformOrigin: Item.TopLeft
+        focus: true
+
+        // Wer in ein Feld schreibt, will bleiben: ab da schließt nur noch Esc oder ein Klick daneben.
+        readonly property var feld: Window.activeFocusItem
+        onFeldChanged: if (fenster.perMaus && feld?.cursorPosition !== undefined)
+            Flaechen.perMaus = false
+
+        Keys.onPressed: e => {
+            const strg = e.modifiers & Qt.ControlModifier;
+            if (e.key === Qt.Key_Right || strg && e.key === Qt.Key_Tab)
+                fenster.weiter(1);
+            else if (e.key === Qt.Key_Left || strg && e.key === Qt.Key_Backtab)
+                fenster.weiter(-1);
+            else
+                return;
+            e.accepted = true;
+        }
+
+        ReiterLeiste {
+            id: leiste
+            readonly property real hoehe: visible ? 70 : fenster.rand
+            visible: fenster.reiter.length > 1
+            x: fenster.rand
+            width: parent.width - 2 * x
+            height: 58
+            reiter: fenster.reiter
+            stelle: fenster.stelle
+            onGewaehlt: id => fenster.waehle(id)
+            onWeiter: schritt => fenster.weiter(schritt)
+        }
+
+        Item {
+            id: buehne
+            property real lauf: 1 // 0…1 beim Wechsel
+            y: leiste.hoehe
+            width: parent.width
+            height: parent.height - y
+            clip: lauf < 1 || fenster.auf > 0.999
+            NumberAnimation {
+                id: gleiten
+                target: buehne
+                property: "lauf"
+                from: 0
+                to: 1
+                duration: Bewegung.oeffnen
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Bewegung.weich
+                onStopped: if (!running)
+                    fenster.vorige = ""
             }
-            Karte {
-                id: teil
-                required property var modelData
-                required property int index
-                x: modelData.x
-                y: modelData.y
-                width: Karten.breite
-                height: modelData.hoehe
-                // Die Karten kommen nacheinander.
-                readonly property real auf: Math.max(0, Math.min(1, fenster.auf * 1.6 - index * 0.09))
-                opacity: fenster.offen ? auf : 1
-                transform: Translate {
-                    y: fenster.offen ? (1 - teil.auf) * 18 : 0
+            Repeater {
+                model: ScriptModel {
+                    values: fenster.reiter
+                    objectProp: "id"
                 }
-                Loader {
-                    anchors.fill: parent
-                    active: fenster.visible
-                    source: Karten.quelle(teil.modelData.id)
+                Flickable {
+                    id: blatt
+                    required property var modelData
+                    readonly property bool hier: modelData.id === fenster.seite
+                    readonly property bool geht: modelData.id === fenster.vorige
+                    visible: hier || geht
+                    x: fenster.rand + (hier ? fenster.richtung * (1 - buehne.lauf) : -fenster.richtung * buehne.lauf) * 130
+                    width: fenster.innen
+                    height: parent.height
+                    opacity: hier ? Math.max(0, buehne.lauf * 1.5 - 0.5) : Math.max(0, 1 - buehne.lauf * 2.2)
+                    enabled: hier
+                    contentHeight: (inhalt.item?.implicitHeight ?? 0) + fenster.rand
+                    interactive: contentHeight > height + 1
+                    boundsBehavior: Flickable.StopAtBounds
+                    Loader {
+                        id: inhalt
+                        width: parent.width
+                        active: fenster.visible && blatt.visible
+                        source: Qt.resolvedUrl(blatt.modelData.datei)
+                        onLoaded: if (blatt.modelData.id === "dashboard")
+                            item.wechsle.connect(id => fenster.waehle(id))
+                    }
+                    Binding {
+                        when: blatt.hier && inhalt.item !== null
+                        target: fenster
+                        property: "inhaltHoehe"
+                        value: inhalt.item?.implicitHeight ?? 0
+                        restoreMode: Binding.RestoreNone
+                    }
                 }
             }
         }

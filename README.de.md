@@ -14,7 +14,7 @@ Orchard ist ein kompletter Desktop für Arch Linux: eine eigene Oberfläche, von
 - **Schnellzugriff** für WLAN mit Passworteingabe, Bluetooth, Ton, Helligkeit, Nachtlicht, Nicht stören, Wach bleiben und Musik
 - **Suche** für Programme, offene Fenster, Dateien, Emojis und Rechnungen
 - **Bildauswahl** mit zehn Übergängen; die Akzentfarbe kommt aus dem Bild
-- **Übersicht und Widgets**: Uhr, Wetter, Kalender, Musik, System, Notizen, Timer, Akku und deine Geräte
+- **Übersicht und Widgets**: Uhr, Wetter, Kalender, Musik, System, Notizen, Timer, Akku und deine Geräte. Das Wetter kommt von open-meteo.com; ohne eingetragenen Ort wird die Stadt deiner Zeitzone abgefragt. Abschalten: Einstellungen → Übersicht
 - **Alle Programme** auf einen Blick
 - **Login und Sperre** im gleichen Aussehen, mit Text-Login als Rückfall
 - **Mitteilungen**, Anzeige für Lautstärke und Helligkeit, Menü zum Ausschalten und Passwort-Abfrage für Admin-Rechte

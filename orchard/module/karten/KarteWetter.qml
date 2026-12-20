@@ -2,47 +2,93 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
+// Wetter klein. „knapp": nur Symbol, Zahl und Wort (Kachel im Dashboard).
 Item {
+    id: wurzel
+    property bool knapp: false
+    readonly property var d: Wetter.daten
     Component.onCompleted: Wetter.gebraucht++
     Component.onDestruction: Wetter.gebraucht--
 
-    Column {
-        visible: Wetter.ort === "" || Wetter.fehler !== "" && !Wetter.da
+    Row {
+        visible: !Wetter.da
         anchors.centerIn: parent
-        width: parent.width - 28
-        spacing: 8
-        Schrift {
-            width: parent.width
-            text: Wetter.fehler !== "" ? Wetter.fehler : Sprache.t("Wetter für welchen Ort?", "Weather for which place?")
-            leise: true
+        spacing: 10
+        Symbol {
+            anchors.verticalCenter: parent.verticalCenter
+            name: !Wetter.an ? "cloud_off" : Wetter.laedt ? "cloud_sync" : "location_on"
+            groesse: 30
+            color: Optik.akzent
         }
-        Suchfeld {
-            id: feld
-            width: parent.width
-            symbol: "location_on"
-            hinweis: Sprache.t("Stadt eingeben", "Enter a city")
-            onAngenommen: if (text.trim() !== "")
-                Einstellungen.setze("wetter.ort", text.trim())
+        Schrift {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, wurzel.width - 72)
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            leise: true
+            text: !Wetter.an ? Sprache.t("Wetter ist aus", "Weather is off") : Wetter.laedt ? Sprache.t("Wird geholt …", "Loading …") : Wetter.fehler !== "" ? Wetter.fehler : Sprache.t("Ort wählen", "Choose a place")
         }
     }
+    TapHandler {
+        enabled: !wurzel.knapp
+        onTapped: if (Wetter.an && Wetter.fehler !== "")
+            Wetter.nochmal();
+        else
+            Flaechen.oeffne("uebersicht", "wetter")
+    }
+
+    Row {
+        visible: Wetter.da && wurzel.knapp
+        anchors.centerIn: parent
+        spacing: 14
+        Symbol {
+            anchors.verticalCenter: parent.verticalCenter
+            name: Wetter.da ? Wetter.symbol(wurzel.d.code, wurzel.d.tag) : ""
+            groesse: 58
+            voll: true
+            color: Optik.akzent
+        }
+        Column {
+            anchors.verticalCenter: parent.verticalCenter
+            Schrift {
+                text: Wetter.da ? wurzel.d.grad + "°" : ""
+                groesse: 34
+                font.weight: Font.DemiBold
+            }
+            Schrift {
+                width: Math.min(implicitWidth, wurzel.width - 100)
+                text: Wetter.da ? Wetter.wort(wurzel.d.code) : ""
+                groesse: Optik.klein + 1
+            }
+            Schrift {
+                width: Math.min(implicitWidth, wurzel.width - 100)
+                text: Wetter.da ? wurzel.d.ort : ""
+                leise: true
+                groesse: Optik.klein
+            }
+        }
+    }
+
     Item {
-        visible: Wetter.da
+        visible: Wetter.da && !wurzel.knapp
         anchors.fill: parent
         anchors.margins: 14
         Symbol {
             id: bild
             anchors.verticalCenter: jetzt.verticalCenter
-            name: Wetter.da ? Wetter.symbol(Wetter.daten.code, Wetter.daten.tag) : ""
-            groesse: 34
+            name: Wetter.da ? Wetter.symbol(wurzel.d.code, wurzel.d.tag) : ""
+            groesse: 40
             voll: true
+            color: Optik.akzent
         }
         Schrift {
             id: jetzt
             anchors.left: bild.right
             anchors.leftMargin: 8
-            text: Wetter.da ? Wetter.daten.grad + "°" : ""
-            groesse: 32
-            font.weight: Font.Bold
+            y: -4
+            text: Wetter.da ? wurzel.d.grad + "°" : ""
+            groesse: 34
+            font.weight: Font.DemiBold
         }
         Column {
             anchors {
@@ -54,13 +100,13 @@ Item {
             Schrift {
                 width: parent.width
                 horizontalAlignment: Text.AlignRight
-                text: Wetter.da ? Wetter.daten.ort : ""
+                text: Wetter.da ? wurzel.d.ort : ""
                 font.weight: Font.DemiBold
             }
             Schrift {
                 width: parent.width
                 horizontalAlignment: Text.AlignRight
-                text: Wetter.da ? Wetter.wort(Wetter.daten.code) : ""
+                text: Wetter.da ? Wetter.wort(wurzel.d.code) : ""
                 leise: true
                 groesse: Optik.klein
             }
@@ -69,7 +115,7 @@ Item {
             anchors.bottom: parent.bottom
             width: parent.width
             Repeater {
-                model: Wetter.da ? Wetter.daten.tage.slice(0, 3) : []
+                model: Wetter.da ? wurzel.d.tage.slice(1, 4) : []
                 Row {
                     id: tag
                     required property var modelData
@@ -84,6 +130,7 @@ Item {
                     Symbol {
                         name: Wetter.symbol(tag.modelData.code)
                         groesse: 16
+                        voll: true
                     }
                     Schrift {
                         anchors.verticalCenter: parent.verticalCenter

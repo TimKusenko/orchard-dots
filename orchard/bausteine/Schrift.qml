@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.dienste
 
 Text {
@@ -10,5 +11,6 @@ Text {
     elide: Text.ElideRight
     textFormat: Text.PlainText
     verticalAlignment: Text.AlignVCenter
-    renderType: Text.NativeRendering
+    // Vergrößerte Fenster brauchen Umrisse, sonst wird die Schrift unscharf.
+    renderType: QsWindow.window?.skaliert ? Text.CurveRendering : Text.NativeRendering
 }

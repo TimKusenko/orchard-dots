@@ -1,156 +1,71 @@
 import QtQuick
 import qs.dienste
 import qs.bausteine
+import qs.module.uebersicht
 
+// Musik: rundes Cover mit Fortschrittsring. In einer hohen Karte alles untereinander.
 Item {
     id: wurzel
 
     readonly property var s: Medien.spieler
-    readonly property real laenge: s?.lengthSupported ? s.length : 0
-    property real ort: 0
-    onLaengeChanged: ort = s?.position ?? 0
-    function zeit(t) {
-        const n = Math.max(0, Math.floor(t));
-        return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
-    }
+    readonly property bool hoch: height > width * 1.3
+    Component.onCompleted: Medien.gebraucht++
+    Component.onDestruction: Medien.gebraucht--
 
-    // MPRIS meldet die Stelle nicht von selbst; nachfragen nur, solange man sie sieht.
-    Timer {
-        interval: 1000
-        running: (wurzel.s?.isPlaying ?? false) && wurzel.laenge > 0 && !Flaechen.gesperrt
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: wurzel.ort = wurzel.s?.position ?? 0
+    Huelle {
+        id: huelle
+        width: wurzel.hoch ? Math.min(148, wurzel.width - 44) : 112
+        height: width
+        x: wurzel.hoch ? (wurzel.width - width) / 2 : 14
+        y: wurzel.hoch ? (Medien.da ? 20 : (wurzel.height - width - 34) / 2) : 14
     }
-
-    Column {
+    Schrift {
         visible: !Medien.da
-        anchors.centerIn: parent
-        spacing: 8
-        Symbol {
-            anchors.horizontalCenter: parent.horizontalCenter
-            name: "music_note"
-            groesse: 40
-            color: Optik.leise
+        x: wurzel.hoch ? 12 : huelle.x + huelle.width + 12
+        width: wurzel.width - x - 12
+        y: wurzel.hoch ? huelle.y + huelle.height + 16 : huelle.y
+        height: wurzel.hoch ? implicitHeight : huelle.height
+        horizontalAlignment: wurzel.hoch ? Text.AlignHCenter : Text.AlignLeft
+        wrapMode: Text.Wrap
+        leise: true
+        text: Sprache.t("Es läuft keine Musik", "Nothing is playing")
+    }
+    Column {
+        visible: Medien.da
+        x: wurzel.hoch ? 14 : huelle.x + huelle.width + 12
+        y: wurzel.hoch ? huelle.y + huelle.height + 16 : huelle.y + (huelle.height - height) / 2
+        width: wurzel.width - x - 14
+        spacing: 4
+        Schrift {
+            width: parent.width
+            horizontalAlignment: wurzel.hoch ? Text.AlignHCenter : Text.AlignLeft
+            text: wurzel.s?.trackTitle ?? ""
+            font.weight: Font.DemiBold
+            groesse: wurzel.hoch ? Optik.gross + 2 : Optik.gross
+            wrapMode: Text.Wrap
+            maximumLineCount: wurzel.hoch ? 2 : 3
         }
         Schrift {
-            text: Sprache.t("Es läuft keine Musik", "Nothing is playing")
+            width: parent.width
+            horizontalAlignment: wurzel.hoch ? Text.AlignHCenter : Text.AlignLeft
+            text: wurzel.s?.trackArtist || wurzel.s?.identity || ""
+            color: Optik.akzent
+            groesse: Optik.klein + 1
+        }
+        Schrift {
+            visible: wurzel.hoch && text !== ""
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            text: wurzel.s?.trackAlbum ?? ""
             leise: true
+            groesse: Optik.klein
         }
     }
-    Item {
+    MedienKnoepfe {
         visible: Medien.da
-        anchors.fill: parent
-        anchors.margins: 14
-        Rectangle {
-            id: huelle
-            width: 92
-            height: 92
-            radius: 12
-            color: Optik.beruehrt
-            clip: true
-            Symbol {
-                anchors.centerIn: parent
-                name: "album"
-                groesse: 40
-                color: Optik.leise
-            }
-            Image {
-                anchors.fill: parent
-                source: wurzel.s?.trackArtUrl ?? ""
-                sourceSize: Qt.size(184, 184)
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-            }
-        }
-        Column {
-            anchors {
-                left: huelle.right
-                right: parent.right
-                leftMargin: 12
-                verticalCenter: huelle.verticalCenter
-            }
-            spacing: 3
-            Schrift {
-                width: parent.width
-                text: wurzel.s?.trackTitle ?? ""
-                font.weight: Font.DemiBold
-                wrapMode: Text.Wrap
-                maximumLineCount: 3
-            }
-            Schrift {
-                width: parent.width
-                text: wurzel.s?.trackArtist || wurzel.s?.identity || ""
-                leise: true
-                groesse: Optik.klein
-            }
-        }
-        Item {
-            id: stelle
-            visible: wurzel.laenge > 0
-            anchors.top: huelle.bottom
-            anchors.topMargin: 14
-            width: parent.width
-            height: 26
-            Regler {
-                width: parent.width
-                height: 8
-                rad: false
-                name: Sprache.t("Stelle im Lied", "Position in the track")
-                enabled: wurzel.s?.canSeek ?? false
-                opacity: 1
-                wert: wurzel.laenge > 0 ? wurzel.ort / wurzel.laenge : 0
-                onBewegt: v => {
-                    wurzel.ort = v * wurzel.laenge;
-                    wurzel.s.position = wurzel.ort;
-                }
-            }
-            Schrift {
-                y: 11
-                text: wurzel.zeit(wurzel.ort)
-                leise: true
-                groesse: Optik.klein - 1
-            }
-            Schrift {
-                y: 11
-                anchors.right: parent.right
-                text: wurzel.zeit(wurzel.laenge)
-                leise: true
-                groesse: Optik.klein - 1
-            }
-        }
-        Row {
-            anchors.bottom: parent.bottom
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 8
-            Knopf {
-                height: 40
-                flach: true
-                symbol: "skip_previous"
-                symbolGroesse: 24
-                enabled: wurzel.s?.canGoPrevious ?? false
-                Accessible.name: Sprache.t("Zurück", "Previous")
-                onGedrueckt: wurzel.s.previous()
-            }
-            Knopf {
-                width: 46
-                height: 40
-                aktiv: true
-                symbol: wurzel.s?.isPlaying ? "pause" : "play_arrow"
-                symbolGroesse: 26
-                enabled: wurzel.s?.canTogglePlaying ?? false
-                Accessible.name: Sprache.t("Wiedergabe", "Play or pause")
-                onGedrueckt: wurzel.s.togglePlaying()
-            }
-            Knopf {
-                height: 40
-                flach: true
-                symbol: "skip_next"
-                symbolGroesse: 24
-                enabled: wurzel.s?.canGoNext ?? false
-                Accessible.name: Sprache.t("Weiter", "Next")
-                onGedrueckt: wurzel.s.next()
-            }
-        }
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: wurzel.hoch ? 20 : 16
+        gross: wurzel.hoch ? 46 : 50
     }
 }

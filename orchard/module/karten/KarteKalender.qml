@@ -9,7 +9,10 @@ Item {
     property int versatz: 0 // Monate ab heute
     readonly property date heute: uhr.date
     readonly property date erster: new Date(heute.getFullYear(), heute.getMonth() + versatz, 1)
-    readonly property int leer: (erster.getDay() + 6) % 7 // Woche beginnt am Montag
+    readonly property int beginn: Einstellungen.wert("uebersicht.woche", "mo") === "so" ? 0 : 1 // erster Tag der Woche
+    readonly property int leer: (erster.getDay() - beginn + 7) % 7
+    readonly property real zelleB: Math.min(48, (width - 22) / 7)
+    readonly property real zelleH: Math.max(24, Math.min(32, (height - 68) / 6))
 
     SystemClock {
         id: uhr
@@ -17,7 +20,7 @@ Item {
     }
     Item {
         id: kopf
-        x: 14
+        x: 16
         y: 8
         width: parent.width - 20
         height: 30
@@ -25,6 +28,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: wurzel.erster.toLocaleString(Sprache.gebiet, "MMMM yyyy")
             font.weight: Font.DemiBold
+            groesse: Optik.gross + 1
             MouseArea {
                 anchors.fill: parent
                 onClicked: wurzel.versatz = 0
@@ -60,12 +64,12 @@ Item {
             model: 7
             Schrift {
                 required property int index
-                width: 32
+                width: wurzel.zelleB
                 height: 20
                 horizontalAlignment: Text.AlignHCenter
                 leise: true
                 groesse: Optik.klein - 1
-                text: Sprache.gebiet.dayName((index + 1) % 7, Locale.ShortFormat).slice(0, 2)
+                text: Sprache.gebiet.dayName((index + wurzel.beginn) % 7, Locale.ShortFormat).slice(0, 2)
             }
         }
         Repeater {
@@ -76,13 +80,13 @@ Item {
                 readonly property date datum: new Date(wurzel.erster.getFullYear(), wurzel.erster.getMonth(), index - wurzel.leer + 1)
                 readonly property bool jetzt: datum.toDateString() === wurzel.heute.toDateString()
                 readonly property bool hier: datum.getMonth() === wurzel.erster.getMonth()
-                width: 32
-                height: 27
+                width: wurzel.zelleB
+                height: wurzel.zelleH
                 Rectangle {
                     anchors.centerIn: parent
-                    width: 25
-                    height: 25
-                    radius: 12.5
+                    width: Math.min(28, wurzel.zelleH - 1)
+                    height: width
+                    radius: width / 2
                     visible: tag.jetzt
                     color: Optik.akzent
                 }
@@ -98,6 +102,7 @@ Item {
         }
     }
     WheelHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         property real rest: 0
         onWheel: e => {
             rest += e.angleDelta.y;
