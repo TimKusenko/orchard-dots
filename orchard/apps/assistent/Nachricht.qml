@@ -17,6 +17,7 @@ Item {
     required property string modell
     required property bool lokal
     required property bool abgebrochen
+    required property bool ohneWerkzeug
     required property bool live
     property bool offen: false
     signal verweis(string kodiert)
@@ -257,6 +258,14 @@ Item {
                 text: wurzel.anbieter + (wurzel.modell !== "" ? " · " + wurzel.modell : "") + (wurzel.abgebrochen ? Sprache.t(" · abgebrochen", " · stopped") : "")
                 groesse: Optik.klein
                 leise: true
+            }
+            // Vom Helfer festgestellt, nicht vom Modell: Es wurde kein Werkzeug benutzt.
+            Schrift {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: wurzel.ohneWerkzeug
+                text: Sprache.t("Nichts ausgeführt", "Nothing was run")
+                groesse: Optik.klein
+                font.weight: Font.DemiBold
             }
             Kopie {
                 onGedrueckt: wurzel.kopiere(wurzel.text)
