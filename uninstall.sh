@@ -103,6 +103,9 @@ fi
 if [ -e "$HOME/.local/share/orchard/cyber" ]; then
   msg "Der Cyber-Container bleibt. Löschen mit: distrobox rm orchard-cyber" "The security lab container stays. To delete it: distrobox rm orchard-cyber"
 fi
+for f in "$HOME"/.local/share/applications/*.desktop; do
+  if [ -f "$f" ] && grep -qx 'X-Orchard=true' "$f"; then rm -f "$f"; fi
+done
 rm -f "$HOME"/.local/bin/orchard-* "$HOME"/.local/share/applications/orchard-*.desktop "$HOME"/.local/share/icons/hicolor/scalable/apps/orchard-*.svg
 for alt in ${ALT[@]+"${ALT[@]}"}; do
   while IFS= read -r f; do

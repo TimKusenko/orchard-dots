@@ -324,6 +324,11 @@ for f in "$REPO"/bin/orchard-*; do
 done
 mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
 cp "$REPO"/menue/*.desktop "$HOME/.local/share/applications/"
+# Ersatz für fremde Einträge (Terminal-Symbol, doppelte Dateimanager): nie über einen eigenen des Nutzers.
+for f in "$REPO"/menue/ersatz/*.desktop; do
+  z="$HOME/.local/share/applications/${f##*/}"
+  if [ ! -e "$z" ] || grep -qx 'X-Orchard=true' "$z"; then cp "$f" "$z"; fi
+done
 cp "$REPO"/menue/symbole/*.svg "$HOME/.local/share/icons/hicolor/scalable/apps/"
 # Nur die Vorlagen; eingeschaltet werden die Dienste erst in der Infrastruktur-App.
 mkdir -p "$HOME/.config/systemd/user"

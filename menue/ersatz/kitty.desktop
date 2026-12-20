@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Terminal
+GenericName=Terminal
+Comment=Befehle eingeben
+Comment[en]=Enter commands
+TryExec=kitty
+Exec=kitty
+Icon=orchard-terminal
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;cmd;terminal;kitty;
+X-Orchard=true
