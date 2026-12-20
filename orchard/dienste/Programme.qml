@@ -23,6 +23,9 @@ Singleton {
         starte(e);
     }
     function eintrag(id) {
+        // Das einzige Fenster der Shell selbst sind die Einstellungen.
+        if (id === "org.quickshell")
+            id = "orchard-einstellungen";
         return DesktopEntries.byId(id) ?? DesktopEntries.heuristicLookup(id) ?? null;
     }
     function symbol(e, ersatz) {
