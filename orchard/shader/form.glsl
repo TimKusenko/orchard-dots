@@ -12,3 +12,7 @@ float kante(vec2 p, vec2 halb, float r, vec2 haft) {
     vec2 u = max(vec2(r) - vec2(a, b), 0.0);
     return max(r, min(a, b)) - length(u);
 }
+// Qt übergibt Farben mit der Deckkraft vormultipliziert; hier wird die reine Farbe gebraucht.
+vec3 rein(vec4 f) {
+    return f.a > 0.0 ? f.rgb / f.a : vec3(0.0);
+}

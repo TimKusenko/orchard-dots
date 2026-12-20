@@ -44,6 +44,7 @@ vec3 weich(vec2 uv) {
 }
 
 void main() {
+    vec3 ton = rein(toenung), akzent = rein(farbton);
     vec2 mitte = groesse * 0.5;
     vec2 halb = mitte - polster;
     vec2 p = qt_TexCoord0 * groesse - mitte;
@@ -72,16 +73,16 @@ void main() {
     float grau = dot(farbe, vec3(0.2126, 0.7152, 0.0722));
     farbe = max(mix(vec3(grau), farbe, saettigung), 0.0);
     // Sehr helle Stellen nehmen die Akzentfarbe an; abgedunkelt wirkt blasses Gelb sonst grün.
-    farbe = mix(farbe, farbton.rgb, dunkel * smoothstep(0.7, 0.95, dot(farbe, vec3(0.2126, 0.7152, 0.0722))) * 0.5);
-    farbe = mix(farbe, toenung.rgb, toenung.a);
-    farbe = mix(farbe, farbton.rgb, farbton.a);
+    farbe = mix(farbe, akzent, dunkel * smoothstep(0.7, 0.95, dot(farbe, vec3(0.2126, 0.7152, 0.0722))) * 0.5);
+    farbe = mix(farbe, ton, toenung.a);
+    farbe = mix(farbe, akzent, farbton.a);
     // Text bleibt überall lesbar: dunkles Glas wird nie zu hell, helles nie zu dunkel.
     float l = dot(farbe, vec3(0.2126, 0.7152, 0.0722));
     farbe = dunkel > 0.5 ? farbe * mix(1.0, min(1.0, 0.44 / max(l, 0.001)), 0.7)
                          : mix(farbe, vec3(1.0), clamp((0.66 - l) / max(1.0 - l, 0.001), 0.0, 1.0) * 0.92);
 
     float zu = 1.0 - offen * (1.0 - 0.75 * t * t);
-    vec4 f = mix(vec4(mix(toenung.rgb, farbton.rgb, farbton.a), 1.0) * max(toenung.a, 0.22), vec4(farbe, 1.0), zu);
+    vec4 f = mix(vec4(mix(ton, akzent, farbton.a), 1.0) * max(toenung.a, 0.22), vec4(farbe, 1.0), zu);
 
     // Licht von schräg oben: heller Schein im oberen Teil, klare Kante, weicher Innenrand.
     float hoehe = clamp((p.y + halb.y) / max(2.0 * halb.y, 1.0), 0.0, 1.0);

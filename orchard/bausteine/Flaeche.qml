@@ -103,7 +103,7 @@ Item {
                 property size schirm: Qt.size(Math.max(1, wurzel.schirmB), Math.max(1, wurzel.schirmH))
                 property size bildMass: wurzel.bildMass
                 property color toenung: Qt.alpha(Optik.glasGrund, wurzel.deckung)
-                property color farbton: Qt.alpha(Optik.akzent, Optik.farbton)
+                property color farbton: Qt.alpha(Optik.akzent, Math.max(0.002, Optik.farbton))
                 property real glanz: Optik.glanzStaerke
                 property real saettigung: Optik.saettigung
                 property real offen: Optik.stufe === "glasplus" ? 1 : 0
