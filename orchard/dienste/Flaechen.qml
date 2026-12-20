@@ -23,9 +23,17 @@ Singleton {
     readonly property int untenBelegt: Einstellungen.wert("leiste.lage", "oben") === "unten" ? leistePlatz : 0
     readonly property var bekannt: ["suche", "schnellzugriff", "bilder", "einstellungen", "ausschalten", "uebersicht", "programme", "randlinks", "randrechts", "assistent"]
 
+    function an(name) {
+        return ["suche", "schnellzugriff", "uebersicht", "programme", "assistent"].indexOf(name) < 0 || Einstellungen.wert(name + ".an", true);
+    }
     function oeffne(name, unterseite) {
         if (bekannt.indexOf(name) < 0)
             return false;
+        // Ausgeschaltet: statt nichts zu zeigen, dorthin, wo man es einschaltet.
+        if (!an(name)) {
+            unterseite = name;
+            name = "einstellungen";
+        }
         seite = unterseite || "";
         perMaus = false;
         bildschirm = Hyprland.focusedMonitor?.name ?? "";
@@ -34,7 +42,7 @@ Singleton {
     }
     // Vom Bildschirmrand aus: nur, wenn nichts anderes bewusst offen ist.
     function zeige(name, schirm) {
-        if (gesperrt || offen === name || offen !== "" && !perMaus)
+        if (gesperrt || !an(name) || offen === name || offen !== "" && !perMaus)
             return;
         if (!oeffne(name))
             return;

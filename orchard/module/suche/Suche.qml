@@ -148,6 +148,8 @@ Klappe {
             return false;
         }
         if (strg && e.key >= Qt.Key_1 && e.key <= Qt.Key_9) {
+            if (e.isAutoRepeat) // gehalten ist kein zweiter Druck
+                return true;
             const i = e.key - Qt.Key_1;
             if (modus === "leer")
                 leerfeld.starte(leerfeld.apps[i]);
@@ -156,6 +158,8 @@ Klappe {
             return true;
         }
         if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
+            if (e.isAutoRepeat)
+                return true;
             if (modus === "leer")
                 leerfeld.nimm();
             else

@@ -222,6 +222,8 @@ Item {
                 }
                 if (a.art === "openai" && !a.schluessel)
                     return Sprache.t("Für OpenAI fehlt noch der Schlüssel.", "The key for OpenAI is still missing.");
+                if (!l.gewaehlt)
+                    return Sprache.t("Wähle zuerst, wer antworten soll. Vorher wird nichts gesendet.", "First choose who should answer. Nothing is sent before that.");
                 if (l.modell === "")
                     return Sprache.t("Wähle oben links ein Modell.", "Choose a model at the top left.");
                 return l.lokal ? Sprache.t("Die Antwort entsteht auf deinem eigenen Gerät oder Server.", "The answer is made on your own device or server.") : Sprache.t("Deine Nachrichten gehen an ", "Your messages go to ") + a.name + ".";

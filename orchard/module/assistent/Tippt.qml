@@ -10,7 +10,7 @@ Row {
     property real takt: 0
     spacing: 6
     NumberAnimation on takt {
-        running: wurzel.visible && Bewegung.an
+        running: wurzel.visible && Bewegung.an && Flaechen.offen === "assistent" && !Flaechen.gesperrt
         loops: Animation.Infinite
         from: 0
         to: 3

@@ -52,7 +52,7 @@ FloatingWindow {
     // Während eine neue Taste aufgenommen wird, darf Hyprland die alten Kürzel nicht auslösen.
     ShortcutInhibitor {
         window: fenster
-        enabled: fenster.seite === "tasten"
+        enabled: fenster.seite === "tasten" || fenster.sucht
     }
 
     FensterGrund {

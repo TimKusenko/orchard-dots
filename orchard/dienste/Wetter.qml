@@ -220,10 +220,10 @@ Singleton {
             wurzel._scheitert(0);
         }
     }
-    // Veraltetes erneuern; nach einem Netzfehler von selbst noch einmal versuchen.
+    // Veraltetes erneuern; nach einem Fehler von selbst noch einmal versuchen, bei überlastetem Dienst erst später.
     Timer {
-        interval: wurzel.fehler !== "" ? 60000 : 300000
-        running: wurzel.gebraucht > 0 && wurzel.an && wurzel.ort !== "" && !Flaechen.gesperrt && (wurzel.fehler === "" || wurzel._netzFehler)
+        interval: wurzel._netzFehler ? 60000 : wurzel.fehler !== "" ? 900000 : 300000
+        running: wurzel.gebraucht > 0 && wurzel.an && wurzel.ort !== "" && !Flaechen.gesperrt && !wurzel.unbekannt
         repeat: true
         onTriggered: wurzel.fehler !== "" ? wurzel.hole() : wurzel.pruefe()
     }

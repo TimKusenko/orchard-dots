@@ -38,7 +38,9 @@ Scope {
     readonly property string modell: wahl ? (Einstellungen.wert("assistent.modelle." + wahl.id, wahl.modell ?? "")) : ""
     readonly property bool programm: wahl !== null && (wahl.art === "claude" || wahl.art === "codex")
     readonly property bool lokal: wahl !== null && istLokal(wahl, modell)
-    readonly property bool bereit: wahl !== null && (programm ? wahl.vorhanden && wahl.schirm && (wahl.ordner ?? "") !== "" : modell !== "" && (wahl.art !== "openai" || wahl.schluessel))
+    readonly property bool gewaehlt: wahl !== null && wahl.id === Einstellungen.wert("assistent.anbieter", "")
+    // Eine Vorauswahl allein reicht nicht: Gesendet wird nur an einen Anbieter, den jemand gewählt hat.
+    readonly property bool bereit: gewaehlt && (programm ? wahl.vorhanden && wahl.schirm && (wahl.ordner ?? "") !== "" : modell !== "" && (wahl.art !== "openai" || wahl.schluessel))
 
     // Der Helfer sendet nur, wenn „an" ausdrücklich in der Datei steht. Einen Anbieter zu wählen, ist dieses Ja.
     readonly property bool _jaFehlt: Einstellungen.wert("assistent.an", true) && Einstellungen.wert("assistent.anbieter", "") !== "" && Einstellungen._hole(Einstellungen.eigene, ["assistent", "an"]) !== true
@@ -49,6 +51,7 @@ Scope {
     property string _puffer: ""
     property string _gesendet: "" // bis der Helfer die Frage gespeichert hat
     signal nichtGesendet(string text)
+    signal begonnen(string id) // ein neues Gespräch liegt jetzt auf der Platte
 
     // Gleiche Regel wie im Helfer, hier nur für die Plakette. Entschieden wird dort.
     function istLokal(a, m) {
@@ -187,6 +190,8 @@ Scope {
         } else if (o.gespraech !== undefined) {
             if (aktuell === "" && lauf === "")
                 aktuell = o.gespraech.id;
+            if (lauf === "")
+                begonnen(o.gespraech.id);
             lauf = o.gespraech.id;
             _gesendet = "";
             ladeGespraeche();

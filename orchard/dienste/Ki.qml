@@ -25,12 +25,13 @@ Singleton {
         active: wurzel._gebraucht && wurzel.an
         Leitung {
             onNichtGesendet: text => wurzel.offeneFrage = text
+            onBegonnen: id => wurzel._eigene.push(id)
             // Hier wird nur geredet. Werkzeuge brauchen die Rückfrage der App.
             onAgentChanged: if (agent)
                 agent = false
             onGeladenChanged: wurzel._versuche()
             onLaeuftChanged: {
-                if (!laeuft && !wurzel.offen && !Einstellungen.wert("assistent.verlauf", true))
+                if (!laeuft && !Einstellungen.wert("assistent.verlauf", true))
                     wurzel._vergiss();
                 wurzel._versuche();
             }
@@ -71,21 +72,32 @@ Singleton {
         if (leitung?.laeuft)
             leitung.stopp();
         leitung?.neu();
+        if (!Einstellungen.wert("assistent.verlauf", true))
+            _vergiss();
     }
+    property var _eigene: [] // hier begonnene Gespräche, die ohne Verlauf wieder verschwinden
+    // Löscht, was hier begonnen wurde, außer dem Gespräch, das noch offen ist. Läuft eine Antwort, danach.
     function _vergiss() {
         if (!leitung || leitung.laeuft)
             return;
-        auskuenfte = [];
-        if (leitung.aktuell !== "")
-            leitung.loesche(leitung.aktuell);
+        const bleibt = offen ? leitung.aktuell : "", weg = _eigene.filter(id => id !== bleibt);
+        _eigene = _eigene.filter(id => id === bleibt);
+        if (!offen) {
+            auskuenfte = [];
+            leitung.neu();
+        }
+        for (const id of weg)
+            leitung.loesche(id);
     }
     // Das Gespräch zieht in die App um, damit nicht zwei Fenster in dasselbe schreiben.
     function inApp() {
-        const id = leitung?.aktuell ?? "";
+        const id = leitung?.aktuell ?? "", entwurf = id !== "" ? offeneFrage : "";
+        _eigene = _eigene.filter(x => x !== id); // gehört jetzt der App
         Flaechen.schliesse();
         Quickshell.execDetached(["orchard-app", "assistent", id !== "" ? "gespraech:" + id : offeneFrage]);
         if (!leitung?.laeuft)
             neu();
+        offeneFrage = entwurf;
     }
 
     // ── Auskünfte ohne KI ──

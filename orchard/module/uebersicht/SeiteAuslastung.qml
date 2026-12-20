@@ -177,6 +177,7 @@ Item {
     Karte {
         id: liste
         property string sicher: "" // wartet auf den zweiten Klick; solange hält die Liste still
+        property real seit: 0
         property var programme: []
         readonly property var neu: System.programme
         onNeuChanged: if (sicher === "")
@@ -216,9 +217,13 @@ Item {
                     p: liste.programme[index] ?? null
                     sicher: schluessel !== "" && liste.sicher === schluessel
                     onBeenden: if (sicher) {
+                        // Ein Doppelklick ist keine Bestätigung.
+                        if (Date.now() - liste.seit < 400)
+                            return;
                         System.beende(p);
                         liste.sicher = "";
                     } else {
+                        liste.seit = Date.now();
                         liste.sicher = schluessel;
                         vergiss.restart();
                     }

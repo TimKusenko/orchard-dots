@@ -28,7 +28,7 @@ Singleton {
         { id: "abmelden", symbol: "logout", de: "Abmelden", en: "Log out", worte: "abmelden logout log out", sicher: true, tue: () => Energie.tue("abmelden") },
         { id: "uebersicht", da: Einstellungen.wert("uebersicht.an", true), symbol: "dashboard", de: "Übersicht", en: "Overview", worte: "übersicht dashboard kalender wetter", tue: () => Flaechen.oeffne("uebersicht") },
         { id: "schnellzugriff", da: Einstellungen.wert("schnellzugriff.an", true), symbol: "tune", de: "Schnellzugriff", en: "Quick access", worte: "schnellzugriff regler kontrollzentrum control", tue: () => Flaechen.oeffne("schnellzugriff") },
-        { id: "programme", da: Einstellungen.wert("programme.an", true), symbol: "apps", de: "Alle Programme", en: "All apps", worte: "programme apps launchpad", tue: () => Flaechen.oeffne("programme") },
+        { id: "programme", da: Einstellungen.wert("programme.an", true), symbol: "apps", de: "Alle Programme", en: "All apps", worte: "programme apps", tue: () => Flaechen.oeffne("programme") },
         { id: "assistent", da: Ki.an, symbol: "auto_awesome", de: "Assistent", en: "Assistant", worte: "assistent ki ai chat assistant", tue: () => Flaechen.oeffne("assistent") }
     ].filter(a => a.da !== false)
 

@@ -51,7 +51,8 @@ Singleton {
     }
 
     // Flugmodus: alles Funkende aus; beim Ausschalten kommt zurück, was vorher an war.
-    readonly property bool flug: (wlanDa || btDa) && !(wlanDa && wlanAn) && !btAn
+    // Ohne WLAN-Karte heißt ausgeschaltetes Bluetooth noch nicht Flugmodus.
+    readonly property bool flug: (wlanDa || btDa && _vorher !== null) && !(wlanDa && wlanAn) && !btAn
     property var _vorher: null
     function flugUm() {
         if (flug) {

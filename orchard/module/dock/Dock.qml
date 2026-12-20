@@ -147,6 +147,8 @@ PanelWindow {
     property string zieht: ""
     property real ziehOrt: 0
     readonly property int ziehVon: zieht === "" ? -1 : eintraege.findIndex(m => m.schluessel === zieht)
+    onZiehVonChanged: if (ziehVon < 0)
+        zieht = "" // das Programm wurde beim Ziehen geschlossen
     readonly property int ziehNach: {
         if (ziehVon < 0)
             return -1;

@@ -21,6 +21,17 @@ Scope {
     property string sicher: "" // Kennung, die noch ein zweites Enter braucht
     signal setze(string text)
     onTextChanged: sicher = ""
+    property real _seit: 0
+    // Erst fragen, dann tun. Ein Doppelklick ist keine Bestätigung.
+    function bestaetige(k, tue) {
+        if (sicher !== k) {
+            sicher = k;
+            _seit = Date.now();
+        } else if (Date.now() - _seit >= 400) {
+            Flaechen.schliesse();
+            tue();
+        }
+    }
 
     readonly property var ordnung: ["rechnen", "programme", "fenster", "aktionen", "einstellungen", "dateien", "assistent", "web"]
     readonly property var an: Einstellungen.wert("suche.gruppen", ordnung)
@@ -119,8 +130,8 @@ Scope {
             const a = x.a, k = "a:" + a.id, wartet = sicher === k;
             return { k: k, art: "aktion", s: x.s, titel: Sprache.t(a.de, a.en), zeile: wartet ? Sprache.t("Noch einmal Enter, dann geht es los.", "Press Enter once more to go ahead.") : Sprache.t(a.hde ?? "", a.hen ?? ""), symbol: a.symbol, wert: a, dringend: wartet,
                 leuchtet: a.an === true && !a.ohneStand, rechts: a.an === undefined || a.ohneStand ? "" : a.an ? Sprache.t("an", "on") : Sprache.t("aus", "off"),
-                name: a.sicher && !wartet ? Sprache.t("Auswählen", "Choose") : Sprache.t("Ausführen", "Run"), bleibt: a.bleibt || a.text !== undefined || a.sicher && !wartet,
-                tue: () => a.text !== undefined ? setze(a.text) : a.sicher && !wartet ? sicher = k : a.tue() };
+                name: a.sicher && !wartet ? Sprache.t("Auswählen", "Choose") : Sprache.t("Ausführen", "Run"), bleibt: a.bleibt || a.text !== undefined || a.sicher === true,
+                tue: () => a.text !== undefined ? setze(a.text) : a.sicher ? bestaetige(k, a.tue) : a.tue() };
         });
     }
     function gilt(p) {

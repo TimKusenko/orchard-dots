@@ -73,7 +73,7 @@ Singleton {
         }
     }
     Timer {
-        interval: 60000
+        interval: 600000
         running: wurzel.gebraucht > 0 && !Flaechen.gesperrt
         repeat: true
         triggeredOnStart: true

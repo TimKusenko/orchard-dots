@@ -34,7 +34,7 @@ Singleton {
         const teile = name.split(".");
         const vor = _hole(vorgaben, teile);
         const eig = _hole(eigene, teile);
-        if (eig !== undefined && (vor === undefined || (typeof eig === typeof vor && Array.isArray(eig) === Array.isArray(vor))))
+        if (eig !== undefined && (vor === undefined || (typeof eig === typeof vor && (eig !== null || vor === null) && Array.isArray(eig) === Array.isArray(vor))))
             return eig;
         return vor !== undefined ? vor : ersatz;
     }

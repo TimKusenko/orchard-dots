@@ -37,7 +37,8 @@ Baustein {
         }
         Image {
             anchors.fill: parent
-            source: wurzel.s?.trackArtUrl ?? ""
+            // In der Leiste nur Bilder von diesem Computer; aus dem Netz lädt sie erst die geöffnete Übersicht.
+            source: /^(file|data|image):/.test(wurzel.s?.trackArtUrl ?? "") ? wurzel.s.trackArtUrl : ""
             sourceSize: Qt.size(96, 96)
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
