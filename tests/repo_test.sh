@@ -38,4 +38,8 @@ for art in bausteine dienste; do
     done < <(grep -rlE "$m" orchard --include='*.qml')
   done
 done
+# Die Sperre setzt den Merker selbst zurück: über ein Binding kam das Entsperren nie an, und
+# Ränder, Leiste und Dienste blieben danach im Sperrzustand.
+assert_eq "Sperre setzt den Merker beim Entsperren zurück" "1" "$(grep -c 'Flaechen.gesperrt = false' orchard/module/sperre/Sperre.qml)"
+assert_eq "kein Binding auf den Sperr-Merker" "" "$(grep -rn -A2 'Binding {' orchard --include='*.qml' | grep 'property: "gesperrt"' || true)"
 finish

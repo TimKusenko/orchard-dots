@@ -34,6 +34,7 @@ Scope {
         Flaechen.schliesse();
         marke.setText(sitzung);
         sperre.locked = true;
+        Flaechen.gesperrt = true;
         Klang.spiele("sperren");
     }
     function pruefe() {
@@ -54,8 +55,10 @@ Scope {
         printErrors: false
         Component.onCompleted: {
             const t = (text() || "").trim();
-            if (t !== "" && t === wurzel.sitzung)
+            if (t !== "" && t === wurzel.sitzung) {
                 sperre.locked = true;
+                Flaechen.gesperrt = true;
+            }
         }
     }
     Connections {
@@ -64,10 +67,13 @@ Scope {
             wurzel.sperren();
         }
     }
-    Binding {
-        target: Flaechen
-        property: "gesperrt"
-        value: sperre.locked
+    // Nicht per Binding: Das Entsperren kam darüber nicht an, und Leiste, Ränder und Dienste
+    // blieben danach für immer im Sperrzustand.
+    Connections {
+        target: sperre
+        function onLockedChanged() {
+            Flaechen.gesperrt = sperre.locked;
+        }
     }
     IpcHandler {
         target: "sperre"
@@ -94,6 +100,7 @@ Scope {
                 Klang.spiele("entsperrt");
                 marke.setText("");
                 sperre.locked = false;
+                Flaechen.gesperrt = false;
                 return;
             }
             wurzel.meldung = wurzel.hinweis !== "" ? wurzel.hinweis : ergebnis === PamResult.MaxTries ? Sprache.t("Zu viele Versuche. Kurz warten.", "Too many tries. Please wait.") : Sprache.t("Falsches Passwort", "Wrong password");
