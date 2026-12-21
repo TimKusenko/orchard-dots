@@ -73,6 +73,18 @@ If it stops before step 4, your old desktop is unchanged. Run the same command a
 
 With the one-line command, put `install.sh` before the options: `bash -c "$(curl …)" install.sh --dry-run`.
 
+## Updating
+
+Orchard checks for updates by itself (Settings → System → Updates; how often is up to you). When there are some, one click on **Update now** is enough: you enter your password once and Orchard does the rest in the background, in this order
+
+1. Arch with `pacman -Syu` (always complete, never partial),
+2. Flatpak apps,
+3. Orchard itself, last; the interface then reloads exactly once, and the previous version is backed up first.
+
+The page shows the progress and, if you like, the log; at the end a notification tells you if a restart is needed. Orchard stops and tells you why if an Arch news item asks for a manual step first, another program has locked pacman, or pacman would have to remove something. It warns before updating on battery below 30%. AUR packages are built from other people's source code, so they run visibly in the terminal.
+
+It also works without the interface: run the one-line command from above again, or `orchard-aktualisieren alles` in a terminal. Only then is the login screen updated too.
+
 ## Keys
 
 | Key | Action |

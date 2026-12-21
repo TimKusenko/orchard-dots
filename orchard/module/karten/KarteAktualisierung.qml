@@ -2,7 +2,7 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Updates auf einen Blick: Zahl, Größe, ein Knopf. Die Einzelheiten stehen in den Einstellungen.
+// Updates auf einen Blick: Zahl, Größe, ein Knopf (derselbe Lauf wie in den Einstellungen). Einzelheiten dort.
 Item {
     id: wurzel
 
@@ -20,16 +20,16 @@ Item {
         width: 46
         height: 46
         radius: 23
-        color: wurzel.n > 0 ? Optik.akzent : Optik.beruehrt
+        color: wurzel.n > 0 || Aktualisierung.laeuft ? Optik.akzent : Optik.beruehrt
         Symbol {
             id: kreisBild
             anchors.centerIn: parent
-            name: Aktualisierung.sucht ? "progress_activity" : wurzel.n > 0 ? "download" : wurzel.da ? "check" : "update"
+            name: Aktualisierung.sucht || Aktualisierung.laeuft ? "progress_activity" : wurzel.n > 0 ? "download" : wurzel.da ? "check" : "update"
             groesse: 24
             voll: true
-            color: wurzel.n > 0 ? Optik.aufAkzent : Aktualisierung.fehler.length === 0 && wurzel.da ? Optik.gut : Optik.text
+            color: wurzel.n > 0 || Aktualisierung.laeuft ? Optik.aufAkzent : Aktualisierung.fehler.length === 0 && wurzel.da ? Optik.gut : Optik.text
             RotationAnimation on rotation {
-                running: Aktualisierung.sucht && Bewegung.an
+                running: (Aktualisierung.sucht || Aktualisierung.laeuft) && Bewegung.an && wurzel.visible
                 from: 0
                 to: 360
                 duration: 1100
@@ -58,7 +58,7 @@ Item {
             width: parent.width
             leise: true
             groesse: Optik.klein
-            text: Aktualisierung.laeuft ? Sprache.t("Läuft im Terminal …", "Running in the terminal …") : Aktualisierung.sucht ? Sprache.t("Sucht …", "Checking …") : !wurzel.da ? Sprache.t("Noch nicht gesucht", "Not checked yet") : (Aktualisierung.laden > 0 && wurzel.n > 0 ? System.menge(Aktualisierung.laden) + " · " : "") + Aktualisierung.wann(Aktualisierung.stand.zeit)
+            text: Aktualisierung.laeuft ? Sprache.t("Wird aktualisiert", "Updating") + (Aktualisierung.prozent > 0 ? " · " + Aktualisierung.prozent + " %" : " …") : Aktualisierung.sucht ? Sprache.t("Sucht …", "Checking …") : !wurzel.da ? Sprache.t("Noch nicht gesucht", "Not checked yet") : (Aktualisierung.laden > 0 && wurzel.n > 0 ? System.menge(Aktualisierung.laden) + " · " : "") + Aktualisierung.wann(Aktualisierung.stand.zeit)
         }
     }
     Row {
@@ -68,11 +68,13 @@ Item {
         spacing: 8
         Knopf {
             height: 30
+            visible: !Aktualisierung.laeuft
             aktiv: wurzel.n > 0
-            enabled: !Aktualisierung.laeuft && !Aktualisierung.sucht
+            enabled: !Aktualisierung.sucht
             symbol: wurzel.n > 0 ? "download" : "refresh"
             text: wurzel.n > 0 ? Sprache.t("Aktualisieren", "Update") : Sprache.t("Suchen", "Check")
-            onGedrueckt: wurzel.n > 0 ? Aktualisierung.installiere("alles") : Aktualisierung.suche()
+            // Nur AUR: das braucht das Terminal, also zur Seite mit der Erklärung.
+            onGedrueckt: wurzel.n === 0 ? Aktualisierung.suche() : wurzel.n === Aktualisierung.aur.length ? Flaechen.oeffne("einstellungen", "aktualisierung") : Aktualisierung.starte(false)
         }
         // Kurz, damit es auch in schmalen Karten passt; Einzelheiten stehen auf der Seite.
         Row {
