@@ -41,6 +41,17 @@ PUFFER = os.path.join(os.environ.get("XDG_CACHE_HOME") or HEIM + "/.cache", "orc
 LAUFZEIT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or ZUSTAND, "orchard-musik")
 SOCKEL = LAUFZEIT + "/dienst.sock"
 MPV_SOCKEL = LAUFZEIT + "/mpv.sock"
+# mpv sieht nur „orchard://s/<id>“ (das landet als xesam:url im MPRIS). Erst beim Öffnen setzt dieser Haken
+# die Weitergabe-Adresse mit Schlüssel ein – nur als stream-open-filename, das mpv-mpris nicht veröffentlicht.
+UMLEITUNG = """mp.add_hook("on_load", 5, function()
+  local p = mp.get_property("stream-open-filename", "")
+  local rest = p:match("^orchard://(.+)$")
+  if rest then
+    local basis = mp.get_property_native("user-data/orchard/basis")
+    if type(basis) == "string" and basis ~= "" then mp.set_property("stream-open-filename", basis .. rest) end
+  end
+end)
+"""
 OFFLINE_NAME = "Orchard Offline"
 FREI_LASSEN = 2 * 1024**3
 API = "1.16.1"
@@ -500,8 +511,14 @@ class Dienst:
     # ----- Hilfen -----
 
     def sende(self, o):
+        # Aus Arbeits-Threads nicht direkt schreiben: asyncio ist nicht threadsicher.
+        if self.schleife and threading.get_ident() != getattr(self, "schleife_thread", None):
+            return self.aus_thread(self.sende, o)
         z = (json.dumps(o, ensure_ascii=False) + "\n").encode()
         for k in list(self.kunden):
+            if k.is_closing():  # Fenster oder „befehl“ schon weg
+                self.kunden.discard(k)
+                continue
             try:
                 k.write(z)
             except (OSError, RuntimeError):
@@ -791,10 +808,14 @@ class Dienst:
         geheim("loesche", "musik-" + qid)
         self.passwoerter.pop(qid, None)
         # Heruntergeladenes bleibt liegen, wenn man es nicht ausdrücklich löscht.
+        # Die Einträge gehen aber immer weg – sonst zählen unsichtbare Dateien weiter zur Platzgrenze.
         if a.get("dateien"):
             for r in self.m.alle("SELECT o.titel, o.datei FROM offline o JOIN titel t ON t.id=o.titel WHERE t.quelle=?", qid):
                 self.datei_weg(r["datei"])
-            self.m.tue("DELETE FROM offline WHERE titel IN (SELECT id FROM titel WHERE quelle=?)", qid)
+        with self.laden_sperre:
+            for r in self.m.alle("SELECT o.titel FROM offline o JOIN titel t ON t.id=o.titel WHERE t.quelle=?", qid):
+                self.laden_jetzt.pop(r["titel"], None)
+        self.m.tue("DELETE FROM offline WHERE titel IN (SELECT id FROM titel WHERE quelle=?)", qid)
         for t in ("titel", "alben", "kuenstler", "listen"):
             self.m.tue(f"DELETE FROM {t} WHERE quelle=?", qid)
         self.m.tue("DELETE FROM listentitel WHERE liste NOT IN (SELECT id FROM listen)")
@@ -945,8 +966,12 @@ class Dienst:
             wurzel = musikordner()
             stempel = int(time.time())
             bekannt = {r["pfad"]: r for r in self.m.alle("SELECT id, pfad, stempel FROM titel WHERE quelle='lokal'")}
-            neu, gesehen = [], []
-            for ordner, unter, dateien in os.walk(wurzel):
+            if not os.path.isdir(wurzel):
+                # Netzlaufwerk/USB nicht eingehängt: nichts löschen, nur melden.
+                self.setze_online("lokal", False, Fehler("Der Musikordner ist gerade nicht erreichbar.", "The music folder is not reachable right now.", "ordner").als())
+                return
+            neu, gesehen, gestolpert = [], [], []
+            for ordner, unter, dateien in os.walk(wurzel, onerror=gestolpert.append):
                 unter[:] = sorted(u for u in unter if not u.startswith(".") and u != OFFLINE_NAME)
                 for d in dateien:
                     if os.path.splitext(d)[1].lower() not in ENDUNGEN:
@@ -973,7 +998,13 @@ class Dienst:
                                  "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
                                  "coalesce((SELECT gehoert FROM titel WHERE id=?),0),coalesce((SELECT zuletzt FROM titel WHERE id=?),0),"
                                  "coalesce((SELECT favorit FROM titel WHERE id=?),0))", [z + (z[0], z[0], z[0]) for z in zeilen])
-            self.m.tue("DELETE FROM titel WHERE quelle='lokal' AND gesehen<?", stempel)
+            # Löschen nur nach einem vollständigen Durchgang – ein leer eingehängter Ordner oder Lesefehler
+            # dürfen Favoriten und Zähler nie mitnehmen.
+            if gestolpert or (bekannt and not gesehen and not neu):
+                self.setze_online("lokal", False, Fehler("Der Musikordner ließ sich nicht ganz lesen. Es wurde nichts entfernt.",
+                                                         "The music folder could not be read completely. Nothing was removed.", "ordner").als())
+            else:
+                self.m.tue("DELETE FROM titel WHERE quelle='lokal' AND gesehen<?", stempel)
             # Alben und Künstler aus den Titeln
             self.m.tue("DELETE FROM alben WHERE quelle='lokal'")
             self.m.tue("INSERT INTO alben(id,quelle,sid,name,kuenstler,kuenstler_id,jahr,cover,anzahl,dauer,hinzu,gehoert,zuletzt,favorit,such,gesehen) "
@@ -983,7 +1014,8 @@ class Dienst:
             self.m.tue("DELETE FROM kuenstler WHERE quelle='lokal'")
             self.m.tue("INSERT INTO kuenstler(id,quelle,sid,name,alben,cover,favorit,such,gesehen) SELECT kuenstler_id,'lokal',kuenstler_id,max(kuenstler),"
                        "count(DISTINCT album_id),max(cover),0,lower(max(kuenstler)),? FROM titel WHERE quelle='lokal' GROUP BY kuenstler_id", stempel)
-            self.setze_online("lokal", True)
+            if not gestolpert and not (bekannt and not gesehen and not neu):
+                self.setze_online("lokal", True)
         finally:
             z["abgleich"] = False
             self.aus_thread(self.quellen_melden)
@@ -1318,7 +1350,8 @@ class Dienst:
                         param.update(maxBitRate=zahl(q, 192), format="mp3", estimateContentLength="true")
                     else:
                         param["format"] = "raw"
-                    kopf = {"Range": self.headers["Range"]} if self.headers.get("Range") else {}
+                    # Umgerechnete Ströme haben keine verlässliche Länge – dann ohne Range und ohne Längenangabe.
+                    kopf = {"Range": self.headers["Range"]} if self.headers.get("Range") and q == "original" else {}
                     c, a = s.oeffne(s.adresse("stream", **param), roh=True, kopf=kopf, frist=20)
                 except Fehler as f:
                     if f.art in ("netz", "zertifikat"):
@@ -1328,10 +1361,13 @@ class Dienst:
                     typ = a.getheader("Content-Type", "")
                     if a.status not in (200, 206) or "json" in typ or "xml" in typ:
                         return self.send_error(502)
-                    self.send_response(a.status)
-                    for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                    # Immer schließen: sonst wartet mpv bei fehlender oder geschätzter Länge bis zum Zeitlimit.
+                    self.close_connection = True
+                    self.send_response(a.status if q == "original" else 200)
+                    for k in (("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges") if q == "original" else ("Content-Type",)):
                         if a.getheader(k):
                             self.send_header(k, a.getheader(k))
+                    self.send_header("Connection", "close")
                     self.end_headers()
                     while True:
                         b = a.read(65536)
@@ -1361,6 +1397,13 @@ class Dienst:
         p = os.path.normpath(os.path.join(*teile))
         if not p.startswith(os.path.normpath(os.path.join(musikordner(), OFFLINE_NAME)) + os.sep):
             raise Fehler("Ungültiger Dateiname.", "Invalid file name.")
+        # Gleiche Namen (Doppel-Editionen, „Intro“ ohne Nummer) dürfen sich nicht überschreiben.
+        stamm, endung = os.path.splitext(p)
+        for n in range(2, 100):
+            fremd = self.m.eins("SELECT titel FROM offline WHERE datei=? AND titel<>?", p, t["id"])
+            if not fremd:
+                break
+            p = f"{stamm} ({n}){endung}"
         return p
 
     def titel_von(self, art, i, a=None):
@@ -1434,7 +1477,8 @@ class Dienst:
         for i in ids:
             r = self.m.eins("SELECT datei FROM offline WHERE titel=?", i)
             if r:
-                self.laden_jetzt.pop(i, None)
+                with self.laden_sperre:
+                    self.laden_jetzt.pop(i, None)
                 self.datei_weg(r["datei"])
                 self.m.tue("DELETE FROM offline WHERE titel=?", i)
         self.laden_melden()
@@ -1450,13 +1494,15 @@ class Dienst:
 
     def laden_stand(self):
         z = {r["zustand"]: r["n"] for r in self.m.alle("SELECT zustand, count(*) n FROM offline GROUP BY zustand")}
-        belegt = (self.m.eins("SELECT sum(groesse) g FROM offline WHERE zustand='da'") or {}).get("g") or 0
+        belegt = (self.m.eins("SELECT sum(o.groesse) g FROM offline o JOIN titel t ON t.id=o.titel WHERE o.zustand='da'") or {}).get("g") or 0
         try:
             frei = shutil.disk_usage(os.path.dirname(os.path.join(musikordner(), "x")) if os.path.isdir(musikordner()) else HEIM).free
         except OSError:
             frei = 0
-        jetzt = sum(b for b, _ in self.laden_jetzt.values())
-        gesamt = sum(g for _, g in self.laden_jetzt.values())
+        with self.laden_sperre:
+            werte = list(self.laden_jetzt.values())
+        jetzt = sum(b for b, _ in werte)
+        gesamt = sum(g for _, g in werte)
         fehler = self.m.eins("SELECT fehler FROM offline WHERE zustand='fehler' AND fehler<>'' LIMIT 1")
         return {"da": z.get("da", 0), "wartet": z.get("wartet", 0) + z.get("laedt", 0), "fehler": z.get("fehler", 0), "belegt": belegt, "frei": frei,
                 "grenze": int(self.e["platz"]) * 1024**3, "pause": self.m.merk("pause") == "1", "bytes": jetzt, "gesamt": gesamt,
@@ -1535,14 +1581,15 @@ class Dienst:
             rest = zahl(a.getheader("Content-Length"), 0)
             gesamt = schon + rest if rest else (t["groesse"] or 0)
             grenze = int(self.e["platz"]) * 1024**3
-            belegt = (self.m.eins("SELECT sum(groesse) g FROM offline WHERE zustand='da'") or {}).get("g") or 0
+            belegt = (self.m.eins("SELECT sum(o.groesse) g FROM offline o JOIN titel t ON t.id=o.titel WHERE o.zustand='da'") or {}).get("g") or 0
             if belegt + gesamt > grenze and not self.platz_schaffen(belegt + gesamt - grenze):
                 self.m.merk("pause", "1")
                 return fehler(Fehler("Die Platzgrenze für Offline-Musik ist erreicht. Gib mehr Platz frei oder lösche etwas.",
                                      "The space limit for offline music is reached. Allow more space or delete something.", "platz"), True)
             try:
                 with open(teil, "ab" if schon else "wb") as f:
-                    self.laden_jetzt[tid] = [schon, gesamt]
+                    with self.laden_sperre:
+                        self.laden_jetzt[tid] = [schon, gesamt]
                     zuletzt = time.monotonic()
                     while True:
                         if self.m.merk("pause") == "1" or tid not in self.laden_jetzt:
@@ -1552,8 +1599,11 @@ class Dienst:
                         if not b:
                             break
                         f.write(b)
-                        self.laden_jetzt[tid][0] += len(b)
-                        if self.laden_jetzt[tid][0] % (8 * 1024 * 1024) < len(b) and shutil.disk_usage(os.path.dirname(teil)).free < FREI_LASSEN:
+                        with self.laden_sperre:
+                            stand = self.laden_jetzt.get(tid)
+                            if stand:
+                                stand[0] += len(b)
+                        if stand and stand[0] % (8 * 1024 * 1024) < len(b) and shutil.disk_usage(os.path.dirname(teil)).free < FREI_LASSEN:
                             self.m.merk("pause", "1")
                             return fehler(Fehler("Auf der Platte bleiben weniger als 2 GB frei. Das Laden ist angehalten.",
                                                  "Less than 2 GB would stay free on the disk. Downloading is paused.", "platz"), True)
@@ -1570,7 +1620,8 @@ class Dienst:
             except http.client.HTTPException:
                 return fehler(Fehler("Laden unterbrochen. Es geht an derselben Stelle weiter.", "Download interrupted. It continues where it stopped.", "netz"), True)
             finally:
-                self.laden_jetzt.pop(tid, None)
+                with self.laden_sperre:
+                    self.laden_jetzt.pop(tid, None)
         groesse = os.path.getsize(teil)
         if rest and groesse < schon + rest:
             return fehler(Fehler("Die Verbindung brach mitten im Laden ab. Es geht an derselben Stelle weiter.",
@@ -1629,6 +1680,10 @@ class Dienst:
                   "--replaygain=" + (e["normalisieren"] if e["normalisieren"] in ("track", "album") else "no"), "--replaygain-clip=no",
                   "--cache=yes", "--demuxer-max-bytes=48MiB", "--tls-verify=yes", "--ytdl=no", "--load-unsafe-playlists=no",
                   "--volume=" + str(self.lautstaerke), "--title=Orchard", "--keep-open=no"]
+        haken = LAUFZEIT + "/umleitung.lua"
+        with open(haken, "w") as f:
+            f.write(UMLEITUNG)
+        befehl.append("--script=" + haken)
         if os.path.exists("/usr/lib/mpv-mpris/mpris.so"):
             befehl.append("--script=/usr/lib/mpv-mpris/mpris.so")
         self.mpv = await asyncio.create_subprocess_exec(*befehl, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1644,6 +1699,8 @@ class Dienst:
             return False
         self.mpv_schreiber = w
         asyncio.ensure_future(self.mpv_lesen(r))
+        # Schlüssel nur über den IPC-Socket (Ordner 0700), nie über Befehlszeile oder MPRIS
+        await self.mpv_ruf(["set_property", "user-data/orchard/basis", f"http://127.0.0.1:{self.port}/{self.schluessel}/"])
         for n, p in enumerate(("pause", "playlist-pos", "duration", "volume", "loop-file", "loop-playlist", "shuffle", "paused-for-cache", "media-title", "idle-active")):
             await self.mpv_ruf(["observe_property", n + 1, p])
         return True
@@ -1696,7 +1753,7 @@ class Dienst:
                     self.mpv_leer = bool(w)
                 self.laeuft = self.platz >= 0 and not self.mpv_pause and not self.mpv_leer
                 if n == "idle-active" and w and war and not self.radio_laeuft():
-                    self.ende_der_schlange()
+                    self.leerlauf()
                 if not self.mpv_leer:
                     asyncio.ensure_future(self.ort_holen())
             elif n == "duration" and isinstance(w, (int, float)):
@@ -1722,7 +1779,9 @@ class Dienst:
             self.stand()
         elif ev in ("playback-restart", "seek"):
             asyncio.ensure_future(self.ort_holen())
-        elif ev == "end-file" and o.get("reason") == "error":
+        elif ev == "end-file":
+            self.ende_grund = o.get("reason", "")
+        if ev == "end-file" and o.get("reason") == "error":
             self.melde("Dieser Titel lässt sich nicht abspielen. Es geht mit dem nächsten weiter.", "This track cannot be played. Moving on to the next one.")
 
     async def eintrag_pruefen(self):
@@ -1746,6 +1805,21 @@ class Dienst:
             self.gehoert(t, False)
         self.version_schlange()
         self.merken()
+
+    def leerlauf(self):
+        """mpv steht still. Nur ein zu Ende gespielter letzter Titel ist „gehört“ und beendet die Schlange."""
+        grund, self.ende_grund = getattr(self, "ende_grund", ""), ""
+        n = self.naechster_platz(self.platz)
+        if grund in ("eof", "error") and n is not None:
+            # Nichts mehr in mpv (Überblenden misslungen, Fehler) – die Schlange geht trotzdem weiter.
+            asyncio.ensure_future(self.spiele_ab(n))
+        elif grund == "eof":
+            self.ende_der_schlange()
+        else:
+            # Stopp über Medientaste/MPRIS oder Fehler am Ende: Stelle behalten, nichts als gehört zählen.
+            self.laeuft = False
+            self.eintraege = {}
+            self.merken()
 
     def ende_der_schlange(self):
         t = self.aktuell()
@@ -1797,7 +1871,13 @@ class Dienst:
             return o["datei"]
         if t["quelle"] in self.ohne_netz():
             return None
-        return f"http://127.0.0.1:{self.port}/{self.schluessel}/s/{quote(tid, safe='')}"
+        return "orchard://s/" + quote(tid, safe="")
+
+    def echte_adresse(self, url):
+        """Für das Überblend-mpv ohne Haken: orchard:// in die Weitergabe-Adresse übersetzen."""
+        if url and url.startswith("orchard://"):
+            return f"http://127.0.0.1:{self.port}/{self.schluessel}/" + url[len("orchard://"):]
+        return url
 
     def lade_optionen(self, tid):
         t = self.m.eins("SELECT titel, rg_titel, rg_album, quelle FROM titel WHERE id=?", tid) or {}
@@ -1832,7 +1912,8 @@ class Dienst:
             await self.mpv_ruf(["playlist-remove", i])
         for i in range(jetzt - 2, -1, -1):
             await self.mpv_ruf(["playlist-remove", i])
-        if self.e["ueberblenden"] > 0 or self.wiederholen == "eins":
+        # Auch mit Überblenden anhängen: klappt das Blenden nicht (kurzer Titel, Fehler), geht mpv einfach weiter.
+        if self.wiederholen == "eins":
             return
         n = self.naechster_platz(self.platz)
         if n is None:
@@ -2095,18 +2176,18 @@ class Dienst:
             if takt % 15 == 0:
                 await self.ort_holen(False)
             self.pruefe_scrobble()
-            if d <= 0 or not self.laeuft or self.blende or self.radio_laeuft() or self.laenge <= d * 2:
+            if d <= 0 or not self.laeuft or self.blende or self.radio_laeuft() or self.laenge <= d * 2 or self.wiederholen == "eins":
                 continue
             if self.laenge - self._ort_jetzt() <= d and self.naechster_platz(self.platz) is not None:
                 self.blende = asyncio.ensure_future(self.ueberblende(d))
 
     async def ueberblende(self, d):
         try:
-            alt_url = self.adresse_fuer(self.schlange[self.platz])
+            alt_url = self.echte_adresse(self.adresse_fuer(self.schlange[self.platz]))
             ab = self._ort_jetzt()
-            helfer = await asyncio.create_subprocess_exec("mpv", "--no-config", "--no-video", "--no-terminal", "--load-scripts=no", "--ytdl=no",
+            helfer = self.helfer = await asyncio.create_subprocess_exec("mpv", "--no-config", "--no-video", "--no-terminal", "--load-scripts=no", "--ytdl=no",
                                                           f"--start={ab:.2f}", f"--volume={self.lautstaerke}", "--input-ipc-server=" + LAUFZEIT + "/blende.sock",
-                                                          "--idle=yes", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                          "--idle=once", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                                           start_new_session=True)
             for _ in range(60):
                 if os.path.exists(LAUFZEIT + "/blende.sock"):
@@ -2121,17 +2202,32 @@ class Dienst:
             for i in range(schritte + 1):
                 anteil = i / schritte
                 self.mpv_setze("volume-gain", round(-40 * (1 - anteil) ** 2, 2))
-                w.write((json.dumps({"command": ["set_property", "volume-gain", round(-40 * anteil ** 2, 2)]}) + "\n").encode())
+                # Mit --idle=once geht der Helfer am Ende seines Titels selbst – dann nicht mehr schreiben.
+                if not w.is_closing() and helfer.returncode is None:
+                    w.write((json.dumps({"command": ["set_property", "volume-gain", round(-40 * anteil ** 2, 2)]}) + "\n").encode())
                 await asyncio.sleep(0.1)
-            w.write(b'{"command":["quit"]}\n')
+            if not w.is_closing() and helfer.returncode is None:
+                w.write(b'{"command":["quit"]}\n')
             await asyncio.wait_for(helfer.wait(), 3)
         except (OSError, asyncio.TimeoutError, ValueError):
             pass
         finally:
             self.mpv_setze("volume-gain", 0)
+            await self.helfer_weg()
             with contextlib.suppress(OSError):
                 os.unlink(LAUFZEIT + "/blende.sock")
             self.blende = None
+
+    async def helfer_weg(self):
+        h, self.helfer = self.helfer, None
+        if h and h.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                h.terminate()
+            try:
+                await asyncio.wait_for(h.wait(), 2)
+            except asyncio.TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    h.kill()
 
     def pruefe_scrobble(self):
         t = self.aktuell()
@@ -2245,7 +2341,7 @@ class Dienst:
     def beenden(self):
         self.ende.set()
         self.laden_weckruf.set()
-        for p in (self.mpv,):
+        for p in (self.mpv, self.helfer):
             if p and p.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     p.terminate()
@@ -2255,6 +2351,7 @@ class Dienst:
 
     async def los(self):
         self.schleife = asyncio.get_running_loop()
+        self.schleife_thread = threading.get_ident()
         os.makedirs(LAUFZEIT, mode=0o700, exist_ok=True)
         os.chmod(LAUFZEIT, 0o700)
         self.weitergabe()

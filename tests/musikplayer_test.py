@@ -208,7 +208,11 @@ class Attrappe:
             teil = roh[start:]
             h.send_response(206 if start else 200)
             h.send_header("Content-Type", "audio/mpeg")
-            h.send_header("Content-Length", str(len(teil)))
+            if "maxBitRate" not in q:
+                h.send_header("Content-Length", str(len(teil)))
+            else:  # umgerechnet: Länge unbekannt, Ende = Verbindung zu (wie bei echten Servern)
+                h.send_header("Connection", "close")
+                h.close_connection = True
             h.send_header("Accept-Ranges", "bytes")
             if start:
                 h.send_header("Content-Range", f"bytes {start}-{len(roh) - 1}/{len(roh)}")
@@ -407,7 +411,7 @@ class Probe(unittest.TestCase):
     def test_9_weitergabe_und_wiedergabe(self):
         d = Probe.d
         d.weitergabe()
-        url = d.adresse_fuer(Probe.qid + ":s7")
+        url = d.echte_adresse(d.adresse_fuer(Probe.qid + ":s7"))
         self.assertTrue(url.startswith("http://127.0.0.1:"))
         self.assertNotIn(NUTZER, url)
         import urllib.request
@@ -417,6 +421,239 @@ class Probe(unittest.TestCase):
             urllib.request.urlopen(url.replace(d.schluessel, "falsch"), timeout=5)
         bild = urllib.request.urlopen(f"http://127.0.0.1:{d.port}/{d.schluessel}/c/" + "s%3A" + Probe.qid + "%3Aal3?g=300", timeout=10).read()
         self.assertTrue(bild.startswith(b"\x89PNG"))
+
+    # ----- Korrekturrunde (Prüfbericht W1–W5, K1–K6) -----
+
+    def test_w1_kein_schluessel_fuer_mpv_und_mpris(self):
+        d = Probe.d
+        d.weitergabe()
+        url = d.adresse_fuer(Probe.qid + ":s7")
+        # Das sieht mpv als „path“ und mpv-mpris als xesam:url: ohne Schlüssel, ohne Port.
+        self.assertTrue(url.startswith("orchard://s/"), url)
+        self.assertNotIn(d.schluessel, url)
+        self.assertNotIn(str(d.port), url)
+        echt = d.echte_adresse(url)
+        self.assertEqual(echt, f"http://127.0.0.1:{d.port}/{d.schluessel}/s/" + url.split("/s/", 1)[1])
+        # Der Haken liest den Schlüssel nur aus user-data (per IPC gesetzt), nicht aus der Befehlszeile.
+        # get_property_native: user-data als Text käme mit Anführungszeichen zurück (in der VM gesehen).
+        self.assertIn('mp.get_property_native("user-data/orchard/basis")', self.mod.UMLEITUNG)
+        self.assertIn("stream-open-filename", self.mod.UMLEITUNG)
+
+    def test_w2_strom_schliesst_verbindung(self):
+        import http.client
+        d = Probe.d
+        d.weitergabe()
+        weg = "/" + d.schluessel + "/s/" + Probe.qid.replace(":", "%3A") + "%3As7"
+        alt = d.e["qualitaet"]
+        try:
+            for q in ("original", "128"):
+                d.e["qualitaet"] = q
+                c = http.client.HTTPConnection("127.0.0.1", d.port, timeout=5)
+                c.request("GET", weg, headers={"Range": "bytes=0-"})
+                a = c.getresponse()
+                self.assertEqual(a.getheader("Connection"), "close")
+                if q != "original":
+                    self.assertEqual(a.status, 200)
+                    self.assertIsNone(a.getheader("Content-Length"))
+                    self.assertIsNone(a.getheader("Content-Range"))
+                t = time.monotonic()
+                self.assertEqual(a.read(), self.srv.ton_daten)  # endet sofort, nicht erst nach Zeitlimit
+                self.assertLess(time.monotonic() - t, 3)
+                c.close()
+        finally:
+            d.e["qualitaet"] = alt
+
+    def _ablauf(self, d, wie):
+        """Führt einen Schritt mit einer echten Ereignisschleife aus und sammelt Aufrufe."""
+        import asyncio
+        spuren = []
+
+        async def spiele_ab(p, *a, **k):
+            spuren.append(("spiele", p))
+
+        d.spiele_ab = spiele_ab
+        d.ende_der_schlange = lambda: spuren.append(("ende",))
+        d.merken = lambda: None
+
+        async def los():
+            d.schleife = asyncio.get_running_loop()
+            await wie()
+            await asyncio.sleep(0.05)
+        asyncio.run(los())
+        d.schleife = None
+        return spuren
+
+    def test_w3_k3_leerlauf_nach_grund(self):
+        d = self.dienst()
+        d.schlange, d.wiederholen = ["a", "b", "c"], "aus"
+
+        async def mit(grund, platz):
+            d.platz, d.ende_grund = platz, grund
+            d.leerlauf()
+        # eof mitten in der Schlange (Überblenden misslungen) → weiter mit dem nächsten
+        self.assertEqual(self._ablauf(d, lambda: mit("eof", 0)), [("spiele", 1)])
+        # Fehler mitten in der Schlange → auch weiter
+        self.assertEqual(self._ablauf(d, lambda: mit("error", 1)), [("spiele", 2)])
+        # eof am letzten Titel → Ende der Schlange (zählt als gehört)
+        self.assertEqual(self._ablauf(d, lambda: mit("eof", 2)), [("ende",)])
+        # Stopp über MPRIS → nichts gehört, Stelle bleibt
+        self.assertEqual(self._ablauf(d, lambda: mit("stop", 1)), [])
+        self.assertEqual(d.platz, 1)
+        # Fehler am letzten Titel → nicht als gehört zählen
+        self.assertEqual(self._ablauf(d, lambda: mit("error", 2)), [])
+
+    def test_w3_w4_anhaengen_und_wiederholen_eins(self):
+        import asyncio
+        d = self.dienst()
+        d.schlange, d.platz = ["a", "b", "c"], 0
+        d.e["ueberblenden"] = 6
+        angehaengt = []
+
+        async def mpv_ruf(befehl):
+            return {"data": [{"id": 1, "current": True}]} if befehl[:2] == ["get_property", "playlist"] else {}
+
+        async def haenge_an(p, art="append"):
+            angehaengt.append(p)
+        d.mpv_ruf, d._haenge_an = mpv_ruf, haenge_an
+        d.wiederholen = "aus"
+        asyncio.run(d._mpv_abgleich())
+        self.assertEqual(angehaengt, [1], "auch mit Überblenden steht der nächste Titel als Rückfall bereit")
+        angehaengt.clear()
+        d.wiederholen = "eins"
+        asyncio.run(d._mpv_abgleich())
+        self.assertEqual(angehaengt, [])
+        # Wache: bei „Wiederholen: eins“ wird nicht übergeblendet
+        gestartet = []
+
+        async def ueberblende(dauer):
+            gestartet.append(dauer)
+
+        async def nichts(*a):
+            return None
+        d.ueberblende, d.ort_holen, d.pruefe_scrobble = ueberblende, nichts, lambda: None
+        d.laeuft, d.laenge, d.ort, d.ort_zeit, d.puffert = True, 100.0, 97.0, time.time(), False
+        d.radio_laeuft = lambda: False
+
+        async def wache():
+            aufgabe = asyncio.ensure_future(d.blende_wache())
+            await asyncio.sleep(1.4)
+            d.ende.set()
+            await asyncio.sleep(1.1)
+            aufgabe.cancel()
+        asyncio.run(wache())
+        self.assertEqual(gestartet, [])
+
+    def test_k2_helfer_wird_beendet(self):
+        import asyncio
+        d = self.dienst()
+
+        async def los():
+            d.helfer = await asyncio.create_subprocess_exec("sleep", "30")
+            h = d.helfer
+            await d.helfer_weg()
+            return h.returncode
+        self.assertIsNotNone(asyncio.run(los()))
+        self.assertIsNone(d.helfer)
+
+    def test_w5_ordner_weg_loescht_nichts(self):
+        d = self.dienst()
+        d.quellen = [{"id": "lokal", "art": "ordner", "name": "Dieser Computer"}]
+        d.m.tue("INSERT OR REPLACE INTO titel(id,quelle,sid,titel,kuenstler,album,album_id,kuenstler_id,pfad,favorit,gehoert,gesehen,stempel) "
+                "VALUES('l:x','lokal','x','Lied','Wer','Platte','la','lk','/nirgends/lied.mp3',1,7,1,'1-1')")
+        with open(self.heim + "/.config/orchard/einstellungen.json") as f:
+            roh = f.read()
+        try:
+            for ordner in (self.tmp + "/nicht-eingehaengt", self.tmp + "/leer-eingehaengt"):
+                if ordner.endswith("leer-eingehaengt"):
+                    os.makedirs(ordner, exist_ok=True)
+                with open(self.heim + "/.config/orchard/einstellungen.json", "w") as f:
+                    json.dump({"musik": {"ordner": ordner, "platz": 1}}, f)
+                d.e = self.mod.einstellungen()
+                d.ordner_einlesen()
+                r = d.m.eins("SELECT favorit, gehoert FROM titel WHERE id='l:x'")
+                self.assertEqual((r["favorit"], r["gehoert"]), (1, 7), ordner)
+                self.assertFalse(d.online("lokal"))
+                self.assertEqual(d.zustand["lokal"]["fehler"]["art"], "ordner")
+        finally:
+            with open(self.heim + "/.config/orchard/einstellungen.json", "w") as f:
+                f.write(roh)
+            d.m.tue("DELETE FROM titel WHERE id='l:x'")
+
+    def test_k1_senden_aus_thread_geht_ueber_die_schleife(self):
+        import asyncio
+        d = self.dienst()
+        geschrieben = []
+
+        class Schreiber:
+            def is_closing(self):
+                return False
+
+            def write(self, z):
+                geschrieben.append(threading.get_ident())
+
+        async def los():
+            d.schleife = asyncio.get_running_loop()
+            d.schleife_thread = threading.get_ident()
+            d.kunden = {Schreiber()}
+            th = threading.Thread(target=d.sende, args=({"e": "probe"},))
+            th.start()
+            th.join()
+            await asyncio.sleep(0.05)
+            return threading.get_ident()
+        schleife = asyncio.run(los())
+        d.schleife = None
+        self.assertEqual(geschrieben, [schleife])
+
+    def test_k4_quelle_weg_raeumt_offline_eintraege(self):
+        d = self.dienst()
+        d.quellen = [{"id": "weg1", "art": "server", "name": "Alt", "adresse": "http://127.0.0.1:9", "benutzer": "x"}]
+        vorher = d.laden_stand()["belegt"]
+        d.m.tue("INSERT OR REPLACE INTO titel(id,quelle,sid,titel) VALUES('weg1:s1','weg1','s1','Alt')")
+        d.m.tue("INSERT OR REPLACE INTO offline(titel,zustand,datei,groesse) VALUES('weg1:s1','da','/nirgends/a.mp3',1000)")
+        # Waise ohne Titel zählt nicht zur Grenze
+        d.m.tue("INSERT OR REPLACE INTO offline(titel,zustand,datei,groesse) VALUES('waise:s1','da','/nirgends/b.mp3',5000)")
+        try:
+            self.assertEqual(d.laden_stand()["belegt"], vorher + 1000)
+            d.b_quelle_entferne({"id": "weg1"})
+            self.assertIsNone(d.m.eins("SELECT titel FROM offline WHERE titel='weg1:s1'"))
+            self.assertEqual(d.laden_stand()["belegt"], vorher)
+        finally:
+            d.m.tue("DELETE FROM offline WHERE titel IN ('weg1:s1','waise:s1')")
+
+    def test_k5_gleiche_namen_ueberschreiben_sich_nicht(self):
+        d = self.dienst()
+        d.quellen = [{"id": "q9", "art": "server", "name": "Zwei"}]
+        t = {"id": "q9:s1", "quelle": "q9", "endung": "mp3", "scheibe": 1, "nr": 0, "kuenstler": "Wer", "album": "Platte", "titel": "Intro"}
+        p1 = d.ziel_datei(t)
+        d.m.tue("INSERT OR REPLACE INTO offline(titel,zustand,datei,groesse) VALUES('q9:s1','da',?,1)", p1)
+        try:
+            p2 = d.ziel_datei(dict(t, id="q9:s2"))
+            self.assertNotEqual(p1, p2)
+            self.assertTrue(p2.endswith("Intro (2).mp3"), p2)
+            self.assertEqual(d.ziel_datei(t), p1, "der eigene Eintrag behält seinen Namen")
+        finally:
+            d.m.tue("DELETE FROM offline WHERE titel='q9:s1'")
+
+    def test_k6_laden_stand_waehrend_laden(self):
+        d = self.dienst()
+        stopp = threading.Event()
+
+        def ruehren():
+            i = 0
+            while not stopp.is_set():
+                with d.laden_sperre:
+                    d.laden_jetzt[f"x{i % 50}"] = [i, i]
+                    d.laden_jetzt.pop(f"x{(i + 25) % 50}", None)
+                i += 1
+        th = threading.Thread(target=ruehren)
+        th.start()
+        try:
+            ende = time.time() + 0.5
+            while time.time() < ende:
+                d.laden_stand()
+        finally:
+            stopp.set()
+            th.join()
 
 
 if __name__ == "__main__":
