@@ -22,7 +22,7 @@ Item {
             an: Mitteilungen.verlauf.length > 0
             text: Sprache.t("Mitteilungen", "Notifications")
             zeile: Mitteilungen.verlauf.length === 0 ? Sprache.t("Nichts Neues", "Nothing new") : Mitteilungen.verlauf.length + Sprache.t(" im Verlauf", " in history")
-            onGewaehlt: Flaechen.oeffne("schnellzugriff", "mitteilungen")
+            onGewaehlt: Flaechen.oeffne("mitteilungen")
             Knopf {
                 visible: Mitteilungen.verlauf.length > 0
                 anchors.right: parent.right
@@ -53,36 +53,60 @@ Item {
                     radius: 12
                     color: maus.containsMouse ? Optik.beruehrt : "transparent"
                 }
-                Rectangle {
-                    x: 1
-                    y: 5
-                    width: 3
-                    height: parent.height - 10
-                    radius: 1.5
+                // Programmsymbol ohne Kreis; fehlt es, ein ruhiges Ersatzzeichen.
+                Image {
+                    id: zeichen
+                    // Symbolnamen kommen oft im Bildfeld als „image://icon/…" an.
+                    readonly property string roh: (zeile.modelData.image ?? "").replace(/^image:\/\/icon\//, "")
+                    readonly property string name: (roh !== "" && !/[\/:]/.test(roh) ? roh : "") || zeile.modelData.appIcon || (DesktopEntries.heuristicLookup(zeile.modelData.desktopEntry || zeile.modelData.appName || "")?.icon ?? "")
+                    x: 0
+                    width: 22
+                    height: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: name !== "" && status !== Image.Error
+                    source: name === "" ? "" : name.startsWith("/") ? Bild.url(name) : Quickshell.iconPath(name, true)
+                    sourceSize: Qt.size(44, 44)
+                    asynchronous: true
+                }
+                Symbol {
+                    visible: !zeichen.visible
+                    x: 0
+                    width: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "notifications"
+                    groesse: 18
                     color: Optik.akzent
                 }
                 Column {
-                    x: 13
-                    width: parent.width - 13
+                    x: 32
+                    width: parent.width - 32 - zeit.width - 6
                     anchors.verticalCenter: parent.verticalCenter
                     Schrift {
                         width: parent.width
-                        text: zeile.modelData.summary || zeile.modelData.appName
+                        text: zeile.modelData.summary || Mitteilungen.appName(zeile.modelData)
                         font.weight: Font.DemiBold
                     }
                     Schrift {
                         width: parent.width
                         visible: text !== ""
-                        text: zeile.modelData.body.replace(/\s+/g, " ")
+                        text: zeile.modelData.body.replace(/<[^>]*>/g, "").replace(/\s+/g, " ")
                         leise: true
                         groesse: Optik.klein
                     }
+                }
+                Schrift {
+                    id: zeit
+                    anchors.right: parent.right
+                    y: 2
+                    text: Mitteilungen.wann(zeile.modelData)
+                    leise: true
+                    groesse: Optik.klein
                 }
                 MouseArea {
                     id: maus
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: Flaechen.oeffne("schnellzugriff", "mitteilungen")
+                    onClicked: Flaechen.oeffne("mitteilungen")
                 }
             }
         }
