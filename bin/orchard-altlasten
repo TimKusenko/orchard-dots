@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""orchard-altlasten – findet und entfernt, was von der alten Oberfläche noch übrig ist.
+
+  orchard-altlasten zeige [--json]   nur auflisten, ändert nichts
+  orchard-altlasten entferne [--ja]  dieselbe Liste zeigen, einmal fragen, dann entfernen
+
+Gesucht wird: ihre Pakete samt Abhängigkeiten, die nur sie brauchten (Vorschau mit pacman -Rnsp),
+ihre Dateien (laut ihrer eigenen Liste, auch aus früheren Orchard-Ablagen), Verknüpfungen in ihren
+Quellordner, tote Verknüpfungen und Reste ihres Aussehens (Ordnerfarben, Spotify).
+Programme mit eigenem Menüeintrag, die Anmelde-Shell, Netz, Ton, Bluetooth, Treiber, Kernel und
+alles, was Orchard braucht, bleiben immer. Gelöscht wird nur nach der einen Frage; die komplette
+Sicherung von ~/.config aus der Installation bleibt als Notfall.
+
+--json gibt {"pakete":[...],"dateien":[...],"anzahl":N} aus (für die Aktualisierung).
+
+Umgebung: ORCHARD_LANG, ORCHARD_WURZEL (Ersatz für /), ORCHARD_REPO, ORCHARD_TTY (Antwort).
+"""
+import fnmatch
+import getpass
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+_sprache = os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
+DE = _sprache.startswith("de")
+
+
+def t(de, en):
+    return de if DE else en
+
+
+HOME = os.path.normpath(os.path.expanduser("~"))
+KONF = os.path.join(HOME, ".config")
+SICHER = os.path.join(HOME, ".local/share/orchard-dots-backup")
+WURZEL = os.environ.get("ORCHARD_WURZEL", "")
+ORCHARD_MARKE = "-- Orchard – Hyprland-Einrichtung"
+
+# Feste Orte der alten Oberfläche (relativ zu ~).
+FEST = [
+    ".config/caelestia", ".config/quickshell/caelestia", ".local/state/caelestia", ".local/share/caelestia",
+    ".cache/caelestia", ".config/qtengine", ".config/btop/themes/caelestia.theme",
+    ".config/nvim/colors/caelestia.lua", ".config/spicetify/Themes/caelestia",
+]
+# Dateien, die sie in die Einstellungen anderer Programme geschrieben hat: Erwähnen sie sie, gehören sie ihr.
+ERWAEHNT = [
+    ".config/fish/config.fish", ".config/foot/foot.ini", ".config/btop/btop.conf", ".config/starship.toml",
+    ".config/fastfetch/config.jsonc", ".config/uwsm/env", ".config/micro/settings.json",
+]
+# Pakete, die nur zu ihrem Aussehen gehörten.
+NUR_AUSSEHEN = ["qtengine", "darkly-bin", "papirus-folders", "qt6-m3shapes-git"]
+# Orchard braucht die Fassungen aus den offiziellen Repos; die -git-Pakete schließen sie aus.
+GIT_TAUSCH = ["quickshell-git", "ttf-material-symbols-variable-git"]
+# Was sie mitgebracht hat. Ist es inzwischen verwaist (früher ohne -s entfernt), geht es mit.
+MITGEBRACHT = [
+    "caelestia-lib", "qt6-m3shapes-git", "libcava", "ddcutil", "lm_sensors", "aubio", "libqalculate", "ttf-rubik-vf",
+    "ttf-cascadia-code-nerd", "qt6-multimedia", "swappy", "python-materialyoucolor", "python-pillow", "dart-sass",
+    "gpu-screen-recorder", "fuzzel", "cliphist", "cpptrace", "jemalloc", "inotify-tools", "app2unit", "trash-cli",
+    "fastfetch", "foot", "btop", "qtengine", "darkly-bin", "papirus-folders",
+]
+# Nie entfernen, auch nicht als Waise.
+SCHUTZ = [
+    "fish", "zsh", "bash", "networkmanager", "iwd", "wpa_supplicant", "dhcpcd", "pipewire*", "wireplumber", "bluez*",
+    "gnome-keyring", "dconf", "polkit*", "mesa*", "lib32-*", "vulkan-*", "*-firmware", "*-ucode", "nvidia*",
+    "xf86-video-*", "intel-media-driver", "libva*", "linux*", "base", "base-devel", "sudo", "yay*", "paru*", "git",
+    "greetd*", "sddm", "pacman*", "systemd*", "glibc",
+]
+# Ordner, die beim Aufräumen leerer Ordner nie verschwinden.
+STOPP = {HOME, KONF, os.path.join(HOME, ".local"), os.path.join(HOME, ".local/share"), os.path.join(HOME, ".local/state"),
+         os.path.join(HOME, ".cache"), os.path.join(HOME, ".mozilla"), os.path.join(HOME, ".mozilla/firefox")}
+
+
+def lauf(befehl, eingabe=None):
+    """Befehl ausführen, Ausgabe auf Englisch (für das Lesen). Gibt (rc, stdout) zurück."""
+    umg = dict(os.environ, LC_ALL="C", LANG="C")
+    try:
+        r = subprocess.run(befehl, capture_output=True, text=True, env=umg, input=eingabe, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+    return r.returncode, r.stdout
+
+
+def da(pfad):
+    return os.path.lexists(pfad)
+
+
+def rel(pfad):
+    return "~/" + os.path.relpath(pfad, HOME) if pfad.startswith(HOME + "/") else pfad
+
+
+# --- Pakete ------------------------------------------------------------------------------------
+def installiert():
+    rc, aus = lauf(["pacman", "-Qq"])
+    return [z for z in aus.split() if z] if rc == 0 else []
+
+
+def info_lesen(aus):
+    """pacman -Qi/-Si → {name: (abhängigkeiten, bietet)}"""
+    pakete, name, feld = {}, None, None
+    for zeile in aus.splitlines():
+        m = re.match(r"^([A-Za-z][A-Za-z ]*?)\s*: (.*)$", zeile)
+        if m:
+            feld, wert = m.group(1), m.group(2)
+        elif zeile.startswith(" ") and feld:
+            wert = zeile.strip()
+        else:
+            feld = None
+            continue
+        if feld == "Name" and m:
+            name = wert.strip()
+            pakete[name] = ([], [])
+        elif name and feld in ("Depends On", "Provides") and wert.strip() != "None":
+            namen = [re.split(r"[<>=:]", w)[0] for w in wert.split()]
+            pakete[name][0 if feld == "Depends On" else 1].extend(namen)
+    return pakete
+
+
+def orchard_pakete():
+    kandidaten = [os.environ.get("ORCHARD_REPO", "")]
+    try:
+        with open(os.path.join(KONF, "orchard/repo"), encoding="utf-8") as f:
+            kandidaten.append(f.read().strip())
+    except OSError:
+        pass
+    kandidaten.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    for k in kandidaten:
+        datei = os.path.join(k, "packages/pacman.txt") if k else ""
+        if datei and os.path.isfile(datei):
+            with open(datei, encoding="utf-8") as f:
+                return [z.split("#")[0].strip() for z in f if z.split("#")[0].strip()]
+    return []
+
+
+def anmelde_shell_paket():
+    shell = ""
+    rc, aus = lauf(["getent", "passwd", getpass.getuser()])
+    if rc == 0 and aus.count(":") >= 6:
+        shell = aus.strip().split(":")[6]
+    if not shell:
+        try:
+            import pwd
+            shell = pwd.getpwuid(os.getuid()).pw_shell
+        except (ImportError, KeyError):
+            shell = ""
+    if not shell:
+        return "", ""
+    rc, aus = lauf(["pacman", "-Qqo", shell])
+    return shell, (aus.split()[0] if rc == 0 and aus.split() else os.path.basename(shell))
+
+
+def mit_menue(pakete):
+    """Pakete mit eigenem Menüeintrag: Nutzerprogramme."""
+    gefunden = set()
+    if pakete:
+        _, aus = lauf(["pacman", "-Ql"] + list(pakete))
+        for zeile in aus.splitlines():
+            teile = zeile.split(" ", 1)
+            if len(teile) == 2 and teile[1].startswith("/usr/share/applications/") and teile[1].endswith(".desktop"):
+                gefunden.add(teile[0])
+    return gefunden
+
+
+def pakete_sammeln(spuren):
+    """→ (kern, waisen, geschützt_markieren, kurz_markieren)"""
+    alle = installiert()
+    menge = set(alle)
+    kern = [p for p in alle if p.startswith("caelestia-")]
+    eigene = bool(kern)
+    kern += [p for p in GIT_TAUSCH if p in menge]
+    if spuren or eigene:
+        kern += [p for p in NUR_AUSSEHEN if p in menge]
+        # Früher ohne -s entfernt: Was davon jetzt verwaist ist, kommt mit.
+        rc, aus = lauf(["pacman", "-Qdtq"])
+        if rc == 0:
+            verwaist = [p for p in aus.split() if p in MITGEBRACHT and p not in kern]
+            kern += [p for p in verwaist if p not in mit_menue(verwaist)]
+    orchard = orchard_pakete()
+    _, login_paket = anmelde_shell_paket()
+
+    def geschuetzt(p):
+        return p in orchard or p == login_paket or any(fnmatch.fnmatch(p, m) for m in SCHUTZ)
+
+    kern = list(dict.fromkeys(p for p in kern if not geschuetzt(p)))
+    if not kern:
+        return [], [], [], []
+    rc, aus = lauf(["pacman", "-Rnsp", "--print-format", "%n"] + kern)
+    vorschau = [p for p in aus.split() if p in menge] if rc == 0 else []
+    kandidaten = [p for p in vorschau if p not in kern]
+    # Programme mit Menüeintrag sind Nutzerprogramme und bleiben.
+    menue = mit_menue(kandidaten)
+    schutz = [p for p in kandidaten if geschuetzt(p) or p in menue]
+    # Was die Geschützten und Orchards Pakete brauchen, bleibt ebenfalls.
+    _, aus = lauf(["pacman", "-Qi"])
+    info = info_lesen(aus)
+    anbieter = {}
+    for name, (_, bietet) in info.items():
+        if name in kern:
+            continue
+        for b in [name] + bietet:
+            anbieter.setdefault(b, name)
+    fehlen = [p for p in orchard if p not in info]
+    neu_braucht = []
+    if fehlen:
+        _, aus = lauf(["pacman", "-Si"] + fehlen)
+        for abh, _ in info_lesen(aus).values():
+            neu_braucht += abh
+    behalten, offen = set(), list(schutz) + [p for p in orchard if p in info]
+    offen += [anbieter[a] for a in neu_braucht if a in anbieter]
+    while offen:
+        p = offen.pop()
+        if p in behalten or p not in info:
+            continue
+        behalten.add(p)
+        offen += [anbieter[a] for a in info[p][0] if a in anbieter]
+    waisen = [p for p in kandidaten if p not in behalten]
+    # Für Orchards noch fehlende Pakete (etwa quickshell nach dem Tausch) nur bis nach dem Entfernen halten.
+    kurz = [p for p in kandidaten if p in behalten and p not in schutz and p not in orchard]
+    markieren = [p for p in kandidaten if p in behalten and p not in kurz]
+    return kern, waisen, markieren, kurz
+
+
+# --- Dateien -----------------------------------------------------------------------------------
+def orchard_eigen(pfad):
+    for d in (".config/quickshell/orchard", ".config/orchard", ".local/state/orchard", ".local/share/orchard",
+              ".local/share/orchard-dots", ".local/share/orchard-dots-backup"):
+        voll = os.path.join(HOME, d)
+        if pfad == voll or pfad.startswith(voll + "/"):
+            return True
+    if os.path.basename(pfad).startswith("orchard-") and os.path.dirname(pfad) == os.path.join(HOME, ".local/bin"):
+        return True
+    hypr = os.path.join(KONF, "hypr")
+    if (pfad == hypr or pfad.startswith(hypr + "/")) and hypr_ist_orchard():
+        return True
+    return False
+
+
+def hypr_ist_orchard():
+    try:
+        with open(os.path.join(KONF, "hypr/hyprland.lua"), encoding="utf-8", errors="replace") as f:
+            return any(z.startswith(ORCHARD_MARKE) for z in f)
+    except OSError:
+        return False
+
+
+def hinter_link(pfad):
+    """Liegt der Pfad in einem verknüpften Ordner? Dann gehört er zum Ziel, nicht hierher."""
+    teile = os.path.relpath(os.path.dirname(pfad), HOME).split("/")
+    weg = HOME
+    for teil in teile:
+        if teil in (".", ""):
+            continue
+        weg = os.path.join(weg, teil)
+        if os.path.islink(weg):
+            return True
+    return False
+
+
+def erwaehnt(pfad):
+    try:
+        with open(pfad, encoding="utf-8", errors="replace") as f:
+            return "caelestia" in f.read(200000).lower()
+    except OSError:
+        return False
+
+
+def sicher_im_home(pfad):
+    if not isinstance(pfad, str) or "\n" in pfad:
+        return None
+    if pfad.startswith("~/"):
+        pfad = HOME + pfad[1:]
+    if not pfad.startswith(HOME + "/") or ".." in pfad.split("/"):
+        return None
+    return os.path.normpath(pfad)
+
+
+def zeit_der_ablage(ordner):
+    m = re.search(r"alt-(\d{8}-\d{6})$", ordner.rstrip("/"))
+    if not m:
+        return None
+    try:
+        return time.mktime(time.strptime(m.group(1), "%Y%m%d-%H%M%S"))
+    except ValueError:
+        return None
+
+
+def listen_lesen():
+    """→ [(pfad, ablage)]; ablage ist None für die aktuelle Liste."""
+    quellen = [(os.path.join(HOME, ".local/state/caelestia/dots-state.json"), None)]
+    for ordner in sorted(glob.glob(os.path.join(SICHER, "alt-*"))):
+        quellen.append((os.path.join(ordner, ".local/state/caelestia/dots-state.json"), ordner))
+    eintraege = []
+    for datei, ablage in quellen:
+        try:
+            with open(datei, encoding="utf-8") as f:
+                daten = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(daten, dict):
+            continue
+        for schluessel in ("deployedFiles", "deployed_files"):
+            liste = daten.get(schluessel)
+            if isinstance(liste, dict):
+                eintraege += [(p, ablage) for p in liste]
+            elif isinstance(liste, list):
+                eintraege += [(p, ablage) for p in liste if isinstance(p, str)]
+    return eintraege
+
+
+def ist_klon(ordner):
+    if os.path.isdir(ordner):
+        for zeichen in ("install.fish", "manifest.toml", "PKGBUILD"):
+            if erwaehnt(os.path.join(ordner, zeichen)):
+                return True
+        return False
+    return "caelestia" in ordner.lower()
+
+
+def ziel_von(link):
+    try:
+        return os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
+    except OSError:
+        return ""
+
+
+def klon_finden():
+    for name in ("hypr", "fish", "foot", "btop", "fastfetch", "uwsm", "starship.toml", "spicetify"):
+        link = os.path.join(KONF, name)
+        if os.path.islink(link):
+            ordner = os.path.dirname(ziel_von(link))
+            if ordner and ist_klon(ordner):
+                return ordner
+    return ""
+
+
+def links_in_konf(tiefe=4):
+    basis = KONF.count("/")
+    for wurzel, ordner, dateien in os.walk(KONF):
+        if wurzel.count("/") - basis >= tiefe:
+            ordner[:] = []
+        for n in ordner + dateien:
+            p = os.path.join(wurzel, n)
+            if os.path.islink(p):
+                yield p
+
+
+def spuren_suchen(klon):
+    if any(da(os.path.join(HOME, f)) for f in FEST) or klon:
+        return True
+    for ordner in glob.glob(os.path.join(SICHER, "alt-*")):
+        if da(os.path.join(ordner, ".local/state/caelestia")) or da(os.path.join(ordner, ".local/share/caelestia")):
+            return True
+        try:
+            with open(os.path.join(ordner, "pakete.txt"), encoding="utf-8") as f:
+                if "caelestia" in f.read():
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def dateien_sammeln(klon):
+    weg = []
+
+    def nimm(p):
+        if p and da(p) and not orchard_eigen(p) and not hinter_link(p) and p not in weg:
+            weg.append(p)
+
+    for f in FEST:
+        nimm(os.path.join(HOME, f))
+    # gtk.css nur, wenn sie sie erzeugt hat (thunar.css daneben ist ihr Zeichen).
+    for g in ("gtk-3.0", "gtk-4.0"):
+        if os.path.exists(os.path.join(KONF, g, "thunar.css")) and os.path.exists(os.path.join(KONF, g, "gtk.css")):
+            nimm(os.path.join(KONF, g, "gtk.css"))
+            nimm(os.path.join(KONF, g, "thunar.css"))
+    # Ihre eigene Liste. Aus einer früheren Ablage nur, was seitdem niemand geändert hat.
+    for pfad, ablage in listen_lesen():
+        p = sicher_im_home(pfad)
+        if not p or not da(p):
+            continue
+        if ablage:
+            stand = zeit_der_ablage(ablage)
+            if stand is None or os.lstat(p).st_mtime > stand + 60:
+                continue
+        nimm(p)
+    # Die alte Hyprland-Einrichtung als Ganzes.
+    hypr = os.path.join(KONF, "hypr")
+    if da(hypr) and not hypr_ist_orchard():
+        if os.path.islink(hypr) and ("caelestia" in ziel_von(hypr).lower() or (klon and ziel_von(hypr).startswith(klon + "/"))):
+            nimm(hypr)
+        elif os.path.isdir(hypr) and not os.path.islink(hypr) and erwaehnt(os.path.join(hypr, "hyprland.conf")):
+            nimm(hypr)
+    # Verknüpfungen in ihren Quellordner und tote Verknüpfungen, die dorthin zeigten.
+    for link in links_in_konf():
+        ziel = ziel_von(link)
+        if klon and (ziel == klon or ziel.startswith(klon + "/")):
+            nimm(link)
+        elif not os.path.exists(link) and "caelestia" in ziel.lower():
+            nimm(link)
+    if klon and klon.startswith(HOME + "/") and not KONF.startswith(klon + "/") and os.path.isdir(klon):
+        nimm(klon)
+    for f in ERWAEHNT:
+        p = os.path.join(HOME, f)
+        if os.path.isfile(p) and not os.path.islink(p) and erwaehnt(p):
+            nimm(p)
+    for p in glob.glob(os.path.join(HOME, ".mozilla/firefox/*/chrome/userChrome.css")):
+        if erwaehnt(p):
+            nimm(p)
+    # Nichts doppelt: Was in einem Ordner liegt, der ganz verschwindet, fällt aus der Liste.
+    weg.sort()
+    ergebnis = []
+    for p in weg:
+        if not any(p.startswith(o + "/") for o in ergebnis if os.path.isdir(o) and not os.path.islink(o)):
+            ergebnis.append(p)
+    return ergebnis
+
+
+# --- Aussehen und Hinweise ------------------------------------------------------------------------
+def papirus_gefaerbt():
+    link = os.path.join(WURZEL or "/", "usr/share/icons/Papirus/48x48/places/folder.svg")
+    if not os.path.islink(link):
+        return False
+    return not os.path.basename(os.readlink(link)).startswith("folder-blue")
+
+
+def spotify_gefaerbt():
+    try:
+        with open(os.path.join(KONF, "spicetify/config-xpui.ini"), encoding="utf-8", errors="replace") as f:
+            return re.search(r"^\s*current_theme\s*=\s*caelestia", f.read(), re.M | re.I) is not None
+    except OSError:
+        return False
+
+
+def aussehen_sammeln(spuren):
+    aussehen = []
+    if spuren and papirus_gefaerbt():
+        aussehen.append("papirus")
+    if spotify_gefaerbt() and shutil.which("spicetify"):
+        aussehen.append("spotify")
+    return aussehen
+
+
+def hinweise_sammeln():
+    hinweise = []
+    bak = os.path.join(HOME, ".config.bak")
+    if os.path.isdir(bak) and not os.path.islink(bak):
+        rc, aus = lauf(["du", "-sk", bak])
+        mb = int(aus.split()[0]) // 1024 if rc == 0 and aus.split() and aus.split()[0].isdigit() else 0
+        hinweise.append(t(f"Eine alte Vollkopie von ~/.config ({mb} MB) bleibt liegen. Löschen mit: rm -rf ~/.config.bak",
+                          f"An old full copy of ~/.config ({mb} MB) stays. Delete it with: rm -rf ~/.config.bak"))
+    return hinweise
+
+
+def sammeln():
+    klon = klon_finden()
+    spuren = spuren_suchen(klon) or bool(listen_lesen()) or any(p.startswith("caelestia-") for p in installiert())
+    kern, waisen, markieren, kurz = pakete_sammeln(spuren)
+    dateien = dateien_sammeln(klon)
+    return {
+        "kern": kern, "waisen": waisen, "markieren": markieren, "kurz": kurz, "dateien": dateien,
+        "aussehen": aussehen_sammeln(spuren), "hinweise": hinweise_sammeln(),
+    }
+
+
+AUSSEHEN_TEXT = {
+    "papirus": ("Ordnerfarben der Symbole wieder wie geliefert", "Folder colours of the icons back to default"),
+    "spotify": ("Spotify wieder im eigenen Aussehen (spicetify restore)", "Spotify back to its own look (spicetify restore)"),
+}
+
+
+def zeigen(s):
+    leer = not (s["kern"] or s["waisen"] or s["dateien"] or s["aussehen"])
+    if leer:
+        print(t("Von der alten Oberfläche ist nichts mehr da.", "Nothing of the old desktop is left."))
+    if s["kern"]:
+        print(t("Pakete der alten Oberfläche:", "Packages of the old desktop:"))
+        print("  " + " ".join(s["kern"]))
+    if s["waisen"]:
+        print(t("Dazu, weil nur sie sie brauchte:", "Plus, because only it needed them:"))
+        print("  " + " ".join(s["waisen"]))
+    if s["markieren"]:
+        print(t("Bleiben als Programme (oder weil Orchard sie braucht):", "Stay as apps (or because Orchard needs them):"))
+        print("  " + " ".join(s["markieren"]))
+    if s["dateien"]:
+        print(t("Dateien und Ordner (werden gelöscht):", "Files and folders (are deleted):"))
+        for p in s["dateien"]:
+            print("  " + rel(p) + ("" if os.path.exists(p) else t("  (tote Verknüpfung)", "  (broken link)")))
+    if s["aussehen"]:
+        print(t("Aussehen:", "Look:"))
+        for a in s["aussehen"]:
+            print("  " + t(*AUSSEHEN_TEXT[a]))
+    for h in s["hinweise"]:
+        print(t("Hinweis: ", "Note: ") + h)
+    return leer
+
+
+def json_ausgabe(s):
+    pakete = s["kern"] + s["waisen"]
+    print(json.dumps({"pakete": pakete, "dateien": s["dateien"], "anzahl": len(pakete) + len(s["dateien"])}, ensure_ascii=False))
+
+
+# --- Entfernen ---------------------------------------------------------------------------------
+def frage(ja):
+    if ja:
+        return True
+    print(t("Alles oben entfernen? [j/N] ", "Remove everything above? [y/N] "), end="", flush=True)
+    try:
+        with open(os.environ.get("ORCHARD_TTY", "/dev/tty"), encoding="utf-8") as tty:
+            antwort = tty.readline().strip().lower()
+    except OSError:
+        print()
+        print(t("Keine Eingabe möglich. In einem Terminal starten oder --ja anhängen.",
+                "No input possible. Run this in a terminal or add --yes."), file=sys.stderr)
+        sys.exit(1)
+    return antwort in ("j", "ja", "y", "yes")
+
+
+def sudo_pacman(*argumente):
+    return subprocess.call(["sudo", "pacman"] + list(argumente))
+
+
+def loeschen(p):
+    if os.path.islink(p) or not os.path.isdir(p):
+        os.unlink(p)
+    else:
+        shutil.rmtree(p)
+    eltern = os.path.dirname(p)
+    while eltern not in STOPP and eltern.startswith(HOME + "/"):
+        try:
+            os.rmdir(eltern)
+        except OSError:
+            break
+        eltern = os.path.dirname(eltern)
+
+
+def protokoll(s):
+    try:
+        os.makedirs(SICHER, mode=0o700, exist_ok=True)
+        with open(os.path.join(SICHER, "alte-oberflaeche-entfernt.txt"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("# %Y-%m-%d %H:%M\n"))
+            for p in s["kern"] + s["waisen"]:
+                f.write("paket " + p + "\n")
+            for p in s["dateien"]:
+                f.write("datei " + rel(p) + "\n")
+    except OSError:
+        pass
+
+
+def entfernen(s, ja):
+    if zeigen(s):
+        return 0
+    if not frage(ja):
+        print(t("Abgebrochen – nichts geändert.", "Cancelled – nothing changed."))
+        return 0
+    if "spotify" in s["aussehen"]:
+        subprocess.call(["spicetify", "restore"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if s["kern"]:
+        # Läuft die alte Leiste noch, beenden: Sonst startet sie beim nächsten Klick ins Leere.
+        if shutil.which("caelestia"):
+            subprocess.call(["caelestia", "shell", "-k"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        halten = s["markieren"] + s["kurz"]
+        if halten and sudo_pacman("-D", "--asexplicit", *halten) != 0:
+            print(t("Fehler: Die Programme ließen sich nicht schützen – nichts entfernt.",
+                    "Error: the apps could not be protected – nothing removed."), file=sys.stderr)
+            return 1
+        print(t("pacman zeigt gleich noch einmal, was geht. Enter bestätigt.",
+                "pacman shows once more what goes. Press Enter to confirm."))
+        rc = sudo_pacman("-Rns", *s["kern"])
+        if s["kurz"]:
+            sudo_pacman("-D", "--asdeps", *s["kurz"])
+        if rc != 0:
+            print(t("Fehler: Die Pakete ließen sich nicht entfernen (Meldung oben). Deine Dateien sind unverändert.",
+                    "Error: the packages could not be removed (message above). Your files are unchanged."), file=sys.stderr)
+            return 1
+    _, login_paket = anmelde_shell_paket()
+    fish_weg = False
+    for p in s["dateien"]:
+        if p == os.path.join(KONF, "fish") or p.startswith(os.path.join(KONF, "fish") + "/"):
+            fish_weg = True
+        if not da(p):
+            continue
+        try:
+            loeschen(p)
+        except OSError as e:
+            print(t(f"Hinweis: {rel(p)} ließ sich nicht löschen ({e.strerror}).",
+                    f"Note: {rel(p)} could not be deleted ({e.strerror})."), file=sys.stderr)
+    # fish bleibt die Anmelde-Shell, bekommt aber eine eigene, leere Einstellung.
+    config_fish = os.path.join(KONF, "fish/config.fish")
+    if fish_weg and login_paket == "fish" and not da(config_fish):
+        os.makedirs(os.path.dirname(config_fish), exist_ok=True)
+        with open(config_fish, "w", encoding="utf-8") as f:
+            f.write(t("# Eigene Einstellungen für fish.\n", "# Your own settings for fish.\n"))
+    if "papirus" in s["aussehen"] and "papirus-icon-theme" in installiert():
+        # Neu einspielen stellt die Ordnerfarben wieder her (papirus-folders ändert Dateien des Pakets).
+        if sudo_pacman("-S", "--noconfirm", "papirus-icon-theme") != 0:
+            print(t("Hinweis: Die Ordnerfarben ließen sich nicht zurücksetzen.", "Note: the folder colours could not be reset."))
+    protokoll(s)
+    print(t("Die alte Oberfläche ist entfernt.", "The old desktop is removed."))
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(t("Aufruf: orchard-altlasten zeige [--json] | entferne [--ja]\n"
+                "  zeige      listet, was von der alten Oberfläche übrig ist (ändert nichts)\n"
+                "  entferne   zeigt dieselbe Liste, fragt einmal und entfernt dann",
+                "Usage: orchard-altlasten zeige [--json] | entferne [--yes]\n"
+                "  zeige      lists what is left of the old desktop (changes nothing)\n"
+                "  entferne   shows the same list, asks once, then removes it"))
+        return 0 if argv else 64
+    befehl, optionen = argv[0], argv[1:]
+    erlaubt = {"zeige": {"--json"}, "entferne": {"--ja", "--yes"}}
+    if befehl not in erlaubt or any(o not in erlaubt[befehl] for o in optionen):
+        print(t("Unbekannter Aufruf. Hilfe: orchard-altlasten --help", "Unknown call. Help: orchard-altlasten --help"), file=sys.stderr)
+        return 64
+    if befehl == "entferne" and os.getuid() == 0:
+        print(t("Bitte nicht als root starten.", "Please do not run this as root."), file=sys.stderr)
+        return 1
+    s = sammeln()
+    if befehl == "zeige":
+        if "--json" in optionen:
+            json_ausgabe(s)
+        else:
+            zeigen(s)
+        return 0
+    return entfernen(s, bool(set(optionen) & {"--ja", "--yes"}))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

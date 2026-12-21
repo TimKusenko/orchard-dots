@@ -50,12 +50,16 @@ case "${dm##*/}" in
   "") nein "Kein Login-Bildschirm eingeschaltet" "No login screen enabled" ;;
   *) info "Login über ${dm##*/}" "Login through ${dm##*/}" ;;
 esac
-alt=""
-for p in caelestia-shell caelestia-cli caelestia-meta quickshell-git; do
-  pacman -Qq "$p" >/dev/null 2>&1 && alt="$alt $p"
-done
-[ -e "$KONF/caelestia" ] && alt="$alt ~/.config/caelestia"
-if [ -n "$alt" ]; then nein "Vom alten Desktop ist noch da:$alt" "Left over from the old desktop:$alt"; fi
+# Reste einer früheren Oberfläche: Pakete, Dateien, tote Verknüpfungen.
+altlasten="$(dirname "$0")/orchard-altlasten"
+[ -f "$altlasten" ] || altlasten="$(command -v orchard-altlasten || true)"
+if [ -n "$altlasten" ] && command -v python3 >/dev/null 2>&1; then
+  n="$(python3 "$altlasten" zeige --json 2>/dev/null | sed -n 's/.*"anzahl": *\([0-9][0-9]*\).*/\1/p')"
+  if [ "${n:-0}" -gt 0 ]; then
+    nein "Von der alten Oberfläche ist noch etwas da ($n Pakete und Dateien). Ansehen: orchard-altlasten zeige – entfernen: orchard-altlasten entferne" \
+      "Something of the old desktop is still there ($n packages and files). Look: orchard-altlasten zeige – remove: orchard-altlasten entferne"
+  fi
+fi
 
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
   if qs -c orchard ipc show >/dev/null 2>&1; then ja "Die Oberfläche läuft" "The shell is running"; else nein "Die Oberfläche läuft nicht. Protokoll: ~/.local/state/orchard/shell.log" "The shell is not running. Log: ~/.local/state/orchard/shell.log"; fi
