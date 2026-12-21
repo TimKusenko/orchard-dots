@@ -362,11 +362,20 @@ def spuren_suchen(klon):
     return False
 
 
+def zu_gross(pfad, erlaubt_oben=False):
+    """Große Sammelordner (Home, ~/.config, ~/.local/share …) und alles direkt im Home löscht das
+    Werkzeug nie, egal was in einer Liste steht. Direkt im Home darf nur der erkannte Klon weg."""
+    p = os.path.normpath(pfad)
+    if p in STOPP or any(s.startswith(p + "/") for s in STOPP):
+        return True
+    return os.path.dirname(p) == HOME and not erlaubt_oben
+
+
 def dateien_sammeln(klon):
     weg = []
 
-    def nimm(p):
-        if p and da(p) and not orchard_eigen(p) and not hinter_link(p) and p not in weg:
+    def nimm(p, erlaubt_oben=False):
+        if p and da(p) and not orchard_eigen(p) and not hinter_link(p) and not zu_gross(p, erlaubt_oben) and p not in weg:
             weg.append(p)
 
     for f in FEST:
@@ -401,7 +410,7 @@ def dateien_sammeln(klon):
         elif not os.path.exists(link) and "caelestia" in ziel.lower():
             nimm(link)
     if klon and klon.startswith(HOME + "/") and not KONF.startswith(klon + "/") and os.path.isdir(klon):
-        nimm(klon)
+        nimm(klon, erlaubt_oben=True)
     for f in ERWAEHNT:
         p = os.path.join(HOME, f)
         if os.path.isfile(p) and not os.path.islink(p) and erwaehnt(p):

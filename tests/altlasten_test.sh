@@ -170,6 +170,17 @@ assert_not_file "$H/.config/foot"
 assert_not_file "$H/.config/btop"
 assert_eq "zweiter Lauf: Ablage bleibt als Sicherung" ja "$([ -f "$A/.local/state/caelestia/dots-state.json" ] && echo ja)"
 
+# --- Gefährliche Einträge in ihrer Liste: große Ordner werden nie gelöscht ---
+neu gross
+printf '%s\n' caelestia-shell >"$DB"
+mkdir -p "$H/.config/caelestia" "$H/.local/state/caelestia" "$H/Bilder/urlaub" "$H/.config/firefox-eigen" "$H/.local/share/eigen"
+echo foto >"$H/Bilder/urlaub/a.jpg"
+jq -n --arg h "$H" '{deployedFiles: {($h): "x", ($h + "/.config"): "x", ($h + "/.local"): "x", ($h + "/.local/share"): "x",
+  ($h + "/Bilder"): "x", ($h + "/.mozilla"): "x", ($h + "/.config/caelestia"): "x"}}' >"$H/.local/state/caelestia/dots-state.json"
+lauf entferne --ja
+assert_eq "große Ordner bleiben" "ja ja ja ja ja" "$([ -f "$H/Bilder/urlaub/a.jpg" ] && echo ja) $([ -d "$H/.config/firefox-eigen" ] && echo ja) $([ -d "$H/.local/share/eigen" ] && echo ja) $([ -d "$H/.config" ] && echo ja) $([ -d "$H" ] && echo ja)"
+assert_eq "ihr eigener Ordner geht trotzdem" "weg" "$([ -e "$H/.config/caelestia" ] && echo da || echo weg)"
+
 # --- Ohne alte Oberfläche ---
 neu sauber
 printf '%s\n' hyprland quickshell fish foot >"$DB"
