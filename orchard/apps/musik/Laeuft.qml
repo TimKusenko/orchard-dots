@@ -1,0 +1,183 @@
+import QtQuick
+import qs.dienste
+import qs.bausteine
+import qs.module.musik
+
+// „Läuft gerade": Platte, Welle, Knöpfe – daneben Liedtext oder Warteschlange.
+Item {
+    id: wurzel
+
+    readonly property var t: Bibliothek.titel
+    readonly property var s: Bibliothek.stand
+    readonly property bool breit: width >= 760
+    // Schmal teilen sich Platte, Liedtext und Warteschlange einen Platz.
+    property string schmal: Ansicht.laeuftReiter === "schlange" ? "schlange" : "laeuft"
+    readonly property string reiter: breit ? Ansicht.laeuftReiter : schmal
+    Component.onCompleted: Bibliothek.gebraucht++
+    Component.onDestruction: Bibliothek.gebraucht--
+
+    CoverHauch {
+        anchors.fill: parent
+        radius: Optik.kartenRundung
+        cover: Bibliothek.cover(wurzel.t?.cover ?? "", 300)
+        staerke: 0.38
+    }
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        onWheel: e => e.accepted = true
+    }
+
+    // Linke Hälfte: die Hauptsache
+    Item {
+        id: buehne
+        visible: wurzel.breit || wurzel.reiter === "laeuft"
+        x: 24
+        y: wurzel.breit ? 0 : umschalter.height + 18
+        width: wurzel.breit ? Math.min(420, parent.width * 0.46) : parent.width - 48
+        height: parent.height - y
+        Column {
+            anchors.centerIn: parent
+            width: parent.width
+            spacing: 6
+            Platte {
+                anchors.horizontalCenter: parent.horizontalCenter
+                // In flachen Fenstern weicht die Platte, die Knöpfe bleiben.
+                readonly property real mass: Math.min(parent.width * 0.86, buehne.height - 290, 340)
+                visible: mass >= 150
+                width: visible ? mass : 0
+                height: visible ? mass : 0
+                cover: Bibliothek.cover(wurzel.t?.cover ?? "", 600)
+                laeuft: Bibliothek.laeuft
+                da: wurzel.t !== null
+            }
+            Item {
+                width: 1
+                height: 8
+            }
+            Schrift {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: wurzel.t?.titel ?? Sprache.t("Nichts läuft", "Nothing playing")
+                groesse: Optik.gross + 9
+                font.weight: Font.Bold
+            }
+            Schrift {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: (wurzel.t?.kuenstler ?? "") + (wurzel.t?.album ? "  ·  " + wurzel.t.album : "")
+                color: Optik.akzent
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: (wurzel.t?.album_id ?? "") !== ""
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Ansicht.oeffne("album", wurzel.t.album_id)
+                }
+            }
+            Item {
+                width: 1
+                height: 6
+            }
+            Zeitleiste {
+                width: parent.width
+                height: 44
+                ort: Bibliothek.ort
+                laenge: Bibliothek.laenge
+                laeuft: Bibliothek.laeuft
+                springbar: wurzel.t !== null && wurzel.t.quelle !== "radio"
+                onGesprungen: s => Bibliothek.tue("springe", { s: s })
+            }
+            Steuerknoepfe {
+                anchors.horizontalCenter: parent.horizontalCenter
+                gross: 56
+            }
+            Item {
+                width: 1
+                height: 4
+            }
+            // Leise Zeile: Favorit, Bewertung, Einschlafen, Lautstärke
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 6
+                Herz {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: wurzel.t !== null && wurzel.t.quelle !== "radio"
+                    ziel: wurzel.t?.id ?? ""
+                    an: (wurzel.t?.favorit ?? 0) === 1
+                }
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: wurzel.t !== null && wurzel.t.quelle !== "radio"
+                    Repeater {
+                        model: 5
+                        Symbol {
+                            required property int index
+                            name: "star"
+                            voll: index < (wurzel.t?.bewertung ?? 0)
+                            groesse: 16
+                            color: voll ? Optik.akzent : Optik.leise
+                            Accessible.ignored: false
+                            Accessible.role: Accessible.Button
+                            Accessible.name: Sprache.t((index + 1) + " Sterne", (index + 1) + " stars")
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                onClicked: Bibliothek.tue("bewertung", { id: wurzel.t.id, w: (wurzel.t.bewertung ?? 0) === parent.index + 1 ? 0 : parent.index + 1 })
+                            }
+                        }
+                    }
+                }
+                Knopf {
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 32
+                    flach: (wurzel.s.schlaf ?? 0) === 0
+                    aktiv: (wurzel.s.schlaf ?? 0) > 0
+                    symbol: "bedtime"
+                    text: (wurzel.s.schlaf ?? 0) > 0 ? Math.ceil(wurzel.s.schlaf / 60) + " min" : ""
+                    Accessible.name: Sprache.t("Einschlafen", "Sleep timer")
+                    onGedrueckt: Ansicht.menue.zeige(this, 0, height + 4, [0, 15, 30, 45, 60, 90].map(m => ({ symbol: m === 0 ? "close" : "bedtime", text: m === 0 ? Sprache.t("Aus", "Off") : Sprache.t("In " + m + " Minuten anhalten", "Stop in " + m + " minutes"), tun: () => Bibliothek.tue("schlaf", { minuten: m }) })))
+                }
+                Regler {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 130
+                    height: 28
+                    symbol: wert < 0.01 ? "volume_off" : "volume_up"
+                    name: Sprache.t("Lautstärke", "Volume")
+                    wert: (wurzel.s.lautstaerke ?? 80) / 100
+                    onBewegt: v => Bibliothek.tue("lautstaerke", { w: Math.round(v * 100) })
+                }
+            }
+        }
+    }
+
+    // Rechte Hälfte: Liedtext oder Warteschlange
+    Umschalter {
+        id: umschalter
+        x: wurzel.breit ? buehne.x + buehne.width + 32 : 24
+        y: 6
+        wahlen: (wurzel.breit ? [] : [{ id: "laeuft", text: Sprache.t("Läuft", "Playing"), symbol: "album" }]).concat([{ id: "liedtext", text: Sprache.t("Liedtext", "Lyrics"), symbol: "lyrics" }, { id: "schlange", text: Sprache.t("Als Nächstes", "Up next"), symbol: "queue_music" }])
+        wahl: !wurzel.breit || wurzel.reiter !== "laeuft" ? wurzel.reiter : "liedtext"
+        onGewaehlt: id => {
+            wurzel.schmal = id;
+            if (id !== "laeuft")
+                Ansicht.laeuftReiter = id;
+        }
+    }
+    Item {
+        visible: wurzel.reiter !== "laeuft" || wurzel.breit
+        x: umschalter.x
+        y: umschalter.y + umschalter.height + 14
+        width: parent.width - x - 20
+        height: parent.height - y - 8
+        Loader {
+            anchors.fill: parent
+            active: wurzel.reiter !== "schlange"
+            sourceComponent: Mitlesen {}
+        }
+        Loader {
+            anchors.fill: parent
+            active: wurzel.reiter === "schlange"
+            sourceComponent: Schlange {}
+        }
+    }
+}

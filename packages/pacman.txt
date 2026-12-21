@@ -26,6 +26,10 @@ power-profiles-daemon
 brightnessctl
 playerctl
 # Werkzeuge der Shell
+mpv
+mpv-mpris
+ffmpeg
+xdg-user-dirs
 gdk-pixbuf2
 qt6-imageformats
 cava

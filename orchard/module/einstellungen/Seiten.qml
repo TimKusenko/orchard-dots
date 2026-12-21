@@ -12,7 +12,7 @@ Singleton {
     readonly property var _zuordnung: ({
             aussehen: ["optik", "#b05ce0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
-            assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"],
+            assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], musik: ["apps", "#f2545b"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"],
             aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
         })
     readonly property var liste: Object.keys(_zuordnung).map(id => {
@@ -197,6 +197,13 @@ Singleton {
             { w: "energie.schlafMinuten", art: "regler", de: "Schlafen nach", en: "Sleep after", von: 0, bis: 120, schritt: 5, einheit: "min" },
             { w: "energie.schlafNurAkku", art: "schalter", de: "Nur im Akkubetrieb schlafen", en: "Sleep on battery only" },
             { w: "energie.nachtWaerme", mehr: true, art: "regler", de: "Farbe des Nachtlichts", en: "Night light colour", von: 2500, bis: 6000, schritt: 100, einheit: "K" }] },
+        { id: "musik", symbol: "library_music", de: "Musik", en: "Music", gruppe: "musik", punkte: [
+            { w: "musik.normalisieren", art: "wahl", de: "Lautstärke angleichen", en: "Normalize volume", werte: [["aus", "Aus", "Off"], ["track", "Je Titel", "Per track"], ["album", "Je Album", "Per album"]] },
+            { w: "musik.ueberblenden", art: "wahl", de: "Überblenden", en: "Crossfade", werte: [[0, "Aus", "Off"], [3, "3 s", "3 s"], [6, "6 s", "6 s"], [10, "10 s", "10 s"]] },
+            { w: "musik.platz", art: "wahl", de: "Platz für Offline-Musik", en: "Space for offline music", werte: [[5, "5 GB", "5 GB"], [10, "10 GB", "10 GB"], [20, "20 GB", "20 GB"], [50, "50 GB", "50 GB"]] },
+            { w: "musik.scrobbeln", art: "schalter", de: "Gehörtes an den Server melden", en: "Report plays to the server" },
+            { w: "musik.lueckenlos", mehr: true, art: "schalter", de: "Lückenlos abspielen", en: "Gapless playback" },
+            { w: "musik.qualitaetGetaktet", mehr: true, art: "wahl", de: "Qualität im Handy-Netz", en: "Quality on metered networks", werte: [["original", "Original", "Original"], ["320", "320 kbit/s", "320 kbit/s"], ["192", "192 kbit/s", "192 kbit/s"], ["128", "128 kbit/s", "128 kbit/s"]] }] },
         { id: "dateien", symbol: "folder", de: "Dateien", en: "Files", gruppe: "dateien", punkte: [
             { w: "dateien.ansicht", art: "wahl", werte: [["symbole", "Symbole", "Icons"], ["liste", "Liste", "List"]], de: "Ansicht", en: "View" },
             { w: "dateien.symbolGroesse", mehr: true, art: "regler", de: "Größe der Symbole", en: "Icon size", von: 48, bis: 192, schritt: 8, einheit: "px" },

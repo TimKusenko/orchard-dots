@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Musik
+Name[en]=Music
+Comment=Eigener Musikserver, Musik auf diesem Computer und Radio – auch offline
+Comment[en]=Your own music server, local music and radio – also offline
+Exec=orchard-app musik
+Icon=orchard-musik
+Categories=AudioVideo;Audio;Player;
+Keywords=music;subsonic;navidrome;radio;offline;Musik;
+StartupWMClass=orchard-musik
+OnlyShowIn=Hyprland;

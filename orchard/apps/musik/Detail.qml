@@ -1,0 +1,225 @@
+import QtQuick
+import QtQuick.Controls
+import qs.dienste
+import qs.bausteine
+import qs.module.musik
+
+// Album, Künstler oder Liste: großes Cover, eine klare Hauptsache (Abspielen), darunter die Titel.
+Item {
+    id: wurzel
+
+    property string art: "album"
+    property string kennung: ""
+    property var d: null
+    readonly property var titel: art === "kuenstler" ? (d?.beliebt ?? []) : (d?.titel ?? [])
+    readonly property int offline: titel.filter(t => t.offline === "da").length
+    readonly property bool lokal: (d?.quelle ?? "") === "lokal"
+    readonly property bool schmal: width < 700
+
+    function lade() {
+        Bibliothek.rufe(art === "liste" ? "listeninhalt" : art, { id: kennung }, o => {
+            if (o.fehler === undefined)
+                d = o;
+            else if (o.art === "fehlt")
+                Ansicht.zurueck();
+        });
+    }
+    onKennungChanged: lade()
+    Connections {
+        target: Bibliothek
+        function onVersionChanged() {
+            wurzel.lade();
+        }
+        function onBereitChanged() {
+            if (Bibliothek.bereit)
+                wurzel.lade();
+        }
+    }
+
+    CoverHauch {
+        anchors.fill: parent
+        anchors.leftMargin: 10
+        anchors.rightMargin: 10
+        radius: Optik.kartenRundung
+        cover: Bibliothek.cover(wurzel.d?.cover ?? "", 300)
+        staerke: 0.3
+    }
+    Flickable {
+    anchors.fill: parent
+    clip: true
+    contentHeight: spalte.height + 40
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar {}
+    Column {
+        id: spalte
+        x: 28
+        y: 18
+        width: wurzel.width - 56
+        spacing: 22
+
+        Row {
+            width: parent.width
+            spacing: 24
+            Cover {
+                id: bild
+                width: wurzel.schmal ? 150 : 210
+                height: width
+                mass: 600
+                cover: wurzel.d?.cover ?? ""
+                rund: wurzel.art === "kuenstler"
+                symbol: wurzel.art === "kuenstler" ? "person" : wurzel.art === "liste" ? "queue_music" : "album"
+            }
+            Column {
+                width: parent.width - bild.width - 24
+                anchors.bottom: bild.bottom
+                spacing: 6
+                Schrift {
+                    text: wurzel.art === "kuenstler" ? Sprache.t("KÜNSTLER", "ARTIST") : wurzel.art === "liste" ? Sprache.t("WIEDERGABELISTE", "PLAYLIST") : Sprache.t("ALBUM", "ALBUM")
+                    leise: true
+                    groesse: Optik.klein
+                    font.letterSpacing: 1.2
+                    font.weight: Font.DemiBold
+                }
+                Schrift {
+                    width: parent.width
+                    text: wurzel.d?.name ?? ""
+                    groesse: wurzel.schmal ? 24 : 32
+                    font.weight: Font.Bold
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                }
+                Schrift {
+                    visible: wurzel.art === "album"
+                    text: wurzel.d?.kuenstler ?? ""
+                    color: Optik.akzent
+                    groesse: Optik.gross + 2
+                    font.weight: Font.DemiBold
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Ansicht.oeffne("kuenstler", wurzel.d.kuenstler_id)
+                    }
+                }
+                Schrift {
+                    width: parent.width
+                    leise: true
+                    text: {
+                        const d = wurzel.d;
+                        if (!d)
+                            return "";
+                        if (wurzel.art === "kuenstler")
+                            return (d.alben_liste ?? []).length + Sprache.t(" Alben", " albums");
+                        const teile = [];
+                        if (d.jahr)
+                            teile.push(d.jahr);
+                        teile.push((d.anzahl ?? wurzel.titel.length) + Sprache.t(" Titel", " songs"));
+                        teile.push(Bibliothek.dauer(d.dauer));
+                        return teile.join(" · ");
+                    }
+                }
+                Item {
+                    width: 1
+                    height: 8
+                }
+                Flow {
+                    width: parent.width
+                    spacing: 8
+                    Knopf {
+                        height: 40
+                        aktiv: true
+                        symbol: "play_arrow"
+                        symbolGroesse: 22
+                        text: Sprache.t("Abspielen", "Play")
+                        onGedrueckt: Bibliothek.spiele({ art: wurzel.art, id: wurzel.kennung })
+                    }
+                    Knopf {
+                        height: 40
+                        symbol: "shuffle"
+                        text: wurzel.schmal ? "" : Sprache.t("Zufällig", "Shuffle")
+                        Accessible.name: Sprache.t("Zufällig", "Shuffle")
+                        onGedrueckt: Bibliothek.spiele({ art: wurzel.art, id: wurzel.kennung, zufall: true })
+                    }
+                    Herz {
+                        visible: wurzel.art !== "liste"
+                        width: 40
+                        height: 40
+                        ziel: wurzel.kennung
+                        an: (wurzel.d?.favorit ?? 0) === 1
+                        groesse: 20
+                    }
+                    Knopf {
+                        visible: !wurzel.lokal && wurzel.art !== "kuenstler"
+                        height: 40
+                        readonly property bool alle: wurzel.titel.length > 0 && wurzel.offline === wurzel.titel.length
+                        symbol: alle ? "download_done" : wurzel.offline > 0 ? "downloading" : "download"
+                        text: alle ? Sprache.t("Auf diesem Computer", "On this computer") : wurzel.offline > 0 ? wurzel.offline + " / " + wurzel.titel.length : Sprache.t("Herunterladen", "Download")
+                        onGedrueckt: {
+                            if (alle)
+                                Ansicht.frage.frage(Sprache.t("Download löschen?", "Remove download?"), Sprache.t("Die Dateien verschwinden von diesem Computer. Auf dem Server bleibt alles.", "The files are removed from this computer. Everything stays on the server."), Sprache.t("Löschen", "Remove"), true, () => Bibliothek.tue("offline_loesche", { art: wurzel.art, id: wurzel.kennung }));
+                            else
+                                Ansicht.laden(wurzel.art, wurzel.kennung);
+                        }
+                    }
+                    Knopf {
+                        width: 40
+                        height: 40
+                        symbol: "more_horiz"
+                        Accessible.name: Sprache.t("Mehr", "More")
+                        onGedrueckt: {
+                            const p = [{ symbol: "playlist_play", text: Sprache.t("Als Nächstes", "Play next"), tun: () => Ansicht.einreihen(wurzel.art, wurzel.kennung, true) }, { symbol: "queue_music", text: Sprache.t("Hinten anhängen", "Add to queue"), tun: () => Ansicht.einreihen(wurzel.art, wurzel.kennung, false) }, { symbol: "playlist_add", text: Sprache.t("Zu einer Liste …", "Add to playlist …"), aus: wurzel.art === "liste", tun: () => Ansicht.listenWahl.zeige(wurzel.titel.map(t => t.id)) }];
+                            if (wurzel.art === "liste")
+                                p.push(null, { symbol: "edit", text: Sprache.t("Umbenennen", "Rename"), tun: () => Ansicht.listenWahl.umbenennen(wurzel.d) }, { symbol: "delete", text: Sprache.t("Liste löschen", "Delete playlist"), gefahr: true, tun: () => Ansicht.frage.frage(Sprache.t("Liste löschen?", "Delete playlist?"), Sprache.t("Die Liste wird auch auf dem Server gelöscht. Die Titel bleiben.", "The playlist is also deleted on the server. The songs stay."), Sprache.t("Löschen", "Delete"), true, () => Bibliothek.tue("liste_loesche", { id: wurzel.kennung }, () => Ansicht.zurueck())) });
+                            Ansicht.menue.zeige(this, 0, height + 4, p);
+                        }
+                    }
+                }
+            }
+        }
+
+        Schrift {
+            visible: wurzel.art === "kuenstler" && wurzel.titel.length > 0
+            text: Sprache.t("Beliebt", "Popular")
+            groesse: Optik.gross + 5
+            font.weight: Font.Bold
+        }
+        Column {
+            width: parent.width
+            spacing: 2
+            Repeater {
+                model: wurzel.titel
+                TitelZeile {
+                    required property var modelData
+                    required property int index
+                    width: parent.width
+                    titel: modelData
+                    nummer: wurzel.art === "album" ? (modelData.nr || index + 1) : 0
+                    albumZeigen: wurzel.art !== "album"
+                    onSpielen: Bibliothek.spiele({ titel: wurzel.titel.map(t => t.id), ab: index })
+                    onMenue: (x, y) => Ansicht.titelMenue(this, x, y, modelData, wurzel.art === "liste" ? [null, { symbol: "arrow_upward", text: Sprache.t("Nach oben", "Move up"), aus: index === 0, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, von: index, nach: index - 1 }) }, { symbol: "arrow_downward", text: Sprache.t("Nach unten", "Move down"), aus: index === wurzel.titel.length - 1, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, von: index, nach: index + 1 }) }, { symbol: "remove", text: Sprache.t("Aus der Liste nehmen", "Remove from playlist"), gefahr: true, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, weg: [index] }) }] : [])
+                }
+            }
+        }
+        Schrift {
+            visible: wurzel.art === "kuenstler"
+            text: Sprache.t("Alben", "Albums")
+            groesse: Optik.gross + 5
+            font.weight: Font.Bold
+        }
+        Flow {
+            visible: wurzel.art === "kuenstler"
+            width: parent.width
+            spacing: 16
+            Repeater {
+                model: wurzel.d?.alben_liste ?? []
+                AlbumKachel {
+                    required property var modelData
+                    width: wurzel.schmal ? 130 : 160
+                    album: modelData
+                    onOeffnen: Ansicht.oeffne("album", modelData.id)
+                    onMenue: (x, y) => Ansicht.albumMenue(this, x, y, modelData)
+                }
+            }
+        }
+    }
+}
+}

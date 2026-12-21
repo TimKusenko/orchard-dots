@@ -1,0 +1,29 @@
+# Musik
+
+Programm `orchard-app musik` (Fenster) mit dem Dienst `bin/orchard-musik` (spielt weiter, wenn das Fenster zu ist).
+
+## Quellen
+- **Eigener Server** (Subsonic/OpenSubsonic, z. B. Navidrome): Adresse, Benutzer + Passwort oder API-Schlüssel.
+  „Verbindung prüfen" sagt klar, was nicht stimmt (nicht erreichbar, Passwort falsch, Zertifikat ungültig).
+  Ein selbst signiertes Zertifikat lässt sich bewusst per Fingerabdruck vertrauen. `http://` geht nur mit Warnung.
+- **Dieser Computer**: der Musikordner (`xdg-user-dir MUSIC`, sonst `~/Music`), wird mit `ffprobe` gelesen.
+- **Radio**: beliebige Stream-Adressen.
+
+## Offline
+Album, Künstler, Liste oder Titel „Herunterladen" – mit Fortschritt, Pause und Fortsetzen nach Abbruch.
+Dateien landen unter `<Musikordner>/Orchard Offline/`. Grenze einstellbar (Seite „Offline"), mindestens 2 GB bleiben frei.
+Ohne Netz zeigt die Mediathek nur Heruntergeladenes; Herzen, Sterne und „gehört" werden später nachgeholt.
+
+## Sicherheit
+- Passwörter liegen nur in `orchard-geheim`, nie in Dateien, Argumenten oder Protokollen.
+- mpv bekommt nur lokale Adressen (`127.0.0.1` mit Zufallsschlüssel) über seinen IPC-Socket in `$XDG_RUNTIME_DIR/orchard-musik/` (0700).
+- Weiterleitungen auf einen anderen Rechner bekommen keine Zugangsdaten. Texte vom Server werden nie als Rich Text gezeigt.
+
+## Tasten
+Leertaste Wiedergabe · Strg+←/→ Titel · Strg+↑/↓ Lautstärke · Strg+F Suche · Strg+L Läuft gerade · Esc/Alt+← zurück.
+Medientasten gehen über MPRIS (mpv-mpris).
+
+## Dateien
+`~/.config/orchard/musik.json` (Quellen), Gruppe `musik` in `einstellungen.json`,
+`~/.local/share/orchard/musik/mediathek.db`, `~/.cache/orchard/musik/cover/`, `~/.local/state/orchard/musik.log`.
+Test: `bash tests/musikplayer_test.sh` (eigene Server-Attrappe auf 127.0.0.1).

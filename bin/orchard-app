@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# orchard-app dateien|assistent|infrastruktur|geschaeft|notizen|rechner|monitor|fotos|laden [argument]
+# orchard-app dateien|assistent|infrastruktur|geschaeft|notizen|rechner|monitor|fotos|laden|musik [argument]
 # Öffnet ein Orchard-Programm. Läuft es schon, bekommt es das Argument und kommt nach vorn.
 set -uo pipefail
 case "${1:-}" in
-  dateien | assistent | infrastruktur | geschaeft | notizen | rechner | monitor | fotos | laden) name="$1" ;;
+  dateien | assistent | infrastruktur | geschaeft | notizen | rechner | monitor | fotos | laden | musik) name="$1" ;;
   *)
-    echo "orchard-app dateien|assistent|infrastruktur|geschaeft|notizen|rechner|monitor|fotos|laden [argument]" >&2
+    echo "orchard-app dateien|assistent|infrastruktur|geschaeft|notizen|rechner|monitor|fotos|laden|musik [argument]" >&2
     exit 64
     ;;
 esac
