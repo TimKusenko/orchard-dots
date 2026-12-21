@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Notizen
+Name[en]=Notes
+Comment=Notizen in Markdown
+Exec=orchard-app notizen
+Icon=orchard-notizen
+Categories=Office;Utility;
+StartupWMClass=orchard-notizen

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Fotos
+Name[en]=Photos
+Comment=Bilder ansehen und bearbeiten
+Exec=orchard-app fotos %f
+Icon=orchard-fotos
+Categories=Graphics;Viewer;
+MimeType=image/jpeg;image/png;image/webp;image/gif;image/bmp;image/tiff;image/heif;image/avif;
+StartupWMClass=orchard-fotos

@@ -26,6 +26,8 @@ power-profiles-daemon
 brightnessctl
 playerctl
 # Werkzeuge der Shell
+gdk-pixbuf2
+qt6-imageformats
 cava
 pacman-contrib
 wl-clipboard

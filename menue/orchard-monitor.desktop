@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Monitor
+Comment=Leistung, Programme, Autostart
+Exec=orchard-app monitor
+Icon=orchard-monitor
+Categories=System;Monitor;
+StartupWMClass=orchard-monitor

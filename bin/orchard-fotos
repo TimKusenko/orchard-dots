@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""orchard-fotos <befehl> -
+
+Rechnet für die Fotos-App. Auftrag als JSON auf stdin, Antwort als JSON-Zeilen.
+Bilder lädt gdk-pixbuf (über ctypes, keine Zusatzpakete); es liest auch HEIC, WebP und AVIF.
+Originale werden nie verändert: Bearbeitetes landet immer als neue Datei daneben.
+
+  liste      {ordner, flach?}   alle Bilder mit Aufnahmedatum (EXIF, sonst Änderungszeit)
+  vorschau   (Zeilen: Pfade)    Vorschaubilder im Freedesktop-Zwischenspeicher, neueste Bitte zuerst
+  bearbeite  {pfad, drehen, schnitt:[x,y,b,h] 0…1, hell, kontrast}  → Kopie, gibt pfad zurück
+  zeige      {pfad}             Format, das Qt nicht kann: große PNG-Kopie im Zwischenspeicher
+  papierkorb {pfad}             in den Papierkorb (orchard-dateien)
+"""
+import ctypes as c
+import hashlib
+import json
+import os
+import re
+import select
+import shutil
+import struct
+import subprocess
+import sys
+from datetime import datetime
+from urllib.parse import quote
+
+ENDUNGEN = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".jxl")
+QT_KANN = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".svg")
+DE = os.environ.get("ORCHARD_LANG", "de") == "de"
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def sag(**o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def zwischen():
+    return os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+
+
+# --- gdk-pixbuf -----------------------------------------------------------------------------------
+_pb = None
+
+
+def pb():
+    global _pb
+    if _pb is None:
+        try:
+            L = c.CDLL("libgdk_pixbuf-2.0.so.0")
+            G = c.CDLL("libgobject-2.0.so.0")
+        except OSError:
+            raise Fehler("gdk-pixbuf fehlt (Paket gdk-pixbuf2).", "gdk-pixbuf is missing (package gdk-pixbuf2).")
+        v, i, s = c.c_void_p, c.c_int, c.c_char_p
+        for n, r, a in [
+            ("gdk_pixbuf_new_from_file", v, [s, v]),
+            ("gdk_pixbuf_new_from_file_at_scale", v, [s, i, i, i, v]),
+            ("gdk_pixbuf_apply_embedded_orientation", v, [v]),
+            ("gdk_pixbuf_rotate_simple", v, [v, i]),
+            ("gdk_pixbuf_new_subpixbuf", v, [v, i, i, i, i]),
+            ("gdk_pixbuf_copy", v, [v]),
+            ("gdk_pixbuf_scale_simple", v, [v, i, i, i]),
+            ("gdk_pixbuf_get_width", i, [v]),
+            ("gdk_pixbuf_get_height", i, [v]),
+            ("gdk_pixbuf_get_n_channels", i, [v]),
+            ("gdk_pixbuf_get_has_alpha", i, [v]),
+            ("gdk_pixbuf_get_pixels_with_length", c.POINTER(c.c_ubyte), [v, c.POINTER(c.c_uint)]),
+            ("gdk_pixbuf_savev", i, [v, s, s, c.POINTER(s), c.POINTER(s), v]),
+        ]:
+            f = getattr(L, n)
+            f.restype, f.argtypes = r, a
+        G.g_object_unref.argtypes = [v]
+        _pb = (L, G)
+    return _pb
+
+
+def lade(p, mass=0):
+    L, G = pb()
+    roh = L.gdk_pixbuf_new_from_file_at_scale(p.encode(), mass, mass, 1, None) if mass else None
+    if not roh:
+        # Verkleinert laden klappt nicht mit jedem Lader: dann ganz laden und selbst verkleinern.
+        roh = L.gdk_pixbuf_new_from_file(p.encode(), None)
+        if roh and mass:
+            b, h = L.gdk_pixbuf_get_width(roh), L.gdk_pixbuf_get_height(roh)
+            f = min(1, mass / max(b, h))
+            if f < 1:
+                klein = L.gdk_pixbuf_scale_simple(roh, max(1, round(b * f)), max(1, round(h * f)), 2)
+                G.g_object_unref(roh)
+                roh = klein
+    if not roh:
+        raise Fehler("Dieses Bild lässt sich nicht lesen.", "This image cannot be read.")
+    gedreht = L.gdk_pixbuf_apply_embedded_orientation(roh)
+    G.g_object_unref(roh)
+    return gedreht
+
+
+def speichere(bild, ziel, art, optionen=()):
+    L, G = pb()
+    k = (c.c_char_p * (len(optionen) + 1))(*[o[0].encode() for o in optionen], None)
+    w = (c.c_char_p * (len(optionen) + 1))(*[o[1].encode() for o in optionen], None)
+    teil = os.path.join(os.path.dirname(ziel), ".orchard-teil-" + os.path.basename(ziel))
+    if not L.gdk_pixbuf_savev(bild, teil.encode(), art.encode(), k, w, None):
+        try:
+            os.unlink(teil)
+        except OSError:
+            pass
+        raise Fehler("Das Bild ließ sich nicht speichern.", "The image could not be saved.")
+    return teil
+
+
+# --- Aufnahmedatum aus EXIF (nur JPEG, nur die ersten 128 kB) ---------------------------------------
+def exif_datum(p):
+    try:
+        with open(p, "rb") as f:
+            kopf = f.read(131072)
+    except OSError:
+        return None
+    if kopf[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 4 < len(kopf) and kopf[i] == 0xFF:
+        art, laenge = kopf[i + 1], struct.unpack(">H", kopf[i + 2 : i + 4])[0]
+        if art == 0xE1 and kopf[i + 4 : i + 10] == b"Exif\x00\x00":
+            m = re.search(rb"(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)", kopf[i + 10 : i + 2 + laenge])
+            if m:
+                try:
+                    return int(datetime(*map(int, m.groups())).timestamp())
+                except ValueError:
+                    return None
+            return None
+        if art == 0xDA:
+            break
+        i += 2 + laenge
+    return None
+
+
+def vorschau_pfad(p):
+    uri = "file://" + quote(os.path.abspath(p))
+    return os.path.join(zwischen(), "thumbnails", "large", hashlib.md5(uri.encode()).hexdigest() + ".png"), uri
+
+
+def vorschau_da(p, mtime):
+    v, _ = vorschau_pfad(p)
+    try:
+        return v if os.stat(v).st_mtime >= mtime else ""
+    except OSError:
+        return ""
+
+
+def liste(a):
+    ordner = os.path.expanduser(str(a.get("ordner") or "~/Pictures"))
+    flach = bool(a.get("flach"))
+    speicher = os.path.join(zwischen(), "orchard", "fotos.json")
+    try:
+        with open(speicher, encoding="utf-8") as f:
+            alt = json.load(f)
+    except (OSError, ValueError):
+        alt = {}
+    neu, l = {}, []
+    for oben, unter, dateien in os.walk(ordner):
+        unter[:] = [] if flach else sorted(u for u in unter if not u.startswith("."))
+        for n in dateien:
+            if n.startswith(".") or not n.lower().endswith(ENDUNGEN):
+                continue
+            p = os.path.join(oben, n)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            k = f"{int(st.st_mtime)}:{st.st_size}"
+            d = alt.get(p, [None, None])
+            datum = d[1] if d[0] == k else (exif_datum(p) or int(st.st_mtime))
+            neu[p] = [k, datum]
+            l.append({"p": p, "d": datum, "v": vorschau_da(p, int(st.st_mtime)), "qt": n.lower().endswith(QT_KANN)})
+            if len(l) % 500 == 0:
+                sag(teil=l[-500:])
+    rest = len(l) % 500
+    if rest:
+        sag(teil=l[-rest:])
+    try:
+        os.makedirs(os.path.dirname(speicher), exist_ok=True)
+        with open(speicher + ".neu", "w", encoding="utf-8") as f:
+            json.dump(neu, f)
+        os.replace(speicher + ".neu", speicher)
+    except OSError:
+        pass
+    sag(fertig=True, anzahl=len(l))
+
+
+def mache_vorschau(p):
+    v, uri = vorschau_pfad(p)
+    st = os.stat(p)
+    if vorschau_da(p, int(st.st_mtime)):
+        return v
+    L, G = pb()
+    os.makedirs(os.path.dirname(v), mode=0o700, exist_ok=True)
+    bild = lade(p, 256)
+    try:
+        teil = speichere(bild, v, "png", [("tEXt::Thumb::URI", uri), ("tEXt::Thumb::MTime", str(int(st.st_mtime)))])
+        os.replace(teil, v)
+    finally:
+        G.g_object_unref(bild)
+    return v
+
+
+def vorschau(_):
+    """Läuft, solange die App offen ist. Wer zuletzt fragt (sichtbar), kommt zuerst dran."""
+    warte, gesehen, rest, ende = [], set(), b"", False
+    fd = sys.stdin.fileno()
+    while not ende or warte:
+        bereit = [] if ende else select.select([fd], [], [], 0 if warte else None)[0]
+        if bereit:
+            stueck = os.read(fd, 65536)
+            if not stueck:
+                ende = True
+                rest += b"\n"
+            rest += stueck
+            *zeilen, rest = rest.split(b"\n")
+            for z in zeilen:
+                p = z.decode("utf-8", "surrogateescape")
+                if p and p not in gesehen:
+                    gesehen.add(p)
+                    warte.append(p)
+            continue
+        p = warte.pop()
+        try:
+            sag(p=p, v=mache_vorschau(p))
+        except (Fehler, OSError):
+            sag(p=p, v="", kaputt=True)
+
+
+def freier_name(p, zusatz, endung):
+    stamm = os.path.splitext(os.path.basename(p))[0]
+    for i in range(1, 1000):
+        z = os.path.join(os.path.dirname(p), f"{stamm} ({zusatz}{' ' + str(i) if i > 1 else ''}){endung}")
+        if not os.path.lexists(z):
+            return z
+    raise Fehler("Kein freier Name gefunden.", "No free name found.")
+
+
+def bearbeite(a):
+    p = os.path.abspath(str(a.get("pfad") or ""))
+    if not os.path.isfile(p):
+        raise Fehler("Das Bild gibt es nicht mehr.", "The image no longer exists.")
+    L, G = pb()
+    bild = lade(p)
+    weg = [bild]
+    try:
+        drehen = int(a.get("drehen") or 0) % 360
+        if drehen:
+            # gdk dreht gegen den Uhrzeigersinn
+            neu = L.gdk_pixbuf_rotate_simple(bild, {90: 270, 180: 180, 270: 90}[drehen])
+            weg.append(neu)
+            bild = neu
+        s = a.get("schnitt")
+        if s and len(s) == 4:
+            b, h = L.gdk_pixbuf_get_width(bild), L.gdk_pixbuf_get_height(bild)
+            x0, y0 = max(0, min(b - 1, round(s[0] * b))), max(0, min(h - 1, round(s[1] * h)))
+            bb, hh = max(1, min(b - x0, round(s[2] * b))), max(1, min(h - y0, round(s[3] * h)))
+            if (bb, hh) != (b, h):
+                teil = L.gdk_pixbuf_new_subpixbuf(bild, x0, y0, bb, hh)
+                weg.append(teil)
+                neu = L.gdk_pixbuf_copy(teil)
+                weg.append(neu)
+                bild = neu
+        hell, kontrast = float(a.get("hell") or 0), float(a.get("kontrast") or 0)
+        if hell or kontrast:
+            neu = L.gdk_pixbuf_copy(bild)
+            weg.append(neu)
+            bild = neu
+            farben(bild, hell, kontrast)
+        endung = ".png" if p.lower().endswith((".png", ".gif", ".webp")) and L.gdk_pixbuf_get_has_alpha(bild) else ".jpg"
+        ziel = freier_name(p, "bearbeitet" if DE else "edited", endung)
+        teil = speichere(bild, ziel, "png" if endung == ".png" else "jpeg", [] if endung == ".png" else [("quality", "93")])
+        try:
+            os.link(teil, ziel)  # scheitert, statt etwas zu ersetzen
+        finally:
+            os.unlink(teil)
+        sag(pfad=ziel)
+    finally:
+        for x in reversed(weg):
+            G.g_object_unref(x)
+
+
+def tabelle(hell, kontrast):
+    """Wie die Vorschau (MultiEffect): erst Helligkeit addieren, dann Kontrast um die Mitte."""
+    k = 1 + kontrast if kontrast <= 0 else 1 / max(0.05, 1 - kontrast)
+    return bytes(max(0, min(255, round(((i / 255 + hell) - 0.5) * k * 255 + 127.5))) for i in range(256))
+
+
+def farben(bild, hell, kontrast):
+    L, _ = pb()
+    n = c.c_uint()
+    zeiger = L.gdk_pixbuf_get_pixels_with_length(bild, c.byref(n))
+    puffer = (c.c_ubyte * n.value).from_address(c.addressof(zeiger.contents))
+    roh = bytes(puffer)
+    neu = bytearray(roh.translate(tabelle(hell, kontrast)))
+    if L.gdk_pixbuf_get_has_alpha(bild) and L.gdk_pixbuf_get_n_channels(bild) == 4:
+        # Durchsichtigkeit bleibt; Zeilenenden-Polster sind egal
+        neu[3::4] = roh[3::4]
+    c.memmove(puffer, bytes(neu), n.value)
+
+
+def zeige(a):
+    p = os.path.abspath(str(a.get("pfad") or ""))
+    st = os.stat(p)
+    h = hashlib.md5(f"{p}:{int(st.st_mtime)}:{st.st_size}".encode()).hexdigest()
+    ziel = os.path.join(zwischen(), "orchard", "fotos", h + ".png")
+    if not os.path.exists(ziel):
+        L, G = pb()
+        os.makedirs(os.path.dirname(ziel), exist_ok=True)
+        bild = lade(p, 3000)
+        try:
+            os.replace(speichere(bild, ziel, "png"), ziel)
+        finally:
+            G.g_object_unref(bild)
+    sag(pfad=ziel)
+
+
+def papierkorb(a):
+    p = os.path.abspath(str(a.get("pfad") or ""))
+    helfer = shutil.which("orchard-dateien")
+    if not helfer:
+        raise Fehler("orchard-dateien fehlt, deshalb nichts gelöscht.", "orchard-dateien is missing, so nothing was deleted.")
+    r = subprocess.run([helfer, "papierkorb", "-"], input=json.dumps({"pfade": [p]}).encode(), capture_output=True, timeout=60)
+    for z in r.stdout.decode("utf-8", "replace").splitlines():
+        try:
+            o = json.loads(z)
+        except ValueError:
+            continue
+        if "fehler" in o:
+            raise Fehler(o["fehler"], o.get("error", o["fehler"]))
+    if r.returncode != 0 or os.path.lexists(p):
+        raise Fehler("Das Bild ließ sich nicht in den Papierkorb legen.", "The image could not be moved to the trash.")
+    sag(ok=True)
+
+
+BEFEHLE = {"liste": liste, "vorschau": vorschau, "bearbeite": bearbeite, "zeige": zeige, "papierkorb": papierkorb}
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in BEFEHLE or sys.argv[2] != "-":
+        print("orchard-fotos " + "|".join(BEFEHLE) + " -", file=sys.stderr)
+        return 64
+    try:
+        if sys.argv[1] == "vorschau":
+            vorschau({})
+            return 0
+        a = json.loads(sys.stdin.buffer.read() or b"{}")
+        if not isinstance(a, dict):
+            raise ValueError
+        BEFEHLE[sys.argv[1]](a)
+        return 0
+    except Fehler as e:
+        sag(fehler=e.de, error=e.en)
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+    except OSError as e:
+        sag(fehler=f"Das ging nicht: {e.strerror or e}", error=f"That did not work: {e.strerror or e}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

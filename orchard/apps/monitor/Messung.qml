@@ -1,0 +1,201 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.dienste
+
+// Was System.qml nicht hat: jeder Kern, Speicher genauer, alle Platten, Programme als Gruppen.
+// Gemessen wird im Takt von System und nur, solange das Fenster zu sehen ist.
+Scope {
+    id: wurzel
+
+    property bool sichtbar: true
+    property bool programmeZeigen: false
+    readonly property int laenge: 60
+
+    property var kerne: [] // je Kern 0…1
+    property var _kerne: []
+    property var ramVerlauf: []
+    property var tempVerlauf: []
+    property real cacheGb: 0
+    property real swapGb: 0
+    property real swapGesamtGb: 0
+    property var platten: [] // [{ ort, geraet, art, groesse, frei }]
+    property real lesen: 0 // Byte je Sekunde, alle Platten
+    property real schreiben: 0
+    property var ioVerlauf: []
+    property var _io: null
+    property var gruppen: [] // [{ schluessel, name, cpu, ram, prozesse: [{ pid, start, name, cpu, ram }], eigen }]
+    property var _ticks: null
+
+    Component.onCompleted: {
+        System.takt = 2000;
+        System.gebraucht++;
+    }
+    Component.onDestruction: System.gebraucht--
+
+    Connections {
+        target: System
+        function onVerlaufChanged() {
+            if (!wurzel.sichtbar)
+                return;
+            stat.reload();
+            speicher.reload();
+            io.reload();
+            if (wurzel.programmeZeigen)
+                laeufer.running = true;
+            wurzel.ramVerlauf = wurzel.ramVerlauf.concat([System.ram]).slice(-wurzel.laenge);
+            if (System.temperatur > 0)
+                wurzel.tempVerlauf = wurzel.tempVerlauf.concat([System.temperatur]).slice(-wurzel.laenge);
+        }
+    }
+    onSichtbarChanged: if (sichtbar)
+        df.running = true
+    Timer {
+        interval: 30000
+        running: wurzel.sichtbar
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: df.running = true
+    }
+
+    component Leser: FileView {
+        printErrors: false
+    }
+    Leser {
+        id: stat
+        path: "/proc/stat"
+        onLoaded: {
+            const neu = [], l = [];
+            for (const z of text().split("\n")) {
+                if (!/^cpu\d/.test(z))
+                    continue;
+                const w = z.trim().split(/\s+/).slice(1, 9).map(Number);
+                neu.push({ alle: w.reduce((a, b) => a + b, 0), ruhe: w[3] + w[4] });
+            }
+            const v = wurzel._kerne;
+            for (let i = 0; i < neu.length; i++)
+                l.push(v[i] && neu[i].alle > v[i].alle ? Math.max(0, Math.min(1, 1 - (neu[i].ruhe - v[i].ruhe) / (neu[i].alle - v[i].alle))) : 0);
+            wurzel._kerne = neu;
+            if (v.length > 0)
+                wurzel.kerne = l;
+        }
+    }
+    Leser {
+        id: speicher
+        path: "/proc/meminfo"
+        onLoaded: {
+            const hole = n => Number((new RegExp("^" + n + ":\\s+(\\d+)", "m").exec(text()) || [0, 0])[1]) / 1048576;
+            wurzel.cacheGb = hole("Cached") + hole("Buffers");
+            wurzel.swapGesamtGb = hole("SwapTotal");
+            wurzel.swapGb = wurzel.swapGesamtGb - hole("SwapFree");
+        }
+    }
+    Leser {
+        id: io
+        path: "/proc/diskstats"
+        onLoaded: {
+            let r = 0, s = 0;
+            // Nur ganze Laufwerke, sonst zählten Teile doppelt.
+            for (const z of text().split("\n")) {
+                const w = z.trim().split(/\s+/);
+                if (w.length < 10 || !/^(sd[a-z]+|vd[a-z]+|hd[a-z]+|nvme\d+n\d+|mmcblk\d+)$/.test(w[2]))
+                    continue;
+                r += Number(w[5]) * 512;
+                s += Number(w[9]) * 512;
+            }
+            const v = wurzel._io, t = Date.now();
+            wurzel._io = { r: r, s: s, t: t };
+            if (!v || t - v.t < 300)
+                return;
+            wurzel.lesen = Math.max(0, (r - v.r) * 1000 / (t - v.t));
+            wurzel.schreiben = Math.max(0, (s - v.s) * 1000 / (t - v.t));
+            wurzel.ioVerlauf = wurzel.ioVerlauf.concat([[wurzel.lesen, wurzel.schreiben]]).slice(-wurzel.laenge);
+        }
+    }
+    Process {
+        id: df
+        command: ["timeout", "5", "df", "-B1", "-l", "--output=source,fstype,size,avail,target", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs", "-x", "squashfs", "-x", "overlay", "-x", "ramfs"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const l = [], gesehen = {};
+                for (const z of text.trim().split("\n").slice(1)) {
+                    const w = z.trim().split(/\s+/);
+                    if (w.length < 5 || !(Number(w[2]) > 0) || gesehen[w[0]] || w[4].startsWith("/boot") && Number(w[2]) < 2e9)
+                        continue;
+                    gesehen[w[0]] = true; // Btrfs zeigt dasselbe Gerät mehrfach
+                    l.push({ geraet: w[0], art: w[1], groesse: Number(w[2]), frei: Number(w[3]), ort: w.slice(4).join(" ") });
+                }
+                wurzel.platten = l;
+            }
+        }
+    }
+
+    // Programme: jeder Prozess gehört zu seinem obersten Vorfahren, der noch kein Rahmen ist
+    // (Terminal, Shell, Oberfläche). So stehen alle Teile eines Browsers in einer Zeile.
+    readonly property var rahmen: ["systemd", "Hyprland", "sway", "qs", "quickshell", "kitty", "foot", "alacritty", "wezterm-gui", "bash", "zsh", "fish", "sh", "dash", "login", "greetd", "sudo", "su", "tmux: server", "dbus-broker", "dbus-daemon", "uwsm", "orchard-start", "orchard-app", "setsid"]
+    Process {
+        id: laeufer
+        command: ["sh", "-c", "find /proc -maxdepth 1 -name '[0-9]*' -user \"$(id -u)\" -printf '%f '; echo; head -n1 /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; echo ===; grep -s '^RssAnon' /proc/[0-9]*/status"]
+        stdout: StdioCollector {
+            onStreamFinished: wurzel._werte(text)
+        }
+    }
+    function _werte(text) {
+        const [oben, unten] = text.split("\n===\n");
+        const z = oben.split("\n");
+        if (z.length < 3)
+            return;
+        const eigene = new Set(z[0].trim().split(" "));
+        const alle = z[1].trim().split(/\s+/).slice(1, 9).reduce((a, b) => a + Number(b), 0);
+        const ram = {};
+        for (const r of (unten || "").split("\n")) {
+            const m = /^\/proc\/(\d+)\/status:RssAnon:\s+(\d+)/.exec(r);
+            if (m)
+                ram[m[1]] = Number(m[2]) * 1024;
+        }
+        const p = {}, jetzt = {}, v = _ticks;
+        for (let i = 2; i < z.length; i++) {
+            const a = z[i].indexOf("("), b = z[i].lastIndexOf(")");
+            if (a < 1 || b < a)
+                continue;
+            const pid = z[i].slice(0, a - 1), f = z[i].slice(b + 2).split(" ");
+            if (f[1] === "2" || pid === "2")
+                continue; // Kernel
+            const s = pid + ":" + f[19], t = Number(f[11]) + Number(f[12]);
+            jetzt[s] = t;
+            p[pid] = { pid: Number(pid), start: f[19], name: z[i].slice(a + 1, b), eltern: f[1], cpu: v ? Math.max(0, t - (v.t[s] ?? t)) / Math.max(1, alle - v.alle) : 0, ram: ram[pid] ?? 0, mein: eigene.has(pid) };
+        }
+        _ticks = { alle: alle, t: jetzt };
+        if (!v)
+            return Qt.callLater(() => laeufer.running = true); // gleich die zweite Messung
+        const g = {};
+        for (const k in p) {
+            const x = p[k];
+            if (!x.mein)
+                continue;
+            let w = x;
+            for (let n = 0; n < 64; n++) {
+                const e = p[w.eltern];
+                if (!e || !e.mein || e.pid === 1 || rahmen.indexOf(e.name) >= 0)
+                    break;
+                w = e;
+            }
+            const schluessel = w.name;
+            g[schluessel] = g[schluessel] ?? { schluessel: schluessel, name: w.name, cpu: 0, ram: 0, prozesse: [] };
+            g[schluessel].cpu += x.cpu;
+            g[schluessel].ram += x.ram;
+            g[schluessel].prozesse.push({ pid: x.pid, start: x.start, name: x.name, cpu: x.cpu, ram: x.ram, eigen: System.unantastbar.indexOf(x.name) < 0 });
+        }
+        const l = Object.values(g);
+        for (const x of l) {
+            x.prozesse.sort((a, b) => b.cpu - a.cpu || b.ram - a.ram);
+            x.eigen = System.unantastbar.indexOf(x.name) < 0 && ["sway", "systemd", "login", "greetd", "sudo", "su"].indexOf(x.name) < 0;
+        }
+        gruppen = l;
+    }
+    function beende(gruppe, hart) {
+        for (const p of gruppe.prozesse)
+            if (p.eigen)
+                Quickshell.execDetached(["sh", "-c", "s=$(sed 's/^.*) //' \"/proc/$1/stat\" | cut -d' ' -f20) && [ \"$s\" = \"$2\" ] && kill -" + (hart ? "KILL" : "TERM") + " \"$1\"", "sh", String(p.pid), String(p.start)]);
+    }
+}

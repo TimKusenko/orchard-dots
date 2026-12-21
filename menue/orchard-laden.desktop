@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Programme holen
+Name[en]=Get programs
+Exec=orchard-app laden
+Icon=orchard-laden
+Categories=System;PackageManager;
+StartupWMClass=orchard-laden

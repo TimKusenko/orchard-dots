@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""orchard-notizen <befehl> -
+
+Hilft der Notizen-App: Auftrag als JSON auf stdin, Antwort als JSON-Zeilen auf stdout.
+Notizen sind gewöhnliche .md-Dateien in einem Ordner (auch ein Obsidian-Ordner). Hier wird
+nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atomar.
+
+  liste      {ordner}                  alle Notizen mit Titel, Anfang, Zeit
+  suche      {ordner, text}            Notizen, in denen der Text vorkommt
+  neu        {ordner, unter?, titel?}  leere Notiz mit freiem Namen anlegen
+  benenne    {ordner, pfad, titel}     Datei umbenennen, nie überschreiben
+  sichere    {ordner, pfad, text}      Text als Kopie neben die Notiz legen (Konflikt)
+  papierkorb {ordner, pfad}            in den Papierkorb (orchard-dateien), sonst nichts
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+DE = os.environ.get("ORCHARD_LANG", "de") == "de"
+ENDUNGEN = (".md", ".markdown")
+AUSLASSEN = {".obsidian", ".trash", ".git", ".stfolder", "node_modules"}
+GRENZE = 20000  # so viele Notizen höchstens
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def sag(**o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def wurzel(a):
+    o = os.path.expanduser(str(a.get("ordner") or "~/Documents/Notizen"))
+    if not os.path.isabs(o):
+        raise Fehler("Der Notizordner muss ein voller Pfad sein.", "The notes folder must be a full path.")
+    return os.path.realpath(o)
+
+
+def innen(w, rel):
+    """Pfad innerhalb des Notizordners; alles, was hinausführt, ist ein Fehler."""
+    rel = str(rel or "")
+    p = os.path.realpath(os.path.join(w, rel))
+    if p != w and not p.startswith(w + os.sep):
+        raise Fehler("Dieser Pfad liegt nicht im Notizordner.", "This path is not inside the notes folder.")
+    return p
+
+
+def ist_notiz(n):
+    return n.lower().endswith(ENDUNGEN) and not n.startswith(".")
+
+
+def notizen(w):
+    for oben, ordner, dateien in os.walk(w):
+        ordner[:] = sorted(o for o in ordner if o not in AUSLASSEN and not o.startswith("."))
+        for n in dateien:
+            if ist_notiz(n):
+                yield os.path.join(oben, n)
+
+
+def anfang(text):
+    """Die ersten Worte ohne Markdown-Zeichen, für die Liste."""
+    text = re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.S)  # Kopfdaten
+    zeilen = []
+    for z in text.splitlines():
+        z = z.strip()
+        if not z or re.match(r"^(#{1,6}\s|```|~~~|---+$|\|)", z):
+            continue
+        z = re.sub(r"^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?", "", z)
+        z = re.sub(r"^>\s?", "", z)
+        z = re.sub(r"!?\[\[([^\]|]*)\|?([^\]]*)\]\]", lambda m: m.group(2) or m.group(1), z)
+        z = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", z)
+        z = re.sub(r"[*_~`]", "", z)
+        zeilen.append(z)
+        if sum(len(x) for x in zeilen) > 180:
+            break
+    return " ".join(zeilen)[:200]
+
+
+def aufgaben(text):
+    offen = len(re.findall(r"^\s*[-*+]\s+\[ \]", text, re.M))
+    fertig = len(re.findall(r"^\s*[-*+]\s+\[[xX]\]", text, re.M))
+    return offen, fertig
+
+
+def lies(p, groesse=65536):
+    with open(p, "rb") as f:
+        return f.read(groesse).decode("utf-8", "replace")
+
+
+def eintrag(w, p):
+    st = os.stat(p)
+    text = lies(p)
+    offen, fertig = aufgaben(text)
+    rel = os.path.relpath(p, w)
+    return {"pfad": rel, "titel": os.path.splitext(os.path.basename(p))[0], "ordner": os.path.dirname(rel), "anfang": anfang(text), "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig}
+
+
+def liste(a):
+    w = wurzel(a)
+    if not os.path.isdir(w):
+        sag(fertig=True, fehlt=True, anzahl=0)
+        return
+    l = []
+    for i, p in enumerate(notizen(w)):
+        if i >= GRENZE:
+            break
+        try:
+            l.append(eintrag(w, p))
+        except OSError:
+            continue
+    ordner = sorted({e["ordner"] for e in l if e["ordner"]} | {os.path.relpath(os.path.join(o, n), w) for o, ns, _ in [next(os.walk(w))] for n in ns if n not in AUSLASSEN and not n.startswith(".")})
+    for i in range(0, len(l), 400):
+        sag(teil=l[i : i + 400])
+    sag(fertig=True, anzahl=len(l), ordner=ordner)
+
+
+def suche(a):
+    w = wurzel(a)
+    frage = str(a.get("text") or "").strip().lower()
+    if not frage or not os.path.isdir(w):
+        sag(treffer=[])
+        return
+    worte = frage.split()
+    treffer = []
+    for p in notizen(w):
+        try:
+            text = lies(p, 2_000_000)
+        except OSError:
+            continue
+        klein = (os.path.basename(p) + "\n" + text).lower()
+        if all(x in klein for x in worte):
+            i = klein.find(worte[0]) - len(os.path.basename(p)) - 1
+            stelle = text[max(0, i - 40) : i + 120].replace("\n", " ").strip() if i >= 0 else ""
+            treffer.append({"pfad": os.path.relpath(p, w), "stelle": stelle})
+        if len(treffer) >= 500:
+            break
+    sag(treffer=treffer)
+
+
+def sauberer_name(titel):
+    t = re.sub(r'[\\/:*?"<>|#^\[\]\x00-\x1f]', " ", str(titel or "")).strip(" .")
+    t = re.sub(r"\s+", " ", t)[:120]
+    return t
+
+
+def freier_pfad(ordner, stamm, endung=".md"):
+    for i in range(1, 1000):
+        n = stamm + (f" {i}" if i > 1 else "") + endung
+        p = os.path.join(ordner, n)
+        if not os.path.lexists(p):
+            return p
+    raise Fehler("Kein freier Name gefunden.", "No free name found.")
+
+
+def neu_anlegen(p, inhalt):
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)  # nie etwas überschreiben
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(inhalt)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def neu(a):
+    w = wurzel(a)
+    ordner = innen(w, a.get("unter") or "")
+    os.makedirs(ordner, exist_ok=True)
+    stamm = sauberer_name(a.get("titel")) or ("Neue Notiz" if DE else "New note")
+    for _ in range(5):
+        p = freier_pfad(ordner, stamm)
+        try:
+            neu_anlegen(p, "")
+            break
+        except FileExistsError:
+            continue
+    sag(pfad=os.path.relpath(p, w))
+
+
+def benenne(a):
+    w = wurzel(a)
+    alt = innen(w, a.get("pfad"))
+    if not os.path.isfile(alt):
+        raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+    stamm = sauberer_name(a.get("titel"))
+    if not stamm:
+        raise Fehler("Der Name ist leer.", "The name is empty.")
+    endung = os.path.splitext(alt)[1] or ".md"
+    if os.path.splitext(os.path.basename(alt))[0] == stamm:
+        sag(pfad=os.path.relpath(alt, w))
+        return
+    ziel = os.path.join(os.path.dirname(alt), stamm + endung)
+    if os.path.lexists(ziel) and os.path.normcase(ziel) != os.path.normcase(alt):
+        ziel = freier_pfad(os.path.dirname(alt), stamm, endung)
+    # link statt rename: scheitert, wenn das Ziel inzwischen da ist, statt es zu ersetzen.
+    try:
+        os.link(alt, ziel)
+        os.unlink(alt)
+    except OSError:
+        if os.path.lexists(ziel):
+            raise Fehler("Eine Notiz mit diesem Namen gibt es schon.", "A note with this name already exists.")
+        os.rename(alt, ziel)
+    sag(pfad=os.path.relpath(ziel, w))
+
+
+def sichere(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    stamm = os.path.splitext(os.path.basename(p))[0]
+    zusatz = time.strftime("%Y-%m-%d %H-%M")
+    ziel = freier_pfad(os.path.dirname(p), f"{stamm} ({'Konflikt' if DE else 'conflict'} {zusatz})")
+    neu_anlegen(ziel, str(a.get("text") or ""))
+    sag(pfad=os.path.relpath(ziel, w))
+
+
+def papierkorb(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    if p == w or not os.path.isfile(p):
+        raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+    helfer = shutil.which("orchard-dateien")
+    if not helfer:
+        raise Fehler("orchard-dateien fehlt, deshalb nichts gelöscht.", "orchard-dateien is missing, so nothing was deleted.")
+    r = subprocess.run([helfer, "papierkorb", "-"], input=json.dumps({"pfade": [p]}).encode(), capture_output=True, timeout=60)
+    for z in r.stdout.decode("utf-8", "replace").splitlines():
+        try:
+            o = json.loads(z)
+        except ValueError:
+            continue
+        if "fehler" in o:
+            raise Fehler(o["fehler"], o.get("error", o["fehler"]))
+    if r.returncode != 0 or os.path.lexists(p):
+        raise Fehler("Die Notiz ließ sich nicht in den Papierkorb legen.", "The note could not be moved to the trash.")
+    sag(ok=True)
+
+
+BEFEHLE = {"liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb}
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in BEFEHLE or sys.argv[2] != "-":
+        print("orchard-notizen " + "|".join(BEFEHLE) + " -", file=sys.stderr)
+        return 64
+    try:
+        a = json.loads(sys.stdin.buffer.read() or b"{}")
+        if not isinstance(a, dict):
+            raise ValueError
+        BEFEHLE[sys.argv[1]](a)
+        return 0
+    except Fehler as e:
+        sag(fehler=e.de, error=e.en)
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+    except OSError as e:
+        sag(fehler=f"Das ging nicht: {e.strerror or e}", error=f"That did not work: {e.strerror or e}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

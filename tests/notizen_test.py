@@ -1,0 +1,92 @@
+"""Prüft bin/orchard-notizen in Temp-Ordnern: Liste, Suche, Anlegen, Umbenennen, Konfliktkopie, Grenzen."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HELFER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "orchard-notizen")
+
+
+def rufe(befehl, auftrag):
+    r = subprocess.run([sys.executable, HELFER, befehl, "-"], input=json.dumps(auftrag), capture_output=True, text=True, env=dict(os.environ, ORCHARD_LANG="de"))
+    return r.returncode, [json.loads(z) for z in r.stdout.splitlines() if z.strip()]
+
+
+class Notizen(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.w = os.path.join(self.tmp.name, "Notizen")
+        os.makedirs(os.path.join(self.w, "Arbeit"))
+        os.makedirs(os.path.join(self.w, ".obsidian"))
+        self.schreib("Einkauf.md", "# Einkauf\n\n- [ ] Milch\n- [x] Brot\n")
+        self.schreib("Arbeit/Plan.md", "Ein Plan mit Kaffee\n")
+        self.schreib(".obsidian/app.json", "{}")
+        self.schreib(".obsidian/geheim.md", "nicht zeigen")
+        self.a = {"ordner": self.w}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def schreib(self, rel, text):
+        with open(os.path.join(self.w, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_liste(self):
+        code, z = rufe("liste", self.a)
+        self.assertEqual(code, 0)
+        alle = [e for o in z if "teil" in o for e in o["teil"]]
+        self.assertEqual(sorted(e["pfad"] for e in alle), ["Arbeit/Plan.md", "Einkauf.md"])
+        ein = next(e for e in alle if e["pfad"] == "Einkauf.md")
+        self.assertEqual((ein["offen"], ein["fertig"]), (1, 1))
+        self.assertEqual(z[-1]["anzahl"], 2)
+
+    def test_fehlender_ordner(self):
+        code, z = rufe("liste", {"ordner": os.path.join(self.tmp.name, "gibtsnicht")})
+        self.assertEqual(code, 0)
+        self.assertTrue(z[-1].get("fehlt"))
+
+    def test_suche(self):
+        _, z = rufe("suche", dict(self.a, text="kaffee plan"))
+        self.assertEqual([t["pfad"] for t in z[0]["treffer"]], ["Arbeit/Plan.md"])
+
+    def test_neu_ueberschreibt_nie(self):
+        _, z1 = rufe("neu", dict(self.a, titel="Idee"))
+        _, z2 = rufe("neu", dict(self.a, titel="Idee"))
+        self.assertEqual(z1[0]["pfad"], "Idee.md")
+        self.assertEqual(z2[0]["pfad"], "Idee 2.md")
+
+    def test_benennen(self):
+        code, z = rufe("benenne", dict(self.a, pfad="Einkauf.md", titel="Plan B"))
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(os.path.join(self.w, "Plan B.md")))
+        self.assertFalse(os.path.exists(os.path.join(self.w, "Einkauf.md")))
+        # Ziel vorhanden: freier Name statt Überschreiben
+        self.schreib("Ziel.md", "bleibt")
+        _, z = rufe("benenne", dict(self.a, pfad="Plan B.md", titel="Ziel"))
+        self.assertNotEqual(z[0].get("pfad"), "Ziel.md")
+        with open(os.path.join(self.w, "Ziel.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "bleibt")
+
+    def test_konfliktkopie(self):
+        _, z = rufe("sichere", dict(self.a, pfad="Einkauf.md", text="meine Fassung"))
+        self.assertIn("Konflikt", z[0]["pfad"])
+        with open(os.path.join(self.w, z[0]["pfad"]), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "meine Fassung")
+
+    def test_nichts_ausserhalb(self):
+        for befehl, extra in [("benenne", {"pfad": "../x.md", "titel": "y"}), ("neu", {"unter": "../draussen"}), ("sichere", {"pfad": "../../etc/passwd", "text": ""})]:
+            code, z = rufe(befehl, dict(self.a, **extra))
+            self.assertEqual(code, 1, befehl)
+            self.assertIn("fehler", z[0])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "draussen")))
+
+    def test_relativer_ordner(self):
+        code, z = rufe("liste", {"ordner": "Notizen"})
+        self.assertEqual(code, 1)
+        self.assertIn("voller Pfad", z[0]["fehler"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

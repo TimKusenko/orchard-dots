@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""orchard-laden – Programme holen.
+
+Für die App (Auftrag als JSON auf stdin, Antwort als JSON-Zeilen):
+  orchard-laden start -        Themen aus packages/apps.txt, was installiert ist, welche Helfer da sind
+  orchard-laden suche -        {text}            Arch-Pakete (pacman -Ss) und Flatpak, falls da
+  orchard-laden details -      {quelle, paket}   Beschreibung, Version, Größe, Quelle
+  orchard-laden installiert -                    selbst installierte Pakete
+
+Im Terminal (sichtbar, mit sudo-Frage, ohne --noconfirm):
+  orchard-laden tun installiere|entferne repo|aur|flatpak <paket>
+
+Paketnamen werden streng geprüft und nie an eine Shell gegeben. AUR nur über yay/paru, nie mit sudo.
+Pakete, die Orchard selbst braucht (packages/pacman.txt), lassen sich hier nicht entfernen.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+DE = os.environ.get("ORCHARD_LANG", "de") == "de"
+NAME = re.compile(r"^[a-z0-9@_+][a-z0-9@._+-]{0,127}$")
+FLATPAK = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$")
+QUELLEN = ("repo", "aur", "flatpak")
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def t(de, en):
+    return de if DE else en
+
+
+def sag(**o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def gueltig(quelle, paket):
+    if quelle not in QUELLEN:
+        raise Fehler("Unbekannte Quelle.", "Unknown source.")
+    if not isinstance(paket, str) or not (FLATPAK if quelle == "flatpak" else NAME).match(paket):
+        raise Fehler("Ungültiger Paketname.", "Invalid package name.")
+    return paket
+
+
+def repo_ordner():
+    if os.environ.get("ORCHARD_REPO"):
+        return os.environ["ORCHARD_REPO"]
+    hier = os.path.dirname(os.path.realpath(__file__))
+    if os.path.basename(hier) == "bin" and os.path.isfile(os.path.join(hier, "..", "packages", "apps.txt")):
+        return os.path.dirname(hier)
+    return os.environ.get("ORCHARD_HOME") or os.path.expanduser("~/.local/share/orchard-dots")
+
+
+def zeilen(name):
+    try:
+        with open(os.path.join(repo_ordner(), "packages", name), encoding="utf-8") as f:
+            return [z.strip() for z in f if z.strip() and not z.lstrip().startswith("#")]
+    except OSError:
+        return []
+
+
+def aur_helfer():
+    for h in ("yay", "paru"):
+        if shutil.which(h):
+            return h
+    return ""
+
+
+def lauf(befehl, zeit=60):
+    try:
+        r = subprocess.run(befehl, capture_output=True, text=True, timeout=zeit, env=dict(os.environ, LC_ALL="C"))
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+    return r.returncode, r.stdout
+
+
+def installierte():
+    code, aus = lauf(["pacman", "-Qq"])
+    return set(aus.split()) if code == 0 else set()
+
+
+def flatpaks():
+    if not shutil.which("flatpak"):
+        return set()
+    _, aus = lauf(["flatpak", "list", "--app", "--columns=application"])
+    return set(aus.split())
+
+
+def start(_):
+    da, fl = installierte(), flatpaks()
+    themen = {}
+    for z in zeilen("apps.txt"):
+        teile = z.split("|")
+        if len(teile) != 5 or teile[3] not in ("repo", "aur"):
+            continue
+        thema, kennung, name, quelle, paket = teile
+        if not NAME.match(paket):
+            continue
+        themen.setdefault(thema, []).append({"id": kennung, "name": name, "quelle": quelle, "paket": paket, "da": paket in da})
+    sag(themen=[{"name": k, "apps": v} for k, v in themen.items()], aur=aur_helfer(), flatpak=bool(shutil.which("flatpak")), schutz=zeilen("pacman.txt"), flatpaksDa=sorted(fl))
+
+
+def suche(a):
+    text = str(a.get("text") or "").strip()
+    worte = [w for w in re.split(r"\s+", text) if w]
+    if not worte or len(text) > 80 or not all(re.match(r"^[\w.+@-]+$", w) for w in worte):
+        sag(treffer=[], fertig=True)
+        return
+    l = []
+    code, aus = lauf(["pacman", "-Ss", "--"] + worte)
+    if code == 0:
+        z = aus.splitlines()
+        for i, kopf in enumerate(z):
+            m = re.match(r"^(\S+)/(\S+) (\S+)(.*)$", kopf)
+            if not m:
+                continue
+            beschr = z[i + 1].strip() if i + 1 < len(z) and z[i + 1].startswith(" ") else ""
+            l.append({"quelle": "repo", "repo": m.group(1), "paket": m.group(2), "name": m.group(2), "version": m.group(3), "da": "[installed" in m.group(4), "text": beschr})
+    # Genaue Treffer zuerst, dann solche mit dem Suchwort im Namen
+    w = worte[0].lower()
+    l.sort(key=lambda x: (x["paket"] != w, w not in x["paket"], len(x["paket"])))
+    l = l[:60]
+    if shutil.which("flatpak"):
+        code, aus = lauf(["flatpak", "search", "--columns=application,name,description,version", "--"] + worte, 30)
+        if code == 0:
+            for z in aus.splitlines()[:30]:
+                s = z.split("\t")
+                if len(s) >= 3 and FLATPAK.match(s[0]):
+                    l.append({"quelle": "flatpak", "repo": "flathub", "paket": s[0], "name": s[1], "text": s[2], "version": s[3] if len(s) > 3 else "", "da": s[0] in flatpaks()})
+    sag(treffer=l, fertig=True)
+
+
+def felder(aus):
+    f, letzt = {}, None
+    for z in aus.splitlines():
+        m = re.match(r"^([A-Za-z][A-Za-z ]+?)\s*: (.*)$", z)
+        if m:
+            letzt = m.group(1)
+            f[letzt] = m.group(2).strip()
+        elif letzt and z.startswith(" "):
+            f[letzt] += " " + z.strip()
+    return f
+
+
+def details(a):
+    quelle = str(a.get("quelle") or "repo")
+    paket = gueltig(quelle, a.get("paket"))
+    if quelle == "flatpak":
+        code, aus = lauf(["flatpak", "remote-info", "flathub", paket], 30) if shutil.which("flatpak") else (1, "")
+        f = felder(aus)
+        sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Summary", ""), version=f.get("Version", ""), groesse=f.get("Installed", f.get("Download", "")), url=f.get("Homepage", ""), herkunft="Flathub", da=paket in flatpaks(), gibt=code == 0)
+        return
+    if quelle == "aur":
+        h = aur_helfer()
+        code, aus = lauf([h, "-Si", "--aur", paket] if h == "yay" else [h, "-Si", paket], 60) if h else (1, "")
+        f = felder(aus)
+        sag(paket=paket, quelle=quelle, name=paket, text=f.get("Description", ""), version=f.get("Version", ""), groesse="", url=f.get("URL", ""), herkunft="AUR", da=paket in installierte(), gibt=code == 0, helfer=h)
+        return
+    da = paket in installierte()
+    code, aus = lauf(["pacman", "-Si", "--", paket])
+    if code != 0 and da:
+        code, aus = lauf(["pacman", "-Qi", "--", paket])
+    f = felder(aus)
+    sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Description", ""), version=f.get("Version", ""), groesse=f.get("Installed Size", ""), laden=f.get("Download Size", ""), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), da=da, gibt=code == 0, schutz=paket in zeilen("pacman.txt"))
+
+
+def installiert(_):
+    code, aus = lauf(["pacman", "-Qei"])
+    l = []
+    for block in aus.split("\n\n") if code == 0 else []:
+        f = felder(block)
+        if f.get("Name"):
+            l.append({"quelle": "repo", "paket": f["Name"], "name": f["Name"], "text": f.get("Description", ""), "version": f.get("Version", ""), "da": True})
+    for p in sorted(flatpaks()):
+        l.append({"quelle": "flatpak", "paket": p, "name": p.split(".")[-1], "text": "Flatpak", "version": "", "da": True})
+    sag(treffer=l, fertig=True)
+
+
+def tun(argv):
+    """Läuft im Terminal: zeigt, was passiert, fragt pacman/yay selbst nach."""
+    if len(argv) != 3 or argv[0] not in ("installiere", "entferne"):
+        print("orchard-laden tun installiere|entferne repo|aur|flatpak <paket>", file=sys.stderr)
+        return 64
+    was, quelle, paket = argv
+    try:
+        gueltig(quelle, paket)
+    except Fehler as e:
+        print(t(e.de, e.en), file=sys.stderr)
+        return 2
+    rein = was == "installiere"
+    if not rein and paket in zeilen("pacman.txt"):
+        print(t(f"{paket} braucht Orchard selbst – das wird hier nicht entfernt.", f"Orchard itself needs {paket} – it is not removed here."))
+        return warte(1)
+    if quelle == "repo":
+        befehl = ["sudo", "pacman", "-S", "--needed", "--", paket] if rein else ["sudo", "pacman", "-Rs", "--", paket]
+    elif quelle == "aur":
+        h = aur_helfer()
+        if not h:
+            print(t("Für AUR-Pakete fehlt yay oder paru.", "AUR packages need yay or paru."))
+            return warte(1)
+        print(t("ACHTUNG: AUR-Pakete stammen von Freiwilligen und werden nicht geprüft.\n"
+                "Lies das PKGBUILD, wenn yay/paru es anbietet, bevor du zustimmst.\n",
+                "WARNING: AUR packages come from volunteers and are not reviewed.\n"
+                "Read the PKGBUILD when yay/paru offers it before you agree.\n"))
+        befehl = [h, "-S", "--needed", "--", paket] if rein else [h, "-Rs", "--", paket]
+    else:
+        if not shutil.which("flatpak"):
+            print(t("Flatpak ist nicht installiert.", "Flatpak is not installed."))
+            return warte(1)
+        befehl = ["flatpak", "install", "flathub", paket] if rein else ["flatpak", "uninstall", paket]
+    print("$ " + " ".join(befehl) + "\n", flush=True)
+    try:
+        code = subprocess.call(befehl)
+    except OSError as e:
+        print(e)
+        code = 1
+    print()
+    print(t("Fertig." if code == 0 else f"Nicht geklappt (Code {code}).", "Done." if code == 0 else f"Did not work (code {code})."))
+    return warte(code)
+
+
+def warte(code):
+    try:
+        input(t("Eingabetaste schließt das Fenster … ", "Press Enter to close … "))
+    except EOFError:
+        pass
+    return code
+
+
+BEFEHLE = {"start": start, "suche": suche, "details": details, "installiert": installiert}
+
+
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "tun":
+        return tun(sys.argv[2:])
+    if len(sys.argv) != 3 or sys.argv[1] not in BEFEHLE or sys.argv[2] != "-":
+        print("orchard-laden " + "|".join(BEFEHLE) + " -   |   orchard-laden tun installiere|entferne <quelle> <paket>", file=sys.stderr)
+        return 64
+    try:
+        roh = sys.stdin.read() if not sys.stdin.isatty() else ""
+        a = json.loads(roh or "{}")
+        if not isinstance(a, dict):
+            raise ValueError
+        BEFEHLE[sys.argv[1]](a)
+        return 0
+    except Fehler as e:
+        sag(fehler=e.de, error=e.en)
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

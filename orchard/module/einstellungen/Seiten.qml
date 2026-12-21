@@ -150,7 +150,11 @@ Singleton {
             { w: "programme.an", art: "schalter", de: "Ansicht aller Programme", en: "View of all apps" },
             { w: "programme.groesse", mehr: true, art: "regler", de: "Größe der Felder", en: "Tile size", von: 84, bis: 160, schritt: 4, einheit: "px" },
             { w: "programme.symbolGroesse", mehr: true, art: "regler", de: "Größe der Symbole", en: "Icon size", von: 32, bis: 112, schritt: 4, einheit: "px" },
-            { w: "programme.ansicht", art: "wahl", de: "Blättern", en: "Browsing", werte: [["scrollen", "Scrollen", "Scroll"], ["seiten", "Seiten", "Pages"]] }] },
+            { w: "programme.ansicht", art: "wahl", de: "Blättern", en: "Browsing", werte: [["scrollen", "Scrollen", "Scroll"], ["seiten", "Seiten", "Pages"]] },
+            { art: "gruppe", de: "Ordner der Programme", en: "App folders" },
+            { w: "notizen.ordner", art: "text", de: "Notizordner", en: "Notes folder" },
+            { w: "fotos.ordner", art: "text", de: "Bilderordner für Fotos", en: "Pictures folder for Photos" },
+            { w: "rechner.grad", art: "schalter", de: "Rechner in Grad", en: "Calculator in degrees" }] },
         { id: "klang", symbol: "volume_up", de: "Klänge", en: "Sounds", gruppe: "klang", punkte: [
             { w: "klang.an", art: "schalter", de: "Klänge", en: "Sounds" },
             { w: "klang.art", art: "wahl", de: "Klangfarbe", en: "Sound style", werte: [["holz", "Holz", "Wood"], ["glas", "Glas", "Glass"], ["weich", "Weich", "Soft"]] },

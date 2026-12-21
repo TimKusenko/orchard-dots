@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Rechner
+Name[en]=Calculator
+Exec=orchard-app rechner
+Icon=orchard-rechner
+Categories=Utility;Calculator;
+StartupWMClass=orchard-rechner

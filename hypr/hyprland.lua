@@ -106,6 +106,7 @@ hl.window_rule({ match = { class = ".*" }, suppress_event = "maximize" })
 hl.window_rule({ match = { class = "^$", title = "^$", xwayland = true, float = true, fullscreen = false, pin = false }, no_focus = true })
 hl.window_rule({ match = { title = "^(Picture.in.[Pp]icture|Bild.im.Bild)$" }, float = true, pin = true })
 hl.window_rule({ match = { class = "^org.quickshell$" }, float = true, center = true })
+hl.window_rule({ match = { class = "^orchard-(rechner|laden-terminal)$" }, float = true, center = true })
 
 -- Tasten: Vorgaben aus tasten.json (eine Zeile je Taste), geändert in ~/.config/orchard/tasten.lua.
 local geaendert = lade(orchard .. "/tasten.lua")
