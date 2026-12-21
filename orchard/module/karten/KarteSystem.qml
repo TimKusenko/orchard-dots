@@ -3,9 +3,11 @@ import qs.dienste
 import qs.bausteine
 import qs.module.uebersicht
 
-// Drei Ringe, darunter der Verlauf und das Netz.
+// Drei Ringe, gleich darunter der Prozessor-Verlauf und das Netz. Eigene Höhe: keine leere Fläche.
 Item {
     id: wurzel
+
+    implicitHeight: netz.y + netz.height + 12
     Component.onCompleted: System.gebraucht++
     Component.onDestruction: System.gebraucht--
 
@@ -55,23 +57,17 @@ Item {
         }
     }
     Verlauf {
-        anchors {
-            left: parent.left
-            right: parent.right
-            top: ringe.bottom
-            bottom: netz.top
-            leftMargin: 14
-            rightMargin: 14
-            topMargin: 8
-            bottomMargin: 8
-        }
+        id: kurve
+        x: 14
+        y: ringe.y + ringe.height + 6
+        width: parent.width - 28
+        height: 44
         hoechstens: 1
         reihen: [{ werte: System.verlauf, farbe: Optik.akzent }]
     }
     Item {
         id: netz
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 12
+        y: kurve.y + kurve.height + 6
         x: 14
         width: parent.width - 28
         height: 16

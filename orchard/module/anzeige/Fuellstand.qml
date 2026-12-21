@@ -2,7 +2,8 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Ein Pegel mit Symbol im Knopf, senkrecht oder waagerecht.
+// Ein Pegel, senkrecht oder waagerecht: deutliche Spur, kräftige Füllung in Akzentfarbe,
+// das Symbol sitzt fest am Anfang in der Füllung (wandert nicht mit der Kante).
 Item {
     id: wurzel
 
@@ -23,7 +24,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: wurzel.dick / 2
-        color: Optik.dunkel ? "#24ffffff" : "#1f000000"
+        color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.1)
+        border.width: 1
+        border.color: Optik.kartenLinie
     }
     Rectangle {
         readonly property real lang: wurzel.dick + wurzel.weg * wurzel.gezeigt
@@ -32,22 +35,16 @@ Item {
         anchors.bottom: parent.bottom
         radius: wurzel.dick / 2
         color: Optik.akzent
-        opacity: wurzel.betont ? 1 : 0.55
+        opacity: wurzel.betont ? 1 : 0.5
     }
-    Rectangle {
-        readonly property real rand: 3
-        width: wurzel.dick - 2 * rand
-        height: width
-        radius: width / 2
-        x: wurzel.hoch ? rand : rand + wurzel.weg * wurzel.gezeigt
-        y: wurzel.hoch ? rand + wurzel.weg * (1 - wurzel.gezeigt) : rand
-        color: Optik.dunkel ? "#f7f7fa" : "#ffffff"
-        Symbol {
-            anchors.centerIn: parent
-            name: wurzel.symbol
-            groesse: Math.round(wurzel.dick * 0.5)
-            voll: true
-            color: "#1a1b1f"
-        }
+    Symbol {
+        x: 0
+        y: wurzel.hoch ? parent.height - height : 0
+        width: wurzel.dick
+        height: wurzel.dick
+        name: wurzel.symbol
+        groesse: Math.round(wurzel.dick * 0.5)
+        voll: true
+        color: Optik.aufAkzent
     }
 }

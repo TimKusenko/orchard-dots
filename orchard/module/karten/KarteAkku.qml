@@ -3,29 +3,26 @@ import qs.dienste
 import qs.bausteine
 import qs.module.schnellzugriff
 
-// Akku als Ring, Restzeit, Zustand und Energieprofil.
+// Akku als Ring mit Restzeit und Zustand; ohne Akku nur eine ruhige Zeile „Netzbetrieb“ (kein Ring,
+// der nach voller Ladung aussieht). Darunter das Energieprofil mit beschrifteten Feldern.
 Item {
     id: wurzel
 
-    implicitHeight: Energie.profilDa ? 158 : 112
+    readonly property real kopf: Akku.da ? 112 : 66
+    implicitHeight: kopf + (Energie.profilDa ? 46 : 0)
+
+    // Mit Akku: Ring und Text.
     Ring {
         id: ring
+        visible: Akku.da
         x: 14
         y: 14
         width: 84
         height: 84
         dicke: 8
-        wert: Akku.da ? Akku.stand : 1
+        wert: Akku.stand
         farbe: Akku.knapp ? Optik.warnung : Akku.laedt ? Optik.gut : Optik.akzent
-        Symbol {
-            visible: !Akku.da
-            anchors.centerIn: parent
-            name: "power"
-            groesse: 34
-            voll: true
-        }
         Row {
-            visible: Akku.da
             anchors.centerIn: parent
             Schrift {
                 id: zahl
@@ -42,6 +39,7 @@ Item {
         }
     }
     Column {
+        visible: Akku.da
         anchors {
             left: ring.right
             right: parent.right
@@ -52,7 +50,7 @@ Item {
         spacing: 3
         Schrift {
             width: parent.width
-            text: !Akku.da ? Sprache.t("Netzbetrieb", "Plugged in") : Akku.zustand
+            text: Akku.zustand
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
             maximumLineCount: 2
@@ -60,8 +58,7 @@ Item {
         Schrift {
             width: parent.width
             visible: text !== ""
-            text: !Akku.da ? Sprache.t("Kein Akku in diesem Gerät", "No battery in this device") : Akku.watt > 0.1 ? Akku.watt.toLocaleString(Sprache.gebiet, "f", 1) + " W" : ""
-            wrapMode: Text.Wrap
+            text: Akku.watt > 0.1 ? Akku.watt.toLocaleString(Sprache.gebiet, "f", 1) + " W" : ""
             leise: true
             groesse: Optik.klein
         }
@@ -72,12 +69,25 @@ Item {
             groesse: Optik.klein
         }
     }
+
+    // Ohne Akku: eine Zeile.
+    Kartenkopf {
+        visible: !Akku.da
+        x: 14
+        y: 14
+        width: parent.width - 28
+        symbol: "power"
+        text: Sprache.t("Netzbetrieb", "Mains power")
+        zeile: Sprache.t("Kein Akku eingebaut", "No battery built in")
+        onGewaehlt: Flaechen.oeffne("schnellzugriff", "energie")
+    }
+
     Profile {
         visible: Energie.profilDa
         x: 14
-        y: 108
+        y: wurzel.kopf - 4
         width: parent.width - 28
-        height: 36
+        height: 34
         knapp: true
     }
 }

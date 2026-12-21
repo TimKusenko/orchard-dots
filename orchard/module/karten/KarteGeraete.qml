@@ -10,7 +10,7 @@ Item {
         spacing: 8
         Schrift {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: Geraete.an ? Sprache.t("Noch keine Geräte", "No devices yet") : Sprache.t("Infrastruktur ist aus", "Infrastructure is off")
+            text: Geraete.an ? Sprache.t("Noch keine Geräte", "No devices yet") : Sprache.t("Geräteüberwachung ist aus", "Device monitoring is off")
             leise: true
         }
         Knopf {
