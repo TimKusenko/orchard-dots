@@ -33,7 +33,7 @@ weg_menge() { # weg_menge ziel… → was -Rns entfernen würde
 namen=()
 for a in "${@:2}"; do case "$a" in -* | %n) ;; *) namen+=("$a") ;; esac; done
 case "$1" in
-  -Qq) if [ "${#namen[@]}" -eq 0 ]; then cat "$DB"; else drin "${namen[0]}" "$DB"; fi ;;
+  -Qq) if [ "${#namen[@]}" -eq 0 ]; then cat "$DB"; else drin "${namen[0]}" "$DB" || exit 1; fi ;;
   -Qqo) echo "${2##*/}" ;;
   -Qdtq) while IFS= read -r p; do
     drin "$p" "$DB.abh" || continue

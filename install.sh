@@ -6,9 +6,10 @@
 # von dort neu gestartet) oder direkt aus einem Checkout. Ein zweiter Lauf aktualisiert.
 #
 # Reihenfolge: sichern → Pakete → Dateien bereitlegen → prüfen → umstellen → Login → Bilder.
-# Bis „umstellen“ bleibt der bisherige Desktop unverändert. Jeder Schritt lässt sich wiederholen.
-# Nichts vom Nutzer wird gelöscht: Ersetzte Einstellungen kommen nach
-# ~/.local/share/orchard-dots-backup/alt-<Zeitpunkt>/, uninstall.sh holt sie zurück.
+# Bis „umstellen“ bleiben deine Einstellungen unverändert. Jeder Schritt lässt sich wiederholen.
+# Eine frühere Oberfläche wird beim Umstellen ganz entfernt (bin/orchard-altlasten), Programme bleiben.
+# Eigene Einstellungen, die Orchard ersetzt, kommen nach ~/.local/share/orchard-dots-backup/alt-<Zeitpunkt>/,
+# ~/.config liegt dort zusätzlich komplett als Archiv; uninstall.sh holt die Einstellungen zurück.
 #
 # Umgebung (vor allem für Tests):
 #   ORCHARD_LANG          de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
@@ -136,45 +137,30 @@ while IFS= read -r p; do PAKETE+=("$p"); done < <(sed -e 's/#.*//' -e 's/[[:spac
 FEHLEN=()
 for p in "${PAKETE[@]}"; do da "$p" || FEHLEN+=("$p"); done
 
-# Frühere Desktop-Oberfläche „Caelestia“: Pakete, eigene Dateien (laut ihrer eigenen Liste) und
-# Ordner. Programme, die sie mitgebracht hat (Firefox, Thunar, foot …), bleiben.
-C_LISTE="$HOME/.local/state/caelestia/dots-state.json"
-WEG_PAKETE=()
-for p in caelestia-shell caelestia-shell-git caelestia-cli caelestia-cli-git caelestia-meta caelestia-firefox-theme quickshell-git; do
-  da "$p" && WEG_PAKETE+=("$p")
+# Orchard braucht quickshell und die Symbolschrift aus den Repos. Die -git-Fassungen schließen sie aus;
+# solange die alte Oberfläche noch läuft, werden die neuen nur geladen und erst beim Umstellen getauscht.
+TAUSCH=()
+for p in quickshell ttf-material-symbols-variable; do
+  if da "$p-git"; then TAUSCH+=("$p"); fi
 done
-if [ "${#WEG_PAKETE[@]}" -gt 0 ] || [ -e "$C_LISTE" ]; then
-  # Nur das Aussehen von Caelestia, sonst zu nichts gut.
-  for p in qtengine darkly-bin papirus-folders; do
-    if da "$p" && { [ ! -e "$C_LISTE" ] || grep -q "\"$p\"" "$C_LISTE"; }; then WEG_PAKETE+=("$p"); fi
-  done
-fi
+# Pakete, bei denen pacman gleich selbst fragt, ob es sie ersetzen darf.
+ERSETZT=()
+for p in tlp hyprland-git; do da "$p" && ERSETZT+=("$p"); done
 
-schreib_pfade() { # alle Pfade (relativ zu ~), die zur Seite gelegt werden
+schreib_pfade() { # eigene Einstellungen (relativ zu ~), die zur Seite gelegt werden
   local f
+  # Die alte Oberfläche ist dann schon entfernt (orchard-altlasten); ein Hyprland-Ordner ist jetzt der eigene.
   if [ -e "$KONF/hypr" ] || [ -L "$KONF/hypr" ]; then
     # Schon Orchards eigener Ordner? Dann wird er nur aktualisiert.
     grep -qs '^-- Orchard – Hyprland-Einrichtung' "$KONF/hypr/hyprland.lua" || echo .config/hypr
   fi
-  for f in .config/caelestia .config/quickshell/caelestia .local/state/caelestia .local/share/caelestia .cache/caelestia \
-    .config/qtengine .config/btop/themes/caelestia.theme .local/share/orchard-style \
-    .local/bin/orchard-apps .local/bin/orchard-shell .local/bin/orchard-style .local/bin/orchard-wallpapers; do
+  # Reste einer frühen Orchard-Fassung.
+  for f in .local/share/orchard-style .local/bin/orchard-apps .local/bin/orchard-shell .local/bin/orchard-style .local/bin/orchard-wallpapers; do
     if [ -e "$HOME/$f" ] || [ -L "$HOME/$f" ]; then echo "$f"; fi
   done
-  # gtk.css nur, wenn Caelestia sie erzeugt hat (thunar.css daneben ist ihr Zeichen).
-  for f in gtk-3.0 gtk-4.0; do
-    if [ -e "$KONF/$f/thunar.css" ] && [ -e "$KONF/$f/gtk.css" ]; then printf '.config/%s/gtk.css\n.config/%s/thunar.css\n' "$f" "$f"; fi
-  done
-  if [ -f "$C_LISTE" ] && command -v jq >/dev/null 2>&1; then
-    jq -r '.deployed_files // {} | keys[]' "$C_LISTE" 2>/dev/null | while IFS= read -r f; do
-      case "$f" in
-        "$KONF/hypr/"* | *$'\n'* | *..*) ;; # hypr/ kommt schon als Ganzes
-        "$HOME/"*) if [ -e "$f" ] || [ -L "$f" ]; then echo "${f#"$HOME"/}"; fi ;;
-      esac
-    done
-  fi
   return 0
 }
+altlasten() { python3 "$REPO/bin/orchard-altlasten" "$@"; }
 anmelder() { # der jetzt eingeschaltete Login-Manager, z. B. sddm.service
   local l
   if l="$(readlink "$W/etc/systemd/system/display-manager.service" 2>/dev/null)"; then
@@ -198,16 +184,29 @@ msg "  2. Arch wird aktualisiert (pacman -Syu) und diese Pakete kommen dazu:" " 
 if [ "${#FEHLEN[@]}" -gt 0 ]; then printf '%s\n' "${FEHLEN[*]}" | fold -s -w 72 | sed 's/^/       /'; else msg "       keine, alle schon da" "       none, all here already"; fi
 msg "  3. Orchard wird eingerichtet: ~/.config/quickshell/orchard, ~/.config/hypr, ~/.local/bin/orchard-*" \
   "  3. Orchard is set up: ~/.config/quickshell/orchard, ~/.config/hypr, ~/.local/bin/orchard-*"
+if command -v python3 >/dev/null 2>&1; then
+  reste="$(altlasten zeige 2>/dev/null || true)"
+  case "$reste" in
+    "" | *"nichts mehr da"* | *"Nothing of the old"*) ;;
+    *)
+      msg "     Eine frühere Oberfläche wird ganz entfernt (Programme bleiben):" "     An earlier desktop is removed completely (apps stay):"
+      printf '%s\n' "$reste" | head -24 | sed 's/^/       /'
+      n="$(printf '%s\n' "$reste" | wc -l | tr -d ' ')"
+      [ "$n" -le 24 ] || msg "       … und $((n - 24)) Zeilen mehr (alles: orchard-altlasten zeige)" "       … and $((n - 24)) more lines (all of it: orchard-altlasten zeige)"
+      ;;
+  esac
+else
+  msg "     Reste einer früheren Oberfläche werden beim Umstellen gesucht und entfernt (Programme bleiben)." \
+    "     Leftovers of an earlier desktop are looked for and removed when switching over (apps stay)."
+fi
 zur_seite="$(schreib_pfade)"
 if [ -n "$zur_seite" ]; then
-  msg "     Zur Seite gelegt (nicht gelöscht) wird:" "     Moved aside (not deleted):"
-  printf '%s\n' "$zur_seite" | head -12 | sed 's|^|       ~/|'
-  n="$(printf '%s\n' "$zur_seite" | wc -l | tr -d ' ')"
-  [ "$n" -le 12 ] || msg "       … und $((n - 12)) weitere" "       … and $((n - 12)) more"
+  msg "     Eigene Einstellungen, zur Seite gelegt (nicht gelöscht):" "     Your own settings, moved aside (not deleted):"
+  printf '%s\n' "$zur_seite" | sed 's|^|       ~/|'
 fi
-if [ "${#WEG_PAKETE[@]}" -gt 0 ]; then
-  msg "     Entfernt werden die Pakete: ${WEG_PAKETE[*]}" "     These packages are removed: ${WEG_PAKETE[*]}"
-fi
+for p in ${ERSETZT[@]+"${ERSETZT[@]}"}; do
+  msg "     pacman fragt gleich, ob es $p ersetzen darf – mit j antworten." "     pacman will ask whether it may replace $p – answer y."
+done
 if [ "$LOGIN" -eq 1 ]; then
   dm="$(anmelder)"
   if [ "$dm" = greetd.service ]; then dm=""; fi
@@ -215,6 +214,12 @@ if [ "$LOGIN" -eq 1 ]; then
 fi
 [ "$BILDER" -eq 0 ] || msg "  5. Bildersammlung, 190 MB" "  5. Wallpaper collection, 190 MB"
 msg "Deine Programme, Dateien, Browserdaten und WLAN-Netze bleiben." "Your apps, files, browser data and Wi-Fi networks stay."
+msg "Dauer: etwa 10–30 Minuten, je nach Internet. sudo fragt einmal am Anfang nach deinem Passwort." \
+  "Takes about 10–30 minutes depending on your connection. sudo asks for your password once at the start."
+if command -v lspci >/dev/null 2>&1 && grep -qi nvidia < <(lspci 2>/dev/null); then
+  msg "Hinweis: Nvidia-Grafik erkannt. Orchard ist mit Intel- und AMD-Grafik getestet; mit Nvidia kann der Login schwarz bleiben (dann Strg+Alt+F3)." \
+    "Note: Nvidia graphics found. Orchard is tested with Intel and AMD graphics; with Nvidia the login may stay black (then Ctrl+Alt+F3)."
+fi
 echo
 if [ "$DRY" -eq 1 ]; then
   msg "Probelauf – nichts geändert." "Dry run – nothing changed."
@@ -236,7 +241,33 @@ frage "Loslegen?" "Start?" || {
   exit 0
 }
 
+# Bricht etwas ab (Fehler oder Strg+C), sagt das Skript, wo – ein neuer Lauf macht dort weiter.
+STUFE="" probe="" halter=""
+aufraeumen() {
+  local rc=$?
+  [ -z "$halter" ] || kill "$halter" 2>/dev/null || true
+  [ -z "$probe" ] || rm -rf "$probe"
+  if [ "$rc" -ne 0 ] && [ -n "$STUFE" ]; then
+    msg "
+Abgebrochen bei Schritt $STUFE – einfach denselben Befehl noch einmal starten, er macht dort weiter.
+Sicherung von ~/.config: $SICHER" "
+Stopped at step $STUFE – just run the same command again, it continues from there.
+Backup of ~/.config: $SICHER" >&2
+  fi
+  exit "$rc"
+}
+trap aufraeumen EXIT
+trap 'exit 130' INT TERM
+# Einmal nach dem Passwort fragen und sudo wach halten, damit der Lauf nicht unbemerkt wartet.
+sudo -v || fehler "Ohne sudo geht es nicht – nichts geändert." "This needs sudo – nothing changed."
+(while sleep 50; do
+  kill -0 "$$" 2>/dev/null || exit 0
+  sudo -n -v 2>/dev/null || true
+done) >/dev/null 2>&1 </dev/null &
+halter=$!
+
 # --- 1. Sicherung ------------------------------------------------------------------------
+STUFE="1/6"
 schritt "1/6 Sicherung" "1/6 Backup"
 mkdir -p "$KONF" "${SICHER%/*}"
 (umask 077 && mkdir -p "$SICHER")
@@ -266,7 +297,8 @@ while [ "$i" -lt $((${#alle[@]} - 3)) ]; do
 done
 
 # --- 2. Pakete ---------------------------------------------------------------------------
-schritt "2/6 Pakete (sudo fragt nach deinem Passwort)" "2/6 Packages (sudo asks for your password)"
+STUFE="2/6"
+schritt "2/6 Pakete" "2/6 Packages"
 if [ "$JA" -eq 1 ] && da pulseaudio; then
   fehler "pulseaudio ist installiert und muss durch pipewire-pulse ersetzt werden; das fragt pacman nach. Bitte ohne --ja starten." \
     "pulseaudio is installed and has to be replaced by pipewire-pulse; pacman asks about that. Please run this without --yes."
@@ -284,19 +316,18 @@ wiederhole() { # bis zu dreimal, für schlechte Verbindungen; Strg+C beendet sof
     sleep "${ORCHARD_PAUSE:-5}"
   done
 }
-# quickshell und quickshell-git schließen sich aus. Solange die alte Oberfläche noch gebraucht
-# wird, wird das neue Paket nur geladen; getauscht wird erst beim Umstellen.
+# Die Tausch-Pakete (siehe TAUSCH oben) werden jetzt nur geladen.
 JETZT=()
 for p in "${PAKETE[@]}"; do
-  if [ "$p" = quickshell ] && da quickshell-git; then continue; fi
+  case " ${TAUSCH[*]-} " in *" $p "*) continue ;; esac
   JETZT+=("$p")
 done
 # Ganz aktualisieren: Arch unterstützt keine halben Updates, und die Shell braucht das passende Qt.
 wiederhole sudo pacman -Syu --needed ${OHNE_FRAGE[@]+"${OHNE_FRAGE[@]}"} "${JETZT[@]}" ||
   fehler "Die Pakete ließen sich nicht installieren. Am Desktop wurde noch nichts geändert. Meldung von pacman oben lesen, dann den Befehl noch einmal starten." \
     "The packages could not be installed. The desktop has not been changed yet. Read pacman's message above, then run the command again."
-if da quickshell-git; then
-  wiederhole sudo pacman -Sw --noconfirm quickshell || fehler "quickshell ließ sich nicht laden." "quickshell could not be downloaded."
+if [ "${#TAUSCH[@]}" -gt 0 ]; then
+  wiederhole sudo pacman -Sw --noconfirm "${TAUSCH[@]}" || fehler "${TAUSCH[*]} ließ sich nicht laden." "${TAUSCH[*]} could not be downloaded."
 fi
 # Was Orchard braucht, darf beim Aufräumen nicht als „nicht mehr nötig“ verschwinden.
 sudo pacman -D --asexplicit "${JETZT[@]}" >/dev/null
@@ -305,6 +336,7 @@ shell="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true)"
 if [ -n "$shell" ] && p="$(pacman -Qqo "$shell" 2>/dev/null)"; then sudo pacman -D --asexplicit "$p" >/dev/null || true; fi
 
 # --- 3. Dateien bereitlegen und prüfen -----------------------------------------------------
+STUFE="3/6"
 schritt "3/6 Dateien" "3/6 Files"
 ablegen() { # ablegen <ordner aus dem repo> <ziel>: erst daneben kopieren, dann tauschen
   mkdir -p "$(dirname "$2")"
@@ -349,7 +381,6 @@ if [ ! -e "$KONF/orchard/eigene.lua" ]; then
 fi
 # Der neue Hyprland-Ordner wird geprüft, bevor er den alten ersetzt.
 probe="$(mktemp -d)"
-trap 'rm -rf "$probe"' EXIT
 mkdir -p "$probe/hypr"
 cp "$REPO"/hypr/*.lua "$probe/hypr/"
 if ! pruefung="$(XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$probe}" Hyprland --verify-config --config "$probe/hypr/hyprland.lua" 2>&1)"; then
@@ -360,21 +391,17 @@ fi
 msg "Geprüft und bereit." "Checked and ready."
 
 # --- 4. Umstellen ------------------------------------------------------------------------
+STUFE="4/6"
 schritt "4/6 Umstellen" "4/6 Switching over"
-if [ "${#WEG_PAKETE[@]}" -gt 0 ]; then
-  # Läuft die alte Oberfläche noch, startet sie sonst beim nächsten Klick ins Leere.
-  if command -v caelestia >/dev/null 2>&1; then caelestia shell -k >/dev/null 2>&1 || true; fi
-  # Nur diese Pakete: Was sie mitgebracht haben (Programme, fish …), bleibt.
-  sudo pacman -R --noconfirm "${WEG_PAKETE[@]}" ||
-    fehler "Die alten Pakete ließen sich nicht entfernen (Meldung oben). Deine Einstellungen sind unverändert." \
-      "The old packages could not be removed (message above). Your settings are unchanged."
-fi
-if [ "${#WEG_PAKETE[@]}" -gt 0 ]; then
-  (umask 077 && mkdir -p "$ALT")
-  printf '%s\n' "${WEG_PAKETE[@]}" >"$ALT/pakete.txt"
-fi
-sudo pacman -S --needed --noconfirm quickshell || fehler "quickshell ließ sich nicht installieren. Bitte den Befehl noch einmal starten." \
-  "quickshell could not be installed. Please run the command again."
+msg "Eine alte Leiste verschwindet jetzt, und Hyprland lädt die neuen Tasten. Das Terminal bleibt offen – bitte nicht schließen. Am Ende neu starten." \
+  "An old bar disappears now and Hyprland loads the new keys. The terminal stays open – please do not close it. Restart at the end."
+# Die frühere Oberfläche ganz entfernen: Pakete samt allem, was nur sie brauchte, ihre Dateien und
+# ihr Aussehen. Programme und Lebenswichtiges bleiben. Die Liste stand im Plan; pacman zeigt sie noch einmal.
+altlasten entferne --ja ||
+  fehler "Die alte Oberfläche ließ sich nicht ganz entfernen (Meldung oben)." "The old desktop could not be removed completely (message above)."
+wiederhole sudo pacman -S --needed --noconfirm quickshell ${TAUSCH[@]+"${TAUSCH[@]}"} ||
+  fehler "quickshell ließ sich nicht installieren." "quickshell could not be installed."
+if [ "${#TAUSCH[@]}" -gt 0 ]; then sudo pacman -D --asexplicit "${TAUSCH[@]}" >/dev/null; fi
 
 liste="$(schreib_pfade)"
 if [ -n "$liste" ]; then
@@ -385,9 +412,7 @@ if [ -n "$liste" ]; then
     mv "$HOME/$f" "$ALT/$f"
     printf '%s\n' "$f" >>"$ALT/liste.txt"
   done <<<"$liste"
-  msg "Das Alte liegt in: $ALT" "The old files are in: $ALT"
-  # Leere Ordner, die Caelestia hinterlässt.
-  for d in fish foot fastfetch btop micro Thunar; do find "$KONF/$d" -depth -type d -empty -delete 2>/dev/null || true; done
+  msg "Deine bisherigen Einstellungen liegen in: $ALT" "Your previous settings are in: $ALT"
 fi
 # Liegt dort schon Orchards Ordner, werden nur dessen zwei Dateien ersetzt: Eigene daneben bleiben.
 mkdir -p "$KONF/hypr"
@@ -395,11 +420,13 @@ for f in "$probe"/hypr/*.lua; do
   cp "$f" "$KONF/hypr/.${f##*/}.neu"
   mv -f "$KONF/hypr/.${f##*/}.neu" "$KONF/hypr/${f##*/}"
 done
+# Bilderordner einer frühen Orchard-Fassung bekommt den heutigen Namen.
 if [ -d "$HOME/Pictures/Wallpapers/serpantinum" ] && [ ! -e "$HOME/Pictures/Wallpapers/Orchard" ]; then
   mv "$HOME/Pictures/Wallpapers/serpantinum" "$HOME/Pictures/Wallpapers/Orchard"
 fi
 
 # --- 5. Dienste und Login ------------------------------------------------------------------
+STUFE="5/6"
 schritt "5/6 Dienste und Login" "5/6 Services and login"
 # NetworkManager nur einschalten, wenn sich sonst niemand um das Netz kümmert.
 if ! systemctl is-enabled --quiet NetworkManager.service 2>/dev/null; then
@@ -453,6 +480,29 @@ login_einrichten() {
     sudo systemctl enable greetd.service || return 1
   fi
   sudo systemctl set-default graphical.target >/dev/null || return 1
+  schluesselbund || msg "Hinweis: Der Schlüsselbund wird beim Anmelden nicht entsperrt (PAM ließ sich nicht ergänzen)." \
+    "Note: the keyring is not unlocked at login (PAM could not be extended)."
+}
+# Mit sddm wurde der Schlüsselbund (gespeicherte Anmeldungen von Browsern, VS Code, Discord) beim
+# Anmelden entsperrt; greetd macht das nur mit diesen zwei Zeilen. Die Marke davor findet uninstall.sh.
+PAM_MARKE="# orchard: schluesselbund"
+schluesselbund() {
+  local pam="$W/etc/pam.d/greetd" neu
+  da gnome-keyring || return 0
+  [ -f "$pam" ] || return 0
+  if grep -qF "$PAM_MARKE" "$pam"; then return 0; fi
+  neu="$(awk -v m="$PAM_MARKE" '
+    { z[NR] = $0 }
+    $1 == "auth" { la = NR }
+    $1 == "session" { ls = NR }
+    END {
+      for (i = 1; i <= NR; i++) {
+        print z[i]
+        if (i == la) { print m; print "-auth      optional     pam_gnome_keyring.so" }
+        if (i == ls) { print m; print "-session   optional     pam_gnome_keyring.so auto_start" }
+      }
+    }' "$pam")" || return 1
+  printf '%s\n' "$neu" | sudo tee "$pam" >/dev/null
 }
 login_da=0
 if [ "$LOGIN" -eq 1 ]; then
@@ -466,6 +516,7 @@ if [ "$LOGIN" -eq 1 ]; then
 fi
 
 # --- 6. Bilder und Programme -----------------------------------------------------------------
+STUFE="6/6"
 schritt "6/6 Bilder und Programme" "6/6 Wallpapers and apps"
 if [ "$BILDER" -eq 1 ]; then
   bash "$REPO/bin/orchard-bilder" ||
@@ -476,6 +527,12 @@ fi
 if [ ! -e "$KONF/orchard/einstellungen.json" ]; then
   erstes="$({ find "$HOME/Pictures/Wallpapers/Orchard" -type f \( -name '*.jpg' -o -name '*.png' -o -name '*.webp' \) 2>/dev/null || true; } | sort | awk '{ a[NR] = $0 } END { if (NR) print a[int(NR / 2) + 1] }')"
   if [ -n "$erstes" ]; then jq -n --arg d "$erstes" '{ bild: { datei: $d } }' >"$KONF/orchard/einstellungen.json"; fi
+  # Der Login zeigt das Bild sonst erst, nachdem Orchard einmal lief. Der Ordner gehört dem Nutzer.
+  lb="$W/var/lib/orchard-aussehen/orchard"
+  if [ -n "$erstes" ] && [ "$login_da" -eq 1 ] && [ -d "$lb" ] && cp "$erstes" "$lb/bild" 2>/dev/null; then
+    chmod 644 "$lb/bild"
+    printf '{"bild":{"datei":"/var/lib/orchard-aussehen/orchard/bild"}}\n' >"$lb/einstellungen.json"
+  fi
 fi
 APPS_OPT=()
 [ "$JA" -eq 0 ] || APPS_OPT=(--ja)
@@ -484,8 +541,21 @@ case "$APPS_ART" in
   menue) ORCHARD_REPO="$REPO" ORCHARD_TTY="$TTY" bash "$REPO/bin/orchard-programme" || true ;;
 esac
 
+# Orchards Terminal nutzt zsh. Die Anmelde-Shell (Konsole, Notfall-Login) bleibt, außer du willst es.
+shell="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true)"
+if [ "$JA" -eq 0 ] && [ "${shell##*/}" = fish ] && [ -x "$W/usr/bin/zsh" ] &&
+  frage "Deine Anmelde-Shell ist fish. Auf zsh umstellen, wie im Orchard-Terminal? fish bleibt installiert." \
+    "Your login shell is fish. Switch to zsh, like in the Orchard terminal? fish stays installed."; then
+  chsh -s /usr/bin/zsh || msg "Hinweis: Die Shell ließ sich nicht umstellen. Später: chsh -s /usr/bin/zsh" "Note: the shell could not be changed. Later: chsh -s /usr/bin/zsh"
+fi
+STUFE=""
+
 echo
 bash "$REPO/bin/orchard-pruefen" || true
+if [ "$login_da" -eq 1 ] && grep -qx sddm.service "$W/etc/orchard-login/vorher" 2>/dev/null; then
+  msg "sddm ist nur abgeschaltet (für den Rückweg). Entfernen, wenn alles passt: sudo pacman -Rns sddm" \
+    "sddm is only disabled (for the way back). Remove it once all is well: sudo pacman -Rns sddm"
+fi
 if [ "$login_da" -eq 1 ]; then
   weiter_de="Nach dem Neustart kommt der Login-Bildschirm und danach Orchard."
   weiter_en="After a restart you get the login screen and then Orchard."

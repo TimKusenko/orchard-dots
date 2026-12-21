@@ -2,7 +2,7 @@
 # Prüft bin/orchard-altlasten mit falschem pacman in einem Wegwerf-HOME: alte Fassung der früheren
 # Oberfläche (Klon mit Verknüpfungen), neue Fassung (kopierte Dateien, deployedFiles) und das
 # Nachräumen nach einer früheren Orchard-Installation.
-# shellcheck disable=SC2016 # die Stubs sollen $-Namen erst selbst auflösen
+# shellcheck disable=SC2016,SC2088 # Tilde ist erwarteter Text; die Stubs sollen $-Namen erst selbst auflösen
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=tests/lib.sh
 . "$ROOT/tests/lib.sh"

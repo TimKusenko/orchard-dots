@@ -57,10 +57,10 @@ Der Installer zeigt zuerst, was er tun wird, und fragt. Dann
 1. sichert er `~/.config` komplett (ohne Browserprofile und Zwischenspeicher),
 2. aktualisiert er Arch mit `pacman -Syu` und ergänzt die Pakete aus [packages/pacman.txt](packages/pacman.txt), alle aus den offiziellen Repos,
 3. prüft er die neue Hyprland-Einrichtung, bevor sie die alte ersetzt,
-4. legt er ein vorhandenes `~/.config/hypr` zur Seite und entfernt einen Caelestia-Desktop, falls es einen gibt; Programme, Dateien, Browserdaten und WLAN-Netze bleiben,
+4. entfernt er eine frühere Oberfläche wie Caelestia vollständig – ihre Pakete (samt allem, was nur sie brauchte), ihre Einstellungen und ihr Aussehen – und legt ein eigenes `~/.config/hypr` zur Seite; Programme mit Menüeintrag, die Anmelde-Shell, Netz, Ton, Treiber, Dateien, Browserdaten und WLAN-Netze bleiben. Reste eines früheren Laufs räumt er ebenfalls weg; `orchard-altlasten zeige` listet sie, `orchard-altlasten entferne` entfernt sie,
 5. richtet er den Login-Bildschirm ein und bietet Bilder und Programme an.
 
-Bricht er vor Schritt 4 ab, ist dein alter Desktop unverändert. Derselbe Befehl macht weiter, und später aktualisiert er.
+Bricht er vor Schritt 4 ab, sind deine Einstellungen unverändert. Bricht er irgendwo ab, sagt er, bei welchem Schritt – derselbe Befehl macht dort weiter, und später aktualisiert er. sudo fragt einmal am Anfang nach dem Passwort; alles dauert etwa 10–30 Minuten.
 
 | Option | Wirkung |
 |--------|---------|

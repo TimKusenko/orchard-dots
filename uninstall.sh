@@ -3,6 +3,8 @@
 # und den vorherigen Login-Manager. Orchards eigene Dateien werden entfernt, deine Einstellungen
 # dazu (~/.config/orchard) kommen nach ~/.local/share/orchard-dots-backup/entfernt-<Zeitpunkt>/.
 # Pakete, Programme und Bilder bleiben. Braucht keine anderen Dateien aus dem Repo.
+# Eine frühere Oberfläche hat install.sh ganz entfernt; sie kommt nicht von selbst zurück
+# (die Sicherung ~/.local/share/orchard-dots-backup/config-*.tar.gz enthält ihre Einstellungen).
 set -euo pipefail
 case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) L=de ;; *) L=en ;; esac
 msg() { if [ "$L" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
@@ -128,6 +130,12 @@ if [ -d "$W/usr/share/orchard-login" ]; then
     if [ "$vorher" != keiner ]; then sudo systemctl enable "$vorher" || sudo systemctl enable greetd.service; fi
   fi
   if [ -f "$W/etc/greetd/config.toml.vor-orchard" ]; then sudo mv "$W/etc/greetd/config.toml.vor-orchard" "$W/etc/greetd/config.toml"; fi
+  # Die Schlüsselbund-Zeilen im greetd-Login (jeweils hinter Orchards Marke) wieder heraus.
+  pam="$W/etc/pam.d/greetd"
+  if grep -qs '^# orchard: schluesselbund$' "$pam"; then
+    neu="$(awk '$0 == "# orchard: schluesselbund" { weg = 1; next } weg { weg = 0; next } { print }' "$pam")"
+    printf '%s\n' "$neu" | sudo tee "$pam" >/dev/null || msg "Hinweis: $pam ließ sich nicht zurückstellen." "Note: $pam could not be restored."
+  fi
   sudo rm -rf "$W/usr/share/orchard-login" "$W/var/lib/orchard-login" "$W/var/lib/orchard-aussehen" "$W/etc/orchard-login"
 fi
 # Erledigt: Ein späteres Installieren und Entfernen soll nicht wieder bei diesem Stand landen.
@@ -135,8 +143,18 @@ for d in "$SICHER"/alt-*/; do
   if [ -d "$d" ]; then mv "$d" "$SICHER/zurueckgeholt-$(basename "$d")"; fi
 done
 msg "Fertig. Deine Orchard-Einstellungen liegen in $WEG. Bitte neu starten." "Done. Your Orchard settings are in $WEG. Please restart."
+helfer=yay
+if ! command -v yay >/dev/null 2>&1 && command -v paru >/dev/null 2>&1; then helfer=paru; fi
+# Das Meta-Paket der alten Oberfläche gibt es nicht mehr; nennen bringt nichts.
+PAKETE="$(tr ' ' '\n' <<<"$PAKETE" | sed -e '/^caelestia-meta$/d' -e '/^$/d' | tr '\n' ' ' | sed 's/ *$//')"
 if [ -n "${PAKETE// /}" ]; then
   msg "Diese Pakete hatte Orchard entfernt; für den alten Desktop brauchst du sie wieder:
-  yay -S --needed$PAKETE" "Orchard had removed these packages; the old desktop needs them again:
-  yay -S --needed$PAKETE"
+  $helfer -S --needed $PAKETE" "Orchard had removed these packages; the old desktop needs them again:
+  $helfer -S --needed $PAKETE"
+fi
+if [ -f "$SICHER/alte-oberflaeche-entfernt.txt" ]; then
+  msg "Die frühere Oberfläche hatte Orchard ganz entfernt (Liste: $SICHER/alte-oberflaeche-entfernt.txt).
+Zurück zu ihr: nach ihrer eigenen Anleitung neu installieren; deine alte ~/.config liegt in $SICHER/config-*.tar.gz." \
+    "Orchard had removed the earlier desktop completely (list: $SICHER/alte-oberflaeche-entfernt.txt).
+To go back: reinstall it by its own guide; your old ~/.config is in $SICHER/config-*.tar.gz."
 fi

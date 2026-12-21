@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prüft install.sh und uninstall.sh mit falschem pacman, sudo, systemctl und Hyprland.
-# shellcheck disable=SC2016,SC2012 # die Stubs sollen $-Namen erst selbst auflösen
+# shellcheck disable=SC2016,SC2012,SC2088 # Tilde ist erwarteter Text; die Stubs sollen $-Namen erst selbst auflösen
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=tests/lib.sh
 . "$ROOT/tests/lib.sh"
@@ -10,18 +10,10 @@ S="$T/stubs"
 mkdir -p "$S"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$S/$1" && chmod +x "$S/$1"; }
 # $DB ist die Liste der installierten Pakete, $LOG alle Aufrufe. KAPUTT=<muster> lässt einen Aufruf scheitern.
-stub sudo 'if [ "$1" = -v ]; then [ "${KAPUTT:-}" != "sudo -v" ]; exit; fi; exec "$@"'
+stub sudo 'if [ "$1" = -v ]; then echo "sudo -v" >>"$LOG"; [ "${KAPUTT:-}" != "sudo -v" ]; exit; fi; exec "$@"'
 stub chown 'exit 0'
 stub install 'a=(); while [ $# -gt 0 ]; do case "$1" in -o | -g | -m) shift ;; -d) ;; *) a+=("$1") ;; esac; shift; done; mkdir -p "${a[@]}"'
-stub pacman '
-echo "pacman $*" >>"$LOG"
-if [ -n "${KAPUTT:-}" ] && [[ "pacman $*" == *"$KAPUTT"* ]]; then exit 1; fi
-case "$1" in
-  -Qq) grep -qx "$2" "$DB" ;;
-  -S | -Syu) for p in "${@:2}"; do case "$p" in -*) ;; *) grep -qx "$p" "$DB" || echo "$p" >>"$DB" ;; esac; done ;;
-  -Qqo) echo "${2##*/}" ;;
-  -R) for p in "${@:2}"; do case "$p" in -*) ;; *) grep -qx "$p" "$DB" || exit 1; grep -vx "$p" "$DB" >"$DB.n"; mv "$DB.n" "$DB" ;; esac; done ;;
-esac'
+cp "$ROOT/tests/attrappe_pacman.sh" "$S/pacman"
 stub systemctl '
 echo "systemctl $*" >>"$LOG"
 v="$ORCHARD_WURZEL/etc/systemd/system/display-manager.service"
@@ -41,12 +33,15 @@ neu() { # neu <name>: frischer Rechner
   : >"$W/etc/arch-release"
   : >"$DB"
   : >"$LOG"
+  rm -f "$DB".*
   export DB LOG
 }
 alt() { # Rechner mit dem alten Desktop, wie ihn dessen Installer hinterlässt
-  printf '%s\n' caelestia-shell caelestia-cli quickshell-git qtengine firefox foot >>"$DB"
-  mkdir -p "$H/.config/hypr" "$H/.config/caelestia" "$H/.config/foot" "$H/.config/quickshell/caelestia" "$H/.local/state/caelestia" "$H/.mozilla/firefox/x.default" "$H/.local/bin" "$H/.config/gtk-3.0"
+  printf '%s\n' caelestia-shell caelestia-cli quickshell-git qtengine ttf-material-symbols-variable-git firefox foot gnome-keyring >>"$DB"
+  mkdir -p "$H/.config/hypr" "$H/.config/caelestia" "$W/etc/pam.d" "$H/.config/foot" "$H/.config/quickshell/caelestia" "$H/.local/state/caelestia" "$H/.mozilla/firefox/x.default" "$H/.local/bin" "$H/.config/gtk-3.0"
   echo alt >"$H/.config/hypr/hyprland.lua"
+  printf '%s\n' '#%PAM-1.0' 'auth       required     pam_securetty.so' 'auth       include      system-local-login' \
+    'account    include      system-local-login' 'session    include      system-local-login' >"$W/etc/pam.d/greetd"
   echo c >"$H/.config/caelestia/shell.json"
   echo f >"$H/.config/foot/foot.ini"
   echo mein >"$H/.config/foot/eigenes.ini"
@@ -77,8 +72,12 @@ assert_eq "Probelauf geht" 0 "$RC"
 assert_eq "Probelauf ändert nichts" "" "$(find "$H" -type f)"
 lauf install.sh --ohne-bilder
 assert_eq "ohne Terminal: Abbruch statt Überraschung" "1 nein" "$RC $(hat 'Sicherung')"
+mkdir -p "$H/Pictures/Wallpapers/Orchard"
+echo bild >"$H/Pictures/Wallpapers/Orchard/a.jpg"
 lauf install.sh --ja --ohne-bilder
 assert_eq "leeres Arch: fertig" 0 "$RC"
+assert_eq "Login zeigt gleich das erste Bild" bild "$(cat "$W/var/lib/orchard-aussehen/orchard/bild" 2>/dev/null)"
+assert_eq "sudo fragt einmal am Anfang" 1 "$(grep -c '^sudo -v' "$LOG" 2>/dev/null || true)"
 [ "$RC" -eq 0 ] || printf '%s\n' "$AUS" | tail -20
 assert_file "$H/.config/quickshell/orchard/shell.qml"
 assert_file "$H/.config/hypr/hyprland.lua"
@@ -122,23 +121,38 @@ assert_not_file "$W/etc/systemd/system/display-manager.service"
 # --- Arch mit dem alten Desktop ---
 neu umstieg
 alt
+lauf install.sh --dry-run
+assert_eq "Plan nennt die alte Oberfläche und ihre Dateien" "ja ja" "$(hat 'ganz entfernt') $(hat '~/.config/caelestia')"
 lauf install.sh --ja --ohne-bilder
 assert_eq "Umstieg: fertig" 0 "$RC"
 [ "$RC" -eq 0 ] || printf '%s\n' "$AUS" | tail -20
 A="$(echo "$H"/.local/share/orchard-dots-backup/alt-*)"
-assert_eq "alte Pakete weg, Programme da" "firefox foot" "$(grep -E '^(caelestia.*|quickshell-git|qtengine|firefox|foot)$' "$DB" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "alte Pakete weg, Programme da" "firefox foot" "$(grep -E '^(caelestia.*|quickshell-git|qtengine|ttf-material-symbols-variable-git|firefox|foot)$' "$DB" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "Symbolschrift: erst geladen, dann getauscht" "0 1" "$(grep '^pacman -Syu' "$LOG" | grep -c ttf-material-symbols-variable) $(grep -cx ttf-material-symbols-variable "$DB")"
+assert_eq "Entfernen ohne --noconfirm" "1 0" "$(grep -c '^pacman -Rns ' "$LOG") $(grep -c -- '-R.*--noconfirm' "$LOG")"
+assert_eq "Schlüsselbund wird beim Anmelden entsperrt" "2 auth session" \
+  "$(grep -c pam_gnome_keyring "$W/etc/pam.d/greetd") $(grep -A1 'orchard: schluesselbund' "$W/etc/pam.d/greetd" | grep -v '^--$' | grep -o '^-[a-z]*' | tr -d - | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "Login-Shell geschützt" 1 "$(grep -c 'pacman -D --asexplicit fish$' "$LOG")"
 assert_eq "neues quickshell ist da" 1 "$(grep -cx quickshell "$DB")"
-for f in .config/caelestia .config/quickshell/caelestia .local/state/caelestia .config/foot/foot.ini .mozilla/firefox/x.default/user.js .local/bin/orchard-style .config/gtk-3.0/gtk.css; do
+# Die alte Oberfläche ist gelöscht, nicht verschoben; ~/.config liegt komplett im Archiv.
+for f in .config/caelestia .config/quickshell/caelestia .local/state/caelestia .config/foot/foot.ini .mozilla/firefox/x.default/user.js .config/gtk-3.0/gtk.css; do
   assert_not_file "$H/$f"
-  assert_eq "$f liegt in der Ablage" ja "$([ -e "$A/$f" ] && echo ja || echo nein)"
+  assert_eq "$f ist gelöscht" nein "$([ -e "$A/$f" ] && echo ja || echo nein)"
 done
-assert_eq "alter Hyprland-Ordner liegt in der Ablage" alt "$(cat "$A/.config/hypr/hyprland.lua")"
+assert_eq "Reste früher Orchard-Fassungen liegen in der Ablage" ja "$([ -e "$A/.local/bin/orchard-style" ] && echo ja || echo nein)"
+assert_eq "Orchards Hyprland ist eingerichtet" 1 "$(grep -c '^-- Orchard – Hyprland-Einrichtung' "$H/.config/hypr/hyprland.lua")"
+assert_eq "Archiv enthält die alte Einstellung" ja "$(tar -tzf "$H"/.local/share/orchard-dots-backup/config-*.tar.gz | grep -q '.config/caelestia/shell.json' && echo ja || echo nein)"
 assert_file "$H/.config/foot/eigenes.ini"
 assert_file "$H/.mozilla/firefox/x.default/logins.json"
-assert_eq "fremder Pfad aus der Liste wird nie angefasst" "nein" "$(grep -q passwd "$A/liste.txt" && echo ja || echo nein)"
+assert_eq "fremder Pfad aus der Liste wird nie angefasst" "nein" "$(grep -q passwd "$H/.local/share/orchard-dots-backup/alte-oberflaeche-entfernt.txt" && echo ja || echo nein)"
 assert_eq "sddm ist abgelöst und gemerkt" "greetd.service sddm.service" "$(dm) $(cat "$W/etc/orchard-login/vorher")"
 assert_eq "Sicherung nur für den Nutzer lesbar" "drwx------" "$(ls -ld "$H/.local/share/orchard-dots-backup" | cut -c1-10)"
+lauf bin/orchard-pruefen
+assert_eq "orchard-pruefen: nach dem Umstieg nichts Altes mehr" nein "$(hat 'alten Oberfläche')"
+ln -s "$H/.local/share/caelestia/btop" "$H/.config/btop"
+lauf bin/orchard-pruefen
+assert_eq "orchard-pruefen: meldet Reste mit dem Weg zum Entfernen" "1 ja" "$RC $(hat 'orchard-altlasten entferne')"
+rm "$H/.config/btop"
 echo eigen >"$H/.config/hypr/monitore.lua"
 lauf install.sh --ja --ohne-bilder
 assert_eq "Aktualisieren lässt eigene Dateien in hypr/" eigen "$(cat "$H/.config/hypr/monitore.lua" 2>/dev/null)"
@@ -148,23 +162,23 @@ assert_eq "Entfernen ohne Passwort ändert nichts" "1 eigen" "$RC $(cat "$H/.con
 assert_file "$H/.local/bin/orchard-start"
 B="$H/.local/share/orchard-dots-backup/alt-99999999-000000"
 mkdir -p "$B/.config/foot"
-mv "$A/.config/foot/foot.ini" "$B/.config/foot/foot.ini"
+echo f >"$B/.config/foot/foot.ini"
 echo .config/foot/foot.ini >"$B/liste.txt"
 lauf uninstall.sh --ja
 assert_eq "Rückweg: geht" 0 "$RC"
 assert_eq "Rückweg: auch die zweite Ablage" f "$(cat "$H/.config/foot/foot.ini" 2>/dev/null)"
-assert_eq "Rückweg: nennt die entfernten Pakete" ja "$(hat "caelestia-shell")"
+assert_eq "Rückweg: sagt, dass die alte Oberfläche ganz entfernt wurde" ja "$(hat "ganz entfernt")"
+assert_eq "Rückweg: Schlüsselbund-Zeilen sind wieder heraus" "0 5" "$(grep -c 'pam_gnome_keyring\|orchard' "$W/etc/pam.d/greetd") $(wc -l <"$W/etc/pam.d/greetd" | tr -d ' ')"
 assert_eq "Rückweg: Ablagen sind erledigt" 0 "$(find "$H/.local/share/orchard-dots-backup" -maxdepth 1 -name 'alt-*' | wc -l | tr -d ' ')"
-assert_eq "Rückweg: alter Hyprland-Ordner" alt "$(cat "$H/.config/hypr/hyprland.lua")"
-assert_eq "Rückweg: Firefox-Datei" u "$(cat "$H/.mozilla/firefox/x.default/user.js")"
+assert_eq "Rückweg: eigene Datei in Orchards Hyprland-Ordner bleibt aufgehoben" eigen "$(cat "$H"/.local/share/orchard-dots-backup/entfernt-*/.config/hypr/monitore.lua 2>/dev/null)"
 lauf uninstall.sh --ja
-assert_eq "Rückweg: noch einmal starten räumt nichts Eigenes weg" "0 alt" "$RC $(cat "$H/.config/hypr/hyprland.lua")"
+assert_eq "Rückweg: noch einmal starten geht" 0 "$RC"
 assert_eq "Rückweg: sddm" sddm.service "$(dm)"
 assert_eq "Rückweg: greetd-Einstellung" original "$(cat "$W/etc/greetd/config.toml")"
 
 # --- Abbruch an jeder Stelle: Der alte Desktop bleibt, ein neuer Lauf macht weiter ---
 n=0
-for stelle in "pacman -Syu" "pacman -Sw" "pacman -R " "Hyprland"; do
+for stelle in "pacman -Syu" "pacman -Sw" "pacman -Rns " "Hyprland"; do
   n=$((n + 1))
   neu "abbruch$n"
   alt
@@ -173,7 +187,7 @@ for stelle in "pacman -Syu" "pacman -Sw" "pacman -R " "Hyprland"; do
   else
     KAPUTT="$stelle" lauf install.sh --ja --ohne-bilder
   fi
-  assert_eq "Abbruch bei $stelle: Fehler gemeldet" 1 "$RC"
+  assert_eq "Abbruch bei $stelle: Fehler gemeldet, Hinweis zum Weitermachen" "1 ja" "$RC $(hat 'einfach denselben Befehl noch einmal starten')"
   assert_eq "Abbruch bei $stelle: alter Desktop unverändert" "alt c sddm.service 1" \
     "$(cat "$H/.config/hypr/hyprland.lua" "$H/.config/caelestia/shell.json" | tr '\n' ' ')$(dm) $(grep -cx caelestia-shell "$DB")"
   if [ "$n" = 1 ]; then
