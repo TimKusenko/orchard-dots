@@ -6,6 +6,7 @@ import json
 import os
 import pty
 import select
+import signal
 import shutil
 import subprocess
 import sys
@@ -106,7 +107,7 @@ class Grund(unittest.TestCase):
         pid, fd = pty.fork()
         if pid == 0:
             os.execve(PROGRAMM, [PROGRAMM, was], self.env)
-        aus, ende = b"", time.time() + zeit
+        aus, ende, seit = b"", time.time() + zeit, 0
         antworten = list(antworten)
         while time.time() < ende:
             r, _, _ = select.select([fd], [], [], 0.2)
@@ -118,11 +119,21 @@ class Grund(unittest.TestCase):
                 if not stueck:
                     break
                 aus += stueck
-            text = aus.decode("utf-8", "replace")
-            if antworten and antworten[0][0] in text:
+            text = aus.decode("utf-8", "replace")[seit:]
+            # Die echte Platte der Testumgebung kann knapp sein: Die Platzwarnung gehört nicht zum Test.
+            if "empfohlen sind" in text and text.rstrip().endswith("[j/N]"):
+                aus += b"\n<<j>>\n"
+                os.write(fd, b"j\n")
+                seit = len(aus.decode("utf-8", "replace"))
+            elif antworten and antworten[0][0] in text:
                 aus += b"\n<<" + antworten[0][1].encode() + b">>\n"
                 os.write(fd, antworten.pop(0)[1].encode() + b"\n")
-        os.waitpid(pid, 0)
+                seit = len(aus.decode("utf-8", "replace"))
+        # Hängt das Programm noch (wartet es auf eine Antwort, die nie kam), wird es beendet statt ewig zu warten.
+        if os.waitpid(pid, os.WNOHANG) == (0, 0):
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            aus += b"\n<<ZEIT ABGELAUFEN>>\n"
         os.close(fd)
         return aus.decode("utf-8", "replace")
 
