@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-# orchard-aktualisieren – Updates suchen und sichtbar im Terminal installieren.
+# orchard-aktualisieren – Updates suchen und installieren.
 #   orchard-aktualisieren suche [--von-selbst]   sucht und gibt JSON aus, ändert nichts am System
-#   orchard-aktualisieren alles                  Arch, AUR, Flatpak und Orchard nacheinander
-#   orchard-aktualisieren arch | orchard         nur dieser Teil
+#   orchard-aktualisieren los [--trotzdem]       alles im Hintergrund, eine Passwortfrage (Knopf in den Einstellungen)
+#   orchard-aktualisieren gelesen <adresse>      eine Arch-Nachricht als gelesen und erledigt merken
+#   orchard-aktualisieren alles                  Arch, AUR, Flatpak und Orchard sichtbar im Terminal
+#   orchard-aktualisieren arch | aur | orchard   nur dieser Teil, im Terminal
+#   orchard-aktualisieren dateien                Orchards Dateien aus der Kopie einrichten (ohne sudo)
 #
-# Grundsätze: pacman aktualisiert immer ganz (-Syu) und fragt selbst nach. Nur pacman läuft mit sudo.
-# Eine fremde Sperre (db.lck) wird gemeldet, nie gelöscht.
+# Grundsätze: pacman aktualisiert immer ganz (-Syu). Nur pacman läuft als root: im Terminal mit sudo,
+# im Hintergrund über pkexec mit festen Argumenten. Entfernen oder Überschreiben fremder Dateien bricht ab.
+# yay/paru nie mit sudo. Eine fremde Sperre (db.lck) wird gemeldet, nie gelöscht.
 #
 # Umgebung (vor allem für Tests):
 #   ORCHARD_LANG      de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
@@ -22,6 +26,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -39,6 +44,11 @@ KLON = os.environ.get("ORCHARD_HOME") or HEIM + "/.local/share/orchard-dots"
 ADRESSE = os.environ.get("ORCHARD_REPO_URL") or "https://github.com/TimKusenko/orchard-dots.git"
 FEED = os.environ.get("ORCHARD_FEED") or "https://archlinux.org/feeds/news/"
 STAND = ZUSTAND + "/stand"  # welcher Stand von Orchard wirklich eingerichtet ist
+LAUFDATEI = ZUSTAND + "/aktualisierung-lauf.json"  # Zustand des letzten Laufs, die Oberfläche liest mit
+PROTOKOLL = ZUSTAND + "/aktualisierung-protokoll.txt"
+GELESEN = ZUSTAND + "/aktualisierung-gelesen.json"  # Arch-Nachrichten, deren Handgriff erledigt ist
+SICHER = HEIM + "/.local/share/orchard-dots-backup"
+PACMAN = "/usr/bin/pacman"  # fest: pkexec bekommt nie einen Pfad aus der Umgebung
 
 DEUTSCH = next((v for v in map(os.environ.get, ("ORCHARD_LANG", "LC_ALL", "LC_MESSAGES", "LANG")) if v), "").startswith("de")
 WORT = re.compile(r"[A-Za-z0-9@_+][A-Za-z0-9@._+:~/-]*")
@@ -47,6 +57,10 @@ ZEILE = re.compile(r"(\S+) (\S+) -> (\S+)")
 STEUER = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 # Sicherheitslücken treffen vor allem diese; nur für sie gibt es eine Mitteilung.
 WICHTIG = re.compile(r"linux(-lts|-zen|-hardened)?|(intel|amd)-ucode|openssl|openssh|gnutls|glibc|sudo|polkit|systemd|curl|firefox|chromium|thunderbird")
+PAKETNAME = re.compile(r"[a-z0-9@_+][a-z0-9@._+-]{0,99}")
+NACHRICHT = re.compile(r"https://(www\.)?archlinux\.org/[\w./-]*")
+# Arch-Nachrichten, die vor dem Update einen Handgriff verlangen.
+HANDARBEIT = re.compile(r"manual(ly)? intervention|intervention (is )?required|requires? (manual|user) (action|steps?)|manuell", re.I)
 # Davon läuft bis zum Neustart noch die alte Fassung.
 KERNTEILE = re.compile(r"(intel|amd)-ucode|linux-firmware|glibc|systemd|dbus|mesa|hyprland|nvidia(-open|-dkms|-utils)?")
 
@@ -245,8 +259,10 @@ def nachrichten(seit):
         except (ValueError, TypeError):
             continue
         adresse = (e.findtext("link") or "").strip()
-        if zeit > max(seit, time.time() - 60 * 86400) and re.fullmatch(r"https://(www\.)?archlinux\.org/[\w./-]*", adresse):
-            liste.append({"titel": STEUER.sub("", e.findtext("title") or "").strip()[:200], "zeit": zeit, "adresse": adresse})
+        if zeit > max(seit, time.time() - 60 * 86400) and NACHRICHT.fullmatch(adresse):
+            titel = STEUER.sub("", e.findtext("title") or "").strip()[:200]
+            hand = bool(HANDARBEIT.search(titel + " " + (e.findtext("description") or "")))
+            liste.append({"titel": titel, "zeit": zeit, "adresse": adresse, "hand": hand})
     return liste[:3]
 
 
@@ -492,6 +508,373 @@ class Lauf:
                 "\nRestart recommended: " + ("the new kernel only runs after that." if grund == "kern" else "important parts of the system are new."), "1;33")
 
 
+# ---------- Im Hintergrund: ein Knopf, eine Passwortfrage ----------
+
+def gelesen():
+    try:
+        l = json.loads(lies(GELESEN))
+        return [a for a in l if isinstance(a, str)] if isinstance(l, list) else []
+    except ValueError:
+        return []
+
+
+def fehlende_pakete():
+    """Was Orchards Paketliste (aus der Kopie) verlangt und noch fehlt. Nur saubere Namen."""
+    namen = []
+    for z in lies(KLON + "/packages/pacman.txt").splitlines():
+        n = re.sub(r"\s", "", z.split("#")[0])
+        if n and PAKETNAME.fullmatch(n):
+            namen.append(n)
+    # quickshell und quickshell-git schließen sich aus; das löst install.sh im Terminal.
+    if frage_ab(["pacman", "-Qq", "quickshell-git"], 10)[0] == 0:
+        namen = [n for n in namen if n != "quickshell"]
+    if not namen:
+        return []
+    rc, raus, _ = frage_ab(["pacman", "-T", *namen], 30)
+    return [n for n in raus.split() if PAKETNAME.fullmatch(n) and n in namen] if rc == 127 else []
+
+
+def pacman_fortschritt(zeile, n, prozent):
+    """Ungefährer Fortschritt aus pacmans Zeilen: Quellen 0–3, Laden 3–45, Prüfen 45–50, Einrichten 50–92, Nacharbeit 92–100."""
+    m = re.match(r"\(\s*(\d+)/(\d+)\) (upgrading|installing|reinstalling|downgrading|replacing) ", zeile)
+    if m:
+        return max(prozent, 50 + 42 * int(m[1]) // max(1, int(m[2])))
+    if zeile.startswith(":: Running post-transaction hooks"):
+        return max(prozent, 92)
+    m = re.match(r"\(\s*(\d+)/(\d+)\) ", zeile)
+    if m and prozent >= 92:
+        return max(prozent, 92 + 8 * int(m[1]) // max(1, int(m[2])))
+    if zeile.startswith(":: Processing package changes") or "checking package integrity" in zeile:
+        return max(prozent, 45)
+    if zeile.endswith("downloading...") and prozent < 45:
+        return min(45, prozent + max(1, 42 // max(1, n)))
+    if zeile.startswith(":: Synchronizing package databases"):
+        return max(prozent, 1)
+    return prozent
+
+
+class Hintergrund:
+    """Arch, Flatpak und Orchard ohne Terminal. Nur pacman läuft als root (pkexec, feste Argumente).
+    Zustand und Fortschritt stehen in LAUFDATEI, die Ausgabe in PROTOKOLL."""
+
+    def __init__(self, trotzdem):
+        self.trotzdem = trotzdem
+        self.z = {"zeit": int(time.time()), "start": int(time.time()), "ergebnis": "laeuft", "schritt": "suche", "prozent": 0,
+                  "schritte": [], "meldung": None, "aur": 0, "neustart": ""}
+        self.geschrieben = 0.0
+        self.sperre = threading.Lock()
+        os.makedirs(ZUSTAND, mode=0o700, exist_ok=True)
+        self.log = open(PROTOKOLL, "w", encoding="utf-8")
+        self.puls = threading.Thread(target=self._puls, daemon=True)
+
+    # --- Zustand ---
+
+    def zeige(self, sofort=False, **neu):
+        with self.sperre:
+            self.z.update(neu)
+            if sofort or time.monotonic() - self.geschrieben > 0.5:
+                self.z["zeit"] = int(time.time())
+                schreibe(LAUFDATEI, json.dumps(self.z, ensure_ascii=False))
+                self.geschrieben = time.monotonic()
+
+    def _puls(self):
+        # Ein Lebenszeichen: Steht die Datei lange still, weiß die Oberfläche, dass der Lauf nicht mehr lebt.
+        while True:
+            time.sleep(10)
+            self.zeige(sofort=True)
+
+    def schritt(self, sid, zustand):
+        for s in self.z["schritte"]:
+            if s["id"] == sid:
+                s["zustand"] = zustand
+        self.zeige(sofort=True, schritt=sid if zustand == "laeuft" else self.z["schritt"])
+
+    def notiere(self, zeile):
+        self.log.write(STEUER.sub("", zeile) + "\n")
+        self.log.flush()
+
+    def ende(self, ergebnis, meldung=None):
+        self.z["neustart"] = neustart(lies(W + "/var/log/pacman.log", 4_000_000))
+        self.zeige(sofort=True, ergebnis=ergebnis, meldung=meldung, prozent=100 if ergebnis == "fertig" else self.z["prozent"])
+        self.notiere("== " + ergebnis)
+        if ergebnis in ("fertig", "fehler") and self.z["schritte"] or ergebnis == "gestoppt":
+            melde(ergebnis, self.z["neustart"])
+        return 0 if ergebnis == "fertig" else 1
+
+    def fuehre(self, befehl, je_zeile=None, umgebung=None):
+        """Ohne Tastatur, Ausgabe zeilenweise ins Protokoll. → (Rückgabewert, ganze Ausgabe)."""
+        self.notiere("$ " + " ".join(befehl))
+        try:
+            p = subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, errors="replace", env=umgebung or os.environ, start_new_session=True)
+        except OSError as e:
+            self.notiere(str(e))
+            return 127, str(e)
+        alles = []
+        for roh in p.stdout:
+            for zeile in roh.replace("\r", "\n").splitlines():
+                zeile = STEUER.sub("", zeile).rstrip()
+                if not zeile:
+                    continue
+                alles.append(zeile)
+                self.notiere(zeile)
+                if je_zeile:
+                    je_zeile(zeile)
+        return p.wait(), "\n".join(alles[-400:])
+
+    # --- Ablauf ---
+
+    def lauf(self):
+        self.puls.start()
+        self.zeige(sofort=True)
+        e = suche()
+        a, f, o = e.get("arch", {}), e.get("flatpak", {}), e.get("orchard", {})
+        aur = len(e.get("aur", {}).get("pakete", []))
+        self.z["aur"] = aur
+
+        # 1. Was spricht dagegen? Fremde Sperre und Arch-Nachrichten mit Handgriff halten immer an.
+        sperre = W + "/var/lib/pacman/db.lck"
+        if os.path.exists(sperre):
+            if frage_ab(["pgrep", "-x", "pacman|yay|paru|pamac.*|packagekitd"], 5)[0] == 0:
+                return self.ende("gestoppt", {"art": "sperre", "de": "Gerade arbeitet schon ein anderes Programm mit den Paketen. Bitte warten, bis es fertig ist, dann noch einmal.",
+                                              "en": "Another program is working with the packages. Please wait until it is done, then try again."})
+            return self.ende("gestoppt", {"art": "sperre", "de": f"pacman ist gesperrt, wahrscheinlich nach einem Absturz. Läuft sicher keine Installation mehr, hilft im Terminal: sudo rm {sperre}",
+                                          "en": f"pacman is locked, probably after a crash. If no installation is running, this helps in a terminal: sudo rm {sperre}"})
+        if a.get("pakete") or a.get("fehler"):
+            erledigt = gelesen()
+            for n in nachrichten(e["letztes"]):
+                if n["hand"] and n["adresse"] not in erledigt:
+                    return self.ende("gestoppt", {"art": "nachricht", "adresse": n["adresse"], "titel": n["titel"],
+                                                  "de": "Arch meldet, dass dieses Update vorher einen Handgriff braucht: " + n["titel"],
+                                                  "en": "Arch says this update needs a manual step first: " + n["titel"]})
+        if not self.trotzdem:
+            noetig = max(2e9, 3 * a.get("laden", 0))
+            if e["frei"] < noetig:
+                return self.ende("gestoppt", {"art": "warnung", "de": f"Nur {gb(e['frei'])} frei, empfohlen sind {gb(noetig)}. Platz schafft zum Beispiel: sudo pacman -Sc",
+                                              "en": f"Only {gb(e['frei'])} free, {gb(noetig)} recommended. To make room: sudo pacman -Sc"})
+            stand = akku()
+            if stand is not None and stand < 30:
+                return self.ende("gestoppt", {"art": "warnung", "de": f"Akku bei {stand} % und kein Netzteil. Geht der Computer mittendrin aus, startet er vielleicht nicht mehr. Am besten erst einstecken.",
+                                              "en": f"Battery at {stand}% and not plugged in. If the computer turns off halfway, it may not start again. Best plug it in first."})
+
+        # 2. Plan
+        schritte = []
+        if a.get("pakete") or a.get("fehler") or o.get("neu"):
+            schritte.append({"id": "arch", "de": "Arch-Pakete", "en": "Arch packages", "zustand": "wartet"})
+        if f.get("pakete"):
+            schritte.append({"id": "flatpak", "de": "Flatpak", "en": "Flatpak", "zustand": "wartet"})
+        if o.get("neu"):
+            schritte.append({"id": "orchard", "de": "Orchard", "en": "Orchard", "zustand": "wartet"})
+        if aur:
+            schritte.append({"id": "aur", "de": "AUR", "en": "AUR", "zustand": "selbst"})
+        self.zeige(sofort=True, schritte=schritte)
+        if not [s for s in schritte if s["id"] != "aur"]:
+            return self.ende("fertig")
+
+        # 3. Orchard zuerst nur holen: Braucht der neue Stand neue Pakete, kommen sie mit derselben Passwortfrage.
+        extra, orchard_gut = [], True
+        if o.get("neu"):
+            orchard_gut = self.hole_orchard()
+            if orchard_gut:
+                extra = fehlende_pakete()
+
+        # 4. Arch: der einzige Schritt als root. Ohne Erfolg kommt nichts weiter auf das System.
+        gesamt = len(a.get("pakete", [])) + len(extra)
+        self.schritt("arch", "laeuft")
+        stand = {"p": 0}
+
+        def fort(zeile):
+            neu = pacman_fortschritt(zeile, gesamt, stand["p"])
+            if neu != stand["p"]:
+                stand["p"] = neu
+                self.zeige(prozent=neu)
+        befehl = [shutil.which("pkexec") or "/usr/bin/pkexec", PACMAN, "-Syu", "--noconfirm", "--noprogressbar", "--color", "never"]
+        if extra:
+            befehl += ["--needed", "--", *extra]
+        self.zeige(prozent=0)
+        rc, aus = self.fuehre(befehl, fort, dict(os.environ, LC_ALL="C", LANG="C"))
+        if rc != 0:
+            self.schritt("arch", "fehler")
+            return self.ende("abgebrochen" if rc == 126 else "fehler", pacman_meldung(rc, aus))
+        self.schritt("arch", "fertig")
+
+        # 5. Flatpak, als Nutzer
+        gut = True
+        if f.get("pakete"):
+            self.schritt("flatpak", "laeuft")
+            self.zeige(prozent=0)
+            n, k = max(1, len(f["pakete"])), {"i": 0}
+
+            def fort_f(zeile):
+                if re.match(r"(Updating|Installing)\b", zeile):
+                    k["i"] += 1
+                    self.zeige(prozent=min(95, 100 * k["i"] // n))
+            rc, _ = self.fuehre(["flatpak", "update", "-y", "--noninteractive"], fort_f)
+            gut = rc == 0
+            self.schritt("flatpak", "fertig" if gut else "fehler")
+
+        # 6. Orchard zuletzt: Die Oberfläche wird als Letztes getauscht und lädt genau einmal neu.
+        meldung = None
+        if o.get("neu"):
+            self.schritt("orchard", "laeuft")
+            self.zeige(prozent=0)
+            if orchard_gut:
+                # Der neue Stand bringt seine eigene Art mit, sich einzurichten.
+                neu = KLON + "/bin/orchard-aktualisieren"
+                rc, aus = self.fuehre([sys.executable, neu if os.path.isfile(neu) else os.path.abspath(__file__), "dateien"])
+                orchard_gut = rc == 0
+                if not orchard_gut:
+                    meldung = {"art": "orchard", "de": "Orchard ließ sich nicht einrichten. Dein bisheriger Stand läuft weiter; Einzelheiten im Protokoll.",
+                               "en": "Orchard could not be set up. Your current version keeps running; details in the log."}
+            else:
+                meldung = {"art": "orchard", "de": "Der neue Stand von Orchard ließ sich nicht holen (eigene Änderungen in der Kopie?). Der Einzeiler aus der Anleitung bringt alles wieder in Ordnung.",
+                           "en": "The new version of Orchard could not be fetched (own changes in the copy?). The one-liner from the guide fixes it."}
+            self.schritt("orchard", "fertig" if orchard_gut else "fehler")
+            gut = gut and orchard_gut
+        return self.ende("fertig" if gut else "fehler", meldung)
+
+    def hole_orchard(self):
+        if os.path.isdir(KLON + "/.git"):
+            rc, _ = self.fuehre(["git", "-C", KLON, "pull", "--ff-only", "-q"], umgebung=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+            return rc == 0
+        if os.path.exists(KLON):
+            self.notiere(f"{KLON} ist keine Kopie von Orchard.")
+            return False
+        os.makedirs(os.path.dirname(KLON), exist_ok=True)
+        rc, _ = self.fuehre(["git", "clone", "-q", "--depth", "1", ADRESSE, KLON], umgebung=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        return rc == 0
+
+
+def pacman_meldung(rc, aus):
+    if rc == 126:
+        return {"art": "abgebrochen", "de": "Kein Passwort eingegeben, nichts geändert.", "en": "No password entered, nothing changed."}
+    if re.search(r"No authentication agent|Not authorized|Error executing command", aus) or rc == 127:
+        return {"art": "passwort", "de": "Die Anmeldung als Admin hat nicht geklappt (falsches Passwort oder kein Recht dazu). Nichts geändert.",
+                "en": "Signing in as admin did not work (wrong password or no permission). Nothing changed."}
+    if re.search(r"conflict|could not satisfy dependencies|breaks dependency|exists in filesystem|Remove .*\? \[", aus, re.I):
+        return {"art": "konflikt", "de": "pacman müsste dafür Pakete entfernen oder fremde Dateien überschreiben. Das macht Orchard nie von selbst. Bitte im Terminal ansehen und lösen.",
+                "en": "pacman would have to remove packages or overwrite other files. Orchard never does that by itself. Please look at it and solve it in a terminal."}
+    if re.search(r"failed retrieving file|failed to synchronize|could not resolve host|download library error", aus, re.I):
+        return {"art": "netz", "de": "Die Paketquellen sind nicht erreichbar. Nichts geändert; später noch einmal versuchen.",
+                "en": "The package servers can’t be reached. Nothing changed; try again later."}
+    return {"art": "fehler", "de": "pacman ist mit einem Fehler beendet worden. Einzelheiten im Protokoll.", "en": "pacman stopped with an error. Details in the log."}
+
+
+def melde(ergebnis, grund):
+    """Mitteilung mit Knopf; läuft für sich weiter, damit sie auch ein Neuladen der Oberfläche übersteht."""
+    if not shutil.which("notify-send") or os.fork() != 0:
+        return
+    try:
+        os.setsid()
+        if ergebnis == "gestoppt":
+            titel, text, knopf = t("Update angehalten", "Update paused"), t("Vorher ist etwas zu beachten. Nichts wurde geändert.", "Something needs attention first. Nothing was changed."), ("oeffne", t("Ansehen", "Show"))
+        elif ergebnis != "fertig":
+            titel, text, knopf = t("Update nicht ganz fertig", "Update not quite finished"), t("Einzelheiten stehen in den Einstellungen.", "Details are in the settings."), ("oeffne", t("Ansehen", "Show"))
+        elif grund:
+            titel, text, knopf = t("Neustart empfohlen", "Restart recommended"), t("Die Updates sind installiert. Nach einem Neustart läuft alles Neue.", "The updates are installed. After a restart everything new is running."), ("neustart", t("Neu starten …", "Restart …"))
+        else:
+            titel, text, knopf = t("Updates fertig", "Updates done"), t("Alles ist auf dem neuesten Stand.", "Everything is up to date."), ("oeffne", t("Ansehen", "Show"))
+        rc, raus, _ = frage_ab(["notify-send", "-a", "Orchard", "-i", "system-software-update", "-A", f"{knopf[0]}={knopf[1]}", "--", titel, text], 6 * 3600)
+        wahl = raus.strip()
+        if wahl == "neustart":
+            frage_ab(["qs", "-c", "orchard", "ipc", "call", "flaeche", "oeffne", "ausschalten"], 10)
+        elif wahl == "oeffne":
+            frage_ab(["qs", "-c", "orchard", "ipc", "call", "flaeche", "seite", "einstellungen", "aktualisierung"], 10)
+    finally:
+        os._exit(0)
+
+
+def hintergrund(trotzdem):
+    if os.getuid() == 0:
+        print(t("Bitte nicht als root starten.", "Please do not run this as root."), file=sys.stderr)
+        return 1
+    sperre = Sperre()
+    if not sperre.nimm():
+        return 0  # läuft schon; die Oberfläche zeigt den laufenden
+    try:
+        return Hintergrund(trotzdem).lauf()
+    except Exception as x:  # nie mit „läuft“ stehen bleiben
+        schreibe(LAUFDATEI, json.dumps({"zeit": int(time.time()), "ergebnis": "fehler", "meldung": {"art": "fehler", "de": f"Unerwarteter Fehler: {x}", "en": f"Unexpected error: {x}"}}))
+        raise
+
+
+# ---------- Orchards Dateien einrichten (ohne sudo) ----------
+
+def lege_ab():
+    """Wie Schritt 3 von install.sh, aber nur im eigenen Heimordner: Programme, Menü, Hyprland, zuletzt die Oberfläche.
+    Was ersetzt wird, wird vorher gesichert. → (gut, Text)"""
+    repo = KLON
+    if not all(os.path.isfile(repo + d) for d in ("/install.sh", "/orchard/shell.qml", "/packages/pacman.txt")):
+        return False, t(f"{repo} ist unvollständig.", f"{repo} is incomplete.")
+    ziel = KONF + "/quickshell/orchard"
+    if os.path.islink(ziel):
+        return False, t(f"{ziel} ist ein Link auf einen eigenen Ordner; nichts ersetzt.", f"{ziel} is a link to your own folder; nothing replaced.")
+    hypr = sorted(f for f in os.listdir(repo + "/hypr") if f.endswith(".lua")) if os.path.isdir(repo + "/hypr") else []
+    # Der neue Hyprland-Teil wird geprüft, bevor irgendetwas ersetzt wird.
+    if hypr and shutil.which("Hyprland"):
+        with tempfile.TemporaryDirectory() as probe:
+            os.makedirs(probe + "/hypr")
+            for f in hypr:
+                shutil.copy(f"{repo}/hypr/{f}", f"{probe}/hypr/{f}")
+            rc, raus, err = frage_ab(["Hyprland", "--verify-config", "--config", probe + "/hypr/hyprland.lua"], 60)
+            if rc != 0:
+                print((raus + err)[-2000:])
+                return False, t("Hyprland nimmt die neue Einrichtung nicht an. Nichts ersetzt.", "Hyprland does not accept the new setup. Nothing replaced.")
+    # Sicherung des Bisherigen; die drei neuesten bleiben.
+    alt = time.strftime(SICHER + "/vorher-%Y%m%d-%H%M%S")
+    os.makedirs(alt + "/hypr", mode=0o700, exist_ok=True)
+    if os.path.isdir(ziel):
+        shutil.copytree(ziel, alt + "/quickshell-orchard", symlinks=True)
+    for f in hypr:
+        if os.path.isfile(f"{KONF}/hypr/{f}"):
+            shutil.copy2(f"{KONF}/hypr/{f}", f"{alt}/hypr/{f}")
+    for d in sorted(x for x in os.listdir(SICHER) if x.startswith("vorher-"))[:-3]:
+        shutil.rmtree(f"{SICHER}/{d}", ignore_errors=True)
+
+    def lege(quelle, ordner, rechte=0o644):
+        os.makedirs(ordner, exist_ok=True)
+        name = os.path.basename(quelle)
+        shutil.copyfile(quelle, f"{ordner}/.{name}.neu")
+        os.chmod(f"{ordner}/.{name}.neu", rechte)
+        os.replace(f"{ordner}/.{name}.neu", f"{ordner}/{name}")
+
+    def dateien(ordner, ende=""):
+        return sorted(f"{repo}/{ordner}/{f}" for f in os.listdir(f"{repo}/{ordner}") if f.endswith(ende)) if os.path.isdir(f"{repo}/{ordner}") else []
+    for f in dateien("bin"):
+        if os.path.basename(f).startswith("orchard-"):
+            lege(f, HEIM + "/.local/bin", 0o755)
+    anw = (os.environ.get("XDG_DATA_HOME") or HEIM + "/.local/share") + "/applications"
+    for f in dateien("menue", ".desktop"):
+        lege(f, anw)
+    # Ersatz für fremde Einträge: nie über einen eigenen des Nutzers.
+    for f in dateien("menue/ersatz", ".desktop"):
+        z = f"{anw}/{os.path.basename(f)}"
+        if not os.path.exists(z) or "X-Orchard=true" in lies(z).splitlines():
+            lege(f, anw)
+    for f in dateien("menue/symbole", ".svg"):
+        lege(f, (os.environ.get("XDG_DATA_HOME") or HEIM + "/.local/share") + "/icons/hicolor/scalable/apps")
+    for f in dateien("systemd"):
+        if os.path.basename(f).startswith("orchard-"):
+            lege(f, KONF + "/systemd/user")
+    if shutil.which("systemctl"):
+        frage_ab(["systemctl", "--user", "daemon-reload"], 20)
+    schreibe(KONF + "/orchard/repo", repo + "\n")
+    for f in hypr:
+        lege(f"{repo}/hypr/{f}", KONF + "/hypr")
+    # Zuletzt die Oberfläche: daneben kopieren, dann in einem Zug tauschen.
+    for rest in (ziel + ".neu", ziel + ".weg"):
+        shutil.rmtree(rest, ignore_errors=True)
+    shutil.copytree(repo + "/orchard", ziel + ".neu", symlinks=True)
+    if os.path.exists(ziel):
+        os.rename(ziel, ziel + ".weg")
+    os.rename(ziel + ".neu", ziel)
+    shutil.rmtree(ziel + ".weg", ignore_errors=True)
+    stand = klon_stand()
+    if stand:
+        schreibe(STAND, stand + "\n")
+    return True, t(f"Eingerichtet: {stand[:7]}. Das Bisherige liegt in {alt}.", f"Set up: {stand[:7]}. The previous version is in {alt}.")
+
+
 def akku():
     """Prozent im Akkubetrieb, sonst None."""
     ordner = W + "/sys/class/power_supply"
@@ -539,13 +922,25 @@ def warte():
 
 
 def main():
-    hilfe = t("Aufruf: orchard-aktualisieren suche | alles | arch | orchard", "Usage: orchard-aktualisieren suche | alles | arch | orchard")
+    hilfe = t("Aufruf: orchard-aktualisieren suche | los [--trotzdem] | gelesen ADRESSE | alles | arch | aur | orchard | dateien",
+              "Usage: orchard-aktualisieren suche | los [--trotzdem] | gelesen URL | alles | arch | aur | orchard | dateien")
     a = sys.argv[1:]
     if a in (["-h"], ["--help"]):
         print(hilfe)
         return 0
-    if a in (["alles"], ["arch"], ["orchard"]):
+    if a in (["alles"], ["arch"], ["aur"], ["orchard"]):
         return installiere(a[0])
+    if a in (["los"], ["los", "--trotzdem"]):
+        return hintergrund(len(a) == 2)
+    if len(a) == 2 and a[0] == "gelesen" and NACHRICHT.fullmatch(a[1]):
+        schreibe(GELESEN, json.dumps((gelesen() + [a[1]])[-20:]))
+        return 0
+    if a == ["dateien"]:
+        if os.getuid() == 0:
+            return 1
+        gut, text = lege_ab()
+        print(text)
+        return 0 if gut else 1
     if a in (["suche"], ["suche", "--von-selbst"]):
         if len(a) == 2 and getaktet():
             print('{"ausgelassen": "getaktet"}')
