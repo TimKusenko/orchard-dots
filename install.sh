@@ -319,6 +319,7 @@ ablegen "$REPO/orchard" "$KONF/quickshell/orchard"
 # Welcher Stand eingerichtet ist: orchard-aktualisieren vergleicht damit.
 mkdir -p "$HOME/.local/state/orchard" && git -C "$REPO" rev-parse HEAD >"$HOME/.local/state/orchard/stand" 2>/dev/null || true
 mkdir -p "$HOME/.local/bin" "$KONF/orchard"
+printf '%s\n' "$REPO" >"$KONF/orchard/repo" # „Programme holen“ findet so Themen und Schutzliste
 for f in "$REPO"/bin/orchard-*; do
   cp "$f" "$HOME/.local/bin/.${f##*/}.neu"
   chmod 755 "$HOME/.local/bin/.${f##*/}.neu"

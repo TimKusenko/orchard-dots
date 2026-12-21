@@ -1,12 +1,16 @@
 """Prüft bin/orchard-notizen in Temp-Ordnern: Liste, Suche, Anlegen, Umbenennen, Konfliktkopie, Grenzen."""
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
-HELFER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "orchard-notizen")
+HIER = os.path.dirname(os.path.abspath(__file__))
+HELFER = os.path.join(HIER, "..", "bin", "orchard-notizen")
+APP = os.path.join(HIER, "..", "orchard", "apps", "notizen")
 
 
 def rufe(befehl, auftrag):
@@ -86,6 +90,46 @@ class Notizen(unittest.TestCase):
         code, z = rufe("liste", {"ordner": "Notizen"})
         self.assertEqual(code, 1)
         self.assertIn("voller Pfad", z[0]["fehler"])
+
+
+
+class KonfliktBeimWechsel(unittest.TestCase):
+    """W6: Wer mitten in einem Konflikt die Notiz wechselt, eine neue anlegt, umbenennt oder schließt,
+    verliert seinen Text nicht – sofort() legt ihn als Kopie daneben."""
+
+    def quelle(self, name):
+        with open(os.path.join(APP, name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_sofort_sichert_bei_konflikt(self):
+        q = self.quelle("Notizen.qml")
+        sofort = q[q.index("function sofort()"):q.index("function merkeStand()")]
+        self.assertIn("datei.konflikt", sofort)
+        self.assertIn("datei.sichereKopie(flaeche.text", sofort)
+        # Jeder Weg weg von der offenen Notiz geht über sofort()
+        for f in ["oeffne", "schliesse", "neu", "umbenennen"]:
+            rumpf = q[q.index("function %s(" % f):]
+            rumpf = rumpf[: rumpf.index("\n    }\n")]
+            self.assertIn("sofort()", rumpf, f)
+        with open(os.path.join(HIER, "..", "orchard", "notizen.qml"), encoding="utf-8") as f:
+            self.assertIn("notizen.sofort()", f.read())
+
+    def test_kopie_ueberschreibt_nichts(self):
+        q = self.quelle("Datei.qml")
+        k = q[q.index("function sichereKopie"):q.index("function aufPlatte")]
+        self.assertIn('kopie.text() !== ""', k)
+        self.assertLess(k.index("continue"), k.index("setText"))
+
+    @unittest.skipUnless(shutil.which("node"), "node fehlt")
+    def test_konflikt_name(self):
+        js = self.quelle("Zeilen.js")
+        js = js[js.index("function konfliktName"):]
+        prog = js + """
+const d = new Date(2026, 11, 21, 9, 5, 7);
+console.log(JSON.stringify([konfliktName("/n/Plan.md", d, "Konflikt", 1), konfliktName("/n/Plan.md", d, "Konflikt", 2), konfliktName("/n.x/ohne", d, "conflict", 1)]));
+"""
+        r = subprocess.run(["node", "-e", prog], capture_output=True, text=True)
+        self.assertEqual(json.loads(r.stdout), ["/n/Plan (Konflikt 2026-12-21 09-05-07).md", "/n/Plan (Konflikt 2026-12-21 09-05-07 2).md", "/n.x/ohne (conflict 2026-12-21 09-05-07).md"])
 
 
 if __name__ == "__main__":

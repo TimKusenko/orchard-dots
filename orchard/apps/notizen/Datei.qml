@@ -56,10 +56,37 @@ Item {
         konflikt = false;
         return true;
     }
+    // Bei offenem Konflikt: den eigenen Text sofort (synchron, auch kurz vor dem Beenden) als Kopie
+    // neben die Notiz legen. Nie wird dabei eine vorhandene Datei überschrieben. Gibt den Pfad zurück.
+    function sichereKopie(text, wort) {
+        if (pfad === "")
+            return "";
+        const roh = Zeilen.zurDatei(basis, text), jetzt = new Date();
+        for (let n = 1; n < 50; n++) {
+            const ziel = Zeilen.konfliktName(pfad, jetzt, wort, n);
+            kopie.path = "";
+            kopie.path = ziel;
+            // FileView meldet „gibt es nicht“ erst später; eine vorhandene Datei mit Inhalt erkennt text()
+            // aber sofort. Eine leere Datei gleichen Namens zu ersetzen, verliert nichts.
+            if (kopie.text() !== "")
+                continue;
+            kopie.setText(roh);
+            kopie.path = "";
+            return ziel;
+        }
+        return "";
+    }
     function aufPlatte() {
         return Zeilen.zumZeigen(draussen);
     }
 
+    FileView {
+        id: kopie
+        blockLoading: true
+        blockWrites: true
+        atomicWrites: true
+        printErrors: false
+    }
     FileView {
         id: pruefer
         blockLoading: true

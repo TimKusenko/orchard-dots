@@ -82,6 +82,15 @@ class Fotos(unittest.TestCase):
         self.assertLess(k[60], 60)
         self.assertGreater(k[200], 200)
 
+    def test_k11_drehwinkel_nur_vierteldrehungen(self):
+        bild = os.path.join(self.o, "a.jpg")
+        for winkel in [45, -45, 91, "x", 720]:
+            r = subprocess.run([sys.executable, HELFER, "bearbeite", "-"], input=json.dumps({"pfad": bild, "drehen": winkel}), capture_output=True, text=True, env=self.env)
+            self.assertEqual(r.returncode, 1, winkel)
+            self.assertNotIn("Traceback", r.stderr, winkel)
+            self.assertIn("Vierteln", json.loads(r.stdout)["fehler"], winkel)
+        self.assertEqual(sorted(os.listdir(self.o)), [".versteckt", "Urlaub", "a.jpg", "c.png", "text.txt"])
+
     def test_falscher_auftrag(self):
         r = subprocess.run([sys.executable, HELFER, "bearbeite", "-"], input="[1]", capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 1)

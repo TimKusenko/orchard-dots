@@ -50,20 +50,41 @@ def gueltig(quelle, paket):
 
 
 def repo_ordner():
+    """Ordner mit packages/apps.txt und packages/pacman.txt – der erste, der beide hat."""
+    kandidaten = []
     if os.environ.get("ORCHARD_REPO"):
-        return os.environ["ORCHARD_REPO"]
+        kandidaten.append(os.environ["ORCHARD_REPO"])
     hier = os.path.dirname(os.path.realpath(__file__))
-    if os.path.basename(hier) == "bin" and os.path.isfile(os.path.join(hier, "..", "packages", "apps.txt")):
-        return os.path.dirname(hier)
-    return os.environ.get("ORCHARD_HOME") or os.path.expanduser("~/.local/share/orchard-dots")
+    if os.path.basename(hier) == "bin":
+        kandidaten.append(os.path.dirname(hier))  # im Checkout
+    konf = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    try:  # von install.sh hinterlegt, wenn Orchard aus einem eigenen Klon kam
+        with open(os.path.join(konf, "orchard", "repo"), encoding="utf-8") as f:
+            kandidaten.append(f.read().strip())
+    except OSError:
+        pass
+    kandidaten.append(os.environ.get("ORCHARD_HOME") or os.path.expanduser("~/.local/share/orchard-dots"))
+    for k in kandidaten:
+        if k and os.path.isfile(os.path.join(k, "packages", "pacman.txt")):
+            return k
+    return ""
 
 
 def zeilen(name):
+    ordner = repo_ordner()
+    if not ordner:
+        return None
     try:
-        with open(os.path.join(repo_ordner(), "packages", name), encoding="utf-8") as f:
+        with open(os.path.join(ordner, "packages", name), encoding="utf-8") as f:
             return [z.strip() for z in f if z.strip() and not z.lstrip().startswith("#")]
     except OSError:
-        return []
+        return None
+
+
+def geschuetzt(paket):
+    """True, wenn Orchard das Paket braucht – oder wenn die Schutzliste fehlt (dann lieber nichts entfernen)."""
+    liste = zeilen("pacman.txt")
+    return liste is None or paket in liste
 
 
 def aur_helfer():
@@ -96,7 +117,7 @@ def flatpaks():
 def start(_):
     da, fl = installierte(), flatpaks()
     themen = {}
-    for z in zeilen("apps.txt"):
+    for z in zeilen("apps.txt") or []:
         teile = z.split("|")
         if len(teile) != 5 or teile[3] not in ("repo", "aur"):
             continue
@@ -104,7 +125,7 @@ def start(_):
         if not NAME.match(paket):
             continue
         themen.setdefault(thema, []).append({"id": kennung, "name": name, "quelle": quelle, "paket": paket, "da": paket in da})
-    sag(themen=[{"name": k, "apps": v} for k, v in themen.items()], aur=aur_helfer(), flatpak=bool(shutil.which("flatpak")), schutz=zeilen("pacman.txt"), flatpaksDa=sorted(fl))
+    sag(themen=[{"name": k, "apps": v} for k, v in themen.items()], aur=aur_helfer(), flatpak=bool(shutil.which("flatpak")), schutz=zeilen("pacman.txt") or [], ohneListe=zeilen("pacman.txt") is None, flatpaksDa=sorted(fl))
 
 
 def suche(a):
@@ -168,7 +189,7 @@ def details(a):
     if code != 0 and da:
         code, aus = lauf(["pacman", "-Qi", "--", paket])
     f = felder(aus)
-    sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Description", ""), version=f.get("Version", ""), groesse=f.get("Installed Size", ""), laden=f.get("Download Size", ""), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), da=da, gibt=code == 0, schutz=paket in zeilen("pacman.txt"))
+    sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Description", ""), version=f.get("Version", ""), groesse=f.get("Installed Size", ""), laden=f.get("Download Size", ""), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), da=da, gibt=code == 0, schutz=geschuetzt(paket), ohneListe=zeilen("pacman.txt") is None)
 
 
 def installiert(_):
@@ -195,8 +216,14 @@ def tun(argv):
         print(t(e.de, e.en), file=sys.stderr)
         return 2
     rein = was == "installiere"
-    if not rein and paket in zeilen("pacman.txt"):
-        print(t(f"{paket} braucht Orchard selbst – das wird hier nicht entfernt.", f"Orchard itself needs {paket} – it is not removed here."))
+    if not rein and quelle != "flatpak" and geschuetzt(paket):
+        if zeilen("pacman.txt") is None:
+            print(t("Die Paketliste von Orchard (packages/pacman.txt) ist nicht zu finden. Ohne sie wird nichts entfernt.\n"
+                    "Abhilfe: ORCHARD_REPO=<Orchard-Ordner> setzen.",
+                    "Orchard's package list (packages/pacman.txt) cannot be found. Without it nothing is removed.\n"
+                    "Fix: set ORCHARD_REPO=<Orchard folder>."))
+        else:
+            print(t(f"{paket} braucht Orchard selbst – das wird hier nicht entfernt.", f"Orchard itself needs {paket} – it is not removed here."))
         return warte(1)
     if quelle == "repo":
         befehl = ["sudo", "pacman", "-S", "--needed", "--", paket] if rein else ["sudo", "pacman", "-Rs", "--", paket]

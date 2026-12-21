@@ -247,11 +247,18 @@ def bearbeite(a):
     p = os.path.abspath(str(a.get("pfad") or ""))
     if not os.path.isfile(p):
         raise Fehler("Das Bild gibt es nicht mehr.", "The image no longer exists.")
+    # Erst prüfen, dann laden: nur Vierteldrehungen
+    try:
+        drehen = int(a.get("drehen") or 0)
+    except (TypeError, ValueError):
+        drehen = -1
+    if drehen % 90 or not -360 <= drehen <= 360:
+        raise Fehler("Drehen geht nur in Vierteln (90°).", "Rotation only works in quarter turns (90°).")
+    drehen %= 360
     L, G = pb()
     bild = lade(p)
     weg = [bild]
     try:
-        drehen = int(a.get("drehen") or 0) % 360
         if drehen:
             # gdk dreht gegen den Uhrzeigersinn
             neu = L.gdk_pixbuf_rotate_simple(bild, {90: 270, 180: 180, 270: 90}[drehen])

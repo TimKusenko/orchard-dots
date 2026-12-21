@@ -123,6 +123,46 @@ class Laden(unittest.TestCase):
         self.assertIn("yay -S --needed -- google-chrome", self.befehle())
         self.assertNotIn("sudo yay", self.befehle())
 
+    def ohne_checkout(self, konf_repo=None):
+        """Helfer außerhalb des Checkouts, ohne ORCHARD_REPO und ohne ~/.local/share/orchard-dots."""
+        weg = os.path.join(self.tmp.name, "woanders")
+        os.makedirs(weg)
+        kopie = os.path.join(weg, "orchard-laden")
+        with open(HELFER) as q, open(kopie, "w") as z:
+            z.write(q.read())
+        env = dict(self.env, HOME=os.path.join(self.tmp.name, "heim"), XDG_CONFIG_HOME=os.path.join(self.tmp.name, "konf"))
+        env.pop("ORCHARD_REPO")
+        env.pop("ORCHARD_HOME", None)
+        if konf_repo:
+            os.makedirs(os.path.join(env["XDG_CONFIG_HOME"], "orchard"))
+            with open(os.path.join(env["XDG_CONFIG_HOME"], "orchard", "repo"), "w") as f:
+                f.write(konf_repo + "\n")
+        return kopie, env
+
+    def test_k8_ohne_liste_wird_nichts_entfernt(self):
+        kopie, env = self.ohne_checkout()
+        r = subprocess.run([sys.executable, kopie, "tun", "entferne", "repo", "htop"], input="\n", capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("nicht zu finden", r.stdout)
+        self.assertNotIn("-Rs", self.befehle())
+        r = subprocess.run([sys.executable, kopie, "details", "-"], input='{"quelle": "repo", "paket": "htop"}', capture_output=True, text=True, env=env)
+        d = json.loads(r.stdout)
+        self.assertTrue(d["schutz"])
+        self.assertTrue(d["ohneListe"])
+
+    def test_k8_repo_pfad_aus_konfiguration(self):
+        kopie, env = self.ohne_checkout(konf_repo=self.env["ORCHARD_REPO"])
+        r = subprocess.run([sys.executable, kopie, "start", "-"], input="{}", capture_output=True, text=True, env=env)
+        o = json.loads(r.stdout)
+        self.assertEqual([t["name"] for t in o["themen"]], ["Browser"])
+        self.assertEqual(o["schutz"], ["hyprland"])
+        r = subprocess.run([sys.executable, kopie, "tun", "entferne", "repo", "hyprland"], input="\n", capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("braucht Orchard selbst", r.stdout)
+        r = subprocess.run([sys.executable, kopie, "tun", "entferne", "repo", "htop"], input="\n", capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("sudo pacman -Rs -- htop", self.befehle())
+
     def test_installiert(self):
         _, z = self.json("installiert", "-")
         self.assertEqual([t["paket"] for t in z[0]["treffer"]], ["firefox", "hyprland"])

@@ -66,11 +66,28 @@ FocusScope {
         geaendert = false;
     }
     // Ausstehendes sofort speichern (Wechsel, Schließen).
-    function sofort() {
-        speichern.stop();
+    // Beim Tippen: speichern, außer bei einem Konflikt (dann entscheidet der Banner).
+    function speichereJetzt() {
         if (geaendert && offen !== "" && datei.speichere(flaeche.text, false)) {
             geaendert = false;
             merkeStand();
+        }
+    }
+    // Beim Verlassen der Notiz (Wechsel, neu, umbenennen, schließen): nie etwas verwerfen.
+    function sofort() {
+        speichern.stop();
+        if (!geaendert || offen === "")
+            return;
+        speichereJetzt();
+        if (geaendert && (datei.konflikt || datei.nurLesen)) {
+            // Wechsel, neue Notiz, Umbenennen oder Schließen mitten im Konflikt: die eigene Fassung
+            // nicht verwerfen, sondern als Kopie daneben legen.
+            const p = datei.sichereKopie(flaeche.text, Sprache.t("Konflikt", "conflict"));
+            if (p !== "") {
+                geaendert = false;
+                melde(Sprache.t("Deine Fassung liegt als Kopie daneben", "Your version was saved as a copy next to it"));
+                lies();
+            }
         }
     }
     function merkeStand() {
@@ -166,7 +183,7 @@ FocusScope {
     Timer {
         id: speichern
         interval: 700
-        onTriggered: wurzel.sofort()
+        onTriggered: wurzel.speichereJetzt()
     }
     Timer {
         id: volltext
@@ -199,7 +216,7 @@ FocusScope {
             if (Qt.application.state === Qt.ApplicationActive)
                 wurzel.lies(); // draußen angelegte Notizen tauchen auf, ohne ständiges Nachsehen
             else
-                wurzel.sofort();
+                wurzel.speichereJetzt();
         }
     }
     Ruf {
@@ -266,7 +283,7 @@ FocusScope {
         else if (strg && e.key === Qt.Key_E && offen !== "")
             schreibt = !schreibt;
         else if (strg && e.key === Qt.Key_S)
-            sofort();
+            speichereJetzt();
         else if (e.key === Qt.Key_Escape && schreibt && flaeche.text.trim() !== "")
             schreibt = false;
         else
@@ -650,7 +667,7 @@ FocusScope {
                         return;
                     flaeche.text = Zeilen.haken(flaeche.text, z);
                     wurzel.geaendert = true;
-                    wurzel.sofort();
+                    wurzel.speichereJetzt();
                 }
                 onVerweis: z => {
                     if (z.startsWith("notiz:")) {

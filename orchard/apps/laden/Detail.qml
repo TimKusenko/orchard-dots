@@ -121,11 +121,11 @@ Item {
                 }
             }
             Schrift {
-                visible: wurzel.d !== null && wurzel.d.schutz === true
+                visible: wurzel.d !== null && wurzel.d.schutz === true && wurzel.da
                 width: parent.width
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
-                text: Sprache.t("Orchard braucht dieses Paket selbst, deshalb lässt es sich hier nicht entfernen.", "Orchard needs this package itself, so it cannot be removed here.")
+                text: wurzel.d && wurzel.d.ohneListe ? Sprache.t("Die Paketliste von Orchard ist nicht zu finden – solange wird hier nichts entfernt.", "Orchard's package list cannot be found – until then nothing is removed here.") : Sprache.t("Orchard braucht dieses Paket selbst, deshalb lässt es sich hier nicht entfernen.", "Orchard needs this package itself, so it cannot be removed here.")
                 leise: true
             }
             Schrift {

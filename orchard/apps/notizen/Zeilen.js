@@ -128,3 +128,11 @@ function bloecke(text, stil) {
 function sauber(t) {
     return Markdown.sauber(t);
 }
+
+// Name der Konflikt-Kopie neben pfad: „Plan (Konflikt 2026-12-21 10-15-30).md“, bei Bedarf mit Zähler.
+function konfliktName(pfad, wann, wort, n) {
+    const i = pfad.lastIndexOf("."), stamm = i > pfad.lastIndexOf("/") ? pfad.slice(0, i) : pfad, endung = i > pfad.lastIndexOf("/") ? pfad.slice(i) : ".md";
+    const z = d => String(d).padStart(2, "0");
+    const zeit = wann.getFullYear() + "-" + z(wann.getMonth() + 1) + "-" + z(wann.getDate()) + " " + z(wann.getHours()) + "-" + z(wann.getMinutes()) + "-" + z(wann.getSeconds());
+    return stamm + " (" + wort + " " + zeit + (n > 1 ? " " + n : "") + ")" + endung;
+}
