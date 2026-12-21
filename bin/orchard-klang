@@ -395,8 +395,10 @@ def netz(o, ordner, puffer):
     q = {"track_name": o.get("titel", ""), "artist_name": o.get("kuenstler", "")}
     if o.get("album"):
         q["album_name"] = o["album"]
-    if o.get("laenge"):
-        q["duration"] = str(round(float(o["laenge"])))
+    # Nur eine endliche, sinnvolle Länge mitschicken; Streams melden oft unendlich oder Unsinn.
+    laenge = zahl(o.get("laenge"), 0.0, 0, 1e9)
+    if 1 <= laenge <= 36000:
+        q["duration"] = str(round(laenge))
     try:
         r = subprocess.run(["curl", "-fsS", "--max-time", "8", "--proto", "=https", "-A", "Orchard (https://github.com)",
                             "https://lrclib.net/api/get?" + urllib.parse.urlencode(q)], capture_output=True, text=True, timeout=10)

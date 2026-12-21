@@ -22,6 +22,13 @@ assert_eq "ohne Erlaubnis kein Netz" "nein" "$([ -e "$T/curl" ] && echo ja || ec
 r="$(echo '{"titel":"Neu","kuenstler":"K","laenge":180,"netz":true}' | k liedtext)"
 assert_eq "mit Erlaubnis aus dem Netz" "netz" "$(echo "$r" | feld 'o["quelle"]')"
 assert_eq "nur https zu lrclib" "1" "$(grep -c 'proto =https.*https://lrclib.net/api/get?track_name=Neu&artist_name=K&duration=180' "$T/curl")"
+n=0
+for l in '"x"' 1e999 1e300 -5 null '[1]'; do
+  n=$((n + 1))
+  r="$(echo '{"titel":"Lang'"$n"'","kuenstler":"K","laenge":'"$l"',"netz":true}' | k liedtext 2>&1)"
+  assert_eq "unsinnige Länge $l: trotzdem eine Antwort" "netz" "$(echo "$r" | feld 'o["quelle"]')"
+done
+assert_eq "unsinnige Längen gehen nicht mit hinaus" "0" "$(grep 'track_name=Lang' "$T/curl" | grep -c duration)"
 r="$(echo '{"titel":"Neu","kuenstler":"K","netz":true}' | k liedtext)"
 assert_eq "danach aus dem Zwischenspeicher" "puffer" "$(echo "$r" | feld 'o["quelle"]')"
 printf 'Ohne Zeit\nzweite\n' >"$T/eigen.txt"
