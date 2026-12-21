@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+# orchard-klang – Equalizer (PipeWire filter-chain als eigener Prozess) und Liedtexte.
+#   an | aus | setze        Zustand als JSON über stdin: {"baender":[10 dB-Werte], "balance":-1…1, "mono":bool}
+#   live                    wie setze, aber eine JSON-Zeile nach der anderen (Regler ziehen)
+#   stand                   {"laeuft": bool}
+#   liedtext                stdin {"titel","kuenstler","album","laenge","datei","netz":bool,"eigene":pfad}
+#   lrc-dateien             .lrc-Dateien in Musik und Downloads, je eine JSON-Zeile
+# Der Ton läuft nie durch etwas Unfertiges: Der Filter hängt sich als „smart filter" vor den
+# Standard-Ausgang; fehlt er (aus, abgestürzt), gehen die Programme direkt zum Lautsprecher.
+import fcntl
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+
+HEIM = os.path.expanduser("~")
+LAUFZEIT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "orchard-klang")
+ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or HEIM + "/.local/state", "orchard")
+EINHEIT = "orchard-klang"
+KNOTEN = "orchard_klang"
+FREQ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+Q = 1.41
+GRENZE = 12.0
+DEUTSCH = (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").startswith("de")
+
+
+def aus(o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def fehler(de, en):
+    aus({"fehler": de, "error": en})
+    sys.exit(1)
+
+
+# ---------- Equalizer ----------
+
+def konfig(p):
+    """filter-chain: je Kanal zehn Glocken-Biquads, danach zwei Mischer für Balance, Mono und Vorverstärkung.
+    p sind die Startwerte: Startet systemd den Filter nach einem Absturz neu, klingt er gleich wie vorher."""
+    knoten, verb = [], []
+    for k in "lr":
+        for i, f in enumerate(FREQ):
+            knoten.append(f'{{ type = builtin name = {k}{i} label = bq_peaking control = {{ "Freq" = {f} "Q" = {Q} "Gain" = {p[f"{k}{i}:Gain"]:.4f} }} }}')
+            if i:
+                verb.append(f'{{ output = "{k}{i - 1}:Out" input = "{k}{i}:In" }}')
+    for m in ("ml", "mr"):
+        knoten.append(f'{{ type = builtin name = {m} label = mixer control = {{ "Gain 1" = {p[m + ":Gain 1"]:.5f} "Gain 2" = {p[m + ":Gain 2"]:.5f} }} }}')
+        verb.append(f'{{ output = "l9:Out" input = "{m}:In 1" }}')
+        verb.append(f'{{ output = "r9:Out" input = "{m}:In 2" }}')
+    return """context.properties = { log.level = 0 }
+context.spa-libs = { audio.convert.* = audioconvert/libspa-audioconvert  support.* = support/libspa-support }
+context.modules = [
+  { name = libpipewire-module-rt flags = [ ifexists nofail ] }
+  { name = libpipewire-module-protocol-native }
+  { name = libpipewire-module-client-node }
+  { name = libpipewire-module-adapter }
+  { name = libpipewire-module-filter-chain
+    args = {
+      node.description = "Orchard Equalizer"
+      media.name = "Orchard Equalizer"
+      filter.graph = {
+        nodes = [ %s ]
+        links = [ %s ]
+        inputs = [ "l0:In" "r0:In" ]
+        outputs = [ "ml:Out" "mr:Out" ]
+      }
+      capture.props = {
+        node.name = "%s"
+        media.class = Audio/Sink
+        audio.position = [ FL FR ]
+        filter.smart = true
+        filter.smart.name = "orchard-klang"
+      }
+      playback.props = {
+        node.name = "%s.aus"
+        node.passive = true
+        audio.position = [ FL FR ]
+        stream.dont-remix = true
+      }
+    }
+  }
+]
+""" % ("\n".join(knoten), "\n".join(verb), KNOTEN, KNOTEN)
+
+
+def zahl(w, ersatz, lo, hi):
+    try:
+        w = float(w)
+    except (TypeError, ValueError):
+        return ersatz
+    return ersatz if math.isnan(w) else max(lo, min(hi, w))
+
+
+def sauber(o):
+    o = o if isinstance(o, dict) else {}
+    b = o.get("baender") if isinstance(o.get("baender"), list) else []
+    return {
+        "baender": [zahl(b[i] if i < len(b) else 0, 0.0, -GRENZE, GRENZE) for i in range(10)],
+        "balance": zahl(o.get("balance"), 0.0, -1, 1),
+        "mono": o.get("mono") is True,
+    }
+
+
+def antwort(f, g, frate=48000):
+    """Betrag eines RBJ-Glockenfilters in dB bei f."""
+    if abs(g) < 1e-6:
+        return 0.0
+    a = 10 ** (g / 40)
+    w0 = 2 * math.pi * min(f, frate * 0.49) / frate
+    al = math.sin(w0) / (2 * Q)
+    b = (1 + al * a, -2 * math.cos(w0), 1 - al * a)
+    c = (1 + al / a, -2 * math.cos(w0), 1 - al / a)
+    w = 2 * math.pi * f / frate
+    z1, z2 = complex(math.cos(-w), math.sin(-w)), complex(math.cos(-2 * w), math.sin(-2 * w))
+    return 20 * math.log10(abs((b[0] + b[1] * z1 + b[2] * z2) / (c[0] + c[1] * z1 + c[2] * z2)))
+
+
+def spitze(baender):
+    """Höchste Anhebung der ganzen Kurve: um so viel wird vorher leiser gemacht, damit nichts übersteuert."""
+    if max(baender) <= 0:
+        return 0.0
+    punkte = [20 * (1000 ** (i / 120)) for i in range(121)]
+    return max(0.0, max(sum(antwort(f, g) for f, g in zip(FREQ, baender)) for f in punkte))
+
+
+def werte(z):
+    """Alle Regler des Filters als flache Liste."""
+    vor = 10 ** (-spitze(z["baender"]) / 20)
+    bl, br = min(1.0, 1 - z["balance"]) * vor, min(1.0, 1 + z["balance"]) * vor
+    p = {}
+    for k in "lr":
+        for i, g in enumerate(z["baender"]):
+            p[f"{k}{i}:Gain"] = g
+    if z["mono"]:
+        p.update({"ml:Gain 1": bl / 2, "ml:Gain 2": bl / 2, "mr:Gain 1": br / 2, "mr:Gain 2": br / 2})
+    else:
+        p.update({"ml:Gain 1": bl, "ml:Gain 2": 0.0, "mr:Gain 1": 0.0, "mr:Gain 2": br})
+    return p
+
+
+FLACH = werte(sauber({}))
+
+
+def knoten_id():
+    try:
+        r = subprocess.run(["pw-dump", "-N"], capture_output=True, text=True, timeout=5)
+        for o in json.loads(r.stdout or "[]"):
+            if (o.get("info") or {}).get("props", {}).get("node.name") == KNOTEN:
+                return o["id"]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def laeuft():
+    r = subprocess.run(["systemctl", "--user", "is-active", "--quiet", EINHEIT], capture_output=True)
+    return r.returncode == 0
+
+
+class Regler:
+    """Schickt Werte über ein offenes pw-cli und gleitet in kleinen Schritten, damit nichts knackt."""
+
+    def __init__(self):
+        self.id = knoten_id()
+        self.cli = None
+        self.jetzt = self._lies()
+
+    def _lies(self):
+        try:
+            with open(LAUFZEIT + "/stand.json", encoding="utf-8") as f:
+                s = json.load(f)
+            return {k: float(s.get(k, FLACH[k])) for k in FLACH}
+        except (OSError, ValueError, TypeError):
+            return dict(FLACH)
+
+    def _schicke(self, p):
+        if self.id is None:
+            return
+        if self.cli is None or self.cli.poll() is not None:
+            self.cli = subprocess.Popen(["pw-cli"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+        teile = " ".join(f'"{k}" {v:.5f}' for k, v in p.items())
+        try:
+            self.cli.stdin.write(f"s {self.id} Props {{ params = [ {teile} ] }}\n")
+            self.cli.stdin.flush()
+        except OSError:
+            self.cli = None
+
+    def gleite(self, ziel, schritte=None):
+        # Höchstens 1,5 dB bzw. 0,08 Verstärkung je Schritt, 5 ms Abstand.
+        weit = max([abs(ziel[k] - self.jetzt[k]) / (1.5 if k.endswith(":Gain") else 0.08) for k in ziel] + [0])
+        n = schritte or max(1, min(40, math.ceil(weit)))
+        start = dict(self.jetzt)
+        for s in range(1, n + 1):
+            t = s / n
+            p = {k: start[k] + (ziel[k] - start[k]) * t for k in ziel if abs(ziel[k] - start[k]) > 1e-6}
+            if p:
+                self._schicke(p)
+            if s < n:
+                time.sleep(0.005)
+        self.jetzt = dict(ziel)
+        os.makedirs(LAUFZEIT, exist_ok=True)
+        neu = LAUFZEIT + "/stand.json.neu"
+        with open(neu, "w", encoding="utf-8") as f:
+            json.dump(self.jetzt, f)
+        os.replace(neu, LAUFZEIT + "/stand.json")
+        schreibe_konfig(self.jetzt)
+
+    def ende(self):
+        if self.cli and self.cli.poll() is None:
+            self.cli.stdin.close()
+            try:
+                self.cli.wait(2)
+            except subprocess.TimeoutExpired:
+                self.cli.kill()
+
+
+def schreibe_konfig(p):
+    os.makedirs(LAUFZEIT, exist_ok=True)
+    with open(LAUFZEIT + "/filter.conf.neu", "w", encoding="utf-8") as f:
+        f.write(konfig(p))
+    os.replace(LAUFZEIT + "/filter.conf.neu", LAUFZEIT + "/filter.conf")
+
+
+def sperre():
+    os.makedirs(LAUFZEIT, exist_ok=True)
+    f = open(LAUFZEIT + "/sperre", "w")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+def lies_stdin():
+    try:
+        return sauber(json.loads(sys.stdin.read() or "{}"))
+    except ValueError:
+        return sauber({})
+
+
+def befehl_an():
+    z = lies_stdin()
+    with sperre():
+        if not laeuft():
+            if not shutil.which("pipewire"):
+                fehler("PipeWire fehlt.", "PipeWire is missing.")
+            schreibe_konfig(FLACH)  # leise einsteigen, dann zum Ziel gleiten
+            try:
+                os.remove(LAUFZEIT + "/stand.json")
+            except OSError:
+                pass
+            subprocess.run(["systemctl", "--user", "reset-failed", EINHEIT], capture_output=True)
+            r = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=" + EINHEIT,
+                                "--description=Orchard Equalizer", "-p", "Restart=on-failure", "-p", "RestartSec=2",
+                                "pipewire", "-c", LAUFZEIT + "/filter.conf"], capture_output=True, text=True)
+            if r.returncode:
+                fehler("Der Equalizer startet nicht: " + r.stderr.strip(), "The equalizer does not start: " + r.stderr.strip())
+        r = Regler()
+        for _ in range(40):
+            if r.id is not None:
+                break
+            time.sleep(0.1)
+            r.id = knoten_id()
+        if r.id is None:
+            fehler("Der Equalizer meldet sich nicht bei PipeWire.", "The equalizer does not show up in PipeWire.")
+        r.gleite(werte(z))
+        r.ende()
+    aus({"laeuft": True})
+
+
+def befehl_aus():
+    with sperre():
+        if laeuft():
+            r = Regler()
+            r.gleite(FLACH)  # erst unhörbar flach, dann weg
+            r.ende()
+            subprocess.run(["systemctl", "--user", "stop", EINHEIT], capture_output=True)
+    aus({"laeuft": False})
+
+
+def befehl_setze():
+    z = lies_stdin()
+    with sperre():
+        if laeuft():
+            r = Regler()
+            r.gleite(werte(z))
+            r.ende()
+    aus({"laeuft": laeuft()})
+
+
+def befehl_live():
+    r = Regler()
+    for zeile in sys.stdin:
+        try:
+            z = sauber(json.loads(zeile))
+        except ValueError:
+            continue
+        if r.id is None:
+            r.id = knoten_id()
+            r.jetzt = r._lies()
+        r.gleite(werte(z))
+    r.ende()
+
+
+# ---------- Liedtexte ----------
+
+ZEIT = re.compile(r"\[(\d+):(\d+(?:[.:]\d+)?)\]")
+
+
+def lrc(text):
+    """[[sekunden, zeile], …]; ohne Zeitmarken: [[-1, zeile], …]."""
+    zeilen, frei = [], []
+    for roh in text.splitlines():
+        marken = ZEIT.findall(roh)
+        rest = ZEIT.sub("", roh).strip()
+        if marken:
+            for m, s in marken:
+                zeilen.append([int(m) * 60 + float(s.replace(":", ".")), rest])
+        elif not re.match(r"^\[[a-z]+:.*\]$", roh.strip()):
+            frei.append([-1, roh.strip()])
+    if zeilen:
+        return sorted(zeilen, key=lambda z: z[0]), True
+    while frei and not frei[0][1]:
+        frei.pop(0)
+    return frei, False
+
+
+def lies_text(pfad):
+    try:
+        with open(pfad, "rb") as f:
+            roh = f.read(512 * 1024)
+    except OSError:
+        return None
+    for k in ("utf-8-sig", "cp1252"):
+        try:
+            return roh.decode(k)
+        except UnicodeDecodeError:
+            pass
+    return None
+
+
+def lokal(datei):
+    if datei.startswith("file://"):
+        datei = urllib.parse.unquote(urllib.parse.urlsplit(datei).path)
+    return datei if datei.startswith("/") else ""
+
+
+def schluessel(o):
+    t = "\n".join(str(o.get(k) or "").strip().lower() for k in ("kuenstler", "titel"))
+    return hashlib.sha256(t.encode()).hexdigest()[:24]
+
+
+def befehl_liedtext():
+    try:
+        o = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        o = {}
+    o = o if isinstance(o, dict) else {}
+    ordner = os.path.join(ZUSTAND, "liedtexte")
+    puffer = os.path.join(ordner, schluessel(o) + ".lrc")
+    datei = lokal(str(o.get("datei") or ""))
+    eigene = str(o.get("eigene") or "")
+    if eigene.startswith("/"):
+        # Selbst gewählt: als Kopie merken, gilt dann vor allem anderen.
+        t = lies_text(eigene) if os.path.isfile(eigene) else None
+        if not t or not lrc(t)[0]:
+            fehler("Diese Datei enthält keinen lesbaren Liedtext.", "This file contains no readable lyrics.")
+        os.makedirs(ordner, mode=0o700, exist_ok=True)
+        with open(puffer + ".eigen.neu", "w", encoding="utf-8") as f:
+            f.write(t)
+        os.replace(puffer + ".eigen.neu", puffer + ".eigen")
+    kandidaten = [("eigene", puffer + ".eigen")]
+    if datei:
+        kandidaten.append(("datei", os.path.splitext(datei)[0] + ".lrc"))
+    kandidaten.append(("puffer", puffer))
+    for quelle, p in kandidaten:
+        t = lies_text(p) if os.path.isfile(p) else None
+        if t:
+            z, syn = lrc(t)
+            if z:
+                aus({"quelle": quelle, "zeilen": z, "synchron": syn})
+                return
+    if o.get("netz") is True and (o.get("titel") or "").strip():
+        aus(netz(o, ordner, puffer))
+        return
+    aus({"quelle": "", "zeilen": [], "synchron": False})
+
+
+def netz(o, ordner, puffer):
+    """lrclib.net: nur Titel, Künstler, Album und Länge gehen hinaus."""
+    q = {"track_name": o.get("titel", ""), "artist_name": o.get("kuenstler", "")}
+    if o.get("album"):
+        q["album_name"] = o["album"]
+    if o.get("laenge"):
+        q["duration"] = str(round(float(o["laenge"])))
+    try:
+        r = subprocess.run(["curl", "-fsS", "--max-time", "8", "--proto", "=https", "-A", "Orchard (https://github.com)",
+                            "https://lrclib.net/api/get?" + urllib.parse.urlencode(q)], capture_output=True, text=True, timeout=10)
+        d = json.loads(r.stdout) if r.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {"quelle": "", "zeilen": [], "synchron": False, "netzFehler": True}
+    t = (d.get("syncedLyrics") or d.get("plainLyrics") or "") if isinstance(d, dict) else ""
+    if not t:
+        return {"quelle": "", "zeilen": [], "synchron": False, "nichtGefunden": True}
+    os.makedirs(ordner, mode=0o700, exist_ok=True)
+    with open(puffer + ".neu", "w", encoding="utf-8") as f:
+        f.write(t)
+    os.replace(puffer + ".neu", puffer)
+    z, syn = lrc(t)
+    return {"quelle": "netz", "zeilen": z, "synchron": syn}
+
+
+def befehl_lrc_dateien():
+    orte = []
+    for n in ("XDG_MUSIC_DIR", "XDG_DOWNLOAD_DIR"):
+        orte.append(os.environ.get(n) or "")
+    orte += [HEIM + "/Music", HEIM + "/Musik", HEIM + "/Downloads"]
+    gesehen, n = set(), 0
+    for ort in orte:
+        if not ort or not os.path.isdir(ort) or os.path.realpath(ort) in gesehen:
+            continue
+        gesehen.add(os.path.realpath(ort))
+        for wurzel, ordner, dateien in os.walk(ort):
+            ordner[:] = [d for d in ordner if not d.startswith(".")]
+            for d in dateien:
+                if d.lower().endswith(".lrc"):
+                    aus({"pfad": os.path.join(wurzel, d), "name": d[:-4]})
+                    n += 1
+                    if n >= 400:
+                        return
+
+
+BEFEHLE = {"an": befehl_an, "aus": befehl_aus, "setze": befehl_setze, "live": befehl_live,
+           "stand": lambda: aus({"laeuft": laeuft()}), "liedtext": befehl_liedtext, "lrc-dateien": befehl_lrc_dateien}
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] not in BEFEHLE:
+        print(("Aufruf: " if DEUTSCH else "Usage: ") + "orchard-klang " + "|".join(BEFEHLE), file=sys.stderr)
+        sys.exit(64)
+    try:
+        BEFEHLE[sys.argv[1]]()
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass

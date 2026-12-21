@@ -2,174 +2,212 @@ import QtQuick
 import Quickshell
 import qs.dienste
 import qs.bausteine
+import qs.module.musik
 
+// Medien: oben die Platte mit Titel, Zeitleiste und Knöpfen, darunter Equalizer oder Liedtext.
 Item {
     id: wurzel
 
     readonly property var s: Medien.spieler
-    readonly property bool strahlen: Einstellungen.wert("uebersicht.strahlen", true)
-    implicitHeight: 310
+    readonly property bool kranz: Einstellungen.wert("uebersicht.strahlen", true)
+    readonly property string ansicht: Einstellungen.wert("musik.ansicht", "equalizer") === "liedtext" ? "liedtext" : "equalizer"
+    readonly property url cover: Medien.da ? (s?.trackArtUrl ?? "") : ""
+    implicitHeight: oben.height + 12 + unten.height
     Component.onCompleted: Medien.gebraucht++
     Component.onDestruction: Medien.gebraucht--
 
-    Item {
-        id: buehne
-        x: 4
-        width: 310
-        height: parent.height
-        Loader {
-            anchors.centerIn: parent
-            active: wurzel.strahlen
-            sourceComponent: Strahlen {
-                innen: 102
-                lang: 46
-                laeuft: Medien.laeuft
+    Karte {
+        id: oben
+        width: parent.width
+        height: 236
+        CoverHauch {
+            anchors.fill: parent
+            radius: parent.radius
+            cover: wurzel.cover
+        }
+        Platte {
+            id: platte
+            x: 8
+            anchors.verticalCenter: parent.verticalCenter
+            width: 224
+            cover: wurzel.cover
+            da: Medien.da
+            laeuft: Medien.laeuft
+            kranz: wurzel.kranz
+        }
+
+        // Es läuft nichts
+        Column {
+            visible: !Medien.da
+            anchors {
+                left: platte.right
+                right: parent.right
+                leftMargin: 20
+                rightMargin: 24
+                verticalCenter: parent.verticalCenter
             }
-        }
-        Huelle {
-            anchors.centerIn: parent
-            width: wurzel.strahlen ? 188 : 250
-            height: width
-            ring: !wurzel.strahlen
-        }
-    }
-
-    // Nichts läuft
-    Column {
-        visible: !Medien.da
-        anchors {
-            left: buehne.right
-            right: parent.right
-            leftMargin: 26
-            rightMargin: 20
-            verticalCenter: parent.verticalCenter
-        }
-        spacing: 8
-        Schrift {
-            text: Sprache.t("Gerade ist es still", "It’s quiet right now")
-            groesse: 24
-            font.weight: Font.DemiBold
-        }
-        Schrift {
-            width: parent.width
-            wrapMode: Text.Wrap
-            leise: true
-            lineHeight: 1.25
-            text: Sprache.t("Starte Musik oder ein Video – im Player oder im Browser. Cover, Titel und Knöpfe erscheinen dann hier.", "Play music or a video in a player or the browser. Cover, title and controls then show up here.")
-        }
-    }
-
-    Column {
-        visible: Medien.da
-        anchors {
-            left: buehne.right
-            right: parent.right
-            leftMargin: 26
-            rightMargin: 20
-            verticalCenter: parent.verticalCenter
-        }
-        spacing: 0
-        Schrift {
-            width: parent.width
-            text: wurzel.s?.trackTitle ?? ""
-            groesse: 24
-            font.weight: Font.DemiBold
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
-        }
-        Schrift {
-            width: parent.width
-            topPadding: 5
-            text: wurzel.s?.trackArtist || wurzel.s?.identity || ""
-            groesse: Optik.gross + 2
-            color: Optik.akzent
-        }
-        Schrift {
-            width: parent.width
-            topPadding: 2
-            visible: text !== ""
-            text: wurzel.s?.trackAlbum ?? ""
-            leise: true
-        }
-        Item {
-            width: 1
-            height: 20
-        }
-        Regler {
-            visible: Medien.laenge > 0
-            width: parent.width
-            height: 10
-            rad: false
-            name: Sprache.t("Stelle im Lied", "Position in the track")
-            enabled: wurzel.s?.canSeek ?? false
-            opacity: 1
-            wert: Medien.anteil
-            onBewegt: v => Medien.springe(v)
-        }
-        Item {
-            visible: Medien.laenge > 0
-            width: parent.width
-            height: 22
+            spacing: 8
             Schrift {
-                anchors.bottom: parent.bottom
-                text: Medien.zeit(Medien.ort)
-                leise: true
-                groesse: Optik.klein
-                font.features: ({ tnum: 1 })
+                text: Sprache.t("Gerade ist es still", "It’s quiet right now")
+                groesse: 24
+                font.weight: Font.DemiBold
             }
             Schrift {
-                anchors.bottom: parent.bottom
-                anchors.right: parent.right
-                text: Medien.zeit(Medien.laenge)
+                width: parent.width
+                wrapMode: Text.Wrap
                 leise: true
-                groesse: Optik.klein
-                font.features: ({ tnum: 1 })
+                lineHeight: 1.2
+                text: Sprache.t("Starte Musik oder ein Video – im Player oder im Browser. Cover, Titel und Knöpfe erscheinen dann hier.", "Play music or a video in a player or the browser. Cover, title and controls then show up here.")
             }
-        }
-        Item {
-            width: 1
-            height: 12
-        }
-        MedienKnoepfe {
-            anchors.horizontalCenter: parent.horizontalCenter
-            gross: 54
-            spacing: 10
-            alles: true
-        }
-        Item {
-            width: 1
-            height: 16
-        }
-        // Welcher Player? Nur nötig, wenn mehrere offen sind; sonst steht hier die Quelle.
-        Flow {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(parent.width, spieler.breite)
-            spacing: 6
-            Repeater {
-                id: spieler
-                property real breite: 0
-                function miss() {
-                    let b = -6;
-                    for (let i = 0; i < count; i++)
-                        b += (itemAt(i)?.implicitWidth ?? 0) + 6;
-                    breite = Math.max(0, b);
+            Item {
+                width: 1
+                height: 4
+            }
+            Knopf {
+                symbol: "library_music"
+                text: Sprache.t("Musik öffnen", "Open Music")
+                aktiv: true
+                onGedrueckt: {
+                    Quickshell.execDetached(["orchard-app", "musik"]);
+                    Flaechen.schliesse();
                 }
-                onCountChanged: Qt.callLater(miss)
-                model: Medien.alle
+            }
+        }
+
+        Item {
+            visible: Medien.da
+            anchors {
+                left: platte.right
+                right: parent.right
+                top: parent.top
+                bottom: parent.bottom
+                leftMargin: 16
+                rightMargin: 20
+                topMargin: 18
+                bottomMargin: 14
+            }
+            Column {
+                id: text
+                width: parent.width
+                spacing: 2
+                Schrift {
+                    width: parent.width
+                    text: wurzel.s?.trackTitle ?? ""
+                    groesse: 22
+                    font.weight: Font.DemiBold
+                }
+                Schrift {
+                    width: parent.width
+                    text: [wurzel.s?.trackArtist ?? "", wurzel.s?.trackAlbum ?? ""].filter(x => x !== "").join("  ·  ") || Medien.name(wurzel.s)
+                    groesse: Optik.gross + 1
+                    color: Optik.akzent
+                }
+            }
+            // Woher und wohin: Player und Lautsprecher
+            Row {
+                id: pillen
+                anchors.top: text.bottom
+                anchors.topMargin: 10
+                spacing: 6
+                z: 2
                 Knopf {
-                    id: wahl
-                    required property var modelData
-                    readonly property bool gewaehlt: modelData === wurzel.s
-                    onImplicitWidthChanged: Qt.callLater(spieler.miss)
                     height: 30
                     radius: 15
-                    symbol: modelData.isPlaying ? "graphic_eq" : "music_note"
+                    symbol: Medien.laeuft ? "graphic_eq" : "music_note"
                     symbolGroesse: 16
-                    text: modelData.identity || modelData.dbusName
-                    flach: !gewaehlt
-                    aktiv: gewaehlt && Medien.alle.length > 1
-                    onGedrueckt: Medien.waehle(modelData)
+                    text: Medien.name(wurzel.s)
+                    opacity: 1
+                    enabled: Medien.alle.length > 1
+                    Accessible.name: Sprache.t("Player wechseln: ", "Switch player: ") + text
+                    onGedrueckt: Medien.naechster()
                 }
+                AusgabeWahl {}
+            }
+            Zeitleiste {
+                id: leiste
+                anchors.top: pillen.bottom
+                anchors.topMargin: 12
+                width: parent.width
+                ort: Medien.ort
+                laenge: Medien.laenge
+                laeuft: Medien.laeuft
+                springbar: wurzel.s?.canSeek ?? false
+                onGesprungen: t => Medien.springe(Medien.laenge > 0 ? t / Medien.laenge : 0)
+            }
+            Item {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 46
+                MedienKnoepfe {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: -6
+                    gross: 46
+                    spacing: 6
+                    alles: true
+                }
+                // Lautstärke dieses Players (nicht des ganzen Rechners)
+                Row {
+                    visible: (wurzel.s?.volumeSupported ?? false) && (wurzel.s?.canControl ?? false)
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+                    Symbol {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: (wurzel.s?.volume ?? 1) <= 0.001 ? "volume_off" : (wurzel.s?.volume ?? 1) < 0.5 ? "volume_down" : "volume_up"
+                        groesse: 18
+                        color: Optik.leise
+                    }
+                    Regler {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 104
+                        height: 8
+                        name: Sprache.t("Lautstärke des Players", "Player volume")
+                        wert: wurzel.s?.volume ?? 0
+                        onBewegt: v => wurzel.s.volume = v
+                    }
+                }
+            }
+        }
+    }
+
+    Karte {
+        id: unten
+        y: oben.height + 12
+        width: parent.width
+        height: 250
+        Umschalter {
+            id: wahl
+            x: 14
+            y: 14
+            z: 1
+            wahl: wurzel.ansicht
+            wahlen: [{ id: "equalizer", text: Sprache.t("Equalizer", "Equalizer"), symbol: "tune" }, { id: "liedtext", text: Sprache.t("Liedtext", "Lyrics"), symbol: "lyrics" }]
+            onGewaehlt: id => Einstellungen.setze("musik.ansicht", id)
+        }
+        Loader {
+            anchors.fill: parent
+            anchors.margins: 14
+            sourceComponent: wurzel.ansicht === "liedtext" ? liedtext : equalizer
+        }
+        Component {
+            id: equalizer
+            Equalizer {
+                obenLinks: wahl.width + 12
+            }
+        }
+        Component {
+            id: liedtext
+            LiedtextAnsicht {
+                obenLinks: wahl.width + 12
+                titel: Medien.da ? wurzel.s?.trackTitle ?? "" : ""
+                kuenstler: wurzel.s?.trackArtist ?? ""
+                album: wurzel.s?.trackAlbum ?? ""
+                datei: Medien.datei
+                ort: Medien.ort
+                laenge: Medien.laenge
+                laeuft: Medien.laeuft
+                springbar: wurzel.s?.canSeek ?? false
+                onGesprungen: t => Medien.springe(Medien.laenge > 0 ? t / Medien.laenge : 0)
             }
         }
     }

@@ -21,5 +21,6 @@ Orchard takes ideas for its look and features, but no code, from the [Caelestia 
 - **[Quickshell](https://quickshell.org)** (LGPL-3.0), **[Hyprland](https://hypr.land)** (BSD-3-Clause), **[greetd](https://git.sr.ht/~kennylevinsen/greetd)** (GPL-3.0) and the other packages in `packages/pacman.txt` come from the Arch repositories.
 - **Weather:** [Open-Meteo](https://open-meteo.com) (data CC BY 4.0), asked while the weather is visible: with your place, or with the city of your time zone if you set none. Settings → Overview turns it off.
 - **[Typst](https://typst.app)** (Apache-2.0) creates the PDFs, **[kitty](https://sw.kovidgoyal.net/kitty/)** (GPL-3.0) is the terminal.
+- **[cava](https://github.com/karlstav/cava)** (MIT) draws the sound bars. **Lyrics:** [LRCLIB](https://lrclib.net) is asked only after you turn it on (Settings → Overview); then title, artist, album and length are sent. Updates read the [Arch news feed](https://archlinux.org/news/) only when updates are waiting, switchable off.
 - **[BlackArch](https://blackarch.org)** packages are only downloaded when you set up the security lab.
 - **Fonts:** [Inter](https://rsms.me/inter/) (SIL OFL 1.1) and [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0), as Arch packages.

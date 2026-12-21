@@ -14,7 +14,7 @@ Singleton {
     readonly property real laut: da ? ausgang.audio.volume : 0
     readonly property bool stumm: da ? ausgang.audio.muted : false
     readonly property bool mikroStumm: mikroDa ? eingang.audio.muted : false
-    readonly property var ausgaenge: Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio)
+    readonly property var ausgaenge: Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio && !String(n.name).startsWith("orchard_klang"))
     readonly property var eingaenge: Pipewire.nodes.values.filter(n => !n.isSink && !n.isStream && n.audio)
     // Programme, die gerade Ton ausgeben. Ihre Lautstärke wird nur verfolgt, solange jemand zuschaut.
     readonly property var programme: Pipewire.nodes.values.filter(n => n.isStream && n.isSink && n.audio)

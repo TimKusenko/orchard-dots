@@ -137,7 +137,10 @@ Singleton {
             { w: "wetter.ort", art: "text", leer: true, de: "Ort", en: "Place", wenn: ["wetter.an", true], hde: "Leer = Stadt der Zeitzone. Der Ort geht an open-meteo.com.", hen: "Empty = the time zone’s city. The place is sent to open-meteo.com." },
             { w: "wetter.einheit", art: "wahl", de: "Temperatur", en: "Temperature", wenn: ["wetter.an", true], werte: [["c", "°C", "°C"], ["f", "°F", "°F"]] },
             { art: "gruppe", de: "Medien und Auslastung", en: "Media and performance" },
-            { w: "uebersicht.strahlen", art: "schalter", de: "Strahlen um das Cover", en: "Rays around the cover", hde: "Bewegen sich mit der Musik. Aus spart Strom.", hen: "They move with the music. Off saves power." },
+            { w: "uebersicht.strahlen", art: "schalter", de: "Klangkranz um die Platte", en: "Sound ring around the record", hde: "Bewegt sich mit der Musik. Aus spart Strom.", hen: "Moves with the music. Off saves power." },
+            { w: "klangregler.an", art: "schalter", de: "Equalizer", en: "Equalizer", hde: "Klang für den ganzen Rechner. Einstellen in der Übersicht → Medien.", hen: "Sound for the whole computer. Adjust in Overview → Media." },
+            { w: "klangregler.mono", mehr: true, art: "schalter", de: "Mono", en: "Mono", hde: "Beide Ohren hören dasselbe.", hen: "Both ears hear the same." },
+            { w: "musik.liedtextNetz", art: "schalter", de: "Liedtexte aus dem Netz", en: "Lyrics from the internet", hde: "Titel und Künstler gehen an lrclib.net. Aus: nur .lrc-Dateien.", hen: "Title and artist are sent to lrclib.net. Off: only .lrc files." },
             { w: "uebersicht.takt", mehr: true, art: "regler", de: "Neu messen alle", en: "Measure every", von: 1, bis: 10, schritt: 1, einheit: "s" }] },
         { id: "widgets", symbol: "widgets", de: "Widgets", en: "Widgets", gruppe: "widgets", punkte: [
             { w: "widgets.an", art: "schalter", de: "Widgets auf dem Schreibtisch", en: "Widgets on the desktop" },

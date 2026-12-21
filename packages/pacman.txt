@@ -26,6 +26,7 @@ power-profiles-daemon
 brightnessctl
 playerctl
 # Werkzeuge der Shell
+cava
 pacman-contrib
 wl-clipboard
 grim

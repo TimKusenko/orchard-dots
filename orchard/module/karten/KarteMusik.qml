@@ -2,8 +2,9 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 import qs.module.uebersicht
+import qs.module.musik
 
-// Musik: rundes Cover mit Fortschrittsring. In einer hohen Karte alles untereinander.
+// Musik: das Cover als kleine drehende Platte. In einer hohen Karte alles untereinander.
 Item {
     id: wurzel
 
@@ -12,8 +13,12 @@ Item {
     Component.onCompleted: Medien.gebraucht++
     Component.onDestruction: Medien.gebraucht--
 
-    Huelle {
+    Platte {
         id: huelle
+        kranz: false
+        cover: Medien.da ? (wurzel.s?.trackArtUrl ?? "") : ""
+        da: Medien.da
+        laeuft: Medien.laeuft
         width: wurzel.hoch ? Math.min(148, wurzel.width - 44) : 112
         height: width
         x: wurzel.hoch ? (wurzel.width - width) / 2 : 14

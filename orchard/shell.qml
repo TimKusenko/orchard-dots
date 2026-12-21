@@ -29,6 +29,7 @@ ShellRoot {
     readonly property var hypr: Hypr
     readonly property var login: Login
     readonly property var akku: Akku // warnt auch ohne Leiste
+    readonly property bool klangregler: Klangregler.an // lädt den Dienst; ist er an, startet er den Filter
     readonly property var aktualisierung: Aktualisierung // sucht auch ohne Leiste
 
     Variants {
