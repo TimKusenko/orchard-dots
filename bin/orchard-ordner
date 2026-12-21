@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+# orchard-ordner – die eine Stelle, die weiß, wo Musik, Bilder, Dokumente und Downloads liegen.
+#   orchard-ordner MUSIC|PICTURES|DOCUMENTS|DOWNLOAD|DESKTOP|VIDEOS [--anlegen]
+# Gibt den Pfad aus. Reihenfolge: user-dirs (xdg) → deutscher Name, falls vorhanden →
+# englischer Name, falls vorhanden → sonst der Name nach Sprache (deutsch zuerst).
+# Ein englischer Ordner wird nie neu angelegt, solange Orchard deutsch spricht.
+# Musik, Fotos, Notizen und Dateien laden diese Datei, damit alle dieselben Ordner sehen.
+import os
+import re
+import sys
+
+# art: (deutscher Name, englischer Name)
+NAMEN = {
+    "DESKTOP": ("Schreibtisch", "Desktop"),
+    "DOCUMENTS": ("Dokumente", "Documents"),
+    "DOWNLOAD": ("Downloads", "Downloads"),
+    "PICTURES": ("Bilder", "Pictures"),
+    "MUSIC": ("Musik", "Music"),
+    "VIDEOS": ("Videos", "Videos"),
+}
+
+
+def heim():
+    return os.path.expanduser("~")
+
+
+def deutsch():
+    """Orchard spricht deutsch, solange nichts anderes eingestellt ist."""
+    s = os.environ.get("ORCHARD_LANG", "")
+    if s:
+        return s == "de"
+    for k in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        v = os.environ.get(k, "")
+        if v and v not in ("C", "POSIX") and not v.startswith("C."):
+            return v.startswith("de")
+    return True
+
+
+def user_dirs():
+    """Einträge aus ~/.config/user-dirs.dirs. Ein abgeschalteter Ordner steht dort als das Heim selbst."""
+    basis = os.environ.get("XDG_CONFIG_HOME") or os.path.join(heim(), ".config")
+    gefunden = {}
+    try:
+        with open(os.path.join(basis, "user-dirs.dirs"), encoding="utf-8", errors="surrogateescape") as f:
+            for m in re.finditer(r'^\s*XDG_([A-Z]+)_DIR="((?:[^"\\]|\\.)*)"', f.read(), re.M):
+                p = re.sub(r"\\(.)", r"\1", m[2]).replace("$HOME", heim(), 1).rstrip("/")
+                if p.startswith("/"):
+                    gefunden[m[1]] = p
+    except OSError:
+        pass
+    return gefunden
+
+
+def kandidaten(art):
+    """Mögliche Pfade in der festen Reihenfolge. Mit user-dirs-Eintrag nur dieser, abgeschaltet keiner."""
+    art = art.upper()
+    if art not in NAMEN:
+        raise ValueError(art)
+    eintrag = user_dirs().get(art)
+    if eintrag == heim().rstrip("/"):
+        return []
+    if eintrag:
+        return [eintrag]
+    de, en = NAMEN[art]
+    return [os.path.join(heim(), n) for n in dict.fromkeys((de, en))]
+
+
+def standardordner(art, anlegen=False):
+    """Der Ordner für art. anlegen=True legt ihn an, wenn es ihn noch nicht gibt.
+    Ein englischer user-dirs-Eintrag, den es nicht gibt, wird auf einem deutschen System nicht angelegt."""
+    art = art.upper()
+    de, en = NAMEN[art]
+    k = kandidaten(art)
+    for p in k + [os.path.join(heim(), n) for n in (de, en)]:
+        if os.path.isdir(p):
+            return p
+    eintrag = user_dirs().get(art)
+    if k and eintrag and (os.path.basename(eintrag) != en or not deutsch()):
+        ziel = eintrag
+    else:
+        ziel = os.path.join(heim(), de if deutsch() else en)
+    if anlegen:
+        try:
+            os.makedirs(ziel, exist_ok=True)
+        except OSError:
+            pass
+    return ziel
+
+
+if __name__ == "__main__":
+    a = [x for x in sys.argv[1:] if not x.startswith("--")]
+    if len(a) != 1 or a[0].upper() not in NAMEN:
+        sys.stderr.write("orchard-ordner " + "|".join(NAMEN) + " [--anlegen]\n")
+        sys.exit(2)
+    print(standardordner(a[0], "--anlegen" in sys.argv))

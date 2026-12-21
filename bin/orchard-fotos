@@ -40,6 +40,28 @@ def sag(**o):
     sys.stdout.flush()
 
 
+def ordner_modul():
+    """bin/orchard-ordner aus demselben Ordner: dort steht, wo Musik, Bilder und Dokumente liegen."""
+    import importlib.machinery
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-ordner")
+    lader = importlib.machinery.SourceFileLoader("orchard_ordner", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_ordner", lader))
+    lader.exec_module(m)
+    return m
+
+
+def bilderordner(w):
+    """Leer oder die alte Vorgabe ~/Pictures heißt: der Bilderordner des Systems (deutsch zuerst)."""
+    w = str(w or "").strip()
+    if w in ("", "~/Pictures"):
+        try:
+            return ordner_modul().standardordner("PICTURES")
+        except (OSError, ImportError, SyntaxError):
+            return os.path.expanduser("~/Bilder")
+    return os.path.expanduser(w)
+
+
 def zwischen():
     return os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
 
@@ -153,7 +175,7 @@ def vorschau_da(p, mtime):
 
 
 def liste(a):
-    ordner = os.path.expanduser(str(a.get("ordner") or "~/Pictures"))
+    ordner = bilderordner(a.get("ordner"))
     flach = bool(a.get("flach"))
     speicher = os.path.join(zwischen(), "orchard", "fotos.json")
     try:

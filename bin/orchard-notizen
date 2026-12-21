@@ -36,8 +36,34 @@ def sag(**o):
     sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
+def ordner_modul():
+    """bin/orchard-ordner aus demselben Ordner: dort steht, wo Musik, Bilder und Dokumente liegen."""
+    import importlib.machinery
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-ordner")
+    lader = importlib.machinery.SourceFileLoader("orchard_ordner", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_ordner", lader))
+    lader.exec_module(m)
+    return m
+
+
+def notizordner(w):
+    """Leer oder die alte Vorgabe ~/Documents/Notizen heißt: „Notizen" im Dokumente-Ordner des Systems.
+    Liegen in der alten Vorgabe schon Notizen, bleibt es dabei."""
+    w = str(w or "").strip()
+    alt = os.path.expanduser("~/Documents/Notizen")
+    if w not in ("", "~/Documents/Notizen"):
+        return os.path.expanduser(w)
+    if os.path.isdir(alt):
+        return alt
+    try:
+        return os.path.join(ordner_modul().standardordner("DOCUMENTS"), "Notizen")
+    except (OSError, ImportError, SyntaxError):
+        return os.path.expanduser("~/Dokumente/Notizen")
+
+
 def wurzel(a):
-    o = os.path.expanduser(str(a.get("ordner") or "~/Documents/Notizen"))
+    o = notizordner(a.get("ordner"))
     if not os.path.isabs(o):
         raise Fehler("Der Notizordner muss ein voller Pfad sein.", "The notes folder must be a full path.")
     return os.path.realpath(o)
