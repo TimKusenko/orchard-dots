@@ -5,7 +5,8 @@ Hilft der Notizen-App: Auftrag als JSON auf stdin, Antwort als JSON-Zeilen auf s
 Notizen sind gewöhnliche .md-Dateien in einem Ordner (auch ein Obsidian-Ordner). Hier wird
 nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atomar.
 
-  liste      {ordner}                  alle Notizen mit Titel, Anfang, Zeit
+  liste      {ordner}                  alle Notizen mit Titel, Anfang, Zeit; „wurzel" = der Ordner
+  (ordner leer = „Notizen" im Dokumente-Ordner, siehe orchard-ordner)
   suche      {ordner, text}            Notizen, in denen der Text vorkommt
   neu        {ordner, unter?, titel?}  leere Notiz mit freiem Namen anlegen
   benenne    {ordner, pfad, titel}     Datei umbenennen, nie überschreiben
@@ -131,7 +132,7 @@ def eintrag(w, p):
 def liste(a):
     w = wurzel(a)
     if not os.path.isdir(w):
-        sag(fertig=True, fehlt=True, anzahl=0)
+        sag(fertig=True, fehlt=True, anzahl=0, wurzel=w)
         return
     l = []
     for i, p in enumerate(notizen(w)):
@@ -144,7 +145,7 @@ def liste(a):
     ordner = sorted({e["ordner"] for e in l if e["ordner"]} | {os.path.relpath(os.path.join(o, n), w) for o, ns, _ in [next(os.walk(w))] for n in ns if n not in AUSLASSEN and not n.startswith(".")})
     for i in range(0, len(l), 400):
         sag(teil=l[i : i + 400])
-    sag(fertig=True, anzahl=len(l), ordner=ordner)
+    sag(fertig=True, anzahl=len(l), ordner=ordner, wurzel=w)
 
 
 def suche(a):

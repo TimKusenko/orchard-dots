@@ -57,7 +57,7 @@ Item {
     Kopf {
         id: kopf
         x: 24
-        y: 18
+        y: 0
         width: parent.width - 48
         titel: Sprache.t("Dauerbetrieb", "Always on")
         zusatz: Sprache.t("Wann geprüft wird und ab wann du eine Mitteilung bekommst", "When devices are checked and when you get a notification")

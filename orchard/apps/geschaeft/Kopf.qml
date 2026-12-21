@@ -3,13 +3,14 @@ import qs.dienste
 import qs.bausteine
 
 // Überschrift einer Seite mit Zurück-Knopf und Aktionen. Passt es nicht in eine Zeile, rutschen die Aktionen darunter.
+// Oberste Seiten (ohne Zurück) zeigen keinen eigenen Titel: der steht schon in der Werkzeugleiste des Fensters.
 Item {
     id: wurzel
 
     property string titel: ""
     property bool zurueck: false
     default property alias aktionen: reihe.data
-    readonly property bool eng: titelZeile.implicitWidth + _breite() + 24 > width
+    readonly property bool eng: (mitTitel ? titelZeile.implicitWidth : 0) + _breite() + 24 > width
     signal zurueckGewaehlt
 
     function _breite() {
@@ -19,7 +20,8 @@ Item {
                 b += k.implicitWidth + reihe.spacing;
         return b;
     }
-    implicitHeight: eng && reihe.height > 0 ? 44 + reihe.height : 36
+    readonly property bool mitTitel: zurueck
+    implicitHeight: !mitTitel && _breite() === 0 ? 0 : eng && reihe.height > 0 ? 44 + reihe.height : 36
 
     Row {
         id: titelZeile
@@ -34,6 +36,7 @@ Item {
             Accessible.name: Sprache.t("Zurück", "Back")
         }
         Schrift {
+            visible: wurzel.mitTitel
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, wurzel.width - (wurzel.zurueck ? 46 : 0))
             text: wurzel.titel

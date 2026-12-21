@@ -25,14 +25,12 @@ ShellRoot {
             { id: "ausgaben", symbol: "shopping_bag", de: "Ausgaben", en: "Expenses" },
             { id: "systeme", symbol: "dns", de: "Systeme", en: "Systems" },
             { id: "firma", symbol: "badge", de: "Firmendaten", en: "Company" }] : []
-        unten: Suchfeld {
-            id: suche
-            visible: Geschaeft.an
-            height: visible ? implicitHeight : 0
-            width: parent.width
-            hinweis: Sprache.t("Überall suchen", "Search everything")
-            feld.Keys.onEscapePressed: text = ""
-        }
+        leisteAus: !Geschaeft.an || einrichtung.zeigt
+        // Suche oben rechts wie in allen Programmen; sie durchsucht alles.
+        suche: Geschaeft.an && !einrichtung.zeigt
+        suchHinweis: Sprache.t("Überall suchen", "Search everything")
+        werkzeugleiste: Geschaeft.an && !einrichtung.zeigt
+        seitenTitel: suchText.trim() !== "" ? Sprache.t("Suche", "Search") : seiten.find(s => s.id === seite) ? Sprache.t(seiten.find(s => s.id === seite).de, seiten.find(s => s.id === seite).en) : ""
 
         function gehe(arg) {
             const [s, nr] = arg.split(":");
@@ -41,7 +39,7 @@ ShellRoot {
         }
         // Seiten entstehen beim ersten Besuch und behalten danach ihren Stand.
         function zeige(s, nr) {
-            suche.text = "";
+            suchText = "";
             const ziel = s === "lauf" ? "systeme" : s;
             seite = ziel;
             const p = ansichten.fuer(ziel);
@@ -51,7 +49,7 @@ ShellRoot {
                 p.zeige(nr);
         }
         onGerufen: arg => gehe(arg)
-        onSeiteChanged: suche.text = ""
+        onSeiteChanged: suchText = ""
 
         Connections {
             target: Geschaeft
@@ -71,7 +69,7 @@ ShellRoot {
         Item {
             id: ansichten
             anchors.fill: parent
-            visible: Geschaeft.an && !einrichtung.zeigt && suche.text.trim() === ""
+            visible: Geschaeft.an && !einrichtung.zeigt && fenster.suchText.trim() === ""
 
             function fuer(id) {
                 for (let i = 0; i < lader.count; i++)
@@ -134,9 +132,9 @@ ShellRoot {
         }
         Loader {
             anchors.fill: parent
-            active: Geschaeft.an && suche.text.trim() !== ""
+            active: Geschaeft.an && fenster.suchText.trim() !== ""
             sourceComponent: Suchergebnis {
-                text: suche.text
+                text: fenster.suchText
             }
         }
 

@@ -13,6 +13,9 @@ ShellRoot {
     AppFenster {
         id: fenster
         titel: Sprache.t("Dateien", "Files")
+        // Dateien bringt Seitenleiste (Orte) und Werkzeugleiste (Pfad, Suche oben rechts) selbst mit,
+        // in denselben Maßen wie der gemeinsame Rahmen.
+        werkzeugleiste: false
         onGerufen: arg => {
             if (arg !== "")
                 dateien.oeffneOrt(arg);

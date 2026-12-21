@@ -10,6 +10,7 @@ Item {
     id: wurzel
 
     required property var messung
+    property string filter: "" // Suche aus der Werkzeugleiste
     property string sortierung: "cpu"
     property string offen: "" // aufgeklappte Gruppe
     property string sicher: "" // wartet auf den zweiten Klick; solange hält die Liste still
@@ -18,7 +19,7 @@ Item {
     property var beendet: ({}) // schluessel → Zeit, für „Erzwingen"
     property var liste: []
     readonly property var neu: {
-        const f = suche.text.trim().toLowerCase();
+        const f = filter.trim().toLowerCase();
         const l = messung.gruppen.filter(g => f === "" || name(g).toLowerCase().includes(f) || g.prozesse.some(p => p.name.toLowerCase().includes(f) || String(p.pid) === f));
         const s = sortierung;
         l.sort((a, b) => s === "name" ? name(a).localeCompare(name(b)) : s === "ram" ? b.ram - a.ram : b.cpu - a.cpu || b.ram - a.ram);
@@ -32,10 +33,7 @@ Item {
     onNeuChanged: if (sicher === "")
         liste = neu
 
-    Component.onCompleted: {
-        messung.programmeZeigen = true;
-        suche.feld.forceActiveFocus();
-    }
+    Component.onCompleted: messung.programmeZeigen = true
     Component.onDestruction: messung.programmeZeigen = false
 
     function eintrag(g) {
@@ -67,19 +65,11 @@ Item {
         onTriggered: wurzel.sicher = ""
     }
 
-    Suchfeld {
-        id: suche
-        x: 16
-        y: 14
-        width: Math.min(320, parent.width - sortierer.width - 48)
-        hinweis: Sprache.t("Programm suchen", "Search programs")
-        Keys.onEscapePressed: text = ""
-    }
     Row {
         id: sortierer
         anchors.right: parent.right
-        anchors.rightMargin: 16
-        anchors.verticalCenter: suche.verticalCenter
+        anchors.rightMargin: 24
+        y: 0
         spacing: 4
         Repeater {
             model: [["cpu", "Prozessor", "Processor"], ["ram", "Speicher", "Memory"], ["name", "Name", "Name"]]
@@ -97,8 +87,8 @@ Item {
     Karte {
         anchors {
             fill: parent
-            topMargin: 62
-            margins: 16
+            topMargin: 44
+            margins: 24
         }
         radius: Optik.kartenRundung + 4
         Schrift {

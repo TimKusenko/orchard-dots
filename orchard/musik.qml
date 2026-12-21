@@ -21,6 +21,50 @@ ShellRoot {
                 Ansicht.waehle(arg);
         }
         titel: Sprache.t("Musik", "Music")
+        // Werkzeugleiste wie überall: Zurück und Titel links, Hinweis ohne Netz und Suche rechts.
+        seitenTitel: Ansicht.laeuftOffen ? Sprache.t("Läuft gerade", "Now playing") : Ansicht.suche !== "" ? Sprache.t("Suche", "Search") : Ansicht.oben ? "" : (seiten.find(s => s.id === Ansicht.seite) ? Sprache.t(seiten.find(s => s.id === Ansicht.seite).de, seiten.find(s => s.id === Ansicht.seite).en) : "")
+        suche: true
+        suchHinweis: Sprache.t("Suchen  (Strg+F)", "Search  (Ctrl+F)")
+        onSuchTextChanged: if (suchText !== Ansicht.suche) {
+            Ansicht.suche = suchText;
+            Ansicht.weg = [];
+            Ansicht.laeuftOffen = false;
+        }
+        links: [
+            Knopf {
+                visible: musik.zurueckGeht
+                width: 36
+                height: 36
+                flach: true
+                symbol: Ansicht.laeuftOffen ? "keyboard_arrow_down" : "arrow_back"
+                Accessible.name: Sprache.t("Zurück", "Back")
+                onGedrueckt: Ansicht.zurueck()
+            }
+        ]
+        aktionen: [
+            Rectangle {
+                visible: Bibliothek.ohneNetz
+                width: netz.implicitWidth + 40
+                height: 30
+                radius: 15
+                color: Qt.alpha(Optik.warnung, 0.16)
+                Symbol {
+                    x: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "cloud_off"
+                    groesse: 16
+                    color: Optik.warnung
+                }
+                Schrift {
+                    id: netz
+                    x: 32
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Einstellungen.wert("musik.nurOffline", false) ? Sprache.t("Nur Heruntergeladenes", "Downloads only") : Sprache.t("Ohne Netz · nur Heruntergeladenes", "Offline · downloads only")
+                    groesse: Optik.klein
+                    color: Optik.warnung
+                }
+            }
+        ]
         seiten: [
             { id: "start", symbol: "home", de: "Start", en: "Home" },
             { id: "alben", symbol: "album", de: "Alben", en: "Albums" },
@@ -39,6 +83,10 @@ ShellRoot {
             Ansicht.waehle(seite)
         Connections {
             target: Ansicht
+            function onSucheChanged() {
+                if (fenster.suchText !== Ansicht.suche)
+                    fenster.suchText = Ansicht.suche;
+            }
             function onSeiteChanged() {
                 if (!fenster.unterwegs)
                     fenster.seite = Ansicht.seite;
@@ -55,7 +103,7 @@ ShellRoot {
         // Tastatur überall; Medientasten gehen über MPRIS an mpv.
         Shortcut {
             sequence: "Ctrl+F"
-            onActivated: musik.suchfeld.feld.forceActiveFocus()
+            onActivated: fenster.suchfeld.feld.forceActiveFocus()
         }
         Shortcut {
             sequences: ["Ctrl+Space", "Media Play"]

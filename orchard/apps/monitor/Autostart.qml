@@ -142,8 +142,8 @@ Item {
     }
 
     Schrift {
-        x: 18
-        y: 18
+        x: 24
+        y: 6
         width: parent.width - 200
         text: Sprache.t("Startet beim Anmelden", "Starts when you log in")
         groesse: Optik.gross + 3
@@ -151,8 +151,8 @@ Item {
     }
     Knopf {
         anchors.right: parent.right
-        anchors.rightMargin: 16
-        y: 12
+        anchors.rightMargin: 24
+        y: 0
         symbol: "add"
         text: Sprache.t("Programm", "Program")
         onGedrueckt: {
@@ -164,8 +164,8 @@ Item {
     Karte {
         anchors {
             fill: parent
-            topMargin: 60
-            margins: 16
+            topMargin: 48
+            margins: 24
         }
         radius: Optik.kartenRundung + 4
         Column {

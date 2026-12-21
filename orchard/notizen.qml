@@ -13,6 +13,7 @@ ShellRoot {
     AppFenster {
         id: fenster
         titel: Sprache.t("Notizen", "Notes")
+        werkzeugleiste: false // Notizen hat links seine Liste und rechts den Kopf der Notiz
         // Vor dem Beenden (AppFenster schließt mit Qt.quit) Ausstehendes noch speichern.
         onVisibleChanged: if (!visible)
             notizen.sofort()

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 
 // Quellen (Server, Ordner, Radio) und wie Musik klingt. Seltenes steht unten.
 Flickable {
@@ -18,8 +19,8 @@ Flickable {
 
     Column {
         id: spalte
-        x: 28
-        width: wurzel.width - 56
+        x: 24
+        width: wurzel.width - 48
         spacing: 16
 
         Kopf {
@@ -90,6 +91,16 @@ Flickable {
                         Accessible.name: Sprache.t("Jetzt abgleichen", "Sync now")
                         onGedrueckt: Bibliothek.tue("abgleich", { id: karte.modelData.id })
                     }
+                    // Musik liegt woanders (z. B. auf einer zweiten Platte): Ordner wählen.
+                    Knopf {
+                        visible: karte.modelData.art === "ordner"
+                        width: 34
+                        height: 34
+                        flach: true
+                        symbol: "folder_open"
+                        Accessible.name: Sprache.t("Ordner ändern …", "Change folder …")
+                        onGedrueckt: ordnerWahl.waehle()
+                    }
                     Knopf {
                         visible: karte.modelData.art === "server"
                         width: 34
@@ -146,6 +157,7 @@ Flickable {
         Kopf {
             width: parent.width
             titel: Sprache.t("Wiedergabe", "Playback")
+            seitenTitel: false
         }
         Karte {
             width: parent.width
@@ -224,5 +236,22 @@ Flickable {
                 }
             }
         }
+    }
+    // Ordnerwahl für „Dieser Computer": nur der Dialog, ein nicht vorhandener Ordner wird abgelehnt.
+    Ordnerwahl {
+        id: ordnerWahl
+        visible: false
+        tippen: false
+        titel: Sprache.t("Musikordner wählen", "Choose the music folder")
+        pfad: Bibliothek.musikordner
+        onGewaehlt: p => {
+            Einstellungen.setze("musik.ordner", p);
+            neuLesen.restart();
+        }
+    }
+    Timer {
+        id: neuLesen
+        interval: 600 // die Einstellung ist dann sicher geschrieben
+        onTriggered: Bibliothek.tue("quelle_speichere", { art: "ordner" })
     }
 }

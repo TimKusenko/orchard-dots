@@ -22,7 +22,7 @@ Item {
     Kopf {
         id: kopf
         x: 24
-        y: 18
+        y: 0
         width: parent.width - 48
         onZurueckGewaehlt: wurzel.zurueckGewaehlt()
     }
@@ -33,7 +33,7 @@ Item {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
-            topMargin: 14
+            topMargin: kopf.height > 0 ? 14 : 2
         }
         clip: true
         contentHeight: spalte.implicitHeight + 28

@@ -16,8 +16,8 @@ Item {
     }
     Kopf {
         id: kopf
-        x: 28
-        width: parent.width - 56
+        x: 24
+        width: parent.width - 48
         titel: Sprache.t("Titel", "Songs")
         zusatz: liste.geladen ? liste.anzahl.toLocaleString(Sprache.gebiet, "f", 0) : ""
         Knopf {

@@ -73,7 +73,7 @@ Item {
     Kopf {
         id: kopf
         x: 24
-        y: 18
+        y: 0
         width: parent.width - 48
         titel: Sprache.t("Fernzugriff", "Remote access")
         zusatz: Sprache.t("Den Bildschirm dieses Laptops auf Handy oder Tablet sehen und bedienen", "See and control this laptop's screen on your phone or tablet")

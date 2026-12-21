@@ -29,6 +29,10 @@ ShellRoot {
         readonly property bool nurAus: !Infra.an && seite !== "netzwerk"
 
         titel: Sprache.t("Infrastruktur", "Infrastructure")
+        // Während der Einrichtung: ohne Leiste und Werkzeugleiste, nur die Karte.
+        readonly property bool richtetEin: nurAus || seite === "geraete" && Infra.an && geraete.richtetEin
+        leisteAus: richtetEin
+        werkzeugleiste: !richtetEin
         seiten: [
             { id: "geraete", symbol: "dns", de: "Geräte", en: "Devices" },
             { id: "netzwerk", symbol: "lan", de: "Netzwerk", en: "Network" },
@@ -70,6 +74,7 @@ ShellRoot {
         Aus {
             anchors.fill: parent
             visible: fenster.nurAus
+            onNebenGewaehlt: fenster.seite = "netzwerk"
         }
         Uebersicht {
             id: geraete

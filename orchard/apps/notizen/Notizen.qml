@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 import "../dateien" as D
 import "Zeilen.js" as Zeilen
 
@@ -10,10 +11,16 @@ FocusScope {
     id: wurzel
 
     property string argument: ""
+    // Leer oder die alte Vorgabe heißt: „Notizen" im Dokumente-Ordner (bin/orchard-ordner, deutsch zuerst);
+    // welcher Ordner das ist, sagt orchard-notizen beim Lesen (wurzelPfad).
     readonly property string ordner: {
-        const o = Einstellungen.wert("notizen.ordner", "~/Documents/Notizen");
+        const o = String(Einstellungen.wert("notizen.ordner", "")).trim();
+        if (o === "" || o === "~/Documents/Notizen")
+            return "";
         return o.startsWith("~/") ? Quickshell.env("HOME") + o.slice(1) : o;
     }
+    property string wurzelPfad: ordner
+    readonly property string kurzPfad: wurzelPfad.replace(Quickshell.env("HOME") || "\u0000", "~")
     readonly property var angeheftet: Einstellungen.wert("notizen.angeheftet", [])
     property var alle: []
     property var ordnerListe: []
@@ -40,7 +47,7 @@ FocusScope {
     }
 
     function ganz(rel) {
-        return ordner.replace(/\/$/, "") + "/" + rel;
+        return wurzelPfad.replace(/\/$/, "") + "/" + rel;
     }
     function lies() {
         liste.rufe(["orchard-notizen", "liste", "-"], JSON.stringify({ ordner: ordner }));
@@ -166,9 +173,6 @@ FocusScope {
     }
     function ordnerWaehlen() {
         ordnerFrage.auf();
-        ordnerFeld.text = Einstellungen.wert("notizen.ordner", "~/Documents/Notizen");
-        ordnerFeld.feld.forceActiveFocus();
-        ordnerFeld.feld.selectAll();
     }
     function melde(t) {
         meldung = t;
@@ -229,6 +233,8 @@ FocusScope {
                 wurzel.alle = neu;
                 wurzel.ordnerListe = o.ordner ?? [];
                 wurzel.fehlt = o.fehlt === true;
+                if (o.wurzel)
+                    wurzel.wurzelPfad = o.wurzel;
                 wurzel.geladen = true;
                 neu = [];
                 if (wurzel.argument !== "") {
@@ -292,19 +298,27 @@ FocusScope {
     }
 
     // --- Links: Liste ---
-    Karte {
+    // Wie die Seitenleiste aller Programme, nur breiter (280 px), weil hier die Notizen mit Vorschau stehen.
+    Item {
         id: seite
-        x: 10
-        y: 10
-        width: Math.max(230, Math.min(300, wurzel.width * 0.3))
-        height: parent.height - 20
-        radius: Optik.kartenRundung + 2
+        x: 8
+        y: 8
+        width: Math.max(230, Math.min(280, wurzel.width * 0.3))
+        height: parent.height - 16
+        LeistenGrund {
+            anchors.fill: parent
+            ortX: seite.x
+            ortY: seite.y
+            schirmB: wurzel.width
+            schirmH: wurzel.height
+        }
         Schrift {
             id: kopf
-            x: 18
-            y: 18
+            x: 20
+            y: 16
+            height: 28
             text: Sprache.t("Notizen", "Notes")
-            groesse: Optik.gross + 5
+            groesse: Optik.gross + 7
             font.weight: Font.Bold
         }
         Knopf {
@@ -322,6 +336,7 @@ FocusScope {
             anchors.top: kopf.bottom
             anchors.topMargin: 12
             width: parent.width - 20
+            height: 32
             hinweis: Sprache.t("Suchen", "Search")
             onTextChanged: volltext.restart()
             Keys.onEscapePressed: text = ""
@@ -397,46 +412,20 @@ FocusScope {
         readonly property real spalte: Math.min(width - 56, 760) // lesbare Zeilenlänge
 
         // Leer
-        Column {
+        Leer {
             anchors.centerIn: parent
-            visible: wurzel.offen === ""
-            spacing: 12
-            width: Math.min(360, parent.width - 40)
-            Symbol {
-                anchors.horizontalCenter: parent.horizontalCenter
-                name: "sticky_note_2"
-                groesse: 64
-                color: Optik.akzent
-            }
-            Schrift {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: !wurzel.geladen ? "" : wurzel.alle.length === 0 ? Sprache.t("Noch keine Notizen", "No notes yet") : Sprache.t("Wähle links eine Notiz", "Pick a note on the left")
-                groesse: Optik.gross + 5
-                font.weight: Font.DemiBold
-            }
-            Schrift {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
-                text: Sprache.t("Gespeichert wird als Markdown in %1", "Saved as Markdown in %1").arg(Einstellungen.wert("notizen.ordner", "~/Documents/Notizen"))
-                leise: true
-            }
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 8
-                Knopf {
-                    aktiv: true
-                    symbol: "edit_square"
-                    text: Sprache.t("Neue Notiz", "New note")
-                    onGedrueckt: wurzel.neu()
-                }
-                Knopf {
-                    symbol: "folder_open"
-                    text: Sprache.t("Ordner …", "Folder …")
-                    onGedrueckt: wurzel.ordnerWaehlen()
-                }
+            visible: wurzel.offen === "" && wurzel.geladen
+            symbol: "sticky_note_2"
+            titel: wurzel.alle.length === 0 ? Sprache.t("Noch keine Notizen", "No notes yet") : Sprache.t("Wähle links eine Notiz", "Pick a note on the left")
+            text: Sprache.t("Gespeichert wird als Markdown in %1", "Saved as Markdown in %1").arg(wurzel.kurzPfad)
+            knopf: Sprache.t("Neue Notiz", "New note")
+            knopfSymbol: "edit_square"
+            onGedrueckt: wurzel.neu()
+            Knopf {
+                implicitHeight: 36
+                symbol: "folder_open"
+                text: Sprache.t("Ordner …", "Folder …")
+                onGedrueckt: wurzel.ordnerWaehlen()
             }
         }
 
@@ -719,30 +708,19 @@ FocusScope {
             text: Sprache.t("Ein Ordner mit .md-Dateien, auch ein Obsidian-Ordner. Es wird nichts umgeschrieben.", "A folder with .md files, an Obsidian vault works too. Nothing gets rewritten.")
             leise: true
         }
-        Suchfeld {
-            id: ordnerFeld
+        Ordnerwahl {
             width: parent.width
-            symbol: "folder"
-            hinweis: "~/Documents/Notizen"
-            onAngenommen: ordnerJa.gedrueckt()
+            titel: Sprache.t("Notizordner wählen", "Choose the notes folder")
+            pfad: wurzel.kurzPfad
+            onGewaehlt: p => {
+                Einstellungen.setze("notizen.ordner", p);
+                ordnerFrage.zu();
+            }
         }
-        Row {
+        Knopf {
             anchors.right: parent.right
-            spacing: 8
-            Knopf {
-                text: Sprache.t("Abbrechen", "Cancel")
-                onGedrueckt: ordnerFrage.zu()
-            }
-            Knopf {
-                id: ordnerJa
-                aktiv: true
-                text: Sprache.t("Übernehmen", "Apply")
-                enabled: /^(~\/|\/)/.test(ordnerFeld.text.trim())
-                onGedrueckt: {
-                    Einstellungen.setze("notizen.ordner", ordnerFeld.text.trim());
-                    ordnerFrage.zu();
-                }
-            }
+            text: Sprache.t("Fertig", "Done")
+            onGedrueckt: ordnerFrage.zu()
         }
     }
     D.Menue {

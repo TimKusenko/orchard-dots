@@ -90,8 +90,9 @@ Item {
 
     Flickable {
         anchors.fill: parent
-        anchors.margins: 16
-        contentHeight: spalte.height
+        anchors.margins: 24
+        anchors.topMargin: 0
+        contentHeight: spalte.height + 24
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         Column {

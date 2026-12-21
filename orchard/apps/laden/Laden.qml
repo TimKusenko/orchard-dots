@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 
 // Programme holen: Startseite nach Themen, Suche in Arch-Paketen (und Flatpak, falls da),
 // installierte Pakete. Installiert und entfernt wird sichtbar im Terminal.
@@ -18,7 +19,10 @@ Item {
     property bool sucht: false
     property var offen: null
     property string wartet: "" // Paket, für das gerade ein Terminal läuft
-    readonly property string frage: suche.text.trim()
+    property string suchtext: "" // aus der Werkzeugleiste
+    property bool ohneListe: false
+    readonly property string frage: suchtext.trim()
+    onSuchtextChanged: tipper.restart()
 
     function start() {
         anfang.rufe(["orchard-laden", "start", "-"], "{}");
@@ -50,6 +54,7 @@ Item {
             wurzel.themen = o.themen ?? [];
             wurzel.aur = o.aur ?? "";
             wurzel.flatpak = o.flatpak === true;
+            wurzel.ohneListe = o.ohneListe === true;
         }
     }
     Ruf {
@@ -104,22 +109,11 @@ Item {
     Item {
         anchors.fill: parent
         visible: wurzel.offen === null
-        Suchfeld {
-            id: suche
-            visible: wurzel.seite === "entdecken"
-            x: Math.max(24, (parent.width - 760) / 2)
-            y: 20
-            width: Math.min(760, parent.width - 48)
-            hinweis: wurzel.flatpak ? Sprache.t("Programme suchen – Arch und Flatpak", "Search programs – Arch and Flatpak") : Sprache.t("Programme suchen", "Search programs")
-            onTextChanged: tipper.restart()
-            Component.onCompleted: feld.forceActiveFocus()
-            Keys.onEscapePressed: text = ""
-        }
         Flickable {
             id: flaeche
             anchors {
-                top: suche.visible ? suche.bottom : parent.top
-                topMargin: 14
+                top: parent.top
+                topMargin: 4
                 left: parent.left
                 right: parent.right
                 bottom: parent.bottom
@@ -135,7 +129,7 @@ Item {
 
                 // Startseite
                 Schrift {
-                    visible: wurzel.seite === "entdecken" && wurzel.treffer === null
+                    visible: wurzel.seite === "entdecken" && wurzel.treffer === null && wurzel.themen.length > 0
                     text: Sprache.t("Ausgewählt für den Anfang", "Picked to get started")
                     groesse: Optik.gross + 6
                     font.weight: Font.Bold
@@ -184,21 +178,27 @@ Item {
                 }
             }
         }
-        Column {
+        Leer {
             anchors.centerIn: flaeche
-            spacing: 10
             visible: wurzel.seite === "entdecken" && wurzel.treffer !== null && wurzel.treffer.length === 0 || wurzel.sucht && wurzel.treffer === null
-            Symbol {
-                anchors.horizontalCenter: parent.horizontalCenter
-                name: wurzel.sucht ? "search" : "search_off"
-                groesse: 48
-                color: Optik.akzent
-            }
-            Schrift {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: wurzel.sucht ? Sprache.t("Suche …", "Searching …") : Sprache.t("Nichts gefunden für „%1“", "Nothing found for “%1”").arg(wurzel.frage)
-                leise: true
-            }
+            symbol: wurzel.sucht ? "search" : "search_off"
+            titel: wurzel.sucht ? Sprache.t("Suche …", "Searching …") : Sprache.t("Nichts gefunden", "Nothing found")
+            text: wurzel.sucht ? "" : Sprache.t("Für „%1“ gibt es kein Programm. Versuch ein anderes Wort.", "There is no program for “%1”. Try another word.").arg(wurzel.frage)
+        }
+        // Startseite ohne Vorschlagsliste: erklären statt leer lassen.
+        Leer {
+            anchors.centerIn: flaeche
+            visible: wurzel.seite === "entdecken" && wurzel.treffer === null && !wurzel.sucht && wurzel.themen.length === 0
+            symbol: wurzel.ohneListe ? "list_alt" : "storefront"
+            titel: wurzel.ohneListe ? Sprache.t("Die Vorschlagsliste fehlt", "The list of suggestions is missing") : Sprache.t("Programme suchen", "Search for programs")
+            text: Sprache.t("Die Suche oben rechts findet trotzdem jedes Programm.", "The search at the top right still finds every program.")
+        }
+        Leer {
+            anchors.centerIn: flaeche
+            visible: wurzel.seite === "installiert" && wurzel.installiert.length === 0
+            symbol: "inventory_2"
+            titel: Sprache.t("Noch nichts selbst installiert", "Nothing installed by you yet")
+            text: Sprache.t("Was du hier holst, erscheint in dieser Liste.", "What you get here shows up in this list.")
         }
     }
 
@@ -209,10 +209,7 @@ Item {
         e: wurzel.offen
         aur: wurzel.aur
         wartet: wurzel.offen !== null && wurzel.wartet === wurzel.offen.paket
-        onZurueck: {
-            wurzel.offen = null;
-            suche.feld.forceActiveFocus();
-        }
+        onZurueck: wurzel.offen = null
         onTue: was => wurzel.tue(was)
     }
 }

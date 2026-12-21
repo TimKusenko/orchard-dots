@@ -188,6 +188,7 @@ Item {
             verticalCenter: parent.verticalCenter
         }
         width: Math.max(120, Math.min(220, wurzel.width * 0.24))
+        height: 32
         visible: !wurzel.ordner.papierkorb
         hinweis: Sprache.t("Suchen", "Search")
         onTextChanged: if (wurzel.ordner.filter !== text)

@@ -10,6 +10,7 @@ Item {
 
     required property var leitung
     property int breite: 520
+    property bool abbrechbar: false // erste Frage mit „Zurück": verlässt die Einrichtung (fertig)
     property string hinweis: "" // steht über der ersten Frage, z. B. „Deine Frage wartet unten“
     signal fertig
 
@@ -31,6 +32,11 @@ Item {
         schritt = s;
     }
     function zurueck() {
+        if (schritt === "wer" && _zurueck.length === 0) {
+            if (abbrechbar)
+                fertig();
+            return;
+        }
         if (helfer.laeuft) {
             helfer.still = true;
             helfer._dann = null;
@@ -218,6 +224,7 @@ Item {
         id: wer
         Schritt {
             breite: wurzel.breite
+            zurueck: wurzel.abbrechbar
             frage: Sprache.t("Wer soll antworten?", "Who should answer?")
             text: wurzel.hinweis !== "" ? wurzel.hinweis : Sprache.t("Bis du hier wählst, geht nichts hinaus.", "Nothing leaves until you choose here.")
             Repeater {

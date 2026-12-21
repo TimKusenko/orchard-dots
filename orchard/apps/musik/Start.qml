@@ -35,9 +35,9 @@ Flickable {
 
     Column {
         id: spalte
-        x: 28
+        x: 24
         y: 6
-        width: wurzel.width - 56
+        width: wurzel.width - 48
         spacing: 26
 
         Regal {

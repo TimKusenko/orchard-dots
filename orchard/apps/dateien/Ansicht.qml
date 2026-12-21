@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 import "Pfad.js" as Pfad
 
 // Der Inhalt des Ordners als Symbole oder als Liste. Beide zeigen nur, was sichtbar ist;
@@ -491,31 +492,18 @@ FocusScope {
         }
     }
 
-    Column {
+    // Leerzustand wie in allen Programmen: Symbol, Titel, ein Satz, bei Fehlern ein Knopf.
+    Leer {
         anchors.centerIn: parent
-        width: Math.min(420, parent.width - 40)
-        spacing: 10
         visible: wurzel.liste.length === 0 && (!wurzel.ordner.laedt || warte.lang)
-        Symbol {
-            width: parent.width
-            groesse: 52
-            color: wurzel.ordner.fehler !== "" ? Optik.warnung : Optik.leise
-            name: wurzel.ordner.laedt ? "hourglass_empty" : wurzel.ordner.fehler !== "" ? "folder_off" : wurzel.ordner.papierkorb ? "delete" : wurzel.ordner.filter !== "" ? "search_off" : "folder_open"
-        }
-        Schrift {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            leise: wurzel.ordner.fehler === ""
-            text: wurzel.ordner.laedt ? Sprache.t("Wird gelesen …", "Reading …") + (wurzel.ordner.gelesen > 0 ? " " + wurzel.ordner.gelesen : "") : wurzel.ordner.fehler !== "" ? wurzel.ordner.fehler : wurzel.ordner.papierkorb ? Sprache.t("Der Papierkorb ist leer.", "The trash is empty.") : wurzel.ordner.filter !== "" ? (wurzel.ordner.sucht ? Sprache.t("Nichts gefunden.", "Nothing found.") : Sprache.t("Nichts gefunden. Enter sucht auch in den Unterordnern.", "Nothing found. Enter also searches the subfolders.")) : Sprache.t("Dieser Ordner ist leer.", "This folder is empty.")
-        }
-        Knopf {
-            visible: wurzel.ordner.fehler !== ""
-            anchors.horizontalCenter: parent.horizontalCenter
-            symbol: "refresh"
-            text: Sprache.t("Noch einmal", "Try again")
-            onGedrueckt: wurzel.ordner.neuLaden()
-        }
+        readonly property var o: wurzel.ordner
+        warnt: o.fehler !== ""
+        symbol: o.laedt ? "hourglass_empty" : o.fehler !== "" ? "folder_off" : o.papierkorb ? "delete" : o.filter !== "" ? "search_off" : "folder_open"
+        titel: o.laedt ? Sprache.t("Wird gelesen …", "Reading …") + (o.gelesen > 0 ? " " + o.gelesen : "") : o.fehler !== "" ? Sprache.t("Ordner nicht lesbar", "Folder cannot be read") : o.papierkorb ? Sprache.t("Der Papierkorb ist leer", "The trash is empty") : o.filter !== "" ? Sprache.t("Nichts gefunden", "Nothing found") : Sprache.t("Dieser Ordner ist leer", "This folder is empty")
+        text: o.laedt ? "" : o.fehler !== "" ? o.fehler : o.filter !== "" && !o.sucht ? Sprache.t("Enter sucht auch in den Unterordnern.", "Enter also searches the subfolders.") : ""
+        knopf: o.fehler !== "" ? Sprache.t("Noch einmal", "Try again") : ""
+        knopfSymbol: "refresh"
+        onGedrueckt: o.neuLaden()
     }
     Timer {
         id: warte

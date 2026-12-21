@@ -52,9 +52,9 @@ Item {
     ScrollBar.vertical: ScrollBar {}
     Column {
         id: spalte
-        x: 28
+        x: 24
         y: 18
-        width: wurzel.width - 56
+        width: wurzel.width - 48
         spacing: 22
 
         Row {

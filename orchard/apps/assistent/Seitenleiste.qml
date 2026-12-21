@@ -2,7 +2,7 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Gespräche und darunter die festen Seiten, als runde Karte wie in den anderen Programmen.
+// Gespräche und darunter die festen Seiten. Liegt in der gemeinsamen Seitenleiste des Programmrahmens.
 Item {
     id: wurzel
 
@@ -29,19 +29,15 @@ Item {
     signal gewaehlt(string bereich)
     signal gespraechGewaehlt
 
-    Karte {
-        anchors {
-            fill: parent
-            margins: 10
-            rightMargin: 0
-        }
-        radius: Optik.kartenRundung + 2
+    Item {
+        anchors.fill: parent
         Schrift {
             id: kopf
             x: 20
-            y: 18
+            y: 16
+            height: 28
             text: Sprache.t("Assistent", "Assistant")
-            groesse: Optik.gross + 5
+            groesse: Optik.gross + 7
             font.weight: Font.Bold
         }
         Knopf {
@@ -63,10 +59,11 @@ Item {
                 top: kopf.bottom
                 left: parent.left
                 right: parent.right
-                margins: 12
-                topMargin: 16
+                margins: 10
+                topMargin: 14
             }
-            hinweis: Sprache.t("Gespräche suchen", "Search conversations")
+            height: 32
+            hinweis: Sprache.t("Suchen", "Search")
             onTextChanged: warte.restart()
             feld.Keys.onEscapePressed: text = ""
         }
@@ -85,8 +82,9 @@ Item {
                 left: parent.left
                 right: parent.right
                 bottom: fuss.top
-                margins: 8
+                margins: 10
             }
+            spacing: 2
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             model: wurzel.zeilen
@@ -97,7 +95,7 @@ Item {
                 readonly property bool an: wurzel.bereich === "chat" && wurzel.leitung.aktuell === modelData.id
                 readonly property bool bearbeitet: wurzel.umbenennen === modelData.id
                 width: ListView.view.width
-                height: istKopf ? 30 : 38
+                height: istKopf ? 30 : 36
                 Schrift {
                     visible: eintrag.istKopf
                     x: 12
@@ -107,7 +105,7 @@ Item {
                     leise: true
                     groesse: Optik.klein
                 }
-                Reiter {
+                LeistenZeile {
                     anchors.fill: parent
                     visible: !eintrag.bearbeitet && !eintrag.istKopf
                     symbol: wurzel.leitung.laeuft && wurzel.leitung.lauf === eintrag.modelData.id ? "more_horiz" : eintrag.modelData.vertraulich ? "lock" : "chat_bubble"
@@ -161,7 +159,7 @@ Item {
                                 anchors.centerIn: parent
                                 name: klein.modelData[0]
                                 groesse: 16
-                                color: eintrag.an ? Optik.aufAkzent : Optik.text
+                                color: Optik.text
                             }
                             MouseArea {
                                 id: zeiger
@@ -210,8 +208,9 @@ Item {
                 left: parent.left
                 right: parent.right
                 bottom: parent.bottom
-                margins: 8
+                margins: 10
             }
+            spacing: 2
             Rectangle {
                 width: parent.width
                 height: 1
@@ -219,7 +218,7 @@ Item {
             }
             Repeater {
                 model: [["lage", "monitor_heart", Sprache.t("Lage", "Status")], ["protokoll", "receipt_long", Sprache.t("Protokoll", "Activity log")], ["anbieter", "tune", Sprache.t("Anbieter und Rechte", "Providers and permissions")]]
-                Reiter {
+                LeistenZeile {
                     required property var modelData
                     width: fuss.width
                     symbol: modelData[1]

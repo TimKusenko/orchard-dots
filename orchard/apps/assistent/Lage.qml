@@ -41,9 +41,12 @@ Item {
     }
 
     Schrift {
+        // Der Titel steht in der Werkzeugleiste des Fensters.
         id: kopf
-        x: 28
-        y: 22
+        x: 24
+        y: 0
+        height: 0
+        visible: false
         text: Sprache.t("Lage", "Status")
         groesse: Optik.gross + 9
         font.weight: Font.Bold
@@ -62,8 +65,8 @@ Item {
     Row {
         anchors {
             right: parent.right
-            rightMargin: 28
-            verticalCenter: kopf.verticalCenter
+            rightMargin: 24
+            top: parent.top
         }
         spacing: 8
         Knopf {
@@ -87,8 +90,8 @@ Item {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
-            leftMargin: 28
-            rightMargin: 28
+            leftMargin: 24
+            rightMargin: 24
         }
         spacing: 8
         clip: true

@@ -10,6 +10,7 @@ Item {
     property bool geheim: false
     property int groesse: Optik.gross + 1
     property alias feld: feld
+    property bool loeschbar: !geheim // ⊗ rechts, sobald etwas drinsteht
     signal angenommen
 
     implicitHeight: 36
@@ -33,9 +34,9 @@ Item {
     TextInput {
         id: feld
         anchors.left: lupe.right
-        anchors.right: parent.right
+        anchors.right: weg.visible ? weg.left : parent.right
         anchors.leftMargin: 9
-        anchors.rightMargin: 12
+        anchors.rightMargin: weg.visible ? 2 : 12
         anchors.verticalCenter: parent.verticalCenter
         clip: true
         color: Optik.text
@@ -54,6 +55,34 @@ Item {
             text: wurzel.hinweis
             leise: true
             groesse: wurzel.groesse
+        }
+    }
+    Item {
+        id: weg
+        visible: wurzel.loeschbar && feld.text !== ""
+        anchors.right: parent.right
+        anchors.rightMargin: 6
+        anchors.verticalCenter: parent.verticalCenter
+        width: 24
+        height: 24
+        Accessible.role: Accessible.Button
+        Accessible.name: Sprache.t("Leeren", "Clear")
+        Symbol {
+            anchors.centerIn: parent
+            name: "cancel"
+            voll: true
+            groesse: Math.max(16, wurzel.groesse + 2)
+            color: wegMaus.containsMouse ? Optik.text : Optik.leise
+        }
+        MouseArea {
+            id: wegMaus
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                feld.text = "";
+                feld.forceActiveFocus();
+            }
         }
     }
 }
