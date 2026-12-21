@@ -73,6 +73,18 @@ Bricht er vor Schritt 4 ab, ist dein alter Desktop unverändert. Derselbe Befehl
 
 Beim Einzeiler gehört `install.sh` vor die Optionen: `bash -c "$(curl …)" install.sh --dry-run`.
 
+## Aktualisieren
+
+Orchard sieht von selbst nach Updates (Einstellungen → System → Updates; wie oft, stellst du dort ein). Gibt es welche, reicht ein Klick auf **Jetzt aktualisieren**: Du gibst einmal dein Passwort ein, den Rest erledigt Orchard im Hintergrund, nacheinander
+
+1. Arch mit `pacman -Syu` (immer ganz, nie halb),
+2. Flatpak-Programme,
+3. Orchard selbst, als Letztes; die Oberfläche lädt danach genau einmal neu, das Bisherige wird vorher gesichert.
+
+Den Fortschritt und auf Wunsch das Protokoll siehst du auf der Seite, am Ende kommt eine Mitteilung, falls ein Neustart nötig ist. Orchard hält an und sagt dir warum, wenn eine Arch-Nachricht vorher einen Handgriff verlangt, ein anderes Programm pacman gerade sperrt oder pacman etwas entfernen müsste. Vor einem Update im Akkubetrieb unter 30 % warnt es. AUR-Pakete werden aus fremdem Quelltext gebaut und laufen deshalb sichtbar im Terminal.
+
+Ohne Oberfläche geht es auch: den Einzeiler von oben noch einmal ausführen, oder `orchard-aktualisieren alles` im Terminal. Der Login-Bildschirm wird nur dabei mit aktualisiert.
+
 ## Tasten
 
 | Taste | Wirkung |

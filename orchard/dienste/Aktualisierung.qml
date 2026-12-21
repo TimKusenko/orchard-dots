@@ -5,7 +5,8 @@ import Quickshell
 import Quickshell.Io
 
 // Sucht Updates über orchard-aktualisieren: von selbst höchstens alle N Stunden, nie im Akkubetrieb unter 30 %,
-// nie bei Sperre oder getakteter Verbindung. Installiert wird nur sichtbar im Terminal.
+// nie bei Sperre oder getakteter Verbindung. Installiert wird mit einem Knopf im Hintergrund („los“):
+// eine Passwortfrage über Orchards eigenen Dialog, Fortschritt in aktualisierung-lauf.json.
 Singleton {
     id: wurzel
 
@@ -13,9 +14,21 @@ Singleton {
     property var stand: null // letztes Ergebnis der Suche, siehe orchard-aktualisieren
     property var gemeldet: [] // schon mitgeteilte wichtige Updates
     property bool sucht: false
-    property bool laeuft: false // ein Lauf im Terminal
-    property string lauf: "" // Ergebnis des letzten Laufs: fertig, abgebrochen, fehler
-    property real laufZeit: 0
+    property var laufStand: ({}) // Inhalt von aktualisierung-lauf.json
+    readonly property string lauf: laufStand.ergebnis ?? "" // laeuft, fertig, fehler, abgebrochen, gestoppt
+    readonly property real laufZeit: laufStand.zeit ?? 0
+    // Läuft, solange die Datei es sagt und sich regt (Lebenszeichen alle 10 s); ein abgestürzter Lauf hängt nicht ewig.
+    property real _jetzt: Date.now()
+    readonly property bool laeuft: lauf === "laeuft" && _jetzt - laufZeit * 1000 < 60000 || _gestartet
+    property bool _gestartet: false // zwischen Klick und erster Rückmeldung
+    property real _klick: 0
+    readonly property var schritte: laufStand.schritte ?? []
+    readonly property string schritt: laufStand.schritt ?? ""
+    readonly property int prozent: laufStand.prozent ?? 0
+    readonly property var meldung: lauf !== "laeuft" ? (laufStand.meldung ?? null) : null
+    property bool protokollAn: false // die Seite zeigt das Protokoll
+    property string protokoll: ""
+    property var altlasten: null // {pakete, dateien, anzahl} von orchard-altlasten, sonst null
     property bool _vonSelbst: false
     readonly property real _start: Date.now()
 
@@ -37,9 +50,34 @@ Singleton {
         _vonSelbst = false;
         sucher.running = true;
     }
+    // Ein Knopf: alles im Hintergrund. trotzdem = Warnung zu Akku oder Platz gelesen.
+    function starte(trotzdem) {
+        if (laeuft)
+            return;
+        _klick = Date.now();
+        _gestartet = true;
+        gestartet.restart();
+        Quickshell.execDetached(["env", "ORCHARD_LANG=" + (Sprache.deutsch ? "de" : "en"), "orchard-aktualisieren", "los"].concat(trotzdem ? ["--trotzdem"] : []));
+    }
+    // Arch-Nachricht mit Handgriff: gelesen und erledigt, dann weiter.
+    function erledigt(adresse) {
+        Quickshell.execDetached(["sh", "-c", "orchard-aktualisieren gelesen \"$1\" && exec orchard-aktualisieren los", "sh", adresse]);
+        _klick = Date.now();
+        _gestartet = true;
+        gestartet.restart();
+    }
+    // Was Handarbeit braucht (AUR, Konflikte), sichtbar im Terminal.
     function installiere(was) {
-        laeuft = true;
         Quickshell.execDetached(["kitty", "--class", "orchard-aktualisieren", "--title", Sprache.t("Updates", "Updates"), "env", "ORCHARD_LANG=" + (Sprache.deutsch ? "de" : "en"), "orchard-aktualisieren", was || "alles"]);
+    }
+    // Beim Öffnen der Seite: Ist der Stand älter als eine Stunde, neu suchen. Dazu die Reste der alten Oberfläche.
+    function auffrischen() {
+        if (!laeuft && (stand?.zeit ?? 0) * 1000 < Date.now() - 3600000)
+            suche();
+        altlastenSucher.running = true;
+    }
+    function altlastenEntfernen() {
+        Quickshell.execDetached(["kitty", "--class", "orchard-aktualisieren", "--title", Sprache.t("Alte Oberfläche entfernen", "Remove the old interface"), "env", "ORCHARD_LANG=" + (Sprache.deutsch ? "de" : "en"), "orchard-altlasten", "entferne"]);
     }
     // Zeitpunkt in Sekunden → „vor 5 Min.", „heute 14:02", „3. Dez."
     function wann(s) {
@@ -73,7 +111,6 @@ Singleton {
         if (_vonSelbst && e.arch?.fehler && stand)
             return;
         stand = e;
-        laeuft = e.laeuft === true;
         // Wichtig: Sicherheitsupdates und ein neues Orchard, jedes nur einmal.
         const wichtig = arch.filter(p => p.wichtig).map(p => p.name + " " + p.neu).concat(orchardNeu ? ["orchard " + e.orchard.neu] : []);
         const neu = wichtig.filter(w => gemeldet.indexOf(w) < 0);
@@ -83,6 +120,17 @@ Singleton {
         datei.setText(JSON.stringify({ stand: stand, gemeldet: gemeldet }));
     }
 
+    Timer {
+        id: gestartet
+        interval: 20000 // kommt bis dahin nichts, ist der Start gescheitert
+        onTriggered: wurzel._gestartet = false
+    }
+    Timer {
+        interval: 15000
+        running: wurzel.lauf === "laeuft"
+        repeat: true
+        onTriggered: wurzel._jetzt = Date.now()
+    }
     Timer {
         interval: 30 * 60000
         running: wurzel.stunden > 0
@@ -137,16 +185,43 @@ Singleton {
         onFileChanged: reload()
         onLoaded: {
             try {
-                const l = JSON.parse(text());
                 const war = wurzel.laeuft;
-                wurzel.laeuft = l.ergebnis === "laeuft";
-                wurzel.lauf = l.ergebnis;
-                wurzel.laufZeit = l.zeit;
+                const l = JSON.parse(text());
+                wurzel._jetzt = Date.now();
+                wurzel.laufStand = l;
+                if ((l.zeit ?? 0) * 1000 >= wurzel._klick - 1000)
+                    wurzel._gestartet = false;
                 if (war && !wurzel.laeuft) {
                     nachher.interval = 1500;
                     nachher.restart();
                 }
             } catch (e) {}
+        }
+    }
+    // Das Protokoll nur, solange es jemand ansieht.
+    FileView {
+        id: protokollDatei
+        path: wurzel.protokollAn ? Einstellungen.zustandOrdner + "/aktualisierung-protokoll.txt" : ""
+        printErrors: false
+        watchChanges: wurzel.protokollAn && wurzel.laeuft
+        onFileChanged: reload()
+        onLoaded: {
+            const zeilen = text().split("\n");
+            wurzel.protokoll = zeilen.slice(-200).join("\n");
+        }
+    }
+    Process {
+        id: altlastenSucher
+        command: ["sh", "-c", "command -v orchard-altlasten >/dev/null && exec orchard-altlasten zeige --json"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const a = JSON.parse(text);
+                    wurzel.altlasten = (a.anzahl ?? 0) > 0 ? a : null;
+                } catch (x) {
+                    wurzel.altlasten = null;
+                }
+            }
         }
     }
     FileView {

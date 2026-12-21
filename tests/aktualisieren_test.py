@@ -215,7 +215,7 @@ class Suche(Grund):
 
     def test_hilfe_und_falscher_aufruf(self):
         self.assertTrue(subprocess.run([PROGRAMM, "--help"], env=self.env, capture_output=True, text=True).stdout.startswith("Aufruf:"))
-        self.assertEqual(subprocess.run([PROGRAMM, "los"], env=self.env, capture_output=True).returncode, 64)
+        self.assertEqual(subprocess.run([PROGRAMM, "quatsch"], env=self.env, capture_output=True).returncode, 64)
 
 
 class Installieren(Grund):
@@ -294,6 +294,175 @@ class Installieren(Grund):
         aus = self.im_terminal("alles", [("Mit Enter schließen", "")])
         self.assertIn("Alles ist aktuell", aus)
         self.assertEqual(self.lauf(), "fertig")
+
+
+# Für den Lauf im Hintergrund: pkexec führt nichts aus, sondern schreibt auf und spielt pacman.
+HINTERGRUND = {
+    "pkexec": 'echo "pkexec $*" >>"$HOME/aufrufe"; echo "LC_ALL=$LC_ALL" >>"$HOME/aufrufe"; if [ -e "$HOME/pkexec-rc" ]; then cat "$HOME/pkexec-aus" 2>/dev/null; exit "$(cat "$HOME/pkexec-rc")"; fi; '
+              'printf ":: Synchronizing package databases...\nPackages (2) linux-6.12.4 firefox-133.0.3\n linux-6.12.4 downloading...\n firefox downloading...\n( 1/2) upgrading linux\n( 2/2) upgrading firefox\n:: Running post-transaction hooks...\n"',
+    "pacman": 'echo "pacman $*" >>"$HOME/aufrufe"; case "$1" in -Sup) printf "linux 140000000\nfirefox 70000000\n";; -Qq) exit 1;; -T) shift; for n in "$@"; do grep -qx -- "$n" "$HOME/vorhanden" 2>/dev/null || echo "$n"; done | grep . && exit 127; exit 0;; esac',
+    "flatpak": 'echo "flatpak $*" >>"$HOME/aufrufe"; case "$1" in remote-ls) cat "$HOME/flatpak" 2>/dev/null;; update) echo "Updating app/org.gimp.GIMP/x86_64/stable";; esac',
+    "notify-send": 'echo "notify-send $*" >>"$HOME/aufrufe"',
+    "Hyprland": 'echo "Hyprland $*" >>"$HOME/aufrufe"; [ ! -e "$HOME/hypr-kaputt" ]',
+    "systemctl": 'exit 0',
+    "qs": 'exit 0',
+}
+
+
+class ImHintergrund(Grund):
+    def setUp(self):
+        super().setUp()
+        b = self.env["PATH"].split(":")[0]
+        for n, text in HINTERGRUND.items():
+            with open(f"{b}/{n}", "w") as f:
+                f.write("#!/bin/sh\n" + text + "\n")
+            os.chmod(f"{b}/{n}", 0o755)
+        os.makedirs(self.heim + "/.local/state/orchard")
+        self.schreib(".local/state/orchard/stand", self.alt + "\n")
+        self.schreib("aur", "visual-studio-code-bin 1.95-1 -> 1.96-1\n")
+        self.schreib("flatpak", "org.gimp.GIMP\t3.0.2\t120.5 MB\tGIMP\n")
+        self.schreib("vorhanden", "git\n")
+        # Der neue Stand auf „GitHub“ bringt Oberfläche, Programme, Hyprland und eine längere Paketliste mit.
+        g = self.github
+        for d in ("orchard", "packages", "bin", "hypr", "menue"):
+            os.makedirs(f"{g}/{d}", exist_ok=True)
+        schreibe(g + "/orchard/shell.qml", "// neu\n")
+        schreibe(g + "/packages/pacman.txt", "git\nneues-paket  # neu\n--overwrite=*\n$(touch /tmp/boese2)\n")
+        schreibe(g + "/bin/orchard-probe", "#!/bin/sh\n")
+        schreibe(g + "/hypr/hyprland.lua", "-- neu\n")
+        schreibe(g + "/menue/orchard-probe.desktop", "[Desktop Entry]\n")
+        git = ["git", "-C", g, "-c", "user.name=t", "-c", "user.email=t@t"]
+        sh(git + ["add", "."])
+        sh(git + ["commit", "-qm", "drei"])
+        self.neu = sh(["git", "-C", g, "rev-parse", "HEAD"])
+        os.makedirs(self.heim + "/.config/quickshell/orchard", exist_ok=True)
+        schreibe(self.heim + "/.config/quickshell/orchard/shell.qml", "// alt\n")
+
+    def los(self, *mehr):
+        p = subprocess.run([PROGRAMM, "los", *mehr], env=self.env, capture_output=True, text=True, timeout=60)
+        with open(self.heim + "/.local/state/orchard/aktualisierung-lauf.json") as f:
+            return p.returncode, json.load(f)
+
+    def pkexec(self):
+        return [z for z in self.aufrufe().splitlines() if z.startswith("pkexec ")]
+
+    def test_ein_knopf_alles(self):
+        rc, z = self.los("--trotzdem")
+        self.assertEqual((rc, z["ergebnis"]), (0, "fertig"), z)
+        self.assertEqual(self.pkexec(), ["pkexec /usr/bin/pacman -Syu --noconfirm --noprogressbar --color never --needed -- neues-paket"],
+                         "genau ein Aufruf als root, feste Argumente, nur saubere Paketnamen")
+        a = self.aufrufe()
+        self.assertIn("LC_ALL=C", a)
+        self.assertNotIn("sudo", a)
+        self.assertIn("flatpak update -y --noninteractive", a)
+        self.assertNotIn("yay -S", a, "AUR braucht einen eigenen Blick im Terminal")
+        self.assertEqual([s["id"] + ":" + s["zustand"] for s in z["schritte"]], ["arch:fertig", "flatpak:fertig", "orchard:fertig", "aur:selbst"])
+        self.assertEqual((z["aur"], z["prozent"]), (1, 100))
+        self.assertLess(a.index("pkexec"), a.index("flatpak update"))
+        # Orchard ist eingerichtet und das Alte gesichert.
+        self.assertEqual(sh(["cat", self.heim + "/.local/state/orchard/stand"]), self.neu)
+        self.assertEqual(sh(["cat", self.heim + "/.config/quickshell/orchard/shell.qml"]), "// neu")
+        self.assertTrue(os.access(self.heim + "/.local/bin/orchard-probe", os.X_OK))
+        self.assertTrue(os.path.isfile(self.heim + "/.config/hypr/hyprland.lua"))
+        self.assertTrue(os.path.isfile(self.heim + "/.local/share/applications/orchard-probe.desktop"))
+        sicher = self.heim + "/.local/share/orchard-dots-backup"
+        alt = [d for d in os.listdir(sicher) if d.startswith("vorher-")]
+        self.assertEqual(sh(["cat", f"{sicher}/{alt[0]}/quickshell-orchard/shell.qml"]), "// alt")
+        self.assertIn("Hyprland --verify-config", a)
+        self.assertIn("upgrading firefox", sh(["cat", self.heim + "/.local/state/orchard/aktualisierung-protokoll.txt"]))
+        self.assertIn("notify-send", a)
+        self.assertFalse(os.path.exists("/tmp/boese2") and os.path.getmtime("/tmp/boese2") > time.time() - 60)
+
+    def test_hyprland_lehnt_ab_nichts_ersetzt(self):
+        self.schreib("hypr-kaputt", "")
+        rc, z = self.los("--trotzdem")
+        self.assertEqual((z["ergebnis"], z["meldung"]["art"]), ("fehler", "orchard"))
+        self.assertEqual(sh(["cat", self.heim + "/.config/quickshell/orchard/shell.qml"]), "// alt")
+        self.assertEqual(sh(["cat", self.heim + "/.local/state/orchard/stand"]), self.alt)
+
+    def test_konflikt_haelt_an(self):
+        self.schreib("pkexec-rc", "1")
+        self.schreib("pkexec-aus", ":: foo and bar are in conflict. Remove bar? [y/N]\nerror: unresolvable package conflicts detected\n")
+        rc, z = self.los("--trotzdem")
+        self.assertEqual((rc, z["ergebnis"], z["meldung"]["art"]), (1, "fehler", "konflikt"))
+        self.assertNotIn("flatpak update", self.aufrufe(), "auf ein halb aktualisiertes System kommt nichts weiter")
+        self.assertEqual(sh(["cat", self.heim + "/.config/quickshell/orchard/shell.qml"]), "// alt")
+        self.assertEqual(z["schritte"][0]["zustand"], "fehler")
+
+    def test_passwort_abgebrochen(self):
+        self.schreib("pkexec-rc", "126")
+        rc, z = self.los("--trotzdem")
+        self.assertEqual((z["ergebnis"], z["meldung"]["art"]), ("abgebrochen", "abgebrochen"))
+        self.assertNotIn("notify-send", self.aufrufe())
+
+    def test_fremde_sperre(self):
+        schreibe(self.w + "/var/lib/pacman/db.lck", "")
+        rc, z = self.los("--trotzdem")
+        self.assertEqual((z["ergebnis"], z["meldung"]["art"]), ("gestoppt", "sperre"))
+        self.assertEqual(self.pkexec(), [])
+        self.assertTrue(os.path.exists(self.w + "/var/lib/pacman/db.lck"))
+
+    def test_akku_knapp_warnt(self):
+        bat = self.w + "/sys/class/power_supply/BAT0"
+        os.makedirs(bat)
+        for n, w in (("type", "Battery"), ("capacity", "18"), ("status", "Discharging")):
+            schreibe(f"{bat}/{n}", w + "\n")
+        rc, z = self.los()
+        self.assertEqual((z["ergebnis"], z["meldung"]["art"]), ("gestoppt", "warnung"))
+        self.assertEqual(self.pkexec(), [])
+        self.assertEqual(self.los("--trotzdem")[1]["ergebnis"], "fertig", "nach ausdrücklichem Ja geht es")
+
+    def test_nachricht_mit_handgriff(self):
+        jetzt = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
+        inhalt = ('<?xml version="1.0"?><rss><channel><item><title>glibc 2.41 update requires manual intervention</title>'
+                  f'<link>https://archlinux.org/news/glibc/</link><pubDate>{jetzt}</pubDate><description>Bitte vorher lesen.</description></item>'
+                  f'<item><title>Neue Spiegel</title><link>https://archlinux.org/news/spiegel/</link><pubDate>{jetzt}</pubDate></item></channel></rss>').encode()
+
+        class Feed(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(inhalt)
+
+            def log_message(self, *_):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Feed)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.env["ORCHARD_FEED"] = f"http://127.0.0.1:{server.server_port}/"
+        try:
+            self.assertEqual([n["hand"] for n in self.suche()["nachrichten"]], [True, False])
+            rc, z = self.los("--trotzdem")
+            self.assertEqual((z["ergebnis"], z["meldung"]["art"], z["meldung"]["adresse"]), ("gestoppt", "nachricht", "https://archlinux.org/news/glibc/"))
+            self.assertEqual(self.pkexec(), [])
+            self.assertNotEqual(subprocess.run([PROGRAMM, "gelesen", "https://boese.example/"], env=self.env).returncode, 0)
+            subprocess.run([PROGRAMM, "gelesen", "https://archlinux.org/news/glibc/"], env=self.env, check=True)
+            self.assertEqual(self.los("--trotzdem")[1]["ergebnis"], "fertig", "erledigt und gelesen: weiter")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_nur_einmal_gleichzeitig(self):
+        os.makedirs(self.env["XDG_RUNTIME_DIR"], exist_ok=True)
+        with open(self.env["XDG_RUNTIME_DIR"] + "/orchard-aktualisieren.lock", "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            p = subprocess.run([PROGRAMM, "los"], env=self.env, capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(self.pkexec(), [])
+
+    def test_nichts_zu_tun(self):
+        for n in ("arch", "aur", "flatpak"):
+            self.schreib(n, "")
+        self.schreib(".local/state/orchard/stand", self.neu + "\n")
+        rc, z = self.los("--trotzdem")
+        self.assertEqual((z["ergebnis"], z["schritte"]), ("fertig", []))
+        self.assertEqual(self.pkexec(), [])
+
+    def test_link_wird_nicht_ersetzt(self):
+        os.rename(self.heim + "/.config/quickshell/orchard", self.heim + "/eigen")
+        os.symlink(self.heim + "/eigen", self.heim + "/.config/quickshell/orchard")
+        p = subprocess.run([PROGRAMM, "dateien"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 1)
+        self.assertTrue(os.path.islink(self.heim + "/.config/quickshell/orchard"))
 
 
 if __name__ == "__main__":
