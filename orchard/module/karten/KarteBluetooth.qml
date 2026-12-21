@@ -31,7 +31,7 @@ Item {
             wrapMode: Text.Wrap
             leise: true
             groesse: Optik.klein
-            text: !Netz.btDa ? Sprache.t("Dieses Gerät hat kein Bluetooth. Ein USB-Stick rüstet es nach.", "This device has no Bluetooth. A USB adapter can add it.") : !Netz.btAn ? Sprache.t("Einschalten, um Kopfhörer oder Maus zu verbinden.", "Turn it on to connect headphones or a mouse.") : Sprache.t("Gerade ist kein Gerät verbunden.", "No device is connected right now.")
+            text: !Netz.btDa ? Sprache.t("Kein Bluetooth eingebaut.", "No Bluetooth built in.") : !Netz.btAn ? Sprache.t("Einschalten, um Kopfhörer oder Maus zu verbinden.", "Turn it on to connect headphones or a mouse.") : Sprache.t("Gerade ist kein Gerät verbunden.", "No device is connected right now.")
         }
         Repeater {
             model: ScriptModel {

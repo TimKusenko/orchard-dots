@@ -20,7 +20,7 @@ PanelWindow {
     // Am Rand stehen beide Pegel nebeneinander, in der Pille nur der geänderte.
     readonly property bool beide: amRand && Ton.da && Helligkeit.da
     readonly property bool prozent: Einstellungen.wert("anzeige.prozent", true)
-    readonly property real lang: (beide ? 2 * 132 + 10 : 176) + (prozent ? 26 : 0) + 2 * rand
+    readonly property real lang: (beide ? 2 * 132 + 10 : 176) + (prozent ? (hoch ? 26 : 44) : 0) + 2 * rand
     readonly property real dick: 34 + 2 * rand
     readonly property real rand: 9
     readonly property real luft: amRand ? 0 : hoch ? 14 : 18
@@ -110,12 +110,13 @@ PanelWindow {
             visible: fenster.prozent
             x: fenster.hoch ? 0 : parent.width - width - 4
             y: fenster.hoch ? fenster.rand + 1 : 0
-            width: fenster.hoch ? parent.width : 34
+            width: fenster.hoch ? parent.width : 44
             height: fenster.hoch ? 20 : parent.height
             horizontalAlignment: Text.AlignHCenter
             font.weight: Font.DemiBold
             font.features: ({ tnum: 1 })
-            text: Math.round((fenster.was === "hell" ? Helligkeit.wert : Ton.stumm ? 0 : Ton.laut) * 100)
+            text: fenster.was !== "hell" && Ton.stumm ? Sprache.t("Stumm", "Muted") : Math.round((fenster.was === "hell" ? Helligkeit.wert : Ton.laut) * 100) + " %"
+            groesse: fenster.hoch ? Optik.klein : Optik.gross
         }
         Grid {
             x: fenster.rand

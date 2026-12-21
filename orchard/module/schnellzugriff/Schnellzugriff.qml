@@ -8,10 +8,13 @@ Klappe {
 
     readonly property string seite: Einstellungen.wert("schnellzugriff.seite", "rechts")
     readonly property int rand: 16
-    readonly property var seiten: ({ wlan: "Wlan", bluetooth: "Bluetooth", ton: "Ton", licht: "Licht", energie: "Energie", timer: "Timer", mitteilungen: "Mitteilungen" })
+    readonly property var seiten: ({ wlan: "Wlan", bluetooth: "Bluetooth", ton: "Ton", licht: "Licht", energie: "Energie", timer: "Timer" })
     property string ansicht: "" // "" = Kacheln
-    onAnsichtChanged: if (ansicht === "")
-        inhaltFokus.forceActiveFocus()
+    property bool direkt: false // gleich mit einer Unterseite aufgegangen (z. B. aus der Leiste): Esc schließt
+    onAnsichtChanged: if (ansicht === "") {
+        direkt = false;
+        inhaltFokus.forceActiveFocus();
+    }
     property string _gezeigt: "" // bleibt stehen, bis die Seite hinausgeglitten ist
     property real weg: ansicht === "" ? 0 : 1
 
@@ -34,6 +37,7 @@ Klappe {
     }
     onGeoeffnet: {
         zeige(Flaechen.seite);
+        direkt = ansicht !== "";
         inhaltFokus.forceActiveFocus();
         if (haupt.item)
             haupt.item.bearbeiten = Flaechen.seite === "bearbeiten";
@@ -70,9 +74,9 @@ Klappe {
         anchors.fill: parent
         clip: fenster.weg > 0 && fenster.weg < 1
         focus: true
-        // Esc führt erst zurück zu den Kacheln, dann hinaus.
+        // Esc führt erst zurück zu den Kacheln, dann hinaus. Kam man direkt zur Unterseite, gleich hinaus.
         Keys.onEscapePressed: e => {
-            if (fenster.ansicht !== "")
+            if (fenster.ansicht !== "" && !fenster.direkt)
                 fenster.ansicht = "";
             else if (haupt.item?.bearbeiten)
                 haupt.item.bearbeiten = false;

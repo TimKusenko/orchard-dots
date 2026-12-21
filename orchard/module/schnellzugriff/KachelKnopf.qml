@@ -2,8 +2,9 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Klein: runder Knopf mit Wort darunter. Breit: Pille mit Name und Zustand.
-// Gibt es eine Unterseite, schaltet bei der breiten Kachel der Kreis und der Rest öffnet die Seite.
+// Eine Glaskachel mit rundem Symbol. Klein (Quadrat): Kreis oben, darunter der volle Name.
+// Breit: Kreis links, Name und Zustand daneben. Gibt es eine Unterseite, schaltet bei der breiten
+// Kachel der Kreis und der Rest öffnet die Seite; Rechtsklick oder lange drücken öffnet sie immer.
 Item {
     id: wurzel
 
@@ -14,6 +15,7 @@ Item {
     readonly property string zeichen: k.zeichen ? k.zeichen() : k.symbol
     readonly property string seite: k.seite ?? ""
     readonly property bool zweiteilig: !klein && seite !== "" && k.tue !== undefined
+    readonly property string zustand: !Katalog.da(k) ? k.grund() : k.zeile ? k.zeile() : k.an ? (an ? Sprache.t("An", "On") : Sprache.t("Aus", "Off")) : ""
     signal seiteGewuenscht(string name)
 
     function druecke() {
@@ -32,9 +34,10 @@ Item {
             druecke();
     }
 
-    activeFocusOnTab: true
+    activeFocusOnTab: enabled
     Accessible.role: k.an ? Accessible.CheckBox : Accessible.Button
     Accessible.name: Katalog.name(k)
+    Accessible.description: zustand
     Accessible.checked: an
     Accessible.onPressAction: druecke()
     Keys.onSpacePressed: druecke()
@@ -52,10 +55,8 @@ Item {
 
     Karte {
         anchors.fill: parent
-        visible: !wurzel.klein
-        radius: Math.min(height / 2, Optik.rundung)
-        beruehrt: flaecheMaus.containsMouse
-        border.width: wurzel.activeFocus ? 2 : Optik.glas ? 1 : 0
+        beruehrt: flaecheMaus.containsMouse && !kreisMaus.containsMouse
+        border.width: wurzel.activeFocus ? 2 : 1
         border.color: wurzel.activeFocus ? Optik.akzent : Optik.kartenLinie
     }
     MouseArea {
@@ -67,17 +68,47 @@ Item {
         onClicked: e => e.button === Qt.RightButton || wurzel.zweiteilig ? wurzel.oeffne() : wurzel.druecke()
     }
 
+    // Klein: Kreis und Name als Gruppe mittig im Quadrat.
+    Column {
+        id: gruppe
+        visible: wurzel.klein
+        anchors.centerIn: parent
+        width: parent.width - 8
+        spacing: 5
+        Item {
+            id: kleinPlatz
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(40, wurzel.width * (wurzel.beschriftet ? 0.48 : 0.7))
+            height: width
+        }
+        Schrift {
+            visible: wurzel.beschriftet
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            // Nur an Wortgrenzen umbrechen; ein zu langes Wort wird etwas kleiner statt zerschnitten.
+            wrapMode: Text.WordWrap
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.max(10, Optik.klein - 1)
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            lineHeight: 0.92
+            text: Katalog.name(wurzel.k)
+            groesse: Optik.klein
+            font.weight: wurzel.an ? Font.DemiBold : Font.Medium
+        }
+    }
+
     Rectangle {
         id: kreis
         readonly property real rand: 12
-        width: wurzel.klein ? Math.min(wurzel.width, wurzel.height - (wurzel.beschriftet ? 21 : 0)) : Math.min(46, wurzel.height - 2 * rand)
+        width: wurzel.klein ? kleinPlatz.width : Math.min(40, wurzel.height - 2 * rand)
         height: width
-        x: wurzel.klein ? (wurzel.width - width) / 2 : rand
-        y: wurzel.klein ? (wurzel.beschriftet ? 0 : (wurzel.height - height) / 2) : (wurzel.height - height) / 2
-        radius: Math.min(width / 2, Optik.rundung * 2)
-        color: wurzel.an ? Optik.akzent : (wurzel.klein ? flaecheMaus.containsMouse : kreisMaus.containsMouse) || !wurzel.klein ? Optik.beruehrt : Optik.erhoben
-        border.width: wurzel.klein && wurzel.activeFocus ? 2 : wurzel.klein && Optik.glas ? 1 : 0
-        border.color: wurzel.activeFocus ? Optik.text : Optik.kartenLinie
+        x: wurzel.klein ? gruppe.x + kleinPlatz.x : rand
+        y: wurzel.klein ? gruppe.y + kleinPlatz.y : (wurzel.height - height) / 2
+        radius: width / 2
+        color: wurzel.an ? Optik.akzent : kreisMaus.containsMouse ? Optik.beruehrt : Optik.erhoben
+        border.width: wurzel.an ? 0 : 1
+        border.color: Optik.kartenLinie
         Behavior on color {
             ColorAnimation {
                 duration: Bewegung.effekt
@@ -86,7 +117,7 @@ Item {
         Symbol {
             anchors.centerIn: parent
             name: wurzel.zeichen
-            groesse: wurzel.klein ? 23 : 21
+            groesse: Math.round(parent.width * 0.52)
             voll: wurzel.an
             color: wurzel.an ? Optik.aufAkzent : Optik.text
         }
@@ -94,8 +125,8 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: parent.radius
-            color: "#ffffff"
-            opacity: wurzel.an && (kreisMaus.containsMouse || wurzel.klein && flaecheMaus.containsMouse) ? 0.16 : 0
+            color: Optik.glanz
+            opacity: wurzel.an && (kreisMaus.containsMouse || wurzel.klein && flaecheMaus.containsMouse) ? 0.5 : 0
         }
         MouseArea {
             id: kreisMaus
@@ -106,22 +137,14 @@ Item {
             onClicked: wurzel.druecke()
         }
     }
-    Schrift {
-        visible: wurzel.klein && wurzel.beschriftet
-        anchors.bottom: parent.bottom
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(implicitWidth, parent.width + 8)
-        text: Katalog.kurz(wurzel.k)
-        groesse: Optik.klein
-        leise: !wurzel.an
-    }
+
     Column {
         visible: !wurzel.klein
         anchors {
             left: kreis.right
             right: parent.right
             leftMargin: 10
-            rightMargin: 12
+            rightMargin: 10
             verticalCenter: parent.verticalCenter
         }
         spacing: 1
@@ -133,7 +156,7 @@ Item {
         Schrift {
             width: parent.width
             visible: text !== ""
-            text: !Katalog.da(wurzel.k) ? wurzel.k.grund() : wurzel.k.zeile ? wurzel.k.zeile() : wurzel.k.an ? (wurzel.an ? Sprache.t("An", "On") : Sprache.t("Aus", "Off")) : ""
+            text: wurzel.zustand
             leise: true
             groesse: Optik.klein
         }

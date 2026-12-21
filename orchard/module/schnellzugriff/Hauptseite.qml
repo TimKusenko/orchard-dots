@@ -4,7 +4,7 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 
-// Kopfzeile, Kacheln, Mitteilungsverlauf – oder das Bearbeiten.
+// Kopfzeile und Kacheln – oder das Bearbeiten.
 ColumnLayout {
     id: wurzel
 
@@ -39,7 +39,7 @@ ColumnLayout {
                 width: parent.width
                 leise: true
                 groesse: Optik.klein
-                text: wurzel.bearbeiten ? Sprache.t("Ziehen sortiert", "Drag to sort") : uhr.date.toLocaleString(Sprache.gebiet, "d. MMMM") + (Akku.da ? " · " + Akku.prozent + " %" : "")
+                text: wurzel.bearbeiten ? Sprache.t("Ziehen sortiert · Rechtsklick: Größe", "Drag to sort · right-click: size") : uhr.date.toLocaleString(Sprache.gebiet, "d. MMMM") + (Akku.da ? " · " + Akku.prozent + " %" : "")
             }
         }
         Rund {
@@ -95,9 +95,5 @@ ColumnLayout {
         active: wurzel.bearbeiten
         visible: active
         sourceComponent: Vorrat {}
-    }
-    Verlauf {
-        Layout.fillWidth: true
-        visible: !wurzel.bearbeiten && Mitteilungen.verlauf.length > 0 && Einstellungen.wert("schnellzugriff.verlauf", true)
     }
 }
