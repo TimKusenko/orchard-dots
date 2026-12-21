@@ -34,6 +34,7 @@ Scope {
         Flaechen.schliesse();
         marke.setText(sitzung);
         sperre.locked = true;
+        Klang.spiele("sperren");
     }
     function pruefe() {
         if (pam.active || eingabe === "")
