@@ -11,6 +11,7 @@ Item {
     property var entwurf: null // der gerade bearbeitete Anbieter
     property string meldung: ""
     property bool gut: false
+    signal einrichten
     readonly property var ordner: Einstellungen.wert("assistent.ordner", [])
 
     function melde(text, erfolg) {
@@ -72,6 +73,18 @@ Item {
         text: wurzel.entwurf === null ? Sprache.t("Anbieter und Rechte", "Providers and permissions") : wurzel.entwurf.id ? wurzel.entwurf.name : Sprache.t("Eigener Server", "Your own server")
         groesse: Optik.gross + 9
         font.weight: Font.Bold
+    }
+    Knopf {
+        anchors {
+            right: parent.right
+            rightMargin: 28
+            verticalCenter: kopf.verticalCenter
+        }
+        visible: wurzel.entwurf === null
+        aktiv: true
+        symbol: "auto_awesome"
+        text: Sprache.t("Neu einrichten", "Set up again")
+        onGedrueckt: wurzel.einrichten()
     }
     Rectangle {
         id: hinweis

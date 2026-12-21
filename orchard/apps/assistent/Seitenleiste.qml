@@ -10,6 +10,22 @@ Item {
     required property Rueckfrage rueckfrage
     property string bereich: "chat"
     property string umbenennen: ""
+    // Gespräche mit Zwischenüberschriften: Heute, Gestern, Letzte 7 Tage, Früher.
+    readonly property var zeilen: {
+        const heute = new Date();
+        heute.setHours(0, 0, 0, 0);
+        const t = heute.getTime() / 1000, l = [];
+        let zuletzt = "";
+        for (const g of leitung.gespraeche) {
+            const z = g.geaendert ?? 0;
+            const k = z >= t ? Sprache.t("Heute", "Today") : z >= t - 86400 ? Sprache.t("Gestern", "Yesterday") : z >= t - 7 * 86400 ? Sprache.t("Letzte 7 Tage", "Last 7 days") : Sprache.t("Früher", "Earlier");
+            if (k !== zuletzt)
+                l.push({ kopf: k });
+            zuletzt = k;
+            l.push(g);
+        }
+        return l;
+    }
     signal gewaehlt(string bereich)
     signal gespraechGewaehlt
 
@@ -73,17 +89,27 @@ Item {
             }
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            model: wurzel.leitung.gespraeche
+            model: wurzel.zeilen
             delegate: Item {
                 id: eintrag
                 required property var modelData
+                readonly property bool istKopf: modelData.kopf !== undefined
                 readonly property bool an: wurzel.bereich === "chat" && wurzel.leitung.aktuell === modelData.id
                 readonly property bool bearbeitet: wurzel.umbenennen === modelData.id
                 width: ListView.view.width
-                height: 38
+                height: istKopf ? 30 : 38
+                Schrift {
+                    visible: eintrag.istKopf
+                    x: 12
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 5
+                    text: eintrag.modelData.kopf ?? ""
+                    leise: true
+                    groesse: Optik.klein
+                }
                 Reiter {
                     anchors.fill: parent
-                    visible: !eintrag.bearbeitet
+                    visible: !eintrag.bearbeitet && !eintrag.istKopf
                     symbol: wurzel.leitung.laeuft && wurzel.leitung.lauf === eintrag.modelData.id ? "more_horiz" : eintrag.modelData.vertraulich ? "lock" : "chat_bubble"
                     text: eintrag.modelData.titel ?? ""
                     zusatz: ueber.hovered || eintrag.an ? "           " : ""
@@ -102,7 +128,7 @@ Item {
                         rightMargin: 6
                         verticalCenter: parent.verticalCenter
                     }
-                    visible: !eintrag.bearbeitet && (ueber.hovered || eintrag.an)
+                    visible: !eintrag.istKopf && !eintrag.bearbeitet && (ueber.hovered || eintrag.an)
                     Repeater {
                         model: [["edit", Sprache.t("Umbenennen", "Rename")], ["delete", Sprache.t("Löschen", "Delete")]]
                         Item {
@@ -175,7 +201,7 @@ Item {
                 visible: liste.count === 0
                 leise: true
                 wrapMode: Text.Wrap
-                text: suche.text !== "" ? Sprache.t("Nichts gefunden", "Nothing found") : Sprache.t("Noch keine Gespräche", "No conversations yet")
+                text: suche.text !== "" ? Sprache.t("Nichts gefunden", "Nothing found") : Sprache.t("Deine Gespräche erscheinen hier.", "Your conversations appear here.")
             }
         }
         Column {

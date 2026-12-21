@@ -2,15 +2,16 @@ import QtQuick
 import Quickshell
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 import "markdown.js" as Markdown
 
-// Kopfzeile mit Modellwahl, Verlauf, Eingabe.
+// Kopf mit Modellwahl, Verlauf, Eingabe mit den Schaltern darunter. Ohne Anbieter: gleich das Einrichten.
 Item {
     id: wurzel
 
     required property Leitung leitung
     required property Rueckfrage rueckfrage
-    signal einrichten
+    property bool bearbeitet: false // das Feld enthält die geänderte letzte Frage
 
     function entwurf(text) {
         eingabe.text = text;
@@ -21,8 +22,10 @@ Item {
         eingabe.forceActiveFocus();
     }
     function sende() {
-        if (leitung.sende(eingabe.text)) {
+        const ok = bearbeitet ? leitung.bearbeite(eingabe.text) : leitung.sende(eingabe.text);
+        if (ok) {
             eingabe.text = "";
+            bearbeitet = false;
             verlauf.folgt = true;
         }
     }
@@ -31,32 +34,42 @@ Item {
         if (ziel !== "")
             rueckfrage.frage(Sprache.t("Diese Adresse öffnen?", "Open this address?"), ziel, Sprache.t("Öffnen", "Open"), false, () => Quickshell.execDetached(["xdg-open", ziel]));
     }
+    Connections {
+        target: wurzel.leitung
+        function onAktuellChanged() {
+            wurzel.bearbeitet = false;
+        }
+    }
+
+    // Einmal begonnen, bleibt das Einrichten stehen, bis es selbst fertig ist (die Probe kommt nach der Wahl).
+    readonly property bool braucht: leitung.geladen && !leitung.bereit && verlauf.count === 0 && !leitung.laeuft
+    property bool einrichten: false
+    onBrauchtChanged: if (braucht)
+        einrichten = true
+    Component.onCompleted: einrichten = braucht
 
     Item {
         id: kopf
         width: parent.width
-        height: eng ? 98 : 58
-        readonly property bool eng: width < 420 // zwei Reihen
-        // Im schmalen Fenster nur das Modell; wohin es geht, sagt die Plakette daneben.
-        readonly property bool schmal: wurzel.width < 540
-        readonly property int zeichen: Math.max(6, Math.min(48, Math.floor((width - (eng ? 0 : rechts.width) - plakette.width - 130) / 8)))
-        function gekuerzt(t) {
-            return t.length > zeichen ? t.slice(0, zeichen - 1) + "…" : t;
-        }
+        height: 60
+        visible: !wurzel.einrichten
         Row {
             x: 20
-            y: 12
+            anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             Knopf {
                 id: modellKnopf
+                readonly property int zeichen: Math.max(8, Math.floor((kopf.width - rechts.width - plakette.width - 120) / 8))
+                flach: true
                 text: {
                     const w = wurzel.leitung.wahl;
                     if (!w)
                         return "…";
-                    const m = wurzel.leitung.modell;
-                    return kopf.gekuerzt(m === "" ? w.name : kopf.schmal ? m : w.name + " · " + m);
+                    const m = wurzel.leitung.modell, t = m === "" ? w.name : m;
+                    return t.length > zeichen ? t.slice(0, zeichen - 1) + "…" : t;
                 }
                 symbol: "expand_more"
+                Accessible.name: Sprache.t("Modell wählen", "Choose model")
                 onGedrueckt: auswahl.auf()
             }
             Plakette {
@@ -70,78 +83,55 @@ Item {
             id: rechts
             anchors {
                 right: parent.right
-                rightMargin: 20
+                rightMargin: 16
+                verticalCenter: parent.verticalCenter
             }
-            y: kopf.eng ? 54 : 12
-            spacing: 8
+            spacing: 6
             Knopf {
                 visible: wurzel.leitung.programm
+                flach: true
                 symbol: "terminal"
-                text: wurzel.width > 680 ? Sprache.t("Im Terminal weiterarbeiten", "Continue in terminal") : ""
+                text: wurzel.width > 680 ? Sprache.t("Im Terminal weiter", "Continue in terminal") : ""
                 Accessible.name: Sprache.t("Im Terminal weiterarbeiten", "Continue in terminal")
                 onGedrueckt: terminal.rufe(["orchard-ki", "terminal", wurzel.leitung.wahl.id].concat(wurzel.leitung.aktuell !== "" ? [wurzel.leitung.aktuell] : []))
             }
-            Knopf {
-                symbol: wurzel.leitung.vertraulich ? "lock" : "lock_open"
-                text: wurzel.width > 620 || (wurzel.leitung.vertraulich && !kopf.schmal) ? Sprache.t("Vertraulich", "Confidential") : ""
-                Accessible.name: Sprache.t("Vertraulich: nur lokale Anbieter", "Confidential: local providers only")
-                aktiv: wurzel.leitung.vertraulich
-                enabled: !wurzel.leitung.laeuft
-                onGedrueckt: {
-                    if (wurzel.leitung.aktuell === "") {
-                        wurzel.leitung.vertraulich = !wurzel.leitung.vertraulich;
-                    } else if (!wurzel.leitung.vertraulich) {
-                        wurzel.rueckfrage.frage(Sprache.t("Als vertraulich markieren?", "Mark as confidential?"), Sprache.t("Das Gespräch geht ab jetzt nur noch an lokale Anbieter. Das lässt sich nicht zurücknehmen.", "From now on this conversation only goes to local providers. This cannot be undone."), Sprache.t("Markieren", "Mark"), false, () => {
-                            wurzel.leitung.vertraulich = true;
-                            wurzel.leitung.aendere(wurzel.leitung.aktuell, { vertraulich: true });
-                        });
-                    }
-                }
-            }
-            Schrift {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: !wurzel.leitung.programm
-                text: "Agent"
-            }
-            Schalter {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: !wurzel.leitung.programm
-                name: Sprache.t("Agent: darf lesen und mit Rückfrage handeln", "Agent: may read, and act after asking")
-                an: wurzel.leitung.agent
-                enabled: !wurzel.leitung.laeuft
-                onUmgeschaltet: neu => {
-                    wurzel.leitung.agent = neu;
-                    if (wurzel.leitung.aktuell !== "")
-                        wurzel.leitung.aendere(wurzel.leitung.aktuell, { agent: neu });
-                }
-            }
-        }
-        Rectangle {
-            anchors.bottom: parent.bottom
-            width: parent.width
-            height: 1
-            color: Optik.linie
         }
     }
 
     ListView {
         id: verlauf
         property bool folgt: true // am Ende bleiben, solange niemand hochscrollt
+        readonly property int letzteFrage: {
+            let i = count - 1;
+            while (i >= 0 && wurzel.leitung.zeilen.get(i).rolle !== "nutzer")
+                i--;
+            return i;
+        }
         anchors {
             top: kopf.bottom
             bottom: unten.top
             horizontalCenter: parent.horizontalCenter
         }
         width: Math.min(760, parent.width - 40)
-        topMargin: 18
+        visible: !wurzel.einrichten
+        topMargin: 6
         bottomMargin: 8
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         cacheBuffer: 1200
         model: wurzel.leitung.zeilen
         delegate: Nachricht {
+            required property int index
             width: ListView.view.width
+            letzteFrage: index === verlauf.letzteFrage
+            ende: index === verlauf.count - 1
+            ruhig: wurzel.leitung.laeuft
             onVerweis: z => wurzel.oeffne(z)
+            onNochmal: wurzel.leitung.wiederhole()
+            onBearbeiten: t => {
+                wurzel.bearbeitet = true;
+                wurzel.entwurf(t);
+            }
         }
         onContentHeightChanged: if (folgt)
             Qt.callLater(ende)
@@ -182,58 +172,84 @@ Item {
         }
     }
 
+    // Leerer Zustand: wohin es geht und ein paar Anfänge, die nur ins Feld wandern.
     Column {
         anchors.centerIn: verlauf
-        width: Math.min(440, verlauf.width)
-        visible: verlauf.count === 0 && !wurzel.leitung.laeuft && wurzel.leitung.geladen && verlauf.height > implicitHeight
+        width: Math.min(520, verlauf.width)
+        visible: !wurzel.einrichten && verlauf.count === 0 && !wurzel.leitung.laeuft && wurzel.leitung.geladen && verlauf.height > leer.implicitHeight
         spacing: 12
-        Symbol {
+        Leer {
+            id: leer
             anchors.horizontalCenter: parent.horizontalCenter
-            name: wurzel.leitung.bereit ? "forum" : "tune"
-            groesse: 40
-            color: Optik.akzent
-        }
-        Schrift {
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            text: wurzel.leitung.bereit ? Sprache.t("Worum geht es?", "What is it about?") : Sprache.t("Noch nicht bereit", "Not ready yet")
-            groesse: Optik.gross + 6
-            font.weight: Font.Bold
-        }
-        Schrift {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            elide: Text.ElideNone
-            leise: true
+            symbol: verlauf.height < 360 ? "" : wurzel.leitung.programm ? "terminal" : "forum"
+            titel: Sprache.t("Worum geht es?", "What is it about?")
             text: {
                 const l = wurzel.leitung, a = l.wahl;
                 if (a === null)
-                    return Sprache.t("Es ist kein Anbieter eingetragen.", "No provider has been added.");
-                if (l.programm) {
-                    if (!a.vorhanden)
-                        return a.art === "codex" ? Sprache.t("Codex ist nicht installiert: sudo pacman -S openai-codex", "Codex is not installed: sudo pacman -S openai-codex") : Sprache.t("Claude Code ist nicht installiert. Die Anleitung steht auf code.claude.com/docs.", "Claude Code is not installed. See code.claude.com/docs.");
-                    if (!a.schirm)
-                        return Sprache.t("Zum sicheren Abschirmen fehlt bubblewrap: sudo pacman -S bubblewrap", "bubblewrap is missing to shield the program: sudo pacman -S bubblewrap");
-                    if ((a.ordner ?? "") === "")
-                        return Sprache.t("Wähle unter „Anbieter und Rechte“ einen Projektordner.", "Choose a project folder under “Providers and permissions”.");
-                    return Sprache.t("Liest nur im Projektordner ", "Only reads inside the project folder ") + a.ordner + Sprache.t(". Zum Ändern im Terminal weiterarbeiten.", ". Continue in the terminal to make changes.");
-                }
-                if (a.art === "openai" && !a.schluessel)
-                    return Sprache.t("Für OpenAI fehlt noch der Schlüssel.", "The key for OpenAI is still missing.");
-                if (!l.gewaehlt)
-                    return Sprache.t("Wähle zuerst, wer antworten soll. Vorher wird nichts gesendet.", "First choose who should answer. Nothing is sent before that.");
-                if (l.modell === "")
-                    return Sprache.t("Wähle oben links ein Modell.", "Choose a model at the top left.");
-                return l.lokal ? Sprache.t("Die Antwort entsteht auf deinem eigenen Gerät oder Server.", "The answer is made on your own device or server.") : Sprache.t("Deine Nachrichten gehen an ", "Your messages go to ") + a.name + ".";
+                    return "";
+                if (l.programm)
+                    return Sprache.t("%1 liest im Ordner %2 mit. Zum Ändern im Terminal weiterarbeiten.", "%1 reads along in %2. Continue in the terminal to make changes.").arg(a.name).arg((a.ordner ?? "").replace(l.heim, "~"));
+                return l.lokal ? Sprache.t("Die Antwort entsteht auf deinem eigenen Gerät oder Server.", "The answer is made on your own device or server.") : Sprache.t("Deine Nachrichten gehen an %1.", "Your messages go to %1.").arg(a.name);
             }
         }
-        Knopf {
+        Item {
+            width: 1
+            height: 4
+        }
+        Grid {
+            id: vorschlaege
             anchors.horizontalCenter: parent.horizontalCenter
-            visible: !wurzel.leitung.bereit
-            text: Sprache.t("Anbieter einrichten", "Set up providers")
-            onGedrueckt: wurzel.einrichten()
+            columns: parent.width > 380 ? 2 : 1
+            spacing: 8
+            // In kleinen Fenstern lieber keine Vorschläge als abgeschnittene.
+            visible: verlauf.height > leer.implicitHeight + implicitHeight + 40
+            readonly property real breit: columns === 2 ? (parent.width - 8) / 2 : parent.width
+            Repeater {
+                model: [
+                    ["bug_report", Sprache.t("Fehlermeldung erklären", "Explain an error"), Sprache.t("Was bedeutet diese Fehlermeldung, und was kann ich tun?\n\n", "What does this error mean, and what can I do?\n\n")],
+                    ["edit_note", Sprache.t("Text verbessern", "Improve a text"), Sprache.t("Verbessere bitte diesen Text, ohne den Sinn zu ändern:\n\n", "Please improve this text without changing its meaning:\n\n")],
+                    ["format_list_bulleted", Sprache.t("Zusammenfassen", "Summarize"), Sprache.t("Fasse das in drei Punkten zusammen:\n\n", "Summarize this in three points:\n\n")],
+                    ["terminal", Sprache.t("Befehl finden", "Find a command"), Sprache.t("Wie mache ich das im Terminal unter Arch Linux: ", "How do I do this in the terminal on Arch Linux: ")]
+                ]
+                Karte {
+                    required property var modelData
+                    width: vorschlaege.breit
+                    height: 52
+                    beruehrt: tippe.containsMouse
+                    Symbol {
+                        x: 14
+                        height: parent.height
+                        name: modelData[0]
+                        color: Optik.akzent
+                    }
+                    Schrift {
+                        x: 44
+                        width: parent.width - 56
+                        height: parent.height
+                        text: modelData[1]
+                    }
+                    MouseArea {
+                        id: tippe
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: wurzel.entwurf(modelData[2])
+                    }
+                }
+            }
+        }
+    }
+
+    Loader {
+        anchors.fill: parent
+        active: wurzel.einrichten
+        sourceComponent: Einrichtung {
+            leitung: wurzel.leitung
+            breite: 540
+            onFertig: {
+                wurzel.einrichten = false;
+                wurzel.fokus();
+            }
         }
     }
 
@@ -245,13 +261,14 @@ Item {
             horizontalCenter: parent.horizontalCenter
         }
         width: verlauf.width
+        visible: !wurzel.einrichten
         spacing: 8
         Rectangle {
             width: parent.width
-            height: meldung.implicitHeight + 20
+            height: meldung.implicitHeight + 22
             visible: wurzel.leitung.fehler !== ""
-            radius: 12
-            color: Qt.alpha(Optik.warnung, 0.14)
+            radius: 14
+            color: Qt.alpha(Optik.warnung, 0.15)
             Symbol {
                 x: 12
                 height: parent.height
@@ -262,7 +279,7 @@ Item {
                 id: meldung
                 anchors {
                     left: parent.left
-                    leftMargin: 40
+                    leftMargin: 42
                     right: nochmal.left
                     rightMargin: 10
                     verticalCenter: parent.verticalCenter
@@ -280,23 +297,29 @@ Item {
                 }
                 width: visible ? implicitWidth : 0
                 visible: wurzel.leitung.aktuell !== "" && !wurzel.leitung.laeuft
+                symbol: "refresh"
                 text: Sprache.t("Nochmal", "Retry")
                 onGedrueckt: wurzel.leitung.wiederhole()
             }
         }
         Rectangle {
             width: parent.width
-            height: Math.min(190, Math.max(50, eingabe.contentHeight + 28))
-            radius: Math.min(18, Optik.rundung)
+            height: Math.min(220, Math.max(50, eingabe.contentHeight + 28)) + leiste.height
+            radius: Math.min(22, Optik.rundung)
             color: Optik.erhoben
             border.width: eingabe.activeFocus ? 2 : 1
             border.color: eingabe.activeFocus ? Optik.akzent : Optik.linie
+            Behavior on height {
+                NumberAnimation {
+                    duration: Bewegung.effekt
+                }
+            }
             Flickable {
                 id: rolle
-                x: 16
+                x: 18
                 y: 14
-                width: parent.width - 76
-                height: parent.height - 28
+                width: parent.width - 36
+                height: parent.height - 28 - leiste.height
                 contentHeight: eingabe.contentHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -315,6 +338,8 @@ Item {
                     font.family: Optik.schrift
                     font.pixelSize: Optik.gross + 1
                     Accessible.name: Sprache.t("Nachricht", "Message")
+                    onTextChanged: if (text === "")
+                        wurzel.bearbeitet = false
                     onCursorRectangleChanged: {
                         const r = cursorRectangle;
                         if (r.y < rolle.contentY)
@@ -329,6 +354,9 @@ Item {
                         } else if (e.key === Qt.Key_Escape && wurzel.leitung.laeuft) {
                             e.accepted = true;
                             wurzel.leitung.stopp();
+                        } else if (e.key === Qt.Key_Escape && wurzel.bearbeitet) {
+                            e.accepted = true;
+                            eingabe.text = "";
                         } else if (e.key === Qt.Key_Tab) {
                             e.accepted = true;
                             nextItemInFocusChain(true).forceActiveFocus();
@@ -342,18 +370,70 @@ Item {
                     }
                 }
             }
-            Knopf {
-                anchors {
-                    right: parent.right
-                    bottom: parent.bottom
-                    margins: 8
+            // Schalter für dieses Gespräch und Senden
+            Item {
+                id: leiste
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 46
+                Row {
+                    x: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+                    Pille {
+                        visible: wurzel.bearbeitet
+                        symbol: "edit"
+                        text: Sprache.t("Ersetzt die letzte Frage", "Replaces the last question")
+                        an: true
+                        onGedrueckt: eingabe.text = ""
+                    }
+                    Pille {
+                        visible: !wurzel.leitung.programm && !wurzel.bearbeitet
+                        symbol: "build"
+                        text: "Agent"
+                        an: wurzel.leitung.agent
+                        enabled: !wurzel.leitung.laeuft
+                        Accessible.name: Sprache.t("Agent: darf lesen und mit Rückfrage handeln", "Agent: may read, and act after asking")
+                        onGedrueckt: {
+                            const neu = !wurzel.leitung.agent;
+                            wurzel.leitung.agent = neu;
+                            if (wurzel.leitung.aktuell !== "")
+                                wurzel.leitung.aendere(wurzel.leitung.aktuell, { agent: neu });
+                        }
+                    }
+                    Pille {
+                        visible: !wurzel.bearbeitet
+                        symbol: wurzel.leitung.vertraulich ? "lock" : "lock_open"
+                        text: Sprache.t("Vertraulich", "Confidential")
+                        an: wurzel.leitung.vertraulich
+                        enabled: !wurzel.leitung.laeuft
+                        Accessible.name: Sprache.t("Vertraulich: nur lokale Anbieter", "Confidential: local providers only")
+                        onGedrueckt: {
+                            if (wurzel.leitung.aktuell === "") {
+                                wurzel.leitung.vertraulich = !wurzel.leitung.vertraulich;
+                            } else if (!wurzel.leitung.vertraulich) {
+                                wurzel.rueckfrage.frage(Sprache.t("Als vertraulich markieren?", "Mark as confidential?"), Sprache.t("Das Gespräch geht ab jetzt nur noch an lokale Anbieter. Das lässt sich nicht zurücknehmen.", "From now on this conversation only goes to local providers. This cannot be undone."), Sprache.t("Markieren", "Mark"), false, () => {
+                                    wurzel.leitung.vertraulich = true;
+                                    wurzel.leitung.aendere(wurzel.leitung.aktuell, { vertraulich: true });
+                                });
+                            }
+                        }
+                    }
                 }
-                symbol: wurzel.leitung.laeuft ? "stop" : "arrow_upward"
-                aktiv: !wurzel.leitung.laeuft
-                farbe: wurzel.leitung.laeuft ? Optik.warnung : "transparent"
-                enabled: wurzel.leitung.laeuft || (eingabe.text.trim() !== "" && wurzel.leitung.bereit)
-                Accessible.name: wurzel.leitung.laeuft ? Sprache.t("Alles stoppen", "Stop everything") : Sprache.t("Senden", "Send")
-                onGedrueckt: wurzel.leitung.laeuft ? wurzel.leitung.stopp() : wurzel.sende()
+                Knopf {
+                    anchors {
+                        right: parent.right
+                        rightMargin: 8
+                        verticalCenter: parent.verticalCenter
+                    }
+                    width: 34
+                    symbol: wurzel.leitung.laeuft ? "stop" : "arrow_upward"
+                    aktiv: !wurzel.leitung.laeuft
+                    farbe: wurzel.leitung.laeuft ? Optik.warnung : "transparent"
+                    enabled: wurzel.leitung.laeuft || (eingabe.text.trim() !== "" && wurzel.leitung.bereit)
+                    Accessible.name: wurzel.leitung.laeuft ? Sprache.t("Anhalten", "Stop") : Sprache.t("Senden", "Send")
+                    onGedrueckt: wurzel.leitung.laeuft ? wurzel.leitung.stopp() : wurzel.sende()
+                }
             }
         }
     }
@@ -368,6 +448,54 @@ Item {
         onFertig: (code, meldung) => {
             if (code !== 0)
                 wurzel.leitung.fehler = meldung;
+        }
+    }
+
+    // Kleiner Umschalter in der Eingabe: aus ist er nur ein Umriss.
+    component Pille: Rectangle {
+        id: pille
+        property string symbol: ""
+        property string text: ""
+        property bool an: false
+        signal gedrueckt
+        implicitWidth: reihe.implicitWidth + 20
+        height: 28
+        radius: 14
+        color: an ? Qt.alpha(Optik.akzent, 0.22) : maus.containsMouse ? Optik.beruehrt : "transparent"
+        border.width: an ? 0 : 1
+        border.color: Optik.linie
+        opacity: enabled ? 1 : 0.45
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: text
+        Accessible.checked: an
+        Keys.onSpacePressed: gedrueckt()
+        Row {
+            id: reihe
+            anchors.centerIn: parent
+            spacing: 5
+            Symbol {
+                anchors.verticalCenter: parent.verticalCenter
+                name: pille.symbol
+                groesse: 15
+                voll: pille.an
+                color: pille.an ? Optik.akzent : Optik.leise
+            }
+            Schrift {
+                anchors.verticalCenter: parent.verticalCenter
+                text: pille.text
+                groesse: Optik.klein
+                color: pille.an ? Optik.akzent : Optik.leise
+            }
+        }
+        MouseArea {
+            id: maus
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: {
+                Klang.spiele("klick");
+                pille.gedrueckt();
+            }
         }
     }
 }

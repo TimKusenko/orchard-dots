@@ -15,7 +15,8 @@ ShellRoot {
         id: fenster
 
         titel: Sprache.t("Geschäft", "Business")
-        seiten: Geschaeft.an ? [
+        // Während der ersten Einrichtung ohne Seitenleiste: ein Schritt nach dem anderen.
+        seiten: Geschaeft.an && !einrichtung.zeigt ? [
             { id: "ueberblick", symbol: "space_dashboard", de: "Überblick", en: "Overview" },
             { id: "kunden", symbol: "group", de: "Kunden", en: "Customers" },
             { id: "angebote", symbol: "request_quote", de: "Angebote", en: "Quotes" },
@@ -63,14 +64,14 @@ ShellRoot {
             }
         }
 
-        Aus {
+        Einrichtung {
+            id: einrichtung
             anchors.fill: parent
-            visible: !Geschaeft.an
         }
         Item {
             id: ansichten
             anchors.fill: parent
-            visible: Geschaeft.an && suche.text.trim() === ""
+            visible: Geschaeft.an && !einrichtung.zeigt && suche.text.trim() === ""
 
             function fuer(id) {
                 for (let i = 0; i < lader.count; i++)

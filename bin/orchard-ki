@@ -3,6 +3,8 @@
 
   orchard-ki anbieter | anbieter-setze (JSON über stdin) | anbieter-loesche <id>
   orchard-ki schluessel <id> (Wert über stdin) | schluessel-loesche <id> | modelle <id>
+  orchard-ki ollama <id> | ollama-terminal installieren|starten | ollama-lade <id> <modell> | projekte
+  orchard-ki probe ({"anbieter", "modell"} über stdin) – schickt einen festen Satz, speichert nichts
   orchard-ki gespraeche (Suchtext über stdin) | gespraech <id> | gespraech-setze <id> (JSON über stdin) | gespraech-loesche <id>
   orchard-ki chat (erste Zeile: Auftrag als JSON, danach {"antwort": {"id", "ja"}} oder {"stopp": true})
   orchard-ki lage | protokoll | terminal <id> [gespräch]
@@ -421,6 +423,13 @@ def starte(argv, **kw):
 
 
 # ── Verbindung ───────────────────────────────────────────────────────────────
+RAT = {
+    "ollama": ("Läuft Ollama? Im Terminal: sudo systemctl start ollama", "Is Ollama running? In a terminal: sudo systemctl start ollama"),
+    "openai": ("Bitte die Internetverbindung prüfen.", "Please check the internet connection."),
+    "eigen": ("Läuft der Server, und stimmen Adresse und Port?", "Is the server running, and are address and port right?"),
+}
+
+
 class Verbindung:
     """Eine Anfrage an genau die eingetragene Adresse. Folgt nie einer Weiterleitung, nutzt keinen Proxy."""
 
@@ -429,6 +438,7 @@ class Verbindung:
         self.schema, self.host, self.port, self.pfad = zerlege(a["adresse"])
         self.merker = []
         self.ssh = None
+        self.was = ""
 
     def __enter__(self):
         return self
@@ -470,6 +480,7 @@ class Verbindung:
 
     def frage(self, methode, pfad, koerper=None, modell=""):
         a = self.a
+        self.was = pfad
         schluessel = hole_schluessel(a)
         if schluessel and self.schema == "http" and not am_geraet(self.host):
             raise Fehler("Der Schlüssel würde unverschlüsselt durchs Netz gehen. Bitte https oder einen SSH-Tunnel benutzen.", "The key would cross the network unencrypted. Please use https or an SSH tunnel.")
@@ -485,7 +496,7 @@ class Verbindung:
         except OSError:
             if HALT.is_set():
                 raise Abgebrochen from None
-            raise Fehler("%s ist nicht erreichbar (%s:%d)." % (a["name"], self.host, self.port), "%s cannot be reached (%s:%d)." % (a["name"], self.host, self.port)) from None
+            raise Fehler("%s ist nicht erreichbar (%s:%d). %s" % (a["name"], self.host, self.port, RAT[a["art"]][0]), "%s cannot be reached (%s:%d). %s" % (a["name"], self.host, self.port, RAT[a["art"]][1])) from None
         dose = c.sock
 
         def zu():
@@ -523,9 +534,13 @@ class Verbindung:
         if 300 <= r.status < 400:
             raise Fehler("%s will auf eine andere Adresse umleiten. Das ist aus Sicherheit gesperrt, bitte die richtige Adresse eintragen." % n, "%s wants to redirect to another address. This is blocked for safety, please enter the right address." % n)
         if r.status in (401, 403):
-            raise Fehler("%s lehnt den Schlüssel ab (%d)." % (n, r.status), "%s rejects the key (%d)." % (n, r.status))
+            if not geheim("da", self.a["id"])[0]:
+                raise Fehler("%s verlangt einen Schlüssel (%d). Bitte eintragen." % (n, r.status), "%s needs a key (%d). Please enter it." % (n, r.status))
+            raise Fehler("%s lehnt den Schlüssel ab (%d). Bitte neu eintragen." % (n, r.status), "%s rejects the key (%d). Please enter it again." % (n, r.status))
         if r.status == 429:
             raise Fehler("%s: zu viele Anfragen oder das Guthaben ist leer (429). Bitte später nochmal." % n, "%s: too many requests or no credit left (429). Please try again later." % n)
+        if r.status == 404 and self.was == "/models":
+            raise Fehler("Unter dieser Adresse antwortet etwas, aber keine KI-Schnittstelle (404). Die Adresse endet meist auf /v1.", "Something answers at this address, but no AI interface (404). The address usually ends in /v1.")
         if r.status >= 500:
             raise Fehler("%s hat gerade eine Störung (%d)." % (n, r.status), "%s has a problem right now (%d)." % (n, r.status))
         try:
@@ -554,6 +569,148 @@ def cmd_modelle(kennung):
 
 
 # ── Gespräche ────────────────────────────────────────────────────────────────
+# ── Einrichten ───────────────────────────────────────────────────────────────
+# Kleine Modelle, die auch ohne Grafikkarte brauchbar sind und Deutsch können: Name, Größe, ab wie viel Speicher empfohlen
+KLEINE = [("llama3.2:1b", 1_300_000_000, 0), ("llama3.2:3b", 2_000_000_000, 6), ("gemma3:4b", 3_300_000_000, 12)]
+OLLAMA_BEFEHLE = {"installieren": "sudo pacman -S ollama && sudo systemctl enable --now ollama", "starten": "sudo systemctl enable --now ollama"}
+
+
+def ollama_stamm(v):
+    """Laden und Größen kennt nur Ollamas eigene Schnittstelle neben /v1."""
+    v.pfad = v.pfad.removesuffix("/v1")
+    return v
+
+
+def finde_ollama(kennung):
+    a = finde_anbieter(kennung)
+    if a["art"] != "ollama":
+        raise Fehler("Das geht nur mit Ollama.", "This only works with Ollama.")
+    return a
+
+
+def cmd_ollama(kennung):
+    a = finde_ollama(kennung)
+    hier = am_geraet(zerlege(a["adresse"])[1])
+    o = {"hier": hier, "installiert": not hier or shutil.which("ollama") is not None, "laeuft": False, "modelle": []}
+    try:
+        with ollama_stamm(Verbindung(a)) as v:
+            roh = json.loads(v.frage("GET", "/api/tags").read(2_000_000))["models"]
+        o["modelle"] = sorted(({"name": m["name"], "groesse": m.get("size") or 0} for m in roh if isinstance(m, dict) and isinstance(m.get("name"), str) and MODELLNAME.fullmatch(m["name"])), key=lambda m: m["name"].lower())
+        o["laeuft"] = o["installiert"] = True
+    except (Fehler, ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
+        pass
+    try:
+        speicher = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError):
+        speicher = 0
+    frei = shutil.disk_usage("/var/lib/ollama" if os.path.isdir("/var/lib/ollama") else "/").free
+    gut = [n for n, _, ab in KLEINE if speicher / 1e9 >= ab][-1]
+    o["speicher"] = speicher
+    o["frei"] = frei
+    # Das Modell muss in den Speicher passen und auf der Platte noch 2 GB Luft lassen.
+    o["vorschlaege"] = [{"name": n, "groesse": g, "empfohlen": n == gut, "passt": not hier or frei - g > 2e9} for n, g, _ in KLEINE]
+    gib({"ollama": o})
+
+
+def cmd_ollama_terminal(was):
+    """Zeigt den Befehl in einem Terminal und führt ihn dort aus: Passwort und Rückfragen stehen sichtbar da."""
+    if was not in OLLAMA_BEFEHLE:
+        raise Fehler("Unbekannter Befehl.", "Unknown command.")
+    if not shutil.which("kitty"):
+        raise Fehler("Das Terminal fehlt: sudo pacman -S kitty", "The terminal is missing: sudo pacman -S kitty")
+    b = OLLAMA_BEFEHLE[was]
+    ablauf = 'printf "\n  %s\n\n" "$1"; if eval "$1"; then printf "\n  %s" "$2"; else printf "\n  %s" "$3"; fi; read -r _'
+    subprocess.Popen(["kitty", "--title", "Ollama", "bash", "-c", ablauf, "ollama", b, t("Fertig. Weiter geht es im Assistenten. Enter schließt das Fenster.", "Done. Continue in the assistant. Enter closes this window."), t("Das hat nicht geklappt, der Grund steht darüber. Enter schließt das Fenster.", "That did not work, see the reason above. Enter closes this window.")],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, umask=UMASK)
+    gib({"geoeffnet": True})
+
+
+def cmd_ollama_lade(kennung, modell):
+    a = finde_ollama(kennung)
+    if not MODELLNAME.fullmatch(modell) or CLOUD_MODELL.search(modell):
+        raise Fehler("Der Name des Modells ist ungültig.", "The model name is invalid.")
+    signal.signal(signal.SIGTERM, lambda *_: stoppe())
+    teile, zuletzt, fertig, rest = {}, 0.0, False, b""
+    with ollama_stamm(Verbindung(a)) as v:
+        r = v.frage("POST", "/api/pull", {"model": modell, "stream": True})
+        while not fertig:
+            try:
+                stueck = r.read1(65536)
+            except (OSError, ValueError, http.client.HTTPException):
+                stueck = b""
+            if HALT.is_set():
+                return  # Ollama behält das Geladene und macht beim nächsten Mal dort weiter
+            if not stueck:
+                raise Fehler("Das Laden ist abgebrochen. Ein neuer Versuch macht dort weiter.", "The download stopped. Trying again continues from there.")
+            *zeilen, rest = (rest + stueck).split(b"\n")
+            for z in zeilen:
+                try:
+                    o = json.loads(z)
+                except ValueError:
+                    continue
+                if not isinstance(o, dict):
+                    continue
+                if o.get("error"):
+                    raise Fehler("Ollama kann das Modell nicht laden: %s" % sichtbar(str(o["error"]))[:200], "Ollama cannot download the model: %s" % sichtbar(str(o["error"]))[:200])
+                if isinstance(o.get("total"), int) and o.get("digest"):
+                    teile[o["digest"]] = (o.get("completed") or 0, o["total"])
+                fertig = fertig or o.get("status") == "success"
+            if time.monotonic() - zuletzt > 0.3:
+                zuletzt = time.monotonic()
+                gib({"lade": {"modell": modell, "geladen": sum(x for x, _ in teile.values()), "gesamt": sum(x for _, x in teile.values())}})
+    gib({"geladen": modell})
+
+
+def cmd_projekte():
+    """Vorschläge für den Projektordner: nur Namen, nichts wird geöffnet."""
+    funde = []
+    for stamm in ("Projekte", "Projects", "projects", "Code", "code", "dev", "src", "git", "repos", "Dokumente", "Documents"):
+        try:
+            eintraege = sorted(os.scandir(os.path.join(HEIM, stamm)), key=lambda e: e.name.lower())[:400]
+        except OSError:
+            continue
+        for e in eintraege:
+            nur_git = stamm in ("Dokumente", "Documents")
+            if e.name.startswith(".") or not e.is_dir(follow_symlinks=False) or nur_git and not os.path.isdir(e.path + "/.git"):
+                continue
+            try:
+                funde.append((os.stat(e.path).st_mtime, pruefe_projekt(e.path)))
+            except (Fehler, OSError):
+                continue
+    gib({"projekte": [p for _, p in sorted(set(funde), reverse=True)[:8]]})
+
+
+def cmd_probe():
+    """Eine echte, feste Frage. Es geht nichts Persönliches hinaus, und es entsteht kein Gespräch."""
+    if einstellung("assistent.an", True) is False:
+        raise Fehler("Der Assistent ist ausgeschaltet.", "The assistant is turned off.")
+    o = eingabe_json()
+    a = finde_anbieter(o.get("anbieter"))
+    modell = o.get("modell") or ""
+    programm = a["art"] in ("claude", "codex")
+    if modell and (not isinstance(modell, str) or not MODELLNAME.fullmatch(modell)) or not modell and not programm:
+        raise Fehler("Bitte erst ein Modell wählen.", "Please choose a model first.")
+    signal.signal(signal.SIGTERM, lambda *_: stoppe())
+    frage = t("Begrüße mich bitte in einem kurzen Satz.", "Please greet me in one short sentence.")
+    g = {"id": "0" * 16, "agent": False, "nachrichten": [{"rolle": "nutzer", "text": frage}]}
+    beginn = time.monotonic()
+    try:
+        if programm:
+            antworte_programm(a, modell, g)
+            text = g["nachrichten"][-1]["text"]
+        else:
+            m = {"text": ""}
+            eine_runde(a, modell, g, m)
+            text = m["text"]
+    except Abgebrochen:
+        return
+    # Nachdenkende Modelle schreiben manchmal ihre Gedanken mit.
+    text = sichtbar(re.sub(r"(?s)<think>.*?</think>", "", text), True).strip()
+    if not text:
+        raise Fehler("%s antwortet, aber ohne Text. Bitte ein anderes Modell probieren." % a["name"], "%s answers, but without text. Please try another model." % a["name"])
+    gib({"probe": {"text": text[:400], "sekunden": round(time.monotonic() - beginn, 1), "lokal": ist_lokal(a, modell)}})
+
+
 GESPRAECH_ID = re.compile(r"[0-9a-f]{16}")
 
 
@@ -1758,10 +1915,17 @@ def cmd_chat():
             g["vertraulich"] = True
             speichere_gespraech(g)
     if o.get("wiederholen") is True:
+        # Mit neuer Frage: die letzte wird ersetzt und neu beantwortet.
         while g["nachrichten"] and g["nachrichten"][-1]["rolle"] != "nutzer":
             g["nachrichten"].pop()
         if not g["nachrichten"]:
             raise Fehler("Es gibt nichts zu wiederholen.", "There is nothing to repeat.")
+        if frage.strip():
+            if len(g["nachrichten"]) == 1 and g["titel"] == titel_aus(g["nachrichten"][0]["text"]):
+                # Der Titel kommt beim Speichern aus der Datei, darum steht er gleich dort.
+                g["titel"] = titel_aus(frage)
+                schreibe(gespraech_pfad(g["id"]), json.dumps(dict(lies_json(gespraech_pfad(g["id"]), {}), titel=g["titel"]), ensure_ascii=False))
+            g["nachrichten"][-1] = {"rolle": "nutzer", "text": frage, "zeit": int(time.time()), "lokal": ist_lokal(a, modell)}
         bisher = g["nachrichten"]
     else:
         if not frage.strip():
@@ -1828,7 +1992,8 @@ BEFEHLE = {
     "schluessel": (cmd_schluessel, 1, 1), "schluessel-loesche": (cmd_schluessel_loesche, 1, 1), "modelle": (cmd_modelle, 1, 1),
     "gespraeche": (cmd_gespraeche, 0, 0), "gespraech": (lambda k: gib({"gespraech": lade_gespraech(k)}), 1, 1), "gespraech-setze": (cmd_gespraech_setze, 1, 1), "gespraech-loesche": (cmd_gespraech_loesche, 1, 1),
     "chat": (cmd_chat, 0, 0), "lage": (lambda: gib({"lage": lies_lage()}), 0, 0), "protokoll": (cmd_protokoll, 0, 0), "terminal": (cmd_terminal, 1, 2),
-    "auskunft": (cmd_auskunft, 1, 2),
+    "auskunft": (cmd_auskunft, 1, 2), "projekte": (cmd_projekte, 0, 0), "probe": (cmd_probe, 0, 0),
+    "ollama": (cmd_ollama, 1, 1), "ollama-terminal": (cmd_ollama_terminal, 1, 1), "ollama-lade": (cmd_ollama_lade, 2, 2),
 }
 
 

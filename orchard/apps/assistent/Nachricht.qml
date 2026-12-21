@@ -20,7 +20,12 @@ Item {
     required property bool ohneWerkzeug
     required property bool live
     property bool offen: false
+    property bool letzteFrage: false
+    property bool ende: false
+    property bool ruhig: false // eine Antwort läuft: nichts anbieten
     signal verweis(string kodiert)
+    signal nochmal
+    signal bearbeiten(string text)
 
     readonly property var stil: ({
             akzent: String(Optik.akzent),
@@ -33,7 +38,7 @@ Item {
         Quickshell.clipboardText = t;
     }
 
-    implicitHeight: (rolle === "nutzer" ? frage.height : rolle === "werkzeug" ? werkzeug.height : antwort.height) + 14
+    implicitHeight: (rolle === "nutzer" ? frage.height + (aendern.visible ? 30 : 0) : rolle === "werkzeug" ? werkzeug.height : antwort.height) + 14
     height: implicitHeight
 
     // Frage
@@ -60,6 +65,28 @@ Item {
             selectedTextColor: Optik.aufAkzent
             font.family: Optik.schrift
             font.pixelSize: Optik.gross + 1
+        }
+    }
+
+    HoverHandler {
+        id: ueber
+    }
+    Knopf {
+        id: aendern
+        anchors.right: parent.right
+        y: frage.height + 2
+        visible: wurzel.rolle === "nutzer" && wurzel.letzteFrage && !wurzel.ruhig
+        opacity: ueber.hovered || activeFocus ? 1 : 0
+        implicitHeight: 26
+        flach: true
+        symbol: "edit"
+        symbolGroesse: 15
+        text: Sprache.t("Bearbeiten", "Edit")
+        onGedrueckt: wurzel.bearbeiten(wurzel.text)
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Bewegung.effekt
+            }
         }
     }
 
@@ -130,7 +157,7 @@ Item {
                 readonly property var block: wurzel.bloecke[index] ?? ({ art: "" })
                 readonly property string art: block.art
                 width: antwort.width
-                sourceComponent: art === "code" ? code : art === "liste" ? liste : art === "linie" ? linie : art === "zitat" ? zitat : art === "" ? null : absatz
+                sourceComponent: art === "code" ? code : art === "liste" ? liste : art === "linie" ? linie : art === "zitat" ? zitat : art === "tabelle" ? tabelle : art === "" ? null : absatz
                 Component {
                     id: absatz
                     Fliess {
@@ -157,6 +184,69 @@ Item {
                             width: parent.width - 14
                             leise: true
                             text: halter.block.html ?? ""
+                        }
+                    }
+                }
+                Component {
+                    id: tabelle
+                    // Eigenes Raster statt HTML: Kopfzeile hervorgehoben, Zeilen getrennt, breite Tabellen rollen seitlich.
+                    Rectangle {
+                        id: rahmen
+                        readonly property var kopf: halter.block.kopf ?? []
+                        readonly property var reihen: halter.block.reihen ?? []
+                        readonly property real spalte: Math.max(110, (width - 2) / Math.max(1, kopf.length))
+                        width: halter.width
+                        implicitHeight: raster.height + 2
+                        radius: 12
+                        color: "transparent"
+                        border.width: 1
+                        border.color: Optik.linie
+                        clip: true
+                        Flickable {
+                            x: 1
+                            y: 1
+                            width: parent.width - 2
+                            height: raster.height
+                            contentWidth: raster.width
+                            flickableDirection: Flickable.HorizontalFlick
+                            boundsBehavior: Flickable.StopAtBounds
+                            interactive: contentWidth > width
+                            Column {
+                                id: raster
+                                width: rahmen.spalte * rahmen.kopf.length
+                                Repeater {
+                                    model: rahmen.reihen.length + 1
+                                    Rectangle {
+                                        id: reihe
+                                        required property int index
+                                        readonly property var zellen: index === 0 ? rahmen.kopf : rahmen.reihen[index - 1]
+                                        width: raster.width
+                                        height: zeile.height
+                                        color: index === 0 ? Optik.erhoben : "transparent"
+                                        Rectangle {
+                                            visible: reihe.index > 0
+                                            width: parent.width
+                                            height: 1
+                                            color: Optik.linie
+                                        }
+                                        Row {
+                                            id: zeile
+                                            Repeater {
+                                                model: rahmen.kopf.length
+                                                Fliess {
+                                                    required property int index
+                                                    width: rahmen.spalte
+                                                    padding: 8
+                                                    leftPadding: 12
+                                                    text: reihe.zellen[index] ?? ""
+                                                    groesse: Optik.gross
+                                                    font.weight: reihe.index === 0 ? Font.DemiBold : Font.Normal
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -217,6 +307,7 @@ Item {
                             anchors.right: parent.right
                             anchors.rightMargin: 4
                             y: 3
+                            mitText: true
                             onGedrueckt: wurzel.kopiere(halter.block.text)
                         }
                         Flickable {
@@ -270,6 +361,16 @@ Item {
             Kopie {
                 onGedrueckt: wurzel.kopiere(wurzel.text)
             }
+            Knopf {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: wurzel.ende && !wurzel.ruhig
+                implicitHeight: 26
+                flach: true
+                symbol: "refresh"
+                symbolGroesse: 15
+                Accessible.name: Sprache.t("Nochmal antworten", "Answer again")
+                onGedrueckt: wurzel.nochmal()
+            }
         }
     }
 
@@ -291,9 +392,11 @@ Item {
     component Kopie: Knopf {
         id: kopie
         property bool fertig: false
+        property bool mitText: false
         implicitHeight: 26
         flach: true
         symbol: fertig ? "check" : "content_copy"
+        text: mitText ? (fertig ? Sprache.t("Kopiert", "Copied") : Sprache.t("Kopieren", "Copy")) : ""
         symbolGroesse: 15
         Accessible.name: Sprache.t("Kopieren", "Copy")
         onGedrueckt: {

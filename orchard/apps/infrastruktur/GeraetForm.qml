@@ -13,9 +13,9 @@ Blatt {
     property bool speichert: false
     readonly property var felder: Infra.art(art).felder.filter(f => !f.nur || f.nur === (daten.typ || "shelly"))
 
-    function oeffne(g) {
+    function oeffne(g, vorgabe) {
         alt = g;
-        art = g ? g.art : "ping";
+        art = g ? g.art : (vorgabe ?? "ping");
         daten = g ? Object.assign({}, g) : {};
         name.text = g ? g.name : "";
         speichert = false;

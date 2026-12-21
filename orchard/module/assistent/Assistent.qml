@@ -309,6 +309,8 @@ Klappe {
     Loader {
         anchors.fill: verlauf
         active: fenster.zeigtWahl
+        // Festhalten, damit die Einrichtung bis zum Ende bleibt; später gesetzt, sonst Bindungsschleife.
+        onLoaded: Qt.callLater(() => fenster.einrichten = true)
         sourceComponent: Einrichten {
             leitung: fenster.leitung
             wartet: eingabe.text.trim() !== ""
@@ -368,6 +370,7 @@ Klappe {
         Flow {
             width: parent.width
             spacing: 6
+            visible: !fenster.zeigtWahl
             Repeater {
                 model: Ki.schnell
                 Knopf {

@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 
 // Alle eingetragenen Geräte auf einen Blick.
 Item {
@@ -18,6 +19,7 @@ Item {
         id: kopf
         x: 24
         y: 18
+        visible: !Infra.bereit || Infra.eingerichtet.length > 0
         width: parent.width - 48
         titel: Sprache.t("Geräte", "Devices")
         zusatz: Infra.prueft ? Sprache.t("Wird geprüft …", "Checking …") : Infra.eingerichtet.length === 0 ? "" : (wurzel.schlecht === 0 ? Sprache.t("Alles in Ordnung", "All good") : wurzel.schlecht + Sprache.t(wurzel.schlecht === 1 ? " Gerät braucht Aufmerksamkeit" : " Geräte brauchen Aufmerksamkeit", wurzel.schlecht === 1 ? " device needs attention" : " devices need attention")) + Sprache.t(" · geprüft ", " · checked ") + Infra.vor(Infra.zeit)
@@ -62,29 +64,34 @@ Item {
             onGewaehlt: einzelheiten.oeffne(g.id)
         }
     }
-    Column {
-        anchors.centerIn: parent
-        width: Math.min(420, parent.width - 48)
-        spacing: 12
+    // Zweiter Schritt der Einrichtung: noch kein Gerät, also eine Art wählen. Das Formular ist der dritte.
+    Schritt {
+        anchors.fill: parent
         visible: Infra.bereit && Infra.eingerichtet.length === 0
-        Symbol {
-            anchors.horizontalCenter: parent.horizontalCenter
-            name: "dns"
-            groesse: 44
-            color: Optik.leise
-        }
-        Schrift {
+        breite: 660
+        nummer: 2
+        von: 3
+        symbol: "add_circle"
+        frage: Sprache.t("Was soll ich im Blick behalten?", "What should I keep an eye on?")
+        text: Sprache.t("Fang am besten mit deinem Router an: „Ping“ und seine Adresse genügen.", "Best start with your router: “Ping” and its address are enough.")
+        Grid {
+            id: arten
             width: parent.width
-            text: Sprache.t("Noch keine Geräte eingetragen. Fang mit deinem Router an: Art „Ping“ und seine Adresse genügen.", "No devices yet. Start with your router: the type “Ping” and its address are enough.")
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignHCenter
-            leise: true
-        }
-        Knopf {
-            anchors.horizontalCenter: parent.horizontalCenter
-            symbol: "add"
-            text: Sprache.t("Gerät hinzufügen", "Add device")
-            onGedrueckt: form.oeffne(null)
+            columns: width > 560 ? 2 : 1
+            spacing: 10
+            Repeater {
+                model: Infra.arten
+                WahlKarte {
+                    required property var modelData
+                    width: (arten.width - (arten.columns - 1) * arten.spacing) / arten.columns
+                    symbol: modelData.symbol
+                    titel: Sprache.t(modelData.de, modelData.en)
+                    text: Sprache.t(modelData.kde ?? "", modelData.ken ?? "")
+                    marke: modelData.id === "ping" ? Sprache.t("Zum Anfang", "To start") : ""
+                    markenFarbe: Optik.gut
+                    onGedrueckt: form.oeffne(null, modelData.id)
+                }
+            }
         }
     }
     Einzelheiten {

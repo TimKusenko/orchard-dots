@@ -1,6 +1,6 @@
 .pragma library
 // Markdown → Blöcke. Sicher, weil alles zuerst entschärft wird und nur die Tags unten entstehen können:
-// b, i, s, br, a, span, table, tr, th, td. Bilder werden nie geladen, Verweise stehen kodiert in href und öffnen erst nach Rückfrage.
+// b, i, s, br, a, span; Tabellen kommen als Zellen. Bilder werden nie geladen, Verweise stehen kodiert in href und öffnen erst nach Rückfrage.
 
 function sauber(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -56,7 +56,7 @@ function zellen(z) {
     return z.trim().replace(/^\||\|$/g, "").split("|").map(x => x.trim());
 }
 
-// Ergebnis: [{art: "text"|"titel"|"liste"|"zitat"|"tabelle"|"code"|"linie", …}]
+// Ergebnis: [{art: "text"|"titel"|"liste"|"zitat"|"tabelle"|"code"|"linie", …}]; Tabelle: {kopf: [html], reihen: [[html]]}
 function bloecke(text, stil) {
     const z = String(text).replace(/\r\n?/g, "\n").split("\n");
     const aus = [];
@@ -110,16 +110,13 @@ function bloecke(text, stil) {
         } else if (z[i].includes("|") && i + 1 < z.length && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(z[i + 1]) && z[i + 1].includes("-") && zellen(z[i]).length === zellen(z[i + 1]).length) {
             schluss();
             const breite = zellen(z[i]).length;
-            let html = "<tr>" + zellen(z[i]).map(x => '<th align="left">' + zeile(x, stil) + "</th>").join("") + "</tr>";
-            for (i += 2; i < z.length && z[i].includes("|") && z[i].trim() !== ""; i++) {
+            const kopf = zellen(z[i]).map(x => zeile(x, stil)), reihen = [];
+            for (i += 2; i < z.length && z[i].includes("|") && z[i].trim() !== "" && reihen.length < 200; i++) {
                 const r = zellen(z[i]);
-                html += "<tr>";
-                for (let k = 0; k < breite; k++)
-                    html += "<td>" + zeile(r[k] || "", stil) + "</td>";
-                html += "</tr>";
+                reihen.push(kopf.map((_, k) => zeile(r[k] || "", stil)));
             }
             i--;
-            aus.push({ art: "tabelle", html: '<table cellspacing="0" cellpadding="5">' + html + "</table>" });
+            aus.push({ art: "tabelle", kopf: kopf, reihen: reihen });
         } else {
             absatz.push(z[i].trim());
         }

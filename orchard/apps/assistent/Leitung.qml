@@ -108,8 +108,29 @@ Scope {
         return true;
     }
     function wiederhole() {
-        if (!laeuft && aktuell !== "" && bereit)
-            _starte({ frage: "", wiederholen: true });
+        if (laeuft || aktuell === "" || !bereit)
+            return;
+        _bisFrage();
+        _starte({ frage: "", wiederholen: true });
+    }
+    // Die letzte Frage ändern und neu beantworten lassen.
+    function bearbeite(text) {
+        if (laeuft || aktuell === "" || !bereit || text.trim() === "")
+            return false;
+        const i = _bisFrage();
+        if (i < 0)
+            return false;
+        zeilen.setProperty(i, "text", text);
+        _starte({ frage: text, wiederholen: true });
+        return true;
+    }
+    function _bisFrage() {
+        let i = zeilen.count - 1;
+        while (i >= 0 && zeilen.get(i).rolle !== "nutzer")
+            i--;
+        while (i >= 0 && zeilen.count > i + 1)
+            zeilen.remove(zeilen.count - 1);
+        return i;
     }
     function _starte(o) {
         fehler = "";

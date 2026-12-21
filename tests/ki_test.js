@@ -1,7 +1,8 @@
 // Läuft hinter dem Inhalt von markdown.js (siehe ki_test.sh). Meldet „gut" oder die erste Abweichung.
 const S = { akzent: "#123456", mono: "Mono", grund: "#222222" };
-const html = t => JSON.stringify(bloecke(t, S).map(b => b.punkte ? b.punkte.map(p => p.html) : b.html));
-const ERLAUBT = /^<\/?(b|i|s|br|tr|td|th align="left"|th|table cellspacing="0" cellpadding="5"|table|a|span|a href="[A-Za-z0-9\-_.!~*()%]+" style="color:#123456"|span style="font-family:'Mono';background-color:#222222")>$/;
+const teile = b => b.punkte ? b.punkte.map(p => p.html) : b.kopf ? b.kopf.concat(...b.reihen) : [b.html || ""];
+const html = t => JSON.stringify(bloecke(t, S).map(b => b.punkte || b.kopf ? teile(b) : b.html));
+const ERLAUBT = /^<\/?(b|i|s|br|a|span|a href="[A-Za-z0-9\-_.!~*()%]+" style="color:#123456"|span style="font-family:'Mono';background-color:#222222")>$/;
 const boese = [
     "<img src='http://example.com/x.png'>", "<script>x</script>", "![x](http://example.com/a.png)", "![x](file:///etc/passwd)", "[x](javascript:alert(1))", "[x](file:///etc/passwd)",
     "[x](http://example.com/\"><img src=x>)", "**<b onclick=x>**", "`<img src=x>`", "| <img src=x> | b |\n|---|---|\n| [a](http://example.com/'x) | <i> |", "- <img src=x>\n  <a href=x>", "> <table>", "# <h1 style=x>",
@@ -9,7 +10,7 @@ const boese = [
 function los() {
     for (const t of boese)
         for (const b of bloecke(t, S))
-            for (const h of b.punkte ? b.punkte.map(p => p.html) : [b.html || ""])
+            for (const h of teile(b))
                 for (const tag of h.match(/<[^>]*>?/g) || [])
                     if (!ERLAUBT.test(tag))
                         return "fremdes Tag " + tag + " aus " + t.slice(0, 60);
@@ -19,7 +20,8 @@ function los() {
         ["1 < 2 & 3", '["1 &lt; 2 &amp; 3"]'],
         ["[x](javascript:alert(1))", '["x (javascript:alert(1))"]'],
         ["- a\n- [x] b", '[["a","b"]]'],
-        ["eins\nzwei\n\ndrei", '["eins<br>zwei","drei"]']];
+        ["eins\nzwei\n\ndrei", '["eins<br>zwei","drei"]'],
+        ["| a | **b** |\n|---|---|\n| 1 |\n| x | y | z |", '[["a","<b>b</b>","1","","x","y"]]']];
     for (const [t, soll] of gleich)
         if (html(t) !== soll)
             return t + " → " + html(t);

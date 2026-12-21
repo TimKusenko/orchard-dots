@@ -16,6 +16,9 @@ Item {
     property bool falsch: false
     signal geaendert(string neu)
     signal angenommen
+    function fokus() {
+        feld.forceActiveFocus();
+    }
 
     Layout.fillWidth: true
     implicitWidth: 180

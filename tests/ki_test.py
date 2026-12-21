@@ -46,6 +46,7 @@ anfragen = []
 fremde = []  # Anfragen, die nur eine Weiterleitung auslösen könnte
 drehbuch = []  # Werkzeugaufrufe, die der Reihe nach verlangt werden
 WARTEN = threading.Event()
+SCHLUESSEL_PFLICHT = False
 
 
 def sse(o):
@@ -76,6 +77,15 @@ class Server(BaseHTTPRequestHandler):
             return self.kopf(302, Location="http://127.0.0.1:%d/fremd" % self.server.server_port)
         if self.path == "/fremd":
             fremde.append(dict(self.headers))
+        if self.path == "/api/tags":
+            self.kopf(art="application/json")
+            return self.wfile.write(json.dumps({"models": [{"name": "llama3.2:3b", "size": 2000}, {"name": "-böse"}, 5]}).encode())
+        if self.path == "/v1/models" and self.headers.get("Authorization") is None and SCHLUESSEL_PFLICHT:
+            self.kopf(401, "application/json")
+            return self.wfile.write(b"{}")
+        if self.path == "/leer/models":
+            self.kopf(404, "application/json")
+            return self.wfile.write(b"{}")
         self.kopf(art="application/json")
         self.wfile.write(json.dumps({"data": [{"id": "b-modell"}, {"id": "a-modell"}, {"id": "böse\n"}, 7]}).encode())
 
@@ -83,6 +93,18 @@ class Server(BaseHTTPRequestHandler):
         k = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         anfragen.append((self.path, dict(self.headers), k))
         m = k["model"]
+        if self.path == "/api/pull":
+            self.kopf(art="application/x-ndjson")
+            if m == "fehlt":
+                return self.wfile.write(b'{"error": "pull model manifest: file does not exist"}\n')
+            for z in ({"status": "pulling manifest"}, {"status": "pulling a", "digest": "a", "total": 100, "completed": 40}, {"status": "pulling a", "digest": "a", "total": 100, "completed": 100}, {"status": "success"}):
+                try:
+                    self.wfile.write(json.dumps(z).encode() + b"\n")
+                    self.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(0.35)
+            return
         if self.path.startswith("/um/"):
             return self.kopf(307, Location="http://127.0.0.1:%d/fremd" % self.server.server_port)
         if self.path == "/fremd":
@@ -538,6 +560,57 @@ t0 = time.time()
 c.sende({"stopp": True})
 c.ende()
 pruefe("Codex sofort gestoppt", c.letzte("fertig") == {"abgebrochen": True} and time.time() - t0 < 1.5, c.alle)
+
+# ── Einrichten: Ollama, Probe, Projekte, Bearbeiten ──────────────────────────
+ruf("anbieter-setze", ein={"id": "ollama", "name": "Ollama", "art": "ollama", "adresse": "http://127.0.0.1:%d/v1" % PORT, "lokal": True})
+code, o, _ = ruf("ollama", "ollama")
+o = o[0]["ollama"]
+pruefe("Ollama erkannt", code == 0 and o["laeuft"] and o["modelle"] == [{"name": "llama3.2:3b", "groesse": 2000}] and sum(v["empfohlen"] for v in o["vorschlaege"]) == 1 and o["speicher"] > 0, o)
+pruefe("Ollama nur über die eigene Schnittstelle", anfragen[-1][0] == "/api/tags")
+code, o, _ = ruf("ollama", "test")
+pruefe("Ollama-Zustand nur für Ollama", code == 1, o)
+code, o, _ = ruf("ollama-lade", "ollama", "llama3.2:1b")
+pruefe("Modell laden mit Fortschritt", code == 0 and o[-1] == {"geladen": "llama3.2:1b"} and any(x.get("lade", {}).get("gesamt") == 100 for x in o) and anfragen[-1][2] == {"model": "llama3.2:1b", "stream": True}, o)
+code, o, _ = ruf("ollama-lade", "ollama", "fehlt")
+pruefe("Modell laden: Fehler verständlich", code == 1 and "file does not exist" in o[-1]["fehler"], o)
+for falsch in ("--x", "gpt-oss:20b-cloud"):
+    pruefe("Modell laden abgelehnt: " + falsch, ruf("ollama-lade", "ollama", falsch)[0] == 1)
+p = subprocess.Popen([KI, "ollama-lade", "ollama", "llama3.2:1b"], stdout=subprocess.PIPE, text=True, env=UMGEBUNG)
+time.sleep(0.5)
+p.terminate()
+rc, aus = p.wait(5), p.stdout.read()
+pruefe("Laden lässt sich anhalten", rc == 0 and "{\"geladen\"" not in aus, (rc, aus))
+pruefe("Ollama-Terminal nur mit festen Befehlen", ruf("ollama-terminal", "rm")[0] == 1)
+code = ruf("ollama-terminal", "installieren")[0]
+time.sleep(0.5)
+pruefe("Ollama installieren im sichtbaren Terminal", code == 0 and "sudo pacman -S ollama" in lies(HEIM + "/kitty.log").splitlines()[-1], lies(HEIM + "/kitty.log"))
+SCHLUESSEL_PFLICHT = True
+ruf("anbieter-setze", ein={"id": "ohne", "name": "Ohne", "art": "eigen", "adresse": basis, "lokal": True})
+code, o, _ = ruf("modelle", "ohne")
+pruefe("fehlender Schlüssel wird genannt", code == 1 and "verlangt einen Schlüssel" in o[-1]["fehler"], o)
+SCHLUESSEL_PFLICHT = False
+ruf("anbieter-setze", ein={"id": "leer", "name": "Leer", "art": "eigen", "adresse": "http://127.0.0.1:%d/leer" % PORT, "lokal": True})
+code, o, _ = ruf("modelle", "leer")
+pruefe("404 erklärt die Adresse", code == 1 and "/v1" in o[-1]["fehler"], o)
+code, o, _ = ruf("probe", ein={"anbieter": "test", "modell": "normal"})
+pruefe("Probe-Frage", code == 0 and o[-1]["probe"]["text"] == "Hallo" and o[-1]["probe"]["lokal"] is True, o)
+pruefe("Probe schickt nur den festen Satz", [m["role"] for m in anfragen[-1][2]["messages"]] == ["system", "user"] and "Begrüße" in anfragen[-1][2]["messages"][1]["content"])
+pruefe("Probe ohne Modell abgelehnt", ruf("probe", ein={"anbieter": "test"})[0] == 1)
+code, o, _ = ruf("probe", ein={"anbieter": "test", "modell": "fehler-401"})
+pruefe("Probe: Fehler mit Rat", code == 1 and "Schlüssel" in o[-1]["fehler"], o)
+pruefe("Probe legt kein Gespräch an", all(g["titel"] != "Begrüße mich bitte in einem kurzen Satz." for g in ruf("gespraeche")[1][0]["gespraeche"]))
+einstellungen(an=False)
+pruefe("Probe nicht, wenn ausgeschaltet", ruf("probe", ein={"anbieter": "test", "modell": "normal"})[0] == 1)
+einstellungen()
+os.makedirs(HEIM + "/Projekte/garten", exist_ok=True)
+os.makedirs(HEIM + "/Dokumente/ohne-git", exist_ok=True)
+o = ruf("projekte")[1][0]["projekte"]
+pruefe("Projektordner vorgeschlagen", HEIM + "/Projekte/garten" in o and not any("ohne-git" in x for x in o), o)
+c = chat(frage="Erste")
+gb = c.letzte("gespraech")["id"]
+c = chat(gespraech=gb, wiederholen=True, frage="Geändert")
+n = ruf("gespraech", gb)[1][0]["gespraech"]
+pruefe("Frage bearbeiten", [m["rolle"] for m in n["nachrichten"]] == ["nutzer", "assistent"] and n["nachrichten"][0]["text"] == "Geändert" and n["titel"] == "Geändert", n)
 
 # ── Gespräche, Lage, Protokoll ───────────────────────────────────────────────
 pruefe("umbenennen", ruf("gespraech-setze", g1, ein={"titel": "Mein Titel"})[0] == 0)
