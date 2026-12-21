@@ -8,7 +8,6 @@ Item {
     property string groesse: "breit"
     property bool beschriftet: true
     readonly property bool klein: groesse === "klein"
-    readonly property bool gross: groesse === "gross"
     readonly property color farbe: Akku.knapp ? Optik.warnung : Akku.laedt ? Optik.gut : Optik.akzent
     signal gedrueckt
 
@@ -20,8 +19,6 @@ Item {
 
     Karte {
         anchors.fill: parent
-        visible: !wurzel.klein
-        radius: wurzel.gross ? Optik.rundung : Math.min(height / 2, Optik.rundung)
         beruehrt: maus.containsMouse
     }
     MouseArea {
@@ -35,18 +32,18 @@ Item {
     }
     Ring {
         id: ring
-        width: wurzel.klein ? Math.min(wurzel.width, wurzel.height - (wurzel.beschriftet ? 21 : 0)) : wurzel.gross ? Math.min(wurzel.width, wurzel.height) - 66 : Math.min(46, wurzel.height - 24)
+        width: wurzel.klein ? Math.min(40, wurzel.width * 0.48) : Math.min(40, wurzel.height - 24)
         height: width
-        dicke: wurzel.gross ? 10 : 5
-        x: wurzel.klein || wurzel.gross ? (wurzel.width - width) / 2 : 12
-        y: wurzel.klein ? (wurzel.beschriftet ? 0 : (wurzel.height - height) / 2) : wurzel.gross ? 16 : (wurzel.height - height) / 2
+        dicke: 4
+        x: wurzel.klein ? (wurzel.width - width) / 2 : 12
+        y: wurzel.klein ? (wurzel.beschriftet ? (wurzel.height - height - 19) / 2 : (wurzel.height - height) / 2) : (wurzel.height - height) / 2
         wert: Akku.stand
         farbe: wurzel.farbe
         Schrift {
             visible: !bild.visible
             anchors.centerIn: parent
-            text: Akku.prozent + (wurzel.gross ? " %" : "")
-            groesse: wurzel.gross ? 24 : Optik.gross + 2
+            text: Akku.prozent
+            groesse: Optik.klein
             font.weight: Font.Bold
         }
         Symbol {
@@ -80,12 +77,12 @@ Item {
         }
     }
     Schrift {
-        visible: wurzel.gross || wurzel.klein && wurzel.beschriftet
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: wurzel.gross ? 14 : 0
+        visible: wurzel.klein && wurzel.beschriftet
+        anchors.top: ring.bottom
+        anchors.topMargin: 5
         anchors.horizontalCenter: parent.horizontalCenter
-        text: wurzel.gross ? Akku.zustand : Sprache.t("Akku", "Battery")
-        leise: true
+        text: Sprache.t("Akku", "Battery")
         groesse: Optik.klein
+        font.weight: Font.Medium
     }
 }

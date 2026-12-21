@@ -2,14 +2,14 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Was gerade läuft: groß mit allen Knöpfen, sonst eine Zeile.
+// Was gerade läuft, als großes Quadrat (2×2) mit allen Knöpfen. Ohne Musik steht sie nur beim Bearbeiten da.
 Karte {
     id: wurzel
 
     property bool gross: true
     readonly property var s: Medien.da ? Medien.spieler : null
     readonly property bool schmal: width < 250
-    radius: gross ? Optik.rundung : Math.min(height / 2, Optik.rundung)
+    radius: Optik.kartenRundung
 
     component Taste: Knopf {
         height: 36
@@ -40,12 +40,12 @@ Karte {
         spacing: 1
         Schrift {
             width: parent.width
-            text: wurzel.s?.trackTitle ?? Sprache.t("Keine Musik", "No music")
+            text: wurzel.s?.trackTitle ?? Sprache.t("Musik", "Music")
             font.weight: Font.DemiBold
         }
         Schrift {
             width: parent.width
-            text: wurzel.s ? wurzel.s.trackArtist || wurzel.s.identity || "" : Sprache.t("Es läuft nichts", "Nothing playing")
+            text: wurzel.s ? wurzel.s.trackArtist || wurzel.s.identity || "" : Sprache.t("Erscheint, wenn etwas läuft", "Appears when something plays")
             leise: true
             groesse: Optik.klein
         }

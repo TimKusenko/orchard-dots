@@ -4,6 +4,7 @@ import qs.bausteine
 import qs.module.schnellzugriff
 
 // Das Kontrollzentrum zusammenstellen: ziehen, Größe wechseln, entfernen, hinzufügen. Wirkt sofort.
+// Das Raster hier ist genau das echte: gleiche Breite, gleiche Kacheln; was auf diesem Gerät fehlt, steht grau da.
 Item {
     id: wurzel
 
@@ -29,7 +30,7 @@ Item {
                     wrapMode: Text.Wrap
                     leise: true
                     groesse: Optik.klein
-                    text: Sprache.t("Ziehen sortiert, der Pfeil unten rechts wechselt die Größe, das Minus entfernt.", "Drag to sort, the arrow at the bottom right changes the size, the minus removes.")
+                    text: Sprache.t("Ziehen sortiert, Rechtsklick oder lange drücken wechselt die Größe, das Minus entfernt. Grau: fehlt auf diesem Gerät. Musik erscheint nur, wenn etwas läuft.", "Drag to sort, right-click or long press changes the size, the minus removes. Grey: missing on this device. Music only appears while something plays.")
                 }
             }
             Knopf {
