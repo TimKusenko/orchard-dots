@@ -54,7 +54,7 @@ ShellRoot {
     Connections {
         target: Flaechen
         function onOffenChanged() {
-            for (const t of [suche, schnell, bilder, aus, uebersicht, programme, links, rechts, assistent])
+            for (const t of [suche, schnell, bilder, aus, uebersicht, programme, links, rechts, assistent, zentrale])
                 if (t.name === Flaechen.offen)
                     t.gebraucht = true;
         }
@@ -112,6 +112,11 @@ ShellRoot {
         name: "assistent"
         an: Einstellungen.wert("assistent.an", true)
         Assistent {}
+    }
+    Teil {
+        id: zentrale
+        name: "mitteilungen"
+        Zentrale {}
     }
     // Ränder: Maus hinfahren genügt, kein Klick.
     Variants {

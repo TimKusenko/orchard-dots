@@ -185,7 +185,9 @@ Singleton {
             { w: "mitteilungen.dauer", mehr: true, art: "regler", de: "Dauer", en: "Duration", von: 2000, bis: 15000, schritt: 500, einheit: "ms" },
             { w: "mitteilungen.verlauf", mehr: true, art: "regler", de: "Im Verlauf behalten", en: "Keep in history", von: 5, bis: 100, schritt: 5, einheit: "" },
             { w: "mitteilungen.lage", art: "wahl", de: "Lage", en: "Position", werte: [["obenrechts", "Oben rechts", "Top right"], ["obenlinks", "Oben links", "Top left"], ["mitte", "Oben Mitte", "Top centre"], ["untenrechts", "Unten rechts", "Bottom right"], ["untenlinks", "Unten links", "Bottom left"]] },
-            { w: "mitteilungen.breite", mehr: true, art: "regler", de: "Breite", en: "Width", von: 280, bis: 520, schritt: 10, einheit: "px" }] },
+            { w: "mitteilungen.breite", mehr: true, art: "regler", de: "Breite", en: "Width", von: 280, bis: 520, schritt: 10, einheit: "px" },
+            { w: "mitteilungen.gruppieren", art: "schalter", de: "Nach Programm gruppieren", en: "Group by app", hde: "In der Mitteilungszentrale liegen Mitteilungen desselben Programms als Stapel", hen: "Notifications from the same app stack up in the notification centre" },
+            { w: "mitteilungen.vorschau", mehr: true, art: "schalter", de: "Vorschau zeigen", en: "Show previews", hde: "Aus: nur Programm und Titel, ohne Text und Bild", hen: "Off: only app and title, no text or image" }] },
         { id: "sperre", symbol: "lock", de: "Sperre und Energie", en: "Lock and power", gruppe: "sperre", punkte: [
             { w: "sperre.an", art: "schalter", de: "Sperre benutzen", en: "Use the lock screen" },
             { w: "sperre.nachMinuten", art: "regler", de: "Sperren nach", en: "Lock after", hde: "0 = nie", hen: "0 = never", von: 0, bis: 60, schritt: 1, einheit: "min" },

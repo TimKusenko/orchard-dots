@@ -5,6 +5,6 @@ Baustein {
     symbol: Mitteilungen.ruhe ? "notifications_off" : "notifications"
     symbolVoll: n > 0
     text: n > 0 ? (n > 99 ? "99+" : n) : ""
-    onGedrueckt: leiste.geh("schnellzugriff", "mitteilungen")
+    onGedrueckt: leiste.geh("mitteilungen")
     onRechts: Einstellungen.setze("mitteilungen.ruhe", !Mitteilungen.ruhe)
 }
