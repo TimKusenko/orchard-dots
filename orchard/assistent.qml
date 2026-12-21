@@ -51,7 +51,7 @@ ShellRoot {
             id: rand
             visible: fenster.an && (!fenster.schmal || fenster.offen)
             z: fenster.schmal ? 60 : 0
-            width: 228
+            width: 208
             height: parent.height
             leitung: zentrale
             rueckfrage: nachfrage
