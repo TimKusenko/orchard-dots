@@ -23,6 +23,7 @@ Singleton {
         { id: "wetter", symbol: "partly_cloudy_day", de: "Wetter", en: "Weather", datei: "Wetter", rang: 35, hde: "Erscheint, sobald das Wetter geladen ist.", hen: "Appears once the weather has loaded." },
         { id: "timer", symbol: "timer", de: "Timer", en: "Timer", datei: "Timer", rang: 70, hde: "Erscheint, solange ein Timer läuft.", hen: "Appears while a timer is running." },
         { id: "auslastung", symbol: "monitoring", de: "Auslastung", en: "System load", datei: "Auslastung", rang: 20 },
+        { id: "aktualisierung", symbol: "system_update_alt", de: "Updates", en: "Updates", datei: "Aktualisierung", rang: 62, hde: "Erscheint, sobald Updates da sind.", hen: "Appears once updates are available." },
         { id: "tray", symbol: "widgets", de: "Symbole von Programmen", en: "App indicators", datei: "Tray", rang: 40, hde: "Erscheint, wenn ein Programm ein Symbol zeigt.", hen: "Appears when an app shows an indicator." },
         { id: "geraete", symbol: "dns", de: "Geräte-Warnungen", en: "Device warnings", datei: "Geraete", rang: 75, hde: "Erscheint, wenn ein Gerät etwas meldet.", hen: "Appears when a device reports something." },
         { id: "fern", symbol: "screen_share", de: "Fernzugriff", en: "Remote access", datei: "Fern", rang: 100, hde: "Erscheint bei laufendem Fernzugriff immer, auch wenn er hier fehlt.", hen: "Always appears during remote access, even if it is not listed here." },
@@ -47,7 +48,7 @@ Singleton {
     readonly property var vorgabe: ({
             links: ["menue", "suche", "assistent", "programme", "arbeitsflaechen", "medien", "titel"],
             mitte: ["uhr", "datum", "timer", "wetter"],
-            rechts: ["tray", "geraete", "fern", "auslastung", "netz", "bluetooth", "ton", "akku", "mitteilungen"],
+            rechts: ["tray", "aktualisierung", "geraete", "fern", "auslastung", "netz", "bluetooth", "ton", "akku", "mitteilungen"],
             form: "inseln",
             lage: "oben",
             abstand: 8,

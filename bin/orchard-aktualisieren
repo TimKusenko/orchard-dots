@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+# orchard-aktualisieren – Updates suchen und sichtbar im Terminal installieren.
+#   orchard-aktualisieren suche [--von-selbst]   sucht und gibt JSON aus, ändert nichts am System
+#   orchard-aktualisieren alles                  Arch, AUR, Flatpak und Orchard nacheinander
+#   orchard-aktualisieren arch | orchard         nur dieser Teil
+#
+# Grundsätze: pacman aktualisiert immer ganz (-Syu) und fragt selbst nach. Nur pacman läuft mit sudo.
+# Eine fremde Sperre (db.lck) wird gemeldet, nie gelöscht.
+#
+# Umgebung (vor allem für Tests):
+#   ORCHARD_LANG      de oder en; sonst entscheidet LC_ALL, LC_MESSAGES, LANG
+#   ORCHARD_HOME      Orchards Kopie, Standard ~/.local/share/orchard-dots
+#   ORCHARD_REPO_URL  Standard https://github.com/TimKusenko/orchard-dots.git
+#   ORCHARD_WURZEL    Ersatz für / bei Systemdateien
+#   ORCHARD_FEED      Adresse der Arch-Nachrichten
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+
+HEIM = os.path.expanduser("~")
+KONF = os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config"
+ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or HEIM + "/.local/state", "orchard")
+PUFFER = os.path.join(os.environ.get("XDG_CACHE_HOME") or HEIM + "/.cache", "orchard")
+LAUFZEIT = os.environ.get("XDG_RUNTIME_DIR") or ZUSTAND
+W = os.environ.get("ORCHARD_WURZEL", "")
+KLON = os.environ.get("ORCHARD_HOME") or HEIM + "/.local/share/orchard-dots"
+ADRESSE = os.environ.get("ORCHARD_REPO_URL") or "https://github.com/TimKusenko/orchard-dots.git"
+FEED = os.environ.get("ORCHARD_FEED") or "https://archlinux.org/feeds/news/"
+STAND = ZUSTAND + "/stand"  # welcher Stand von Orchard wirklich eingerichtet ist
+
+DEUTSCH = next((v for v in map(os.environ.get, ("ORCHARD_LANG", "LC_ALL", "LC_MESSAGES", "LANG")) if v), "").startswith("de")
+WORT = re.compile(r"[A-Za-z0-9@_+][A-Za-z0-9@._+:~/-]*")
+SHA = re.compile(r"[0-9a-f]{40}")
+ZEILE = re.compile(r"(\S+) (\S+) -> (\S+)")
+STEUER = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+# Sicherheitslücken treffen vor allem diese; nur für sie gibt es eine Mitteilung.
+WICHTIG = re.compile(r"linux(-lts|-zen|-hardened)?|(intel|amd)-ucode|openssl|openssh|gnutls|glibc|sudo|polkit|systemd|curl|firefox|chromium|thunderbird")
+# Davon läuft bis zum Neustart noch die alte Fassung.
+KERNTEILE = re.compile(r"(intel|amd)-ucode|linux-firmware|glibc|systemd|dbus|mesa|hyprland|nvidia(-open|-dkms|-utils)?")
+
+
+def t(de, en):
+    return de if DEUTSCH else en
+
+
+def fehler(de, en):
+    return {"de": de, "en": en}
+
+
+def frage_ab(befehl, zeit=120):
+    """Programm ohne Eingabe laufen lassen → (Rückgabewert, Ausgabe, Fehlertext). 124 = zu langsam."""
+    umgebung = dict(os.environ, LC_ALL="C.UTF-8", GIT_TERMINAL_PROMPT="0", CHECKUPDATES_DB=PUFFER + "/pacman")
+    try:
+        p = subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, errors="replace", env=umgebung, start_new_session=True)
+    except OSError as e:
+        return 127, "", str(e)
+    try:
+        raus, err = p.communicate(timeout=zeit)
+        return p.returncode, raus, err
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGTERM)
+        p.communicate()
+        return 124, "", ""
+
+
+def schreibe(pfad, text):
+    os.makedirs(os.path.dirname(pfad), mode=0o700, exist_ok=True)
+    fd, neu = tempfile.mkstemp(prefix=".neu.", dir=os.path.dirname(pfad))
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(neu, pfad)
+
+
+def lies(pfad, ende=0):
+    """Textdatei, bei ende > 0 nur die letzten Bytes. Fehlt sie: leer."""
+    try:
+        with open(pfad, "rb") as f:
+            if ende:
+                f.seek(max(0, os.fstat(f.fileno()).st_size - ende))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+# ---------- Suchen ----------
+
+def pakete(text):
+    """Zeilen „name alt -> neu“. Alles andere (Hinweise, „[ignored]“) zählt nicht."""
+    liste = []
+    for z in text.splitlines():
+        m = ZEILE.fullmatch(STEUER.sub("", z).strip())
+        if m and all(WORT.fullmatch(x) for x in m.groups()):
+            liste.append({"name": m[1], "alt": m[2], "neu": m[3], "groesse": 0, "wichtig": bool(WICHTIG.fullmatch(m[1]))})
+    return liste
+
+
+def suche_arch():
+    if not shutil.which("checkupdates"):
+        return {"da": False, "pakete": [], "laden": 0, "fehler": fehler(
+            "Zum Suchen fehlt das Paket pacman-contrib.", "The package pacman-contrib is needed to search.")}
+    os.makedirs(PUFFER, mode=0o700, exist_ok=True)
+    rc, raus, _ = frage_ab(["checkupdates", "--nocolor"])
+    if rc not in (0, 2):  # 2 = nichts Neues
+        return {"da": True, "pakete": [], "laden": 0, "fehler": fehler(
+            "Die Paketquellen sind gerade nicht erreichbar.", "The package servers can’t be reached right now.")}
+    liste, laden = pakete(raus), 0
+    if liste:
+        # Nur drucken, nichts laden: Größen aus der eben geholten Paketliste.
+        _, raus, _ = frage_ab(["pacman", "-Sup", "--dbpath", PUFFER + "/pacman", "--print-format", "%n %s"], 30)
+        groessen = {m[1]: int(m[2]) for m in re.finditer(r"^(\S+) (\d+)$", raus, re.M)}
+        laden = sum(groessen.values())
+        for p in liste:
+            p["groesse"] = groessen.get(p["name"], 0)
+    return {"da": True, "pakete": liste, "laden": laden, "fehler": None}
+
+
+def aur_helfer():
+    return next((h for h in ("yay", "paru") if shutil.which(h)), "")
+
+
+def suche_aur():
+    h = aur_helfer()
+    if not h:
+        return {"da": False, "pakete": [], "fehler": None}
+    rc, raus, err = frage_ab([h, "-Qua"])
+    liste = pakete(raus)
+    # Ohne Treffer enden beide mit 1; ein echter Fehler schreibt dazu etwas.
+    kaputt = rc != 0 and not liste and (rc != 1 or re.search(r"error|fail|dial|timeout", err, re.I))
+    return {"da": True, "pakete": liste, "fehler": fehler("Das AUR antwortet nicht.", "The AUR does not answer.") if kaputt else None}
+
+
+def menge(text):
+    m = re.match(r"([\d.,]+)\s*([kMGT]?)i?B", text.replace("\u00a0", " ").strip(), re.I)
+    if not m:
+        return 0
+    try:
+        return int(float(m[1].replace(",", ".")) * 1000 ** " KMGT".index(m[2].upper() or " "))
+    except ValueError:
+        return 0
+
+
+def suche_flatpak():
+    if not shutil.which("flatpak"):
+        return {"da": False, "pakete": [], "fehler": None}
+    rc, raus, _ = frage_ab(["flatpak", "remote-ls", "--updates", "--columns=application,version,download-size,name"])
+    if rc != 0:
+        return {"da": True, "pakete": [], "fehler": fehler("Flathub antwortet nicht.", "Flathub does not answer.")}
+    alt = dict(z.split("\t")[:2] for z in frage_ab(["flatpak", "list", "--columns=application,version"], 30)[1].splitlines() if "\t" in z)
+    liste = []
+    for z in raus.splitlines():
+        f = [STEUER.sub("", x).strip() for x in z.split("\t")] + [""] * 4
+        if WORT.fullmatch(f[0]):
+            liste.append({"name": f[3] or f[0], "alt": STEUER.sub("", alt.get(f[0], "")), "neu": f[1], "groesse": menge(f[2]), "wichtig": False})
+    return {"da": True, "pakete": liste, "fehler": None}
+
+
+def git(*teile):
+    rc, raus, _ = frage_ab(["git", "-C", KLON, *teile], 30)
+    return raus.strip() if rc == 0 else ""
+
+
+def klon_stand():
+    s = git("rev-parse", "HEAD") if os.path.isdir(KLON + "/.git") else ""
+    return s if SHA.fullmatch(s) else ""
+
+
+def suche_orchard():
+    stand = lies(STAND).strip()
+    stand = stand if SHA.fullmatch(stand) else klon_stand()
+    datum = git("show", "-s", "--format=%ct", stand) if stand else ""
+    o = {"stand": stand, "datum": int(datum) if datum.isdigit() else 0, "neu": "", "fehler": None}
+    rc, raus, _ = frage_ab(["git", "ls-remote", ADRESSE, "refs/heads/main"], 40)
+    neu = raus.split("\t")[0].strip()
+    if rc != 0 or not SHA.fullmatch(neu):
+        o["fehler"] = fehler("GitHub ist gerade nicht erreichbar.", "GitHub can’t be reached right now.")
+    elif stand and neu != stand and frage_ab(["git", "-C", KLON, "merge-base", "--is-ancestor", neu, stand], 30)[0] != 0:
+        o["neu"] = neu  # wer schon weiter ist als GitHub, bekommt nichts angeboten
+    return o
+
+
+def letztes_update(protokoll):
+    """Zeitpunkt der letzten ganzen Aktualisierung laut pacman.log."""
+    zeit, offen = 0, False
+    for z in protokoll.splitlines():
+        if "starting full system upgrade" in z:
+            offen = True
+        elif offen and "[ALPM] transaction completed" in z:
+            zeit, offen = zeitpunkt(z), False
+    return zeit
+
+
+def zeitpunkt(zeile):
+    try:
+        return int(datetime.fromisoformat(zeile[1:zeile.index("]")]).timestamp())
+    except ValueError:
+        return 0
+
+
+def neustart(protokoll):
+    """„kern“: der laufende Kernel ist nicht mehr installiert. „teile“: Wichtiges wurde seit dem Start ersetzt."""
+    module, laeuft = W + "/usr/lib/modules", frage_ab(["uname", "-r"], 5)[1].strip()
+    if laeuft and os.path.isdir(module):
+        kerne = os.listdir(module)
+        # Reste eines alten Kernels bleiben manchmal als Ordner ohne „pkgbase“ liegen.
+        mit = [k for k in kerne if os.path.exists(f"{module}/{k}/pkgbase")]
+        if kerne and laeuft not in (mit or kerne):
+            return "kern"
+    m = re.search(r"^btime (\d+)", lies(W + "/proc/stat"), re.M)
+    if m:
+        for z in protokoll.splitlines():
+            u = re.search(r"\[ALPM\] upgraded (\S+) ", z)
+            if u and KERNTEILE.fullmatch(u[1]) and zeitpunkt(z) > int(m[1]):
+                return "teile"
+    return ""
+
+
+def pacnew():
+    return sorted(os.path.join(o, d)[len(W):] for o, _, dd in os.walk(W + "/etc") for d in dd if d.endswith(".pacnew"))[:50]
+
+
+def nachrichten(seit):
+    """Arch-Nachrichten seit dem letzten Update: Manche verlangen vorher einen Handgriff."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(FEED, headers={"User-Agent": "orchard"}), timeout=20) as a:
+            wurzel = ET.fromstring(a.read(1_000_000))
+    except (OSError, ValueError, ET.ParseError):
+        return []
+    liste = []
+    for e in wurzel.iter("item"):
+        try:
+            zeit = int(parsedate_to_datetime(e.findtext("pubDate") or "").timestamp())
+        except (ValueError, TypeError):
+            continue
+        adresse = (e.findtext("link") or "").strip()
+        if zeit > max(seit, time.time() - 60 * 86400) and re.fullmatch(r"https://(www\.)?archlinux\.org/[\w./-]*", adresse):
+            liste.append({"titel": STEUER.sub("", e.findtext("title") or "").strip()[:200], "zeit": zeit, "adresse": adresse})
+    return liste[:3]
+
+
+def einstellung(name, ersatz):
+    try:
+        w = json.loads(lies(KONF + "/orchard/einstellungen.json"))["aktualisierung"][name]
+        return w if isinstance(w, type(ersatz)) else ersatz
+    except (ValueError, KeyError, TypeError):
+        return ersatz
+
+
+def suche(teile=("arch", "aur", "flatpak", "orchard")):
+    quellen = {"arch": suche_arch, "aur": suche_aur, "flatpak": suche_flatpak, "orchard": suche_orchard}
+    with ThreadPoolExecutor() as pool:
+        laeufe = {n: pool.submit(quellen[n]) for n in teile}
+        e = {n: l.result() for n, l in laeufe.items()}
+    protokoll = lies(W + "/var/log/pacman.log", 4_000_000)
+    platz = shutil.disk_usage(W + "/")
+    e.update(zeit=int(time.time()), letztes=letztes_update(protokoll), neustart=neustart(protokoll), frei=platz.free, pacnew=pacnew(), nachrichten=[])
+    if e.get("arch", {}).get("pakete") and einstellung("nachrichten", True):
+        e["nachrichten"] = nachrichten(e["letztes"])
+    return e
+
+
+def getaktet():
+    """Hotspot oder Datentarif? NetworkManager: 1 = ja, 3 = vermutlich ja."""
+    raus = frage_ab(["busctl", "get-property", "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "Metered"], 5)[1]
+    return raus.split()[-1:] in (["1"], ["3"])
+
+
+# ---------- Installieren ----------
+
+class Sperre:
+    """Immer nur ein Lauf gleichzeitig."""
+
+    def __init__(self):
+        os.makedirs(LAUFZEIT, mode=0o700, exist_ok=True)
+        self.datei = open(LAUFZEIT + "/orchard-aktualisieren.lock", "w")
+
+    def nimm(self):
+        try:
+            fcntl.flock(self.datei, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def gib(self):
+        fcntl.flock(self.datei, fcntl.LOCK_UN)
+
+
+def fett(text):
+    return f"\033[1m{text}\033[0m"
+
+
+def sag(de="", en="", farbe=""):
+    print((f"\033[{farbe}m{t(de, en)}\033[0m" if farbe else t(de, en)), flush=True)
+
+
+def gb(b):
+    z = f"{b / 1e9:.1f} GB" if b >= 1e9 else f"{max(1, round(b / 1e6))} MB"
+    return z.replace(".", ",") if DEUTSCH else z
+
+
+def ja(de, en):
+    try:
+        return input(t(de + " [j/N] ", en + " [y/N] ")).strip().lower() in ("j", "ja", "y", "yes")
+    except EOFError:
+        return False
+
+
+class Lauf:
+    def __init__(self, was):
+        self.was, self.kind, self.strgc, self.zu = was, None, False, False
+        self.ergebnis = "abgebrochen"
+        signal.signal(signal.SIGINT, self.unterbrich)
+        for s in (signal.SIGHUP, signal.SIGTERM):
+            signal.signal(s, self.schliesst)
+
+    def unterbrich(self, *_):
+        # Strg+C geht auch an pacman, und das räumt selbst auf. Hier nur merken und darauf warten.
+        self.strgc = True
+        if self.kind is None:
+            raise KeyboardInterrupt
+
+    def schliesst(self, *_):
+        # Fenster zu: Der laufende Schritt bekommt das Signal selbst und darf zu Ende aufräumen.
+        self.zu = True
+        if self.kind is None:
+            self.merke()
+            os._exit(1)
+
+    def merke(self, stand=None):
+        schreibe(ZUSTAND + "/aktualisierung-lauf.json", json.dumps({"zeit": int(time.time()), "ergebnis": stand or self.ergebnis}))
+
+    def fuehre(self, befehl, umgebung=None):
+        """Im selben Terminal, mit Tastatur. True = geklappt."""
+        try:
+            self.kind = subprocess.Popen(befehl, env=umgebung)
+            rc = self.kind.wait()
+        except OSError as e:
+            print(e)
+            rc = 127
+        self.kind = None
+        if self.zu:
+            self.merke()
+            os._exit(1)
+        return rc == 0 and not self.strgc
+
+    # --- Schritte: jeder gibt True (geklappt) oder False zurück ---
+
+    def arch(self):
+        sperre = W + "/var/lib/pacman/db.lck"
+        if os.path.exists(sperre):
+            if frage_ab(["pgrep", "-x", "pacman|yay|paru|pamac.*|packagekitd"], 5)[0] == 0:
+                sag("Gerade arbeitet schon ein anderes Programm mit den Paketen. Bitte warten, bis es fertig ist.",
+                    "Another program is working with the packages. Please wait until it is done.", "33")
+            else:
+                sag(f"pacman ist gesperrt, wahrscheinlich nach einem Absturz. Läuft sicher keine Installation mehr, hilft:\n  sudo rm {sperre}",
+                    f"pacman is locked, probably after a crash. If no installation is running, this helps:\n  sudo rm {sperre}", "33")
+            return False
+        return self.fuehre(["sudo", "pacman", "-Syu"])
+
+    def aur(self):
+        return self.fuehre([aur_helfer(), "-Sua"])
+
+    def flatpak(self):
+        return self.fuehre(["flatpak", "update"])
+
+    def orchard(self):
+        vorher = klon_stand()
+        if vorher and not os.path.exists(STAND):
+            schreibe(STAND, vorher + "\n")
+        if not vorher:
+            if os.path.exists(KLON):
+                sag(f"{KLON} gibt es schon, ist aber keine Kopie von Orchard. Bitte umbenennen.", f"{KLON} exists but is not a copy of Orchard. Please rename it.", "33")
+                return False
+            if not self.fuehre(["git", "clone", "--depth", "1", ADRESSE, KLON]):
+                return False
+        # Ohne Dateinamen holt install.sh zuerst den neuen Stand und startet sich daraus selbst neu.
+        optionen = ["--keine-apps"]
+        if os.path.isdir(HEIM + "/Pictures/Wallpapers/Orchard"):
+            optionen.append("--ohne-bilder")
+        if not os.path.isdir(W + "/usr/share/orchard-login"):
+            optionen.append("--ohne-login")
+        ziel = KONF + "/quickshell/orchard"
+        alt = os.stat(ziel).st_ctime_ns if os.path.exists(ziel) else 0
+        gut = self.fuehre(["bash", "-c", lies(KLON + "/install.sh"), "install.sh", *optionen], dict(os.environ, ORCHARD_HOME=KLON))
+        # Ein „Nein“ beendet install.sh ohne Fehler. Nur ein neu hingelegter Ordner heißt: wirklich eingerichtet.
+        gut = gut and os.path.exists(ziel) and os.stat(ziel).st_ctime_ns != alt
+        if gut:
+            schreibe(STAND, klon_stand() + "\n")
+        return gut
+
+    # --- Ablauf ---
+
+    def plane(self, e):
+        """[(Schritt, Name, Menge, Befehl)] – nur, was zu tun ist. Ist die Suche gescheitert, darf pacman selbst nachsehen."""
+        plan = []
+        a = e.get("arch")
+        if a and (a["pakete"] or a["fehler"]):
+            n = len(a["pakete"])
+            viel = t("Suche ging nicht, pacman sieht selbst nach", "search failed, pacman will look itself") if a["fehler"] else f"{n} Update{'s' * (n != 1)}" + (f" · {gb(a['laden'])}" if a["laden"] else "")
+            plan.append(("arch", t("Arch-Pakete", "Arch packages"), viel, "sudo pacman -Syu"))
+        for n, name, befehl in (("aur", "AUR", aur_helfer() + " -Sua"), ("flatpak", "Flatpak", "flatpak update")):
+            q = e.get(n)
+            if q and q["pakete"]:
+                k = len(q["pakete"])
+                plan.append((n, name, f"{k} Update{'s' * (k != 1)}", befehl))
+        o = e.get("orchard")
+        if o and o["neu"]:
+            plan.append(("orchard", "Orchard", t("neuer Stand", "new version") + f" {o['neu'][:7]}", "install.sh"))
+        return plan
+
+    def warne(self, e):
+        """Platz und Strom. False = lieber nicht."""
+        noetig = max(2e9, 3 * e.get("arch", {}).get("laden", 0))
+        if e["frei"] < noetig:
+            sag(f"\nNur {gb(e['frei'])} frei, empfohlen sind {gb(noetig)}. Platz schafft zum Beispiel: sudo pacman -Sc",
+                f"\nOnly {gb(e['frei'])} free, {gb(noetig)} recommended. To make room: sudo pacman -Sc", "33")
+            if not ja("Trotzdem weitermachen?", "Continue anyway?"):
+                return False
+        stand = akku()
+        if stand is not None and stand < 30:
+            sag(f"\nAkku bei {stand} % und kein Netzteil. Geht der Computer mittendrin aus, startet er vielleicht nicht mehr.",
+                f"\nBattery at {stand}% and not plugged in. If the computer turns off halfway, it may not start again.", "33")
+            if not ja("Trotzdem weitermachen?", "Continue anyway?"):
+                return False
+        return True
+
+    def ablauf(self):
+        sag(fett("Updates"), fett("Updates"))
+        sag("Einen Moment, ich sehe nach …", "One moment, checking …", "2")
+        e = suche(("arch", "aur", "flatpak", "orchard") if self.was == "alles" else (self.was,))
+        plan = self.plane(e)
+        if not plan:
+            for n in ("aur", "flatpak", "orchard"):
+                if e.get(n, {}).get("fehler"):
+                    sag(e[n]["fehler"]["de"], e[n]["fehler"]["en"], "33")
+                    self.ergebnis = "fehler"
+            if self.ergebnis != "fehler":
+                self.ergebnis = "fertig"
+                sag("\nAlles ist aktuell.", "\nEverything is up to date.", "32")
+                self.schluss(e)
+            return
+        print()
+        for i, (_, name, viel, befehl) in enumerate(plan, 1):
+            print(f"  {i}  {fett(name.ljust(15))} {viel.ljust(24)} \033[2m{befehl}\033[0m")
+        if e["nachrichten"]:
+            sag("\nVorher lesen, Arch meldet:", "\nRead first, news from Arch:", "33")
+            for n in e["nachrichten"]:
+                print(f"  {n['titel']}\n  \033[2m{n['adresse']}\033[0m")
+        if not self.warne(e):
+            sag("Abgebrochen, nichts geändert.", "Cancelled, nothing changed.")
+            return
+        sag("\nJeder Schritt zeigt genau, was er ändert, und fragt noch einmal.", "\nEach step shows exactly what it changes and asks again.", "2")
+        input(t("Weiter mit Enter, abbrechen mit Strg+C ", "Enter to continue, Ctrl+C to cancel "))
+
+        stand = {}
+        for i, (n, name, _, _) in enumerate(plan, 1):
+            print(f"\n{fett(f'{i}/{len(plan)}  {name}')}", flush=True)
+            stand[n] = getattr(self, n)()
+            # Auf ein halb aktualisiertes System kommt nichts Weiteres.
+            if self.strgc or n == "arch" and not stand[n]:
+                break
+        self.ergebnis = "fertig" if all(stand.get(p[0]) for p in plan) else "abgebrochen" if self.strgc else "fehler"
+        print("\n" + "─" * 44)
+        for n, name, _, _ in plan:
+            zeichen, wort = ("\033[32m✓\033[0m", t("fertig", "done")) if stand.get(n) else ("\033[33m–\033[0m", t("nicht gemacht", "not done") if n not in stand else t("nicht abgeschlossen", "not finished"))
+            print(f"  {zeichen} {name.ljust(16)}{wort}")
+        self.schluss(e)
+
+    def schluss(self, e):
+        neu = pacnew()
+        if neu:
+            mehr = [p for p in neu if p not in e["pacnew"]]
+            sag(f"\n{len(neu)} neue Fassung(en) von Einstellungsdateien warten in /etc auf dich (.pacnew). Vergleichen: sudo pacdiff",
+                f"\n{len(neu)} new version(s) of config files in /etc are waiting for you (.pacnew). Compare: sudo pacdiff", "2")
+            for p in mehr[:8]:
+                print("  " + p)
+        grund = neustart(lies(W + "/var/log/pacman.log", 4_000_000))
+        if grund:
+            sag("\nNeustart empfohlen: " + ("Der neue Kernel läuft erst danach." if grund == "kern" else "Wichtige Teile des Systems sind neu."),
+                "\nRestart recommended: " + ("the new kernel only runs after that." if grund == "kern" else "important parts of the system are new."), "1;33")
+
+
+def akku():
+    """Prozent im Akkubetrieb, sonst None."""
+    ordner = W + "/sys/class/power_supply"
+    stand = None
+    for g in sorted(os.listdir(ordner)) if os.path.isdir(ordner) else []:
+        f = lambda n: lies(f"{ordner}/{g}/{n}").strip()
+        if f("type") in ("Mains", "USB") and f("online") == "1":
+            return None
+        if f("type") == "Battery" and f("scope") != "Device" and f("capacity").isdigit() and f("status") not in ("Charging", "Full"):
+            stand = min(int(f("capacity")), 100 if stand is None else stand)
+    return stand
+
+
+def installiere(was):
+    if os.getuid() == 0:
+        sag("Bitte nicht als root oder mit sudo starten. Wo es nötig ist, wird selbst gefragt.", "Please do not run this as root or with sudo. It asks where needed.")
+        return 1
+    if not sys.stdin.isatty():
+        sag("Das läuft nur sichtbar in einem Terminal.", "This only runs visibly in a terminal.")
+        return 1
+    sperre = Sperre()
+    if not sperre.nimm():
+        sag("Die Aktualisierung läuft schon in einem anderen Fenster.", "The update is already running in another window.", "33")
+        warte()
+        return 1
+    lauf = Lauf(was)
+    lauf.merke("laeuft")
+    try:
+        lauf.ablauf()
+    except (KeyboardInterrupt, EOFError):
+        sag("\nAbgebrochen.", "\nCancelled.")
+    lauf.merke()
+    sperre.gib()
+    warte()
+    return 0 if lauf.ergebnis == "fertig" else 1
+
+
+def warte():
+    """Das Fenster soll nicht verschwinden, bevor man gelesen hat."""
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        input(t("\nMit Enter schließen ", "\nPress Enter to close "))
+    except (KeyboardInterrupt, EOFError):
+        print()
+
+
+def main():
+    hilfe = t("Aufruf: orchard-aktualisieren suche | alles | arch | orchard", "Usage: orchard-aktualisieren suche | alles | arch | orchard")
+    a = sys.argv[1:]
+    if a in (["-h"], ["--help"]):
+        print(hilfe)
+        return 0
+    if a in (["alles"], ["arch"], ["orchard"]):
+        return installiere(a[0])
+    if a in (["suche"], ["suche", "--von-selbst"]):
+        if len(a) == 2 and getaktet():
+            print('{"ausgelassen": "getaktet"}')
+            return 0
+        e = suche()
+        sperre = Sperre()
+        e["laeuft"] = not sperre.nimm()
+        print(json.dumps(e, ensure_ascii=False))
+        return 0
+    print(hilfe, file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main())

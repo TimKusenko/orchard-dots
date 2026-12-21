@@ -29,6 +29,7 @@ ShellRoot {
     readonly property var hypr: Hypr
     readonly property var login: Login
     readonly property var akku: Akku // warnt auch ohne Leiste
+    readonly property var aktualisierung: Aktualisierung // sucht auch ohne Leiste
 
     Variants {
         model: Quickshell.screens

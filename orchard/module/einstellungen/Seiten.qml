@@ -13,7 +13,7 @@ Singleton {
             aussehen: ["optik", "#b05ce0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
             assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"],
-            fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
+            aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
         })
     readonly property var liste: Object.keys(_zuordnung).map(id => {
         const s = _alle.find(x => x.id === id);
@@ -229,6 +229,11 @@ Singleton {
         { id: "infrastruktur", symbol: "dns", de: "Infrastruktur", en: "Infrastructure", gruppe: "infrastruktur", punkte: [
             { w: "infrastruktur.nurNetzteil", art: "schalter", de: "Geräte nur am Netzteil prüfen", en: "Check devices only on mains power", hde: "Ein- und ausgeschaltet wird die Infrastruktur in ihrer App.", hen: "Infrastructure is turned on and off in its app." },
             { w: "infrastruktur.internetZiel", art: "text", de: "Adresse für die Internetmessung", en: "Address for the internet measurement" }] },
+        { id: "aktualisierung", symbol: "system_update_alt", de: "Updates", en: "Updates", gruppe: "aktualisierung", punkte: [
+            { art: "bau", datei: "SeiteAktualisierung", de: "Updates", en: "Updates" },
+            { w: "aktualisierung.stunden", art: "wahl", de: "Nachsehen", en: "Check", hde: "Nie im Akkubetrieb unter 30 % und nicht über getaktete Verbindungen wie einen Handy-Hotspot. Installiert wird nur, wenn du es startest.", hen: "Never on battery below 30% and not over metered connections such as a phone hotspot. Nothing is installed unless you start it.", werte: [[0, "Nur von Hand", "Only by hand"], [6, "Alle 6 Stunden", "Every 6 hours"], [12, "Alle 12 Stunden", "Every 12 hours"], [24, "Täglich", "Daily"], [168, "Wöchentlich", "Weekly"]] },
+            { w: "aktualisierung.melden", art: "schalter", de: "Bei wichtigen Updates Bescheid sagen", en: "Notify about important updates", hde: "Sicherheitsupdates und neue Orchard-Versionen, jedes nur einmal.", hen: "Security updates and new Orchard versions, each only once." },
+            { w: "aktualisierung.nachrichten", art: "schalter", de: "Arch-Nachrichten zeigen", en: "Show Arch news", hde: "Manche Updates brauchen vorher einen Handgriff. Wird nur geladen, wenn Updates da sind.", hen: "Some updates need a manual step first. Only fetched when updates are available." }] },
         { id: "tasten", symbol: "keyboard", de: "Tasten", en: "Keyboard shortcuts", gruppe: "", punkte: [{ art: "tasten", de: "Tasten", en: "Keyboard shortcuts" }] },
         { id: "system", symbol: "build", de: "System", en: "System", gruppe: "", punkte: [
             { art: "befehl", befehl: ["orchard-programme"], knopf: ["Auswählen", "Choose"], de: "Programme installieren", en: "Install apps", hde: "Browser, Chat, Büro, Medien und mehr zum Ankreuzen.", hen: "Browsers, chat, office, media and more to tick." },

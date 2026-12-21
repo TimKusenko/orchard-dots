@@ -12,6 +12,7 @@ Singleton {
     readonly property int einheit: 112
     readonly property int luecke: 10
     readonly property var alle: [
+        { id: "aktualisierung", h: 1, symbol: "system_update_alt", de: "Updates", en: "Updates" },
         { id: "uhr", h: 1, symbol: "schedule", de: "Uhr", en: "Clock" },
         { id: "kalender", h: 2, symbol: "calendar_month", de: "Kalender", en: "Calendar" },
         { id: "wetter", h: 1, symbol: "partly_cloudy_day", de: "Wetter", en: "Weather" },
