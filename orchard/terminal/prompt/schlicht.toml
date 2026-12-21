@@ -1,0 +1,67 @@
+# Schlicht: alles in einer Zeile.
+# Farben sind Nummern der kitty-Palette: 17 Akzent, 18 Schrift darauf, 19 ruhige Fläche, 8 leise.
+"$schema" = "https://starship.rs/config-schema.json"
+command_timeout = 400
+add_newline = false
+format = "$username$hostname$container$directory($git_branch$git_state$git_status )$python$cmd_duration$status$character"
+
+[directory]
+format = "[$path]($style)[$read_only](fg:8) "
+style = "bold fg:17"
+truncation_length = 3
+truncation_symbol = "…/"
+truncate_to_repo = false
+read_only = " \uF023"
+
+[git_branch]
+format = "[$symbol$branch]($style)"
+symbol = "\uE0A0 "
+style = "fg:5"
+truncation_length = 28
+
+[git_state]
+format = '[ $state( $progress_current/$progress_total)]($style)'
+style = "fg:3"
+
+[git_status]
+format = '$conflicted$staged$modified$renamed$deleted$untracked$ahead_behind'
+conflicted = "[ !$count](fg:1)"
+staged = "[ +$count](fg:2)"
+modified = "[ ~$count](fg:3)"
+renamed = "[ »$count](fg:3)"
+deleted = "[ -$count](fg:1)"
+untracked = "[ ?$count](fg:3)"
+ahead = "[ ⇡$count](fg:2)"
+behind = "[ ⇣$count](fg:3)"
+diverged = "[ ⇡$ahead_count ⇣$behind_count](fg:3)"
+
+[username]
+format = "[$user](fg:5)"
+show_always = false
+
+[hostname]
+format = "[@$hostname](fg:5) "
+ssh_only = true
+
+[container]
+format = "[⬢ $name](fg:6) "
+
+# Nur eine aktive Umgebung; die Version abzufragen würde jeden Prompt bremsen.
+[python]
+format = "([py $virtualenv](fg:3) )"
+detect_extensions = []
+detect_files = []
+detect_folders = []
+
+[cmd_duration]
+min_time = 2000
+format = "[$duration](fg:8) "
+
+[status]
+disabled = false
+format = "[✘ $status](fg:1) "
+
+[character]
+success_symbol = "[❯](bold fg:2)"
+error_symbol = "[❯](bold fg:1)"
+vimcmd_symbol = "[❮](bold fg:17)"

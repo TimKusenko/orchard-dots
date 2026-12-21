@@ -38,6 +38,15 @@ jq
 python
 # Programme
 kitty
+zsh
+zsh-autosuggestions
+zsh-syntax-highlighting
+starship
+eza
+bat
+fzf
+zoxide
+less
 thunar
 udisks2
 libarchive

@@ -1,0 +1,41 @@
+# shellcheck shell=bash disable=SC1090,SC1091,SC2034
+# Orchard-Terminal: Prompt, Farben und Abkürzungen für bash. Die eigene ~/.bashrc wird zum Schluss geladen.
+[[ $- == *i* ]] || return 0
+
+_orchard_terminal="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+declare -A _orchard_wert=()
+if [[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/orchard/terminal/werte ]]; then
+  while IFS='=' read -r _orchard_k _orchard_v; do
+    [[ -n $_orchard_k ]] && _orchard_wert[$_orchard_k]=$_orchard_v
+  done <"${XDG_CONFIG_HOME:-$HOME/.config}/orchard/terminal/werte"
+fi
+
+HISTSIZE=50000
+HISTFILESIZE=50000
+HISTCONTROL=ignoreboth
+shopt -s histappend checkwinsize autocd globstar 2>/dev/null
+bind 'set completion-ignore-case on' 'set show-all-if-ambiguous on' 'set colored-stats on' 2>/dev/null
+bind '"\e[A": history-search-backward' 2>/dev/null
+bind '"\e[B": history-search-forward' 2>/dev/null
+[[ -r /usr/share/bash-completion/bash_completion ]] && . /usr/share/bash-completion/bash_completion
+
+# shellcheck source=orchard/terminal/gemeinsam.sh
+. "$_orchard_terminal/gemeinsam.sh"
+command -v fzf >/dev/null 2>&1 && eval "$(fzf --bash 2>/dev/null)"
+
+if [[ ${_orchard_wert[prompt]:-pillen} != eigen ]]; then
+  # \W druckt den Ordnernamen nur, er wird nie ausgeführt.
+  PS1='\[\e[1;38;5;17m\]\W\[\e[0m\] \[\e[32m\]❯\[\e[0m\] '
+  if [[ -r $_orchard_starship ]] && command -v starship >/dev/null 2>&1; then
+    export STARSHIP_CONFIG="$_orchard_starship"
+    eval "$(starship init bash --print-full-init)"
+  fi
+fi
+[[ -r ~/.bashrc ]] && . ~/.bashrc
+# zoxide hängt sich an den Prompt und kommt deshalb zuletzt.
+command -v zoxide >/dev/null 2>&1 && ! declare -F __zoxide_z >/dev/null && eval "$(zoxide init bash)"
+
+_orchard_begruesse
+unset -f _orchard_begruesse
+unset _orchard_k _orchard_v _orchard_starship
+true

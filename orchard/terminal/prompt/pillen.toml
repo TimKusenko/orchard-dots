@@ -1,0 +1,70 @@
+# Pillen: Ordner auf der Akzentfarbe, alles Weitere auf einer ruhigen Fläche.
+# Farben sind Nummern der kitty-Palette: 17 Akzent, 18 Schrift darauf, 19 ruhige Fläche, 8 leise.
+"$schema" = "https://starship.rs/config-schema.json"
+command_timeout = 400
+format = """
+$username$hostname$container$directory\
+([\uE0B6](fg:19)$git_branch$git_state$git_status[\uE0B4](fg:19) )\
+$python$cmd_duration$status
+$character"""
+
+[directory]
+format = "[\uE0B6](fg:17)[$path]($style)[$read_only](bg:17 fg:18)[\uE0B4](fg:17) "
+style = "bold bg:17 fg:18"
+truncation_length = 3
+truncation_symbol = "…/"
+truncate_to_repo = false
+read_only = " \uF023"
+
+[git_branch]
+format = "[$symbol$branch]($style)"
+symbol = "\uE0A0 "
+style = "bg:19"
+truncation_length = 28
+
+[git_state]
+format = '[ $state( $progress_current/$progress_total)]($style)'
+style = "bg:19 fg:3"
+
+[git_status]
+format = '$conflicted$staged$modified$renamed$deleted$untracked$ahead_behind'
+conflicted = "[ !$count](bg:19 fg:1)"
+staged = "[ +$count](bg:19 fg:2)"
+modified = "[ ~$count](bg:19 fg:3)"
+renamed = "[ »$count](bg:19 fg:3)"
+deleted = "[ -$count](bg:19 fg:1)"
+untracked = "[ ?$count](bg:19 fg:3)"
+ahead = "[ ⇡$count](bg:19 fg:2)"
+behind = "[ ⇣$count](bg:19 fg:3)"
+diverged = "[ ⇡$ahead_count ⇣$behind_count](bg:19 fg:3)"
+
+[username]
+format = "[\uE0B6](fg:19)[$user](bg:19 fg:5)[\uE0B4](fg:19) "
+show_always = false
+
+[hostname]
+format = "[\uE0B6](fg:19)[@$hostname](bg:19 fg:5)[\uE0B4](fg:19) "
+ssh_only = true
+
+[container]
+format = "[\uE0B6](fg:19)[⬢ $name](bg:19 fg:6)[\uE0B4](fg:19) "
+
+# Nur eine aktive Umgebung; die Version abzufragen würde jeden Prompt bremsen.
+[python]
+format = "([\uE0B6](fg:19)[py $virtualenv](bg:19 fg:3)[\uE0B4](fg:19) )"
+detect_extensions = []
+detect_files = []
+detect_folders = []
+
+[cmd_duration]
+min_time = 2000
+format = "[\uE0B6](fg:19)[$duration](bg:19)[\uE0B4](fg:19) "
+
+[status]
+disabled = false
+format = "[\uE0B6](fg:19)[✘ $status](bg:19 fg:1)[\uE0B4](fg:19) "
+
+[character]
+success_symbol = "[❯](bold fg:17)"
+error_symbol = "[❯](bold fg:1)"
+vimcmd_symbol = "[❮](bold fg:17)"
