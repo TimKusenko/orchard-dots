@@ -103,6 +103,9 @@ fi
 if [ -e "$HOME/.local/share/orchard/cyber" ]; then
   msg "Der Cyber-Container bleibt. Löschen mit: distrobox rm orchard-cyber" "The security lab container stays. To delete it: distrobox rm orchard-cyber"
 fi
+# Laufende Dienste zuerst beenden: Equalizer (PipeWire-Filter) und Musikdienst.
+systemctl --user stop orchard-klang.service >/dev/null 2>&1 || true
+if command -v orchard-musik >/dev/null 2>&1; then orchard-musik stopp >/dev/null 2>&1 || true; fi
 for f in "$HOME"/.local/share/applications/*.desktop; do
   if [ -f "$f" ] && grep -qx 'X-Orchard=true' "$f"; then rm -f "$f"; fi
 done

@@ -89,7 +89,7 @@ ALT="$SICHER/alt-$STAMP"
 if ! command -v git >/dev/null 2>&1; then
   if [ "$DRY" -eq 1 ]; then fehler "git fehlt: sudo pacman -S git" "git is missing: sudo pacman -S git"; fi
   msg "git fehlt und wird installiert …" "git is missing and will be installed …"
-  sudo pacman -Sy --needed --noconfirm git || fehler "git ließ sich nicht installieren." "git could not be installed."
+  sudo pacman -S --needed git || fehler "git ließ sich nicht installieren." "git could not be installed."
 fi
 
 # --- Repo --------------------------------------------------------------------------------

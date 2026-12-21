@@ -20,8 +20,11 @@ Singleton {
             entsperrt: "sperre",
             sperren: "sperre",
             laden: "geraete",
-            foto: "geraete"
+            foto: "geraete",
+            papierkorb: "klicks"
         })
+    // Klänge ohne eigene Datei leihen sich eine vorhandene.
+    readonly property var datei: ({ papierkorb: "aus" })
     readonly property var arten: ["holz", "glas", "weich"]
     readonly property string art: {
         const a = Einstellungen.wert("klang.art", "holz");
@@ -38,14 +41,14 @@ Singleton {
     property real _zuletzt: 0
 
     function spiele(name) {
-        if (!an || laut <= 0 || !Einstellungen.wert("klang." + gruppen[name], true))
+        if (!an || laut <= 0 || !gruppen[name] || !Einstellungen.wert("klang." + gruppen[name], true))
             return;
         // Schnelle Folgen (Regler ziehen) nicht zu einem Rauschen stapeln.
         const jetzt = Date.now();
         if (jetzt - _zuletzt < 70)
             return;
         _zuletzt = jetzt;
-        Quickshell.execDetached(["pw-play", "--volume", laut.toFixed(2), Quickshell.shellPath("klang/" + art + "/" + name + ".wav")]);
+        Quickshell.execDetached(["pw-play", "--volume", laut.toFixed(2), Quickshell.shellPath("klang/" + art + "/" + (datei[name] ?? name) + ".wav")]);
     }
     IpcHandler {
         target: "klang"
