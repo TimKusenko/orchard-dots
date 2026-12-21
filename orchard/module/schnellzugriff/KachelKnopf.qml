@@ -88,7 +88,7 @@ Item {
             // Nur an Wortgrenzen umbrechen; ein zu langes Wort wird etwas kleiner statt zerschnitten.
             wrapMode: Text.WordWrap
             fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Math.max(8, Optik.klein - 2)
+            minimumPixelSize: Math.max(10, Optik.klein - 1)
             maximumLineCount: 2
             elide: Text.ElideRight
             lineHeight: 0.92
