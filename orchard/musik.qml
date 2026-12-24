@@ -1,6 +1,5 @@
 //@ pragma UseQApplication
 //@ pragma AppId orchard-musik
-//@ pragma IconTheme Papirus-Dark
 //@ pragma Env QT_QUICK_CONTROLS_STYLE=Basic
 import QtQuick
 import Quickshell

@@ -29,4 +29,6 @@ assert_eq "Vorgabe Animation" "normal" "$(python3 -c 'import json,sys;print(json
 assert_eq "keine Seitenfarben im Fenster" "" "$(grep -nE '\.farbe\b|"#[0-9a-fA-F]{6}"' "$E/SeitenReiter.qml" "$E/Einstellungsfenster.qml" || true)"
 # Schriften nur über Optik, nicht fest eingetragen.
 assert_eq "keine feste Schrift in den Einstellungen" "" "$(grep -n 'font.family: "' "$E"/*.qml || true)"
+# Festbreit-Schrift in Programmen kommt aus Optik.schriftFest (Einstellung terminal.schrift).
+assert_eq "keine feste Festbreit-Schrift in Programmen" "" "$(grep -rn 'JetBrainsMono' "$ROOT/orchard/apps" || true)"
 finish

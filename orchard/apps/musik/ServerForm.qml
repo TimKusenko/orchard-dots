@@ -128,7 +128,7 @@ Blatt {
                     elide: Text.ElideNone
                     leise: true
                     groesse: Optik.klein
-                    font.family: "JetBrainsMono Nerd Font"
+                    font.family: Optik.schriftFest
                     text: Sprache.t("SHA-256-Fingerabdruck: ", "SHA-256 fingerprint: ") + (wurzel.ergebnis?.fingerabdruck ?? "")
                 }
                 Knopf {

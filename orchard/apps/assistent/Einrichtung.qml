@@ -315,7 +315,7 @@ Item {
                     width: parent.width - 28
                     height: parent.height
                     text: "$ " + befehl
-                    font.family: "JetBrainsMono Nerd Font"
+                    font.family: Optik.schriftFest
                     groesse: Optik.klein + 1
                     elide: Text.ElideMiddle
                 }

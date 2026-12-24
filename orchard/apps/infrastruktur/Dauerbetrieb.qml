@@ -212,7 +212,7 @@ Item {
                         color: Optik.text
                         selectionColor: Optik.akzent
                         selectedTextColor: Optik.aufAkzent
-                        font.family: "JetBrainsMono Nerd Font"
+                        font.family: Optik.schriftFest
                         font.pixelSize: Optik.klein
                         text: "ssh server 'mkdir -p .local/bin .config/orchard .config/systemd/user'\nscp ~/.local/bin/orchard-infra ~/.local/bin/orchard-geheim server:.local/bin/\nscp ~/.config/orchard/geraete.json server:.config/orchard/\nscp ~/.config/systemd/user/orchard-waechter.{service,timer} server:.config/systemd/user/\nssh server\necho '{\"infrastruktur\":{\"an\":true,\"nurNetzteil\":false}}' > ~/.config/orchard/einstellungen.json\nloginctl enable-linger\nsystemctl --user daemon-reload\nsystemctl --user enable --now orchard-waechter.timer"
                     }

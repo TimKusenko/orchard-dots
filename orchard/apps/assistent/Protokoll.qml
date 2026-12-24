@@ -94,7 +94,7 @@ Item {
                     visible: text !== ""
                     text: karte.modelData.was ?? ""
                     groesse: Optik.klein
-                    font.family: "JetBrainsMono Nerd Font"
+                    font.family: Optik.schriftFest
                     leise: true
                 }
             }

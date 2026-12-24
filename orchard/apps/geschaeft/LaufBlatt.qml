@@ -135,7 +135,7 @@ Item {
                     color: Optik.text
                     selectionColor: Optik.akzent
                     selectedTextColor: Optik.aufAkzent
-                    font.family: "JetBrainsMono Nerd Font"
+                    font.family: Optik.schriftFest
                     font.pixelSize: Optik.gross - 1
                     Accessible.name: Sprache.t("Ausgabe", "Output")
                 }

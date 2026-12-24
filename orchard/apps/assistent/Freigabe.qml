@@ -337,7 +337,7 @@ FocusScope {
     }
 
     component Mono: Schrift {
-        font.family: "JetBrainsMono Nerd Font"
+        font.family: Optik.schriftFest
         font.features: ({ calt: 0, liga: 0 }) // sonst verschmilzt „--" zu einem Strich
         wrapMode: Text.WrapAnywhere
         elide: Text.ElideNone
