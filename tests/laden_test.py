@@ -16,6 +16,7 @@ case "$1" in
   -Qq) printf 'firefox\nhyprland\n' ;;
   -Ss) printf 'extra/htop 3.5.3-1\n    Interactive process viewer\nextra/bashtop 0.9-1 [installed]\n    Linux resource monitor\n' ;;
   -Si) [ "$3" = htop ] || exit 1; printf 'Repository      : extra\nName            : htop\nVersion         : 3.5.3-1\nDescription     : Interactive process viewer\nURL             : https://htop.dev/\nDownload Size   : 150.89 KiB\nInstalled Size  : 481.16 KiB\n' ;;
+  -Qo) case "$*" in *dienst*) echo "pacman-Aufruf mit verstecktem Starter" >&2; exit 3 ;; esac; printf '/x/firefox.desktop is owned by firefox 1-1\n' ;;
   -Qei) printf 'Name            : firefox\nVersion         : 1-1\nDescription     : Browser\n\nName            : hyprland\nVersion         : 1-1\nDescription     : Compositor\n' ;;
   *) exit 0 ;;
 esac
@@ -37,7 +38,7 @@ class Laden(unittest.TestCase):
             f.write("# Kommentar\nBrowser|firefox|Firefox|repo|firefox\nBrowser|chrome|Google Chrome|aur|google-chrome\nKaputt|x|X|repo|$(rm -rf ~)\n")
         with open(os.path.join(repo, "pacman.txt"), "w") as f:
             f.write("# Orchard\nhyprland\n")
-        self.env = dict(os.environ, ORCHARD_LANG="de", ORCHARD_REPO=os.path.dirname(repo), PROTOKOLL=self.protokoll, PATH=self.bin + ":/usr/bin:/bin")
+        self.env = dict(os.environ, ORCHARD_LANG="de", ORCHARD_REPO=os.path.dirname(repo), PROTOKOLL=self.protokoll, PATH=self.bin + ":/usr/bin:/bin", ORCHARD_APPSTREAM=os.path.join(self.tmp.name, "appstream"), XDG_CACHE_HOME=os.path.join(self.tmp.name, "puffer"))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -87,7 +88,7 @@ class Laden(unittest.TestCase):
     def test_details(self):
         _, z = self.json("details", "-", eingabe='{"quelle": "repo", "paket": "htop"}')
         d = z[0]
-        self.assertEqual((d["version"], d["groesse"], d["herkunft"], d["da"], d["gibt"]), ("3.5.3-1", "481.16 KiB", "extra", False, True))
+        self.assertEqual((d["version"], d["groesse"], d["herkunft"], d["da"], d["gibt"]), ("3.5.3-1", "493 kB", "extra", False, True))
         _, z = self.json("details", "-", eingabe='{"quelle": "repo", "paket": "hyprland"}')
         self.assertTrue(z[0]["schutz"])
 
@@ -162,6 +163,94 @@ class Laden(unittest.TestCase):
         r = subprocess.run([sys.executable, kopie, "tun", "entferne", "repo", "htop"], input="\n", capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0)
         self.assertIn("sudo pacman -Rs -- htop", self.befehle())
+
+    def test_groesse_deutsch(self):
+        import importlib.machinery, importlib.util
+        sys.dont_write_bytecode = True  # kein __pycache__ in bin/
+        lader = importlib.machinery.SourceFileLoader("laden", HELFER)
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("laden", lader))
+        lader.exec_module(m)
+        m.DE = True
+        self.assertEqual(m.groesse_text("157.72 MiB"), "165 MB")
+        self.assertEqual(m.groesse_text("1.10 GiB"), "1,2 GB")
+        self.assertEqual(m.groesse_text("481.16 KiB"), "493 kB")
+        self.assertEqual(m.groesse_text(""), "")
+        self.assertTrue(m.beiwerk("gimp-help-de"))
+        self.assertTrue(m.beiwerk("python-requests"))
+        self.assertTrue(m.beiwerk("htop-git"))
+        self.assertFalse(m.beiwerk("gimp"))
+        self.assertFalse(m.beiwerk("firefox"))
+        self.assertTrue(m.beiwerk("vlc-plugin-aom", {"vlc", "vlc-plugin-aom"}))
+        self.assertFalse(m.beiwerk("vlc-plugin-aom", {"vlc-plugin-aom"}))
+        self.assertFalse(m.beiwerk("vlc", {"vlc", "vlc-cli"}))
+
+    def test_suche_ordnet_programme_vor_beiwerk(self):
+        self.attrappe("pacman", PACMAN.replace("extra/bashtop 0.9-1 [installed]", "extra/htop-git 0.9-1"))
+        code, z = self.json("suche", "-", eingabe='{"text": "htop"}')
+        t = z[-1]["treffer"]
+        self.assertEqual([x["paket"] for x in t], ["htop", "htop-git"])
+        self.assertTrue(t[0]["programm"])
+        self.assertFalse(t[1]["programm"])
+        self.assertEqual(t[0]["name"], "Htop")
+
+    def test_hole_mit_pkexec_fester_pfad_ohne_entfernen(self):
+        self.attrappe("pkexec", '#!/bin/sh\necho "pkexec $*" >> "$PROTOKOLL"\necho ":: Retrieving packages..."\necho " htop-3.5 downloading..."\necho "(1/1) checking package integrity"\necho "(1/1) installing htop"\necho ":: Running post-transaction hooks..."\n')
+        code, z = self.json("hole", "-", eingabe='{"paket": "htop"}')
+        self.assertEqual(code, 0)
+        self.assertTrue(z[-1]["fertig"])
+        self.assertEqual(z[-1]["code"], 0)
+        self.assertTrue(any(x.get("prozent", 0) >= 70 for x in z))
+        b = self.befehle()
+        self.assertIn("pkexec /usr/bin/pacman -S --needed --noconfirm --noprogressbar --color never -- htop", b)
+        self.assertNotIn("-R", b)
+        self.assertNotIn("sudo", b)
+
+    def test_hole_meldet_abbruch(self):
+        self.attrappe("pkexec", '#!/bin/sh\nexit 126\n')
+        code, z = self.json("hole", "-", eingabe='{"paket": "htop"}')
+        self.assertEqual(z[-1]["code"], 126)
+        self.assertIn("Abgebrochen", z[-1]["fehler"])
+
+    def test_hole_ohne_passwortabfrage_will_terminal(self):
+        self.attrappe("pkexec", '#!/bin/sh\nexit 127\n')
+        code, z = self.json("hole", "-", eingabe='{"paket": "htop"}')
+        self.assertEqual(code, 1)
+        self.assertIn({"terminal": True}, z)
+        self.assertEqual(z[-1]["code"], 127)
+
+    def test_hole_nur_gueltige_namen_und_nicht_doppelt(self):
+        code, z = self.json("hole", "-", eingabe='{"paket": "--root=/"}')
+        self.assertEqual(code, 1)
+        self.assertIn("fehler", z[-1])
+        code, z = self.json("hole", "-", eingabe='{"paket": "firefox"}')
+        self.assertEqual(z[-1], {"fertig": True, "code": 0, "prozent": 100})
+        self.assertNotIn("pkexec", self.befehle())
+
+    def test_appstream_namen_und_zwischenspeicher(self):
+        import gzip
+        o = os.path.join(self.tmp.name, "appstream")
+        os.makedirs(o)
+        with gzip.open(os.path.join(o, "extra.xml.gz"), "wt", encoding="utf-8") as f:
+            f.write('<components><component type="desktop-application"><id>htop.desktop</id><pkgname>htop</pkgname>'
+                    '<name>Htop</name><name xml:lang="de">Htop-Anzeige</name><summary>Process viewer</summary>'
+                    '<summary xml:lang="de">Zeigt laufende Prozesse</summary><icon type="stock">htop</icon></component></components>')
+        code, z = self.json("suche", "-", eingabe='{"text": "htop"}')
+        t = z[-1]["treffer"]
+        self.assertEqual((t[0]["name"], t[0]["text"], t[0]["programm"]), ("Htop-Anzeige", "Zeigt laufende Prozesse", True))
+        self.assertFalse(t[1]["programm"])  # bashtop hat keinen AppStream-Eintrag
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp.name, "puffer", "orchard", "laden-appstream.json")))
+
+    def test_installiert_programme_haben_starter(self):
+        o = os.path.join(self.tmp.name, "starter")
+        os.makedirs(o)
+        open(os.path.join(o, "firefox.desktop"), "w").close()
+        with open(os.path.join(o, "dienst.desktop"), "w") as f:
+            f.write("[Desktop Entry]\nNoDisplay=true\n")
+        self.env["ORCHARD_STARTER"] = o
+        code, z = self.json("installiert", "-")
+        p = {x["paket"]: x["programm"] for x in z[-1]["treffer"]}
+        self.assertEqual(p, {"firefox": True, "hyprland": False})
+        self.assertEqual(z[-1]["treffer"][0]["name"], "Firefox")  # aus der Vorschlagsliste
 
     def test_installiert(self):
         _, z = self.json("installiert", "-")

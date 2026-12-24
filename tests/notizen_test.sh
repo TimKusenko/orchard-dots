@@ -8,4 +8,12 @@ aus="$(python3 "$ROOT/tests/notizen_test.py" 2>&1)"
 code=$?
 assert_eq "notizen_test.py" "0" "$code"
 if [ "$code" = 0 ]; then printf '%s\n' "$aus" | grep '^Ran '; else printf '%s\n' "$aus" | tail -60; fi
+if command -v node >/dev/null 2>&1; then
+  TMP="$(mktemp -d)"
+  { sed '/^\.pragma/d' "$ROOT/orchard/apps/notizen/Schreiben.js"; cat "$ROOT/tests/notizen_schreiben_test.js"; } >"$TMP/t.js"
+  assert_eq "Schreiben: Färbung, Formatknöpfe, Titel aus erster Zeile" "gut" "$(node "$TMP/t.js" 2>&1)"
+  rm -rf "$TMP"
+else
+  echo "Hinweis: node fehlt – Schreiben.js übersprungen"
+fi
 finish

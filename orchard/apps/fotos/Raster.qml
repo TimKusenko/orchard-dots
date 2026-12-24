@@ -3,15 +3,15 @@ import qs.dienste
 import qs.bausteine
 import "../../module/suche" as S
 
-// Alle Bilder als Raster, nach Monaten. Nur sichtbare Zeilen leben; fehlende Vorschaubilder
-// werden erst bestellt, wenn ihre Zeile auftaucht.
+// Alle Bilder als enges Raster nach Monaten: quadratische Kacheln, 2 px Abstand, feine Rundung.
+// Nur sichtbare Zeilen leben; fehlende Vorschaubilder werden erst bestellt, wenn ihre Zeile auftaucht.
 ListView {
     id: wurzel
 
     required property var fotos // Fotos.qml: alle, vorschau(), bitte()
     property int groesse: 150
-    readonly property int spalten: Math.max(2, Math.floor((width - 4) / groesse))
-    readonly property real zelle: (width - 4) / spalten
+    readonly property int spalten: Math.max(2, Math.floor((width + 2) / groesse))
+    readonly property real zelle: (width + 2) / spalten // die letzte Spalte trägt ihre Lücke über den Rand
     // Zeilen: { kopf: "Dezember 2026", anzahl } oder { von, bis } (Stellen in fotos.alle)
     readonly property var zeilen: {
         const l = [], a = fotos.alle;
@@ -33,6 +33,7 @@ ListView {
         return l;
     }
     signal oeffne(int stelle)
+    signal menue(int stelle, real x, real y)
 
     clip: true
     boundsBehavior: Flickable.StopAtBounds
@@ -45,10 +46,10 @@ ListView {
         required property var modelData
         readonly property bool kopf: modelData.kopf !== undefined
         width: wurzel.width
-        height: kopf ? 54 : wurzel.zelle
+        height: kopf ? 50 : wurzel.zelle
         Schrift {
             visible: zeile.kopf
-            x: 8
+            x: 0
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 10
             text: zeile.modelData.kopf ?? ""
@@ -64,7 +65,7 @@ ListView {
         }
         Row {
             visible: !zeile.kopf
-            x: 2
+            x: 0
             Repeater {
                 model: zeile.kopf ? 0 : zeile.modelData.bis - zeile.modelData.von
                 Item {
@@ -80,9 +81,11 @@ ListView {
                     Component.onCompleted: if (v === "" && e)
                         wurzel.fotos.bitte(e.p)
                     S.Rundbild {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        rund: Math.min(14, Optik.kartenRundung)
+                        x: 0
+                        y: 0
+                        width: parent.width - 2
+                        height: parent.height - 2
+                        rund: 3
                         mass: 256
                         // Bis das Vorschaubild da ist, liest Qt das Original verkleinert (JPEG/PNG können das schnell).
                         source: kachel.v !== "" ? "file://" + kachel.v : kachel.e && kachel.e.qt ? wurzel.fotos.url(kachel.e.p) : ""
@@ -92,11 +95,12 @@ ListView {
                                 duration: Bewegung.effekt
                             }
                         }
+                        // Überfahren: ein leichter Schleier statt eines dicken Rahmens
                         Rectangle {
                             anchors.fill: parent
-                            radius: Math.min(14, Optik.kartenRundung)
-                            color: "transparent"
-                            border.width: maus.containsMouse || kachel.activeFocus ? 2 : 0
+                            radius: 3
+                            color: maus.containsMouse ? Qt.rgba(1, 1, 1, 0.1) : "transparent"
+                            border.width: kachel.activeFocus ? 2 : 0
                             border.color: Optik.akzent
                         }
                     }
@@ -104,7 +108,14 @@ ListView {
                         id: maus
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: wurzel.oeffne(kachel.stelle)
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: e => {
+                            if (e.button === Qt.RightButton) {
+                                const p = mapToItem(wurzel, e.x, e.y);
+                                wurzel.menue(kachel.stelle, p.x, p.y);
+                            } else
+                                wurzel.oeffne(kachel.stelle);
+                        }
                     }
                 }
             }

@@ -46,6 +46,56 @@ class Notizen(unittest.TestCase):
         self.assertEqual((ein["offen"], ein["fertig"]), (1, 1))
         self.assertEqual(z[-1]["anzahl"], 2)
 
+    def test_schlagwoerter(self):
+        self.schreib("Tags.md", "---\ntags: [Reise, 'Ideen']\n---\nText mit #Urlaub und #urlaub, aber nicht #1 oder `#code` oder [x](a/#anker).\n")
+        self.schreib("Liste.md", "---\ntags:\n  - projekt/orchard\n---\n# Titel ist kein Schlagwort\n")
+        _, z = rufe("liste", self.a)
+        alle = {e["pfad"]: e["tags"] for o in z if "teil" in o for e in o["teil"]}
+        self.assertEqual(alle["Tags.md"], ["reise", "ideen", "urlaub"])
+        self.assertEqual(alle["Liste.md"], ["projekt/orchard"])
+        self.assertEqual(alle["Einkauf.md"], [])
+
+    def test_vorschau_ohne_titelzeile(self):
+        self.schreib("Ideen.md", "Ideen\nmehr Schlaf\n")
+        _, z = rufe("liste", self.a)
+        alle = {e["pfad"]: e["anfang"] for o in z if "teil" in o for e in o["teil"]}
+        self.assertEqual(alle["Ideen.md"], "mehr Schlaf")
+        self.assertEqual(alle["Arbeit/Plan.md"], "Ein Plan mit Kaffee")
+        self.schreib("Plan.md", "Plan für die Woche\n")
+        _, z = rufe("liste", self.a)
+        alle = {e["pfad"]: e["anfang"] for o in z if "teil" in o for e in o["teil"]}
+        self.assertEqual(alle["Plan.md"], "Plan für die Woche")
+
+    def test_dupliziere_ueberschreibt_nie(self):
+        _, z1 = rufe("dupliziere", dict(self.a, pfad="Einkauf.md"))
+        _, z2 = rufe("dupliziere", dict(self.a, pfad="Einkauf.md"))
+        self.assertEqual((z1[0]["pfad"], z2[0]["pfad"]), ("Einkauf Kopie.md", "Einkauf Kopie 2.md"))
+        with open(os.path.join(self.w, "Einkauf Kopie.md"), encoding="utf-8") as f:
+            self.assertIn("- [x] Brot", f.read())
+
+    def test_verschiebe(self):
+        self.schreib("Arbeit/Einkauf.md", "anders")
+        code, z = rufe("verschiebe", dict(self.a, pfad="Einkauf.md", nach="Arbeit"))
+        self.assertEqual((code, z[0]["pfad"]), (0, "Arbeit/Einkauf 2.md"))
+        with open(os.path.join(self.w, "Arbeit/Einkauf.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "anders")  # nichts überschrieben
+        code, z = rufe("verschiebe", dict(self.a, pfad="Arbeit/Plan.md", nach=""))
+        self.assertEqual(z[0]["pfad"], "Plan.md")
+        code, z = rufe("verschiebe", dict(self.a, pfad="Plan.md", nach="../.."))
+        self.assertEqual(code, 1)
+        self.assertIn("fehler", z[0])
+        code, z = rufe("verschiebe", dict(self.a, pfad="Plan.md", nach="Gibtsnicht"))
+        self.assertEqual(code, 1)
+
+    def test_neuer_ordner(self):
+        code, z = rufe("neuer_ordner", dict(self.a, name="Reisen"))
+        self.assertEqual((code, z[0]["ordner"]), (0, "Reisen"))
+        self.assertTrue(os.path.isdir(os.path.join(self.w, "Reisen")))
+        code, z = rufe("neuer_ordner", dict(self.a, name="Reisen"))
+        self.assertEqual(code, 1)
+        code, z = rufe("neuer_ordner", dict(self.a, name="../draussen"))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "draussen")))
+
     def test_fehlender_ordner(self):
         code, z = rufe("liste", {"ordner": os.path.join(self.tmp.name, "gibtsnicht")})
         self.assertEqual(code, 0)
@@ -106,11 +156,13 @@ class KonfliktBeimWechsel(unittest.TestCase):
         sofort = q[q.index("function sofort()"):q.index("function merkeStand()")]
         self.assertIn("datei.konflikt", sofort)
         self.assertIn("datei.sichereKopie(flaeche.text", sofort)
-        # Jeder Weg weg von der offenen Notiz geht über sofort()
-        for f in ["oeffne", "schliesse", "neu", "umbenennen"]:
-            rumpf = q[q.index("function %s(" % f):]
-            rumpf = rumpf[: rumpf.index("\n    }\n")]
-            self.assertIn("sofort()", rumpf, f)
+        # Jeder Weg weg von der offenen Notiz geht über sofort() (verlasse() ruft es zuerst)
+        def rumpf(f):
+            r = q[q.index("function %s(" % f):]
+            return r[: r.index("\n    }\n")]
+        self.assertLess(rumpf("verlasse").index("sofort()"), rumpf("verlasse").index("still.rufe"))
+        for f in ["oeffne", "schliesse", "neu", "umbenenneDatei", "dupliziere", "verschiebe", "kopiereText"]:
+            self.assertTrue("sofort()" in rumpf(f) or "verlasse()" in rumpf(f), f)
         with open(os.path.join(HIER, "..", "orchard", "notizen.qml"), encoding="utf-8") as f:
             self.assertIn("notizen.sofort()", f.read())
 

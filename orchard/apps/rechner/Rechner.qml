@@ -5,7 +5,8 @@ import qs.dienste
 import qs.bausteine
 import "Rechnen.js" as Rechnen
 
-// Rechner: Standard, wissenschaftlich und Einheiten. Links rechnen, rechts der Verlauf.
+// Rechner: Standard, wissenschaftlich und Einheiten. Ein kleines Fenster mit runden Tasten;
+// der Verlauf steht daneben, wenn Platz ist, sonst kommt er auf Wunsch (Strg+H) an die Stelle der Tasten.
 FocusScope {
     id: wurzel
 
@@ -17,6 +18,7 @@ FocusScope {
     property real vorher: 0 // „ans"
     property bool fertig: false // gerade „=" gedrückt: die nächste Ziffer beginnt neu
     property bool falsch: false
+    property bool tastatur: false // der Strich im Feld zeigt sich erst, wenn jemand tippt
     property var verlauf: []
     readonly property var ergebnis: Rechnen.rechne(feld.text, grad, vorher)
 
@@ -32,6 +34,7 @@ FocusScope {
             feld.cursorPosition = feld.text.length;
         }
         fertig = false;
+        tastatur = false;
         feld.insert(feld.cursorPosition, t);
         feld.forceActiveFocus();
     }
@@ -132,6 +135,7 @@ FocusScope {
         height: 40
         Wahl {
             anchors.verticalCenter: parent.verticalCenter
+            knapp: kopf.width < 470
             werte: [["standard", "Standard", "Standard", "calculate"], ["wissenschaft", "Wissenschaft", "Scientific", "function"], ["einheiten", "Einheiten", "Units", "straighten"]]
             wert: wurzel.modus
             onGewaehlt: id => {
@@ -141,6 +145,7 @@ FocusScope {
         }
         Knopf {
             visible: !wurzel.breit && wurzel.modus !== "einheiten"
+            flach: !wurzel.verlaufOffen
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             symbol: "history"
@@ -150,22 +155,21 @@ FocusScope {
         }
     }
 
-    Karte {
+    Item {
         id: rechnen
         visible: wurzel.modus !== "einheiten" && (wurzel.breit || !wurzel.verlaufOffen)
         x: wurzel.rand
         y: kopf.y + kopf.height + 12
-        width: wurzel.breit ? Math.min(wurzel.modus === "wissenschaft" ? 640 : 460, parent.width * 0.62) : parent.width - 2 * wurzel.rand
-        height: parent.height - y - 16
-        radius: Optik.kartenRundung + 4
+        width: wurzel.breit ? Math.min(wurzel.modus === "wissenschaft" ? 640 : 420, parent.width * 0.62) : parent.width - 2 * wurzel.rand
+        height: parent.height - y - 12
 
         // Anzeige
         Item {
             id: anzeige
-            x: 18
-            y: 14
-            width: parent.width - 36
-            height: Math.max(104, Math.min(150, parent.height * 0.26))
+            x: 14
+            y: 4
+            width: parent.width - 28
+            height: Math.max(96, Math.min(140, parent.height * 0.24))
             Schrift {
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -192,11 +196,17 @@ FocusScope {
                 font.features: ({ tnum: 1 })
                 selectByMouse: true
                 focus: true
+                cursorDelegate: Rectangle {
+                    width: 2
+                    color: Optik.akzent
+                    visible: wurzel.tastatur && feld.cursorVisible
+                }
                 inputMethodHints: Qt.ImhNoPredictiveText
                 Accessible.name: Sprache.t("Rechnung", "Calculation")
                 onAccepted: wurzel.gleich()
                 // Nach „=" beginnt eine neue Zahl von vorn, ein Rechenzeichen rechnet weiter.
                 Keys.onPressed: e => {
+                    wurzel.tastatur = true;
                     if (wurzel.fertig && /^[0-9a-zπ√(.,]$/i.test(e.text) && !(e.modifiers & Qt.ControlModifier))
                         text = "";
                     e.accepted = false;
@@ -234,11 +244,11 @@ FocusScope {
         // Tasten
         Row {
             id: tasten
-            x: 10
+            x: 0
             anchors.top: anzeige.bottom
-            anchors.topMargin: 8
-            readonly property real hoehe: (rechnen.height - anzeige.height - 34) / 5
-            readonly property real breite: (rechnen.width - 20) / (wurzel.modus === "wissenschaft" ? 7 : 4)
+            anchors.topMargin: 6
+            readonly property real hoehe: (rechnen.height - anzeige.height - 14) / 5
+            readonly property real breite: rechnen.width / (wurzel.modus === "wissenschaft" ? 7 : 4)
             Grid {
                 visible: wurzel.modus === "wissenschaft"
                 columns: 3

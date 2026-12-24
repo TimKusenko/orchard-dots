@@ -8,6 +8,7 @@ Rectangle {
 
     property var werte: []
     property string wert: ""
+    property bool knapp: false // eng: nur die Symbole, die Namen sagt der Bildschirmleser
     signal gewaehlt(string id)
 
     implicitWidth: reihe.implicitWidth + 8
@@ -27,7 +28,7 @@ Rectangle {
                 id: pille
                 required property var modelData
                 readonly property bool an: wurzel.wert === modelData[0]
-                width: inhalt.implicitWidth + 28
+                width: inhalt.implicitWidth + (wurzel.knapp ? 22 : 28)
                 height: wurzel.height - 8
                 radius: height / 2
                 color: an ? Optik.akzent : maus.containsMouse ? Optik.beruehrt : "transparent"
@@ -58,6 +59,7 @@ Rectangle {
                     }
                     Schrift {
                         id: beschriftung
+                        visible: !wurzel.knapp || (pille.modelData[3] ?? "") === ""
                         anchors.verticalCenter: parent.verticalCenter
                         text: Sprache.t(pille.modelData[1], pille.modelData[2])
                         font.weight: pille.an ? Font.DemiBold : Font.Normal

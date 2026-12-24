@@ -69,6 +69,68 @@ Item {
             }
         }
     }
+    // Kurve mit Maßstab: dünne Hilfslinien bei 50 und 100 % der Skala, rechts beschriftet.
+    // Dieselbe Skala wie Ue.Verlauf (feste Obergrenze oder größter Wert × 1,1).
+    component Kurve: Item {
+        id: kurve
+        property var reihen: []
+        property real hoechstens: 0
+        property real mindestens: 1
+        property var beschrift: v => Math.round(v * 100) + " %"
+        readonly property real oben: hoechstens > 0 ? hoechstens : Math.max(mindestens, ...reihen.map(r => Math.max(0, ...r.werte.slice(-wurzel.messung.laenge)))) * 1.1
+        readonly property real spalte: hoechstens > 0 ? 42 : 68
+        Repeater {
+            model: [1, 0.5, 0]
+            Item {
+                id: hilfe
+                required property real modelData
+                width: kurve.width
+                y: kurve.height - 2 - hilfe.modelData * (kurve.height - 5)
+                Rectangle {
+                    width: parent.width - kurve.spalte
+                    height: 1
+                    color: hilfe.modelData === 0 ? Optik.linie : Qt.alpha(Optik.linie, Optik.dunkel ? 0.5 : 0.6)
+                }
+                Schrift {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.top
+                    width: kurve.spalte - 6
+                    horizontalAlignment: Text.AlignRight
+                    text: kurve.beschrift(kurve.oben * hilfe.modelData)
+                    leise: true
+                    groesse: Optik.klein - 1
+                    font.features: ({ tnum: 1 })
+                }
+            }
+        }
+        Ue.Verlauf {
+            width: parent.width - kurve.spalte
+            height: parent.height
+            anzahl: wurzel.messung.laenge
+            hoechstens: kurve.hoechstens
+            mindestens: kurve.mindestens
+            reihen: kurve.reihen
+        }
+    }
+    // Legende: Punkt in der Farbe der Kurve und ein Wort.
+    component Legende: Row {
+        property color farbe
+        property string text
+        spacing: 6
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 8
+            height: 8
+            radius: 4
+            color: parent.farbe
+        }
+        Schrift {
+            anchors.verticalCenter: parent.verticalCenter
+            text: parent.text
+            leise: true
+            groesse: Optik.klein
+        }
+    }
     component Wert: Schrift {
         groesse: Optik.klein + 1
         font.weight: Font.DemiBold
@@ -114,10 +176,9 @@ Item {
                         color: System.temperatur > 85 ? Optik.warnung : wurzel.zweite
                     }
                 ]
-                Ue.Verlauf {
+                Kurve {
                     width: parent.width - kernfeld.width - 20
-                    height: parent.height
-                    anzahl: wurzel.messung.laenge
+                    height: parent.height - 20
                     hoechstens: 1
                     reihen: [{ werte: System.verlauf, farbe: Optik.akzent }]
                 }
@@ -189,9 +250,8 @@ Item {
                             color: System.ram > 0.9 ? Optik.warnung : Optik.akzent
                         }
                     ]
-                    Ue.Verlauf {
+                    Kurve {
                         anchors.fill: parent
-                        anzahl: wurzel.messung.laenge
                         hoechstens: 1
                         reihen: [{ werte: wurzel.messung.ramVerlauf, farbe: Optik.akzent }]
                     }
@@ -203,19 +263,19 @@ Item {
                     wert: System.menge(System.runter) + "/s"
                     zusatz: Sprache.t("hoch ", "up ") + System.menge(System.rauf) + "/s"
                     rechts: [
-                        Wert {
-                            text: "↓"
-                            color: Optik.akzent
+                        Legende {
+                            farbe: Optik.akzent
+                            text: Sprache.t("Empfangen", "Received")
                         },
-                        Wert {
-                            text: "↑"
-                            color: wurzel.zweite
+                        Legende {
+                            farbe: wurzel.zweite
+                            text: Sprache.t("Gesendet", "Sent")
                         }
                     ]
-                    Ue.Verlauf {
+                    Kurve {
                         anchors.fill: parent
-                        anzahl: wurzel.messung.laenge
                         mindestens: 20000
+                        beschrift: v => System.menge(v) + "/s"
                         reihen: [{ werte: System.netzVerlauf.map(w => w[0]), farbe: Optik.akzent }, { werte: System.netzVerlauf.map(w => w[1]), farbe: wurzel.zweite }]
                     }
                 }

@@ -62,4 +62,8 @@ assert_eq "Hilfe passt auf eine Seite" "ja" "$([ "$(sh "$T/hilfe.sh" de 140 | wc
 gruss="$(sh "$T/begruessung.sh" klein de 100)"
 assert_eq "Begrüßung nennt hilfe" "1" "$(printf %s "$gruss" | grep -c 'zeigt Tasten')"
 assert_eq "Begrüßung schmal ohne Zeichen" "0" "$(sh "$T/begruessung.sh" klein en 30 | grep -c '█')"
+assert_eq "Begrüßung ohne Pixelbaum" "0" "$(sh "$T/begruessung.sh" klein de 100 | grep -c '█')"
+assert_eq "ll ohne englische Zeitangaben" "" "$(grep -n 'time-style=relative' "$T/gemeinsam.sh" || true)"
+assert_eq "Zeitformat folgt der Sprache" "2" "$(grep -c "export TIME_STYLE=" "$T/gemeinsam.sh")"
+assert_eq "Ordnerfarbe ist der Akzent" "1" "$(grep -c "LS_COLORS='di=1;38;5;17" "$T/gemeinsam.sh")"
 finish

@@ -16,6 +16,7 @@ Item {
     property string seite: "mediathek" // mediathek | bildschirmfotos
     property alias rasterGroesse: raster.groesse
     readonly property bool betrachtet: ansicht.visible
+    readonly property bool menueOffen: menue.visible
     // Leer oder die alte Vorgabe ~/Pictures: der Bilderordner des Systems (bin/orchard-ordner, deutsch zuerst).
     readonly property string einstellung: {
         const e = String(Einstellungen.wert("fotos.ordner", "")).trim();
@@ -114,6 +115,47 @@ Item {
         meldung = t;
         weg.restart();
     }
+    // Das Bild selbst in die Zwischenablage, damit man es woanders einfügen kann.
+    function kopiere(p) {
+        const endung = p.slice(p.lastIndexOf(".") + 1).toLowerCase();
+        const art = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff", heic: "image/heic", heif: "image/heif", avif: "image/avif", jxl: "image/jxl" }[endung] ?? "application/octet-stream";
+        Quickshell.execDetached(["sh", "-c", "exec wl-copy --type \"$2\" <\"$1\"", "sh", p, art]);
+        melde(Sprache.t("Bild kopiert", "Image copied"));
+    }
+    // Rechtsklick auf eine Kachel oder im Betrachter
+    function zeigeMenue(i, x, y, imBetrachter) {
+        const e = alle[i];
+        if (!e)
+            return;
+        menue.zeige(x, y, [
+            { symbol: "open_in_full", text: Sprache.t("Öffnen", "Open"), tun: () => {
+                    ansicht.stelle = i;
+                    ansicht.forceActiveFocus();
+                }, aus: imBetrachter },
+            { symbol: "tune", text: Sprache.t("Bearbeiten", "Edit"), tun: () => {
+                    ansicht.stelle = i;
+                    ansicht.bearbeitet = true;
+                    ansicht.forceActiveFocus();
+                } },
+            { symbol: "rotate_right", text: Sprache.t("Nach rechts drehen", "Rotate right"), tun: () => {
+                    ansicht.stelle = i;
+                    ansicht.bearbeitet = true;
+                    ansicht.drehen = (ansicht.drehen + 90) % 360;
+                    ansicht.forceActiveFocus();
+                } },
+            { symbol: "slideshow", text: Sprache.t("Diashow ab hier", "Slideshow from here"), tun: () => {
+                    ansicht.stelle = i;
+                    ansicht.diashow = true;
+                    ansicht.forceActiveFocus();
+                } },
+            null,
+            { symbol: "wallpaper", text: Sprache.t("Als Hintergrund", "Set as wallpaper"), tun: () => hintergrund(e.p) },
+            { symbol: "content_copy", text: Sprache.t("Kopieren", "Copy"), tun: () => kopiere(e.p) },
+            { symbol: "folder_open", text: Sprache.t("In Dateien zeigen", "Show in Files"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", e.p]) },
+            null,
+            { symbol: "delete", text: Sprache.t("In den Papierkorb", "Move to trash"), gefahr: true, tun: () => wegwerfen(i) }
+        ], 250);
+    }
     function ordnerWaehlen() {
         ordnerFrage.auf();
     }
@@ -205,11 +247,16 @@ Item {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
-            leftMargin: 16
-            rightMargin: 16
+            // Bündig mit dem Titel der Werkzeugleiste
+            leftMargin: Rahmen.rand
+            rightMargin: Rahmen.rand
         }
         fotos: wurzel
         focus: true
+        onMenue: (i, x, y) => {
+            const p = raster.mapToItem(wurzel, x, y);
+            wurzel.zeigeMenue(i, p.x, p.y, false);
+        }
         onOeffne: i => {
             ansicht.stelle = i;
             ansicht.forceActiveFocus();
@@ -259,7 +306,7 @@ Item {
         width: meldungText.implicitWidth + 36
         height: 40
         radius: 20
-        color: Optik.dunkel ? "#24262c" : "#ffffff"
+        color: Optik.dunkel ? Qt.tint(Rahmen.inhalt, Qt.rgba(1, 1, 1, 0.06)) : Rahmen.inhalt
         border.width: 1
         border.color: Optik.linie
         Schrift {
@@ -269,6 +316,9 @@ Item {
         }
     }
 
+    D.Menue {
+        id: menue
+    }
     D.Blatt {
         id: ordnerFrage
         titel: Sprache.t("Bilderordner", "Pictures folder")

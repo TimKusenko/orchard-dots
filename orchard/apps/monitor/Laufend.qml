@@ -3,35 +3,50 @@ import Quickshell
 import Quickshell.Widgets
 import qs.dienste
 import qs.bausteine
+import "../dateien" as D
 
-// Laufende Programme, gruppiert. Beenden braucht einen zweiten Klick; ein Doppelklick zählt nicht.
-// Hört ein Programm nicht, bietet derselbe Knopf danach „Erzwingen" an.
+// Laufende Programme, gruppiert, wie eine Aktivitätsanzeige: Spaltenköpfe Name · Speicher · Prozessor,
+// ein Klick sortiert, ein zweiter dreht die Reihenfolge. Beenden steht beim Überfahren und im Rechtsklick
+// und fragt immer nach. Hört ein Programm nicht, bietet die nächste Rückfrage „Sofort beenden“ an.
 Item {
     id: wurzel
 
     required property var messung
     property string filter: "" // Suche aus der Werkzeugleiste
     property string sortierung: "cpu"
+    property bool umgekehrt: false
     property string offen: "" // aufgeklappte Gruppe
-    property string sicher: "" // wartet auf den zweiten Klick; solange hält die Liste still
-    property bool hart: false
-    property real seit: 0
-    property var beendet: ({}) // schluessel → Zeit, für „Erzwingen"
-    property var liste: []
-    readonly property var neu: {
+    property var beendet: ({}) // schluessel → Zeit, für „Sofort beenden"
+    property bool hintergrund: false
+    // Die Liste wird alle 2 s neu gebaut: welche Zeile unter der Maus ist, merkt sich deshalb das Ganze.
+    property string ueber: ""
+    readonly property var liste: {
         const f = filter.trim().toLowerCase();
         const l = messung.gruppen.filter(g => f === "" || name(g).toLowerCase().includes(f) || g.prozesse.some(p => p.name.toLowerCase().includes(f) || String(p.pid) === f));
-        const s = sortierung;
-        l.sort((a, b) => s === "name" ? name(a).localeCompare(name(b)) : s === "ram" ? b.ram - a.ram : b.cpu - a.cpu || b.ram - a.ram);
-        // Erst was man kennt, darunter eingeklappt der Rest.
+        const s = sortierung, u = umgekehrt ? -1 : 1;
+        if (halten) {
+            // Maus über der Liste: die Reihenfolge bleibt, nur die Zahlen laufen weiter.
+            const i = g => {
+                const k = stand.indexOf(g.schluessel);
+                return k < 0 ? 1e9 : k;
+            };
+            l.sort((a, b) => i(a) - i(b));
+        } else
+            l.sort((a, b) => u * (s === "name" ? name(a).localeCompare(name(b)) : s === "ram" ? b.ram - a.ram : b.cpu - a.cpu || b.ram - a.ram));
+        // Erst was man kennt, darunter eingeklappt der Rest. Gibt es nur den Rest, ist er gleich offen.
         const vorne = l.filter(g => eintrag(g) !== null), hinten = l.filter(g => eintrag(g) === null);
-        return hinten.length === 0 ? vorne : vorne.concat([{ kopf: true, schluessel: "#", anzahl: hinten.length, name: "", cpu: 0, ram: 0, prozesse: [], eigen: false }], hintergrund || f !== "" ? hinten : []);
+        const auf = hintergrund || f !== "" || vorne.length === 0;
+        return hinten.length === 0 ? vorne : vorne.concat([{ kopf: true, schluessel: "#", anzahl: hinten.length, auf: auf, name: "", cpu: 0, ram: 0, prozesse: [], eigen: false }], auf ? hinten : []);
     }
-    property bool hintergrund: false
+    property var stand: []
+    readonly property bool halten: listenMaus.hovered && stand.length > 0
+    onListeChanged: if (!halten)
+        stand = liste.map(g => g.schluessel)
     readonly property bool eng: width < 760
-    readonly property real knopfBreite: eng ? 34 : 120
-    onNeuChanged: if (sicher === "")
-        liste = neu
+    readonly property real knopfBreite: eng ? 34 : 104
+    // Spalten von rechts: Knopf, Prozessor, Speicher
+    readonly property real spalteCpu: knopfBreite + 20
+    readonly property real spalteRam: knopfBreite + 120
 
     Component.onCompleted: messung.programmeZeigen = true
     Component.onDestruction: messung.programmeZeigen = false
@@ -42,55 +57,107 @@ Item {
     function name(g) {
         return eintrag(g)?.name ?? g.name;
     }
-    function klick(g) {
-        const hart_ = (beendet[g.schluessel] ?? 0) > 0 && Date.now() - beendet[g.schluessel] > 3000;
-        if (sicher !== g.schluessel) {
-            seit = Date.now();
-            sicher = g.schluessel;
-            hart = hart_;
-            vergiss.restart();
-            return;
+    function sortiere(nach) {
+        stand = [];
+        if (sortierung === nach)
+            umgekehrt = !umgekehrt;
+        else {
+            sortierung = nach;
+            umgekehrt = false;
         }
-        if (Date.now() - seit < 400) // ein Doppelklick ist keine Bestätigung
-            return;
-        messung.beende(g, hart);
-        const b = Object.assign({}, beendet);
-        b[g.schluessel] = Date.now();
-        beendet = b;
-        sicher = "";
     }
-    Timer {
-        id: vergiss
-        interval: 3500
-        onTriggered: wurzel.sicher = ""
+    // Hat das Programm auf das erste Beenden nicht gehört, wird sofort beendet angeboten.
+    function stur(g) {
+        return (beendet[g.schluessel] ?? 0) > 0 && Date.now() - beendet[g.schluessel] > 3000;
     }
-
-    Row {
-        id: sortierer
-        anchors.right: parent.right
-        anchors.rightMargin: 24
-        y: 0
-        spacing: 4
-        Repeater {
-            model: [["cpu", "Prozessor", "Processor"], ["ram", "Speicher", "Memory"], ["name", "Name", "Name"]]
-            Knopf {
-                required property var modelData
-                height: 32
-                flach: wurzel.sortierung !== modelData[0]
-                aktiv: wurzel.sortierung === modelData[0]
-                text: Sprache.t(modelData[1], modelData[2])
-                onGedrueckt: wurzel.sortierung = modelData[0]
-            }
-        }
+    function beenden(g, hart) {
+        const n = name(g);
+        rueckfrage.frage(hart ? Sprache.t("„%1“ sofort beenden?", "Force quit “%1”?").arg(n) : Sprache.t("„%1“ beenden?", "Quit “%1”?").arg(n), hart ? Sprache.t("Das Programm reagiert nicht. Nicht gespeicherte Arbeit geht verloren.", "The program is not responding. Unsaved work will be lost.") : Sprache.t("Nicht gespeicherte Arbeit kann verloren gehen.", "Unsaved work may be lost."), hart ? Sprache.t("Sofort beenden", "Force quit") : Sprache.t("Beenden", "Quit"), true, () => {
+            wurzel.messung.beende(g, hart);
+            const b = Object.assign({}, wurzel.beendet);
+            b[g.schluessel] = Date.now();
+            wurzel.beendet = b;
+        });
     }
 
     Karte {
         anchors {
             fill: parent
-            topMargin: 44
             margins: 24
+            topMargin: 0
         }
         radius: Optik.kartenRundung + 4
+
+        // Spaltenköpfe
+        Item {
+            id: koepfe
+            x: 6
+            y: 6
+            width: parent.width - 12
+            height: 34
+            component Kopf: Item {
+                id: kopf
+                property string art
+                property string text
+                property bool rechts: true
+                readonly property bool an: wurzel.sortierung === art
+                width: beschriftung.implicitWidth + 22
+                height: koepfe.height
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: kopf.rechts ? parent.right : undefined
+                    layoutDirection: kopf.rechts ? Qt.RightToLeft : Qt.LeftToRight
+                    spacing: 2
+                    Schrift {
+                        id: beschriftung
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: kopf.text
+                        groesse: Optik.klein
+                        font.weight: kopf.an ? Font.Bold : Font.DemiBold
+                        color: kopf.an ? Optik.text : Optik.leise
+                    }
+                    Symbol {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: kopf.an
+                        name: (kopf.art === "name") !== wurzel.umgekehrt ? "arrow_upward" : "arrow_downward"
+                        groesse: 14
+                        color: Optik.text
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: wurzel.sortiere(kopf.art)
+                }
+                Accessible.role: Accessible.ColumnHeader
+                Accessible.name: text
+            }
+            Kopf {
+                x: 62
+                art: "name"
+                rechts: false
+                text: Sprache.t("Name", "Name")
+            }
+            Kopf {
+                anchors.right: parent.right
+                anchors.rightMargin: wurzel.spalteRam - 8
+                art: "ram"
+                text: Sprache.t("Speicher", "Memory")
+            }
+            Kopf {
+                anchors.right: parent.right
+                anchors.rightMargin: wurzel.spalteCpu - 8
+                art: "cpu"
+                text: Sprache.t("Prozessor", "Processor")
+            }
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: Optik.linie
+            }
+        }
+
         Schrift {
             anchors.centerIn: parent
             visible: wurzel.liste.length === 0
@@ -99,26 +166,31 @@ Item {
         }
         ListView {
             id: ansicht
-            anchors.fill: parent
-            anchors.margins: 6
+            anchors {
+                fill: parent
+                margins: 6
+                topMargin: koepfe.y + koepfe.height + 2
+            }
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             model: wurzel.liste
+            HoverHandler {
+                id: listenMaus
+            }
             delegate: Column {
                 id: zeile
                 required property var modelData
                 readonly property var g: modelData
                 readonly property bool auf: wurzel.offen === g.schluessel
-                readonly property bool frage: wurzel.sicher === g.schluessel
                 width: ansicht.width
                 Item {
                     visible: zeile.g.kopf === true
                     width: parent.width
-                    height: visible ? 46 : 0
+                    height: visible ? 42 : 0
                     Symbol {
                         x: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        name: wurzel.hintergrund ? "expand_more" : "chevron_right"
+                        name: zeile.g.auf ? "expand_more" : "chevron_right"
                         color: Optik.leise
                     }
                     Schrift {
@@ -130,25 +202,40 @@ Item {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: wurzel.hintergrund = !wurzel.hintergrund
+                        onClicked: wurzel.hintergrund = !zeile.g.auf
                     }
                 }
                 Item {
                     visible: zeile.g.kopf !== true
                     width: parent.width
-                    height: visible ? 46 : 0
+                    height: visible ? 44 : 0
                     HoverHandler {
                         id: zeiger
+                        onHoveredChanged: if (hovered)
+                            wurzel.ueber = zeile.g.schluessel
                     }
+                    readonly property bool drueber: wurzel.ueber === zeile.g.schluessel && listenMaus.hovered
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 1
                         radius: Optik.kartenRundung
-                        color: zeile.frage ? Qt.alpha(Optik.warnung, 0.2) : zeiger.hovered ? Optik.beruehrt : "transparent"
+                        color: parent.drueber ? Optik.beruehrt : "transparent"
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: wurzel.offen = zeile.auf ? "" : zeile.g.schluessel
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: e => {
+                            if (e.button === Qt.RightButton) {
+                                const p = mapToItem(wurzel, e.x, e.y), g = zeile.g;
+                                menue.zeige(p.x, p.y, [
+                                    { symbol: zeile.auf ? "unfold_less" : "unfold_more", text: zeile.auf ? Sprache.t("Prozesse verbergen", "Hide processes") : Sprache.t("Prozesse zeigen", "Show processes"), tun: () => wurzel.offen = zeile.auf ? "" : g.schluessel, aus: g.prozesse.length < 2 },
+                                    null,
+                                    { symbol: "close", text: Sprache.t("Beenden …", "Quit …"), tun: () => wurzel.beenden(g, false), aus: !g.eigen },
+                                    { symbol: "dangerous", text: Sprache.t("Sofort beenden …", "Force quit …"), gefahr: true, tun: () => wurzel.beenden(g, true), aus: !g.eigen }
+                                ], 240);
+                            } else
+                                wurzel.offen = zeile.auf ? "" : zeile.g.schluessel;
+                        }
                     }
                     Symbol {
                         x: 8
@@ -158,23 +245,22 @@ Item {
                         visible: (zeile.g.prozesse?.length ?? 0) > 1
                     }
                     IconImage {
-                        id: bild
                         x: 32
                         anchors.verticalCenter: parent.verticalCenter
-                        implicitSize: 26
+                        implicitSize: 24
                         source: Programme.symbol(wurzel.eintrag(zeile.g), "application-x-executable")
                     }
                     Schrift {
-                        x: 68
-                        width: parent.width - x - wurzel.knopfBreite - 200
+                        x: 66
+                        width: parent.width - x - wurzel.spalteRam - 20
                         anchors.verticalCenter: parent.verticalCenter
-                        text: wurzel.name(zeile.g) + (zeile.g.prozesse.length > 1 ? "  " : "")
+                        text: wurzel.name(zeile.g)
                         font.weight: Font.Medium
                         Schrift {
                             anchors.left: parent.left
-                            anchors.leftMargin: parent.implicitWidth
+                            anchors.leftMargin: parent.implicitWidth + 8
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: zeile.g.prozesse.length > 1 && parent.implicitWidth + implicitWidth < parent.width
+                            visible: zeile.g.prozesse.length > 1 && parent.implicitWidth + implicitWidth + 8 < parent.width
                             text: Sprache.t("%1 Prozesse", "%1 processes").arg(zeile.g.prozesse.length)
                             leise: true
                             groesse: Optik.klein
@@ -182,36 +268,35 @@ Item {
                     }
                     Schrift {
                         anchors.right: parent.right
-                        anchors.rightMargin: wurzel.knopfBreite + 110
+                        anchors.rightMargin: wurzel.spalteRam
                         anchors.verticalCenter: parent.verticalCenter
                         text: System.menge(zeile.g.ram)
-                        leise: wurzel.sortierung !== "ram"
+                        color: wurzel.sortierung === "ram" ? Optik.text : Optik.leise
                         font.features: ({ tnum: 1 })
                     }
                     Schrift {
                         anchors.right: parent.right
-                        anchors.rightMargin: wurzel.knopfBreite + 24
+                        anchors.rightMargin: wurzel.spalteCpu
                         anchors.verticalCenter: parent.verticalCenter
                         text: (zeile.g.cpu * 100).toLocaleString(Sprache.gebiet, "f", 1) + " %"
-                        font.weight: Font.DemiBold
-                        leise: wurzel.sortierung !== "cpu"
+                        color: wurzel.sortierung === "cpu" ? Optik.text : Optik.leise
+                        font.weight: wurzel.sortierung === "cpu" ? Font.DemiBold : Font.Normal
                         font.features: ({ tnum: 1 })
                     }
+                    // Beenden nur beim Überfahren (oder mit der Tastatur erreicht), nie als Dauerknopf
                     Knopf {
-                        visible: zeile.g.eigen
+                        visible: zeile.g.eigen && (parent.drueber || activeFocus)
                         anchors.right: parent.right
                         anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        width: zeile.frage ? Math.max(wurzel.knopfBreite, 110) : wurzel.knopfBreite
+                        width: wurzel.knopfBreite
                         height: 30
-                        flach: !zeile.frage
-                        farbe: zeile.frage ? Optik.warnung : "transparent"
-                        symbol: zeile.frage ? "" : "close"
+                        flach: true
+                        symbol: "close"
                         symbolGroesse: 16
-                        text: zeile.frage ? (wurzel.hart ? Sprache.t("Erzwingen?", "Force?") : Sprache.t("Beenden?", "Quit?")) : wurzel.eng ? "" : Sprache.t("Beenden", "Quit")
-                        opacity: zeile.frage || zeiger.hovered || activeFocus ? 1 : 0.55
+                        text: wurzel.eng ? "" : Sprache.t("Beenden", "Quit")
                         Accessible.name: Sprache.t("Beenden: ", "Quit: ") + wurzel.name(zeile.g)
-                        onGedrueckt: wurzel.klick(zeile.g)
+                        onGedrueckt: wurzel.beenden(zeile.g, wurzel.stur(zeile.g))
                     }
                 }
                 Repeater {
@@ -221,8 +306,8 @@ Item {
                         width: zeile.width
                         height: 30
                         Schrift {
-                            x: 68
-                            width: parent.width - x - wurzel.knopfBreite - 200
+                            x: 66
+                            width: parent.width - x - wurzel.spalteRam - 20
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.name + "   " + modelData.pid
                             leise: true
@@ -230,7 +315,7 @@ Item {
                         }
                         Schrift {
                             anchors.right: parent.right
-                            anchors.rightMargin: wurzel.knopfBreite + 110
+                            anchors.rightMargin: wurzel.spalteRam
                             anchors.verticalCenter: parent.verticalCenter
                             text: System.menge(modelData.ram)
                             leise: true
@@ -239,7 +324,7 @@ Item {
                         }
                         Schrift {
                             anchors.right: parent.right
-                            anchors.rightMargin: wurzel.knopfBreite + 24
+                            anchors.rightMargin: wurzel.spalteCpu
                             anchors.verticalCenter: parent.verticalCenter
                             text: (modelData.cpu * 100).toLocaleString(Sprache.gebiet, "f", 1) + " %"
                             leise: true
@@ -250,5 +335,11 @@ Item {
                 }
             }
         }
+    }
+    D.Menue {
+        id: menue
+    }
+    Rueckfrage {
+        id: rueckfrage
     }
 }

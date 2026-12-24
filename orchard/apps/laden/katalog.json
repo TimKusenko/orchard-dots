@@ -1,0 +1,32 @@
+{
+  "kategorien": {
+    "Browser": { "symbol": "language", "de": "Browser", "en": "Browsers" },
+    "Büro": { "symbol": "description", "de": "Büro", "en": "Office" },
+    "Chat": { "symbol": "chat", "de": "Chat", "en": "Chat" },
+    "Code": { "symbol": "code", "de": "Programmieren", "en": "Development" },
+    "Grafik": { "symbol": "brush", "de": "Grafik", "en": "Graphics" },
+    "Medien": { "symbol": "movie", "de": "Medien", "en": "Media" },
+    "Werkzeuge": { "symbol": "handyman", "de": "Werkzeuge", "en": "Utilities" }
+  },
+  "apps": {
+    "firefox": { "de": "Freier Browser, schützt vor Verfolgung im Netz.", "en": "Free browser that blocks tracking." },
+    "chromium": { "de": "Schneller, schlichter Browser auf offener Grundlage.", "en": "Fast, plain browser on an open base." },
+    "chrome": { "de": "Browser mit Anmeldung und Abgleich über ein Google-Konto.", "en": "Browser that syncs with a Google account." },
+    "brave": { "de": "Browser, der Werbung und Verfolgung von sich aus sperrt.", "en": "Browser that blocks ads and trackers by default." },
+    "vscode-oss": { "de": "Code-Editor mit Erweiterungen, freie Fassung.", "en": "Code editor with extensions, open build." },
+    "vscode": { "de": "Code-Editor mit dem vollen Erweiterungs-Marktplatz.", "en": "Code editor with the full extension marketplace." },
+    "discord": { "de": "Sprach- und Textchat für Gruppen und Gemeinschaften.", "en": "Voice and text chat for groups and communities." },
+    "telegram": { "de": "Schneller Messenger mit Gruppen und Kanälen.", "en": "Fast messenger with groups and channels." },
+    "signal": { "de": "Messenger mit durchgehender Verschlüsselung.", "en": "Messenger with end-to-end encryption." },
+    "vlc": { "de": "Spielt fast jedes Video- und Audioformat ab.", "en": "Plays almost every video and audio format." },
+    "mpv": { "de": "Schlanker Videospieler für die Tastatur.", "en": "Lean video player driven by the keyboard." },
+    "spotify": { "de": "Musik und Podcasts streamen.", "en": "Stream music and podcasts." },
+    "obs": { "de": "Bildschirm aufnehmen und live übertragen.", "en": "Record the screen and stream live." },
+    "libreoffice": { "de": "Texte, Tabellen und Präsentationen, auch für Office-Dateien.", "en": "Documents, spreadsheets and slides, also for Office files." },
+    "obsidian": { "de": "Notizen in Markdown, miteinander verknüpft.", "en": "Linked notes in Markdown." },
+    "thunderbird": { "de": "E-Mail, Kalender und Adressbuch.", "en": "Email, calendar and contacts." },
+    "gimp": { "de": "Bilder bearbeiten und retuschieren.", "en": "Edit and retouch images." },
+    "inkscape": { "de": "Vektorgrafiken zeichnen, für Logos und Schaubilder.", "en": "Draw vector graphics for logos and diagrams." },
+    "keepassxc": { "de": "Passwörter sicher an einem Ort aufbewahren.", "en": "Keep passwords safe in one place." }
+  }
+}

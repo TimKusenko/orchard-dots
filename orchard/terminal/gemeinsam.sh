@@ -5,9 +5,15 @@
 # shellcheck disable=SC2034 # benutzt von .zshrc und bashrc
 _orchard_starship="${XDG_CONFIG_HOME:-$HOME/.config}/orchard/terminal/starship.toml"
 
-export LS_COLORS='di=1;34:ln=36:or=31:mi=31:ex=1;32:pi=33:so=35:bd=33:cd=33:su=1;31:sg=1;31:tw=1;34:ow=1;34:st=1;34:*.zip=31:*.tar=31:*.gz=31:*.xz=31:*.zst=31:*.7z=31:*.rar=31:*.png=35:*.jpg=35:*.jpeg=35:*.webp=35:*.svg=35:*.gif=35:*.mp4=35:*.mkv=35:*.webm=35:*.mp3=36:*.flac=36:*.ogg=36:*.opus=36:*.wav=36:*.pdf=33:*.md=33:*.txt=0'
+export LS_COLORS='di=1;38;5;17:ln=36:or=31:mi=31:ex=1;32:pi=33:so=35:bd=33:cd=33:su=1;31:sg=1;31:tw=1;38;5;17:ow=1;38;5;17:st=1;38;5;17:*.zip=31:*.tar=31:*.gz=31:*.xz=31:*.zst=31:*.7z=31:*.rar=31:*.png=35:*.jpg=35:*.jpeg=35:*.webp=35:*.svg=35:*.gif=35:*.mp4=35:*.mkv=35:*.webm=35:*.mp3=36:*.flac=36:*.ogg=36:*.opus=36:*.wav=36:*.pdf=33:*.md=33:*.txt=0'
 # eza: Rechte, Größe, Besitzer und Datum leise, der Name ist die Hauptsache.
 export EZA_COLORS='reset:ur=90:uw=90:ux=90:ue=90:gr=90:gw=90:gx=90:tr=90:tw=90:tx=90:xx=90:sn=37:sb=90:uu=90:un=33:gu=90:gn=33:da=90:hd=4;90:lp=36:ga=32:gm=33:gd=31:gv=34:gt=34'
+# Zeitangaben in der eigenen Sprache statt „2 minutes“ (gilt für eza und ls).
+if [ "${_orchard_wert[sprache]:-de}" = en ]; then
+  export TIME_STYLE='+%Y-%m-%d %H:%M'
+else
+  export TIME_STYLE='+%d.%m.%y %H:%M'
+fi
 export BAT_THEME="${BAT_THEME:-ansi}"
 export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:---height=50% --layout=reverse --border=rounded --info=inline-right --prompt='❯ ' --pointer='▌' --marker='● ' --scrollbar='│' --color=fg:-1,bg:-1,hl:17:bold,fg+:-1:bold,bg+:19,hl+:17:bold,gutter:-1,info:8,border:8,prompt:17,pointer:17,marker:2,spinner:17,header:8,scrollbar:8}"
 export FZF_CTRL_R_OPTS="${FZF_CTRL_R_OPTS:---no-preview}"
@@ -30,8 +36,8 @@ if command -v eza >/dev/null 2>&1; then
     done
     eza --icons=auto --group-directories-first "$@"
   }
-  alias ll='eza -l --icons=auto --group-directories-first --git --no-user --time-style=relative'
-  alias la='eza -la --icons=auto --group-directories-first --git --no-user --time-style=relative'
+  alias ll='eza -l --icons=auto --group-directories-first --git --no-user'
+  alias la='eza -la --icons=auto --group-directories-first --git --no-user'
   alias lt='eza --tree --level=2 --icons=auto --group-directories-first'
 else
   alias ls='ls --color=auto' ll='ls -lh --color=auto' la='ls -lAh --color=auto'

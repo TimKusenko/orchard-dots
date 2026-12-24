@@ -3,7 +3,8 @@ import QtQuick.Effects
 import qs.dienste
 import qs.bausteine
 
-// Ein Bild groß: zoomen (Rad, Geste, Doppelklick), ziehen, vor und zurück, Diashow, Bearbeiten.
+// Ein Bild groß auf deckendem Grund (dunkel schwarz, hell weiß): zoomen (Rad, Geste, Doppelklick), ziehen,
+// vor und zurück, Diashow, Bearbeiten, Rechtsklick. Die Bedienleiste blendet sich nach 2 s ohne Maus aus.
 // Bearbeitet wird nur die Vorschau; gespeichert wird immer eine Kopie.
 FocusScope {
     id: wurzel
@@ -19,9 +20,17 @@ FocusScope {
     property int drehen: 0
     property bool schneidet: false
     property rect schnitt: Qt.rect(0, 0, 1, 1)
-    property real hell: 0
+    property real hell: 0 // −1 … 1 im Regler, gespeichert als ±0,4
     property real kontrast: 0
-    readonly property bool veraendert: drehen !== 0 || hell !== 0 || kontrast !== 0 || schnitt !== Qt.rect(0, 0, 1, 1)
+    property real saettigung: 0
+    readonly property bool veraendert: drehen !== 0 || hell !== 0 || kontrast !== 0 || saettigung !== 0 || schnitt !== Qt.rect(0, 0, 1, 1)
+    // Bedienelemente ruhen nach 2 s ohne Mausbewegung, solange nichts bearbeitet wird.
+    property bool ruhig: false
+    readonly property real bedienung: ruhig && !bearbeitet ? 0 : 1
+    function wach() {
+        ruhig = false;
+        schlaf.restart();
+    }
     signal zu
 
     visible: stelle >= 0
@@ -42,6 +51,7 @@ FocusScope {
         drehen = 0;
         hell = 0;
         kontrast = 0;
+        saettigung = 0;
         schnitt = Qt.rect(0, 0, 1, 1);
         schneidet = false;
     }
@@ -65,11 +75,12 @@ FocusScope {
         bild.y = Math.max(-ry, Math.min(ry, bild.y));
     }
     function speichern() {
-        fotos.bearbeite({ pfad: e.p, drehen: drehen, schnitt: [schnitt.x, schnitt.y, schnitt.width, schnitt.height], hell: hell, kontrast: kontrast });
+        fotos.bearbeite({ pfad: e.p, drehen: drehen, schnitt: [schnitt.x, schnitt.y, schnitt.width, schnitt.height], hell: hell * 0.4, kontrast: kontrast * 0.4, saettigung: saettigung });
         bearbeitet = false;
     }
 
     Keys.onPressed: k => {
+        wach();
         k.accepted = true;
         if (k.key === Qt.Key_Escape) {
             if (diashow)
@@ -100,20 +111,35 @@ FocusScope {
             k.accepted = false;
     }
     Timer {
+        id: schlaf
+        interval: 2000
+        running: wurzel.visible
+        onTriggered: wurzel.ruhig = !leistenMaus.hovered && !kopfMaus.hovered && !wurzel.fotos.menueOffen
+    }
+    onVisibleChanged: if (visible)
+        wach()
+    // Nur echte Bewegung weckt: Qt meldet nach jedem neuen Bild das Überfahren erneut, an derselben Stelle.
+    property point _maus: Qt.point(-1, -1)
+    HoverHandler {
+        onPointChanged: {
+            const p = point.position;
+            if (Math.abs(p.x - wurzel._maus.x) + Math.abs(p.y - wurzel._maus.y) < 3)
+                return;
+            wurzel._maus = p;
+            wurzel.wach();
+        }
+    }
+    Timer {
         interval: 4000
         running: wurzel.diashow && wurzel.visible
         repeat: true
         onTriggered: wurzel.weiter(1)
     }
 
+    // Deckend: hinter dem Bild schimmert nichts durch.
     Rectangle {
         anchors.fill: parent
-        color: Qt.rgba(0.04, 0.04, 0.05, wurzel.diashow ? 1 : 0.96)
-        Behavior on color {
-            ColorAnimation {
-                duration: Bewegung.oeffnen
-            }
-        }
+        color: Optik.dunkel || wurzel.diashow ? Qt.rgba(0, 0, 0, 1) : Rahmen.inhalt
     }
 
     // Bühne
@@ -172,10 +198,11 @@ FocusScope {
                     retainWhileLoading: true
                     smooth: true
                     mipmap: true
-                    layer.enabled: wurzel.hell !== 0 || wurzel.kontrast !== 0
+                    layer.enabled: wurzel.hell !== 0 || wurzel.kontrast !== 0 || wurzel.saettigung !== 0
                     layer.effect: MultiEffect {
-                        brightness: wurzel.hell
-                        contrast: wurzel.kontrast
+                        brightness: wurzel.hell * 0.4
+                        contrast: wurzel.kontrast * 0.4
+                        saturation: wurzel.saettigung
                     }
                 }
                 Zuschnitt {
@@ -205,12 +232,12 @@ FocusScope {
                 anchors.horizontalCenter: parent.horizontalCenter
                 name: foto.status === Image.Error ? "broken_image" : "hourglass"
                 groesse: 64
-                color: "#c8c8d0"
+                color: Optik.leise
             }
             Schrift {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: foto.status === Image.Error ? Sprache.t("Dieses Bild lässt sich nicht zeigen.", "This image cannot be shown.") : Sprache.t("Wird vorbereitet …", "Preparing …")
-                color: "#c8c8d0"
+                color: Optik.leise
             }
         }
         // Rad und Geste zoomen, Ziehen verschiebt, Doppelklick wechselt zwischen passend und doppelt
@@ -242,6 +269,14 @@ FocusScope {
                 wurzel.grenzen()
         }
         TapHandler {
+            acceptedButtons: Qt.RightButton
+            enabled: !wurzel.schneidet && !wurzel.diashow
+            onTapped: p => {
+                const q = buehne.mapToItem(wurzel.fotos, p.position.x, p.position.y);
+                wurzel.fotos.zeigeMenue(wurzel.stelle, q.x, q.y, true);
+            }
+        }
+        TapHandler {
             enabled: !wurzel.schneidet
             onDoubleTapped: p => wurzel.zoomeUm(wurzel.zoom > 1 ? 1 / wurzel.zoom : 2, p.position.x, p.position.y)
             onTapped: if (wurzel.diashow)
@@ -252,25 +287,40 @@ FocusScope {
     // Kopf: Name und Datum
     Column {
         visible: !wurzel.diashow
+        opacity: wurzel.bedienung
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Bewegung.oeffnen
+            }
+        }
         x: 24
         y: 18
         width: parent.width - 120
+        HoverHandler {
+            id: kopfMaus
+        }
         Schrift {
             width: parent.width
             text: wurzel.e ? wurzel.e.p.slice(wurzel.e.p.lastIndexOf("/") + 1) : ""
-            color: "#f4f4f6"
+            color: Optik.text
             groesse: Optik.gross + 2
             font.weight: Font.DemiBold
             elide: Text.ElideMiddle
         }
         Schrift {
             text: wurzel.e ? new Date(wurzel.e.d * 1000).toLocaleString(Sprache.gebiet, Sprache.t("dddd, d. MMMM yyyy, HH:mm", "dddd, d MMMM yyyy, HH:mm")) + "  ·  " + (wurzel.stelle + 1) + " / " + wurzel.fotos.alle.length : ""
-            color: "#b0b0b8"
+            color: Optik.leise
             groesse: Optik.klein
         }
     }
     Knopf {
         visible: !wurzel.diashow
+        opacity: wurzel.bedienung
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Bewegung.oeffnen
+            }
+        }
         anchors.right: parent.right
         anchors.rightMargin: wurzel.bearbeitet ? seite.width + 36 : 18
         y: 16
@@ -289,9 +339,18 @@ FocusScope {
         width: knoepfe.implicitWidth + 16
         height: 50
         radius: 25
-        color: Qt.rgba(0.16, 0.16, 0.19, 0.86)
+        opacity: wurzel.bedienung
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Bewegung.oeffnen
+            }
+        }
+        color: Optik.dunkel ? Qt.tint(Rahmen.inhalt, Qt.rgba(1, 1, 1, 0.06)) : Rahmen.inhalt
         border.width: 1
-        border.color: Qt.rgba(1, 1, 1, 0.1)
+        border.color: Optik.linie
+        HoverHandler {
+            id: leistenMaus
+        }
         Row {
             id: knoepfe
             anchors.centerIn: parent
@@ -317,7 +376,7 @@ FocusScope {
                 width: 1
                 height: 24
                 anchors.verticalCenter: parent.verticalCenter
-                color: Qt.rgba(1, 1, 1, 0.15)
+                color: Optik.linie
             }
             Taste {
                 symbol: "zoom_in"
@@ -349,7 +408,7 @@ FocusScope {
                 width: 1
                 height: 24
                 anchors.verticalCenter: parent.verticalCenter
-                color: Qt.rgba(1, 1, 1, 0.15)
+                color: Optik.linie
             }
             Taste {
                 symbol: "delete"
@@ -369,7 +428,8 @@ FocusScope {
         width: 290
         height: parent.height - 24
         radius: Optik.kartenRundung + 4
-        color: Qt.rgba(0.16, 0.16, 0.19, 0.92)
+        border.width: 1
+        border.color: Optik.linie
         Column {
             x: 18
             y: 18
@@ -379,18 +439,16 @@ FocusScope {
                 text: Sprache.t("Bearbeiten", "Edit")
                 groesse: Optik.gross + 4
                 font.weight: Font.Bold
-                color: "#f4f4f6"
             }
             Schrift {
                 width: parent.width
                 text: Sprache.t("Gespeichert wird eine Kopie, das Original bleibt.", "A copy is saved, the original stays.")
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
-                color: "#b0b0b8"
+                leise: true
                 groesse: Optik.klein
             }
             component Titel: Schrift {
-                color: "#d8d8de"
                 font.weight: Font.DemiBold
                 groesse: Optik.klein + 1
             }
@@ -427,23 +485,33 @@ FocusScope {
                     }
                 }
             }
-            Titel {
-                text: Sprache.t("Helligkeit", "Brightness")
+            Item {
+                width: 1
+                height: 4
             }
-            Regler {
+            Mittelregler {
                 width: parent.width
-                symbol: "light_mode"
-                wert: wurzel.hell / 0.8 + 0.5
-                onBewegt: v => wurzel.hell = Math.abs(v - 0.5) < 0.02 ? 0 : (v - 0.5) * 0.8
+                titel: Sprache.t("Helligkeit", "Brightness")
+                wert: wurzel.hell
+                onBewegt: v => wurzel.hell = v
             }
-            Titel {
-                text: Sprache.t("Kontrast", "Contrast")
-            }
-            Regler {
+            Mittelregler {
                 width: parent.width
-                symbol: "contrast"
-                wert: wurzel.kontrast / 0.8 + 0.5
-                onBewegt: v => wurzel.kontrast = Math.abs(v - 0.5) < 0.02 ? 0 : (v - 0.5) * 0.8
+                titel: Sprache.t("Kontrast", "Contrast")
+                wert: wurzel.kontrast
+                onBewegt: v => wurzel.kontrast = v
+            }
+            Mittelregler {
+                width: parent.width
+                titel: Sprache.t("Sättigung", "Saturation")
+                wert: wurzel.saettigung
+                onBewegt: v => wurzel.saettigung = v
+            }
+            Knopf {
+                symbol: "filter_b_and_w"
+                text: Sprache.t("Schwarzweiß", "Black and white")
+                aktiv: wurzel.saettigung === -1
+                onGedrueckt: wurzel.saettigung = wurzel.saettigung === -1 ? 0 : -1
             }
         }
         Column {
