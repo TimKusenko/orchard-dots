@@ -22,7 +22,7 @@ Singleton {
     }).filter(s => s !== null)
     readonly property var _alle: [
         { id: "aussehen", symbol: "palette", de: "Aussehen", en: "Appearance", gruppe: "optik", punkte: [
-            { w: "optik.modus", art: "wahl", de: "Modus", en: "Mode", werte: [["dunkel", "Dunkel", "Dark"], ["hell", "Hell", "Light"]] },
+            { w: "optik.modus", art: "wahl", de: "Modus", en: "Mode", hde: "Automatisch: hell zwischen Sonnenauf- und -untergang am Wetter-Ort, ohne Wetter von 7 bis 19 Uhr.", hen: "Automatic: light between sunrise and sunset at the weather location, without weather from 7 am to 7 pm.", werte: [["dunkel", "Dunkel", "Dark"], ["hell", "Hell", "Light"], ["automatisch", "Automatisch", "Automatic"]] },
             { w: "optik.akzent", art: "wahl", de: "Akzentfarbe", en: "Accent colour", werte: [["auto", "Aus dem Bild", "From the wallpaper"], ["fest", "Fest", "Fixed"]] },
             { w: "optik.akzentFarbe", art: "farbe", de: "Feste Farbe", en: "Fixed colour", wenn: ["optik.akzent", "fest"] },
             { w: "optik.rundung", art: "regler", de: "Rundung", en: "Roundness", von: 0, bis: 48, schritt: 1, einheit: "px" },
