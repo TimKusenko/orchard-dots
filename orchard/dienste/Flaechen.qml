@@ -21,7 +21,7 @@ Singleton {
     readonly property int leistePlatz: !Einstellungen.wert("leiste.an", true) ? 0 : leisteHoehe + (Einstellungen.wert("leiste.form", "voll") === "voll" ? 0 : Einstellungen.wert("leiste.abstand", 8))
     readonly property int obenBelegt: Einstellungen.wert("leiste.lage", "oben") === "oben" ? leistePlatz : 0
     readonly property int untenBelegt: Einstellungen.wert("leiste.lage", "oben") === "unten" ? leistePlatz : 0
-    readonly property var bekannt: ["suche", "schnellzugriff", "bilder", "einstellungen", "ausschalten", "uebersicht", "programme", "randlinks", "randrechts", "assistent"]
+    readonly property var bekannt: ["suche", "schnellzugriff", "bilder", "einstellungen", "ausschalten", "uebersicht", "programme", "randlinks", "randrechts", "assistent", "mitteilungen"]
 
     function an(name) {
         return ["suche", "schnellzugriff", "uebersicht", "programme", "assistent"].indexOf(name) < 0 || Einstellungen.wert(name + ".an", true);

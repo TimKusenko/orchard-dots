@@ -20,6 +20,7 @@ PanelWindow {
     property real obenFrei: Flaechen.obenBelegt + abstand
     property bool schleier: false
     property bool haelt: false // z. B. während jemand tippt: nicht von allein schließen
+    property real einfahrt: 0 // > 0: schwebende Fläche fährt so viele Pixel seitlich herein statt von oben
     default property alias inhalt: halter.data
     readonly property bool offen: Flaechen.offen === name
     readonly property bool perMaus: offen && Flaechen.perMaus
@@ -106,7 +107,8 @@ PanelWindow {
         scale: fenster.haengt ? 1 : 0.94 + 0.06 * fenster.auf
         transformOrigin: fenster.lage === "rechts" ? Item.TopRight : fenster.lage === "links" ? Item.TopLeft : fenster.lage === "oben" ? Item.Top : fenster.lage === "unten" ? Item.Bottom : Item.Center
         transform: Translate {
-            y: fenster.lage === "mitte" || fenster.haengt ? 0 : (fenster.lage === "unten" ? 14 : -14) * (1 - fenster.auf)
+            x: fenster.haengt ? 0 : (fenster.lage === "links" ? -1 : 1) * fenster.einfahrt * (1 - fenster.auf)
+            y: fenster.lage === "mitte" || fenster.haengt || fenster.einfahrt > 0 ? 0 : (fenster.lage === "unten" ? 14 : -14) * (1 - fenster.auf)
         }
         Keys.onEscapePressed: Flaechen.schliesse()
 
