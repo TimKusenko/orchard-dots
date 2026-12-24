@@ -135,13 +135,20 @@ Scope {
     readonly property var rahmen: ["systemd", "Hyprland", "sway", "qs", "quickshell", "kitty", "foot", "alacritty", "wezterm-gui", "bash", "zsh", "fish", "sh", "dash", "login", "greetd", "sudo", "su", "tmux: server", "dbus-broker", "dbus-daemon", "uwsm", "orchard-start", "orchard-app", "setsid"]
     Process {
         id: laeufer
-        command: ["sh", "-c", "find /proc -maxdepth 1 -name '[0-9]*' -user \"$(id -u)\" -printf '%f '; echo; head -n1 /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; echo ===; grep -s '^RssAnon' /proc/[0-9]*/status"]
+        command: ["sh", "-c", "find /proc -maxdepth 1 -name '[0-9]*' -user \"$(id -u)\" -printf '%f '; echo; head -n1 /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; echo ===; grep -s '^RssAnon' /proc/[0-9]*/status; echo ===; for p in $(pgrep -u \"$(id -u)\" -x qs); do printf '%s ' \"$p\"; tr '\\0' ' ' <\"/proc/$p/cmdline\"; echo; done 2>/dev/null"]
         stdout: StdioCollector {
             onStreamFinished: wurzel._werte(text)
         }
     }
     function _werte(text) {
-        const [oben, unten] = text.split("\n===\n");
+        const [oben, unten, qs] = text.split("\n===\n");
+        // Orchard-Programme laufen alle als „qs -p …/musik.qml“: Name aus der Datei, wie ihr Menüeintrag.
+        const programm = {};
+        for (const r of (qs || "").split("\n")) {
+            const m = /^(\d+) .*-p \S*\/([a-z]+)\.qml/.exec(r);
+            if (m && m[2] !== "shell")
+                programm[m[1]] = "orchard-" + m[2];
+        }
         const z = oben.split("\n");
         if (z.length < 3)
             return;
@@ -163,7 +170,7 @@ Scope {
                 continue; // Kernel
             const s = pid + ":" + f[19], t = Number(f[11]) + Number(f[12]);
             jetzt[s] = t;
-            p[pid] = { pid: Number(pid), start: f[19], name: z[i].slice(a + 1, b), eltern: f[1], cpu: v ? Math.max(0, t - (v.t[s] ?? t)) / Math.max(1, alle - v.alle) : 0, ram: ram[pid] ?? 0, mein: eigene.has(pid) };
+            p[pid] = { pid: Number(pid), start: f[19], name: programm[pid] ?? z[i].slice(a + 1, b), app: programm[pid] !== undefined, eltern: f[1], cpu: v ? Math.max(0, t - (v.t[s] ?? t)) / Math.max(1, alle - v.alle) : 0, ram: ram[pid] ?? 0, mein: eigene.has(pid) };
         }
         _ticks = { alle: alle, t: jetzt };
         if (!v)
@@ -181,15 +188,15 @@ Scope {
                 w = e;
             }
             const schluessel = w.name;
-            g[schluessel] = g[schluessel] ?? { schluessel: schluessel, name: w.name, cpu: 0, ram: 0, prozesse: [] };
+            g[schluessel] = g[schluessel] ?? { schluessel: schluessel, name: w.name, app: w.app, cpu: 0, ram: 0, prozesse: [] };
             g[schluessel].cpu += x.cpu;
             g[schluessel].ram += x.ram;
-            g[schluessel].prozesse.push({ pid: x.pid, start: x.start, name: x.name, cpu: x.cpu, ram: x.ram, eigen: System.unantastbar.indexOf(x.name) < 0 });
+            g[schluessel].prozesse.push({ pid: x.pid, start: x.start, name: x.name, cpu: x.cpu, ram: x.ram, eigen: x.app || System.unantastbar.indexOf(x.name) < 0 });
         }
         const l = Object.values(g);
         for (const x of l) {
             x.prozesse.sort((a, b) => b.cpu - a.cpu || b.ram - a.ram);
-            x.eigen = System.unantastbar.indexOf(x.name) < 0 && ["sway", "systemd", "login", "greetd", "sudo", "su"].indexOf(x.name) < 0;
+            x.eigen = x.app || System.unantastbar.indexOf(x.name) < 0 && ["sway", "systemd", "login", "greetd", "sudo", "su"].indexOf(x.name) < 0;
         }
         gruppen = l;
     }
