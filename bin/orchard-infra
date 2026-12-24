@@ -1114,7 +1114,7 @@ def b_aktion(kennung, was, ja=""):
         pruefe_url(url)
         starte_los(["xdg-open", url])
     elif was == "terminal":
-        starte_los(["kitty", "ssh", "--", pruefe_host(g["host"])])
+        starte_los(terminal(["ssh", "--", pruefe_host(g["host"])], g["name"]))
     elif was == "wecken":
         ziele = [("255.255.255.255", 9)] + [(i["broadcast"], 9) for i in schnittstellen() if i.get("broadcast")]
         wecke(g["mac"], ziele)
@@ -1361,7 +1361,46 @@ def b_latenz():
 
 # ---------- Netzordner ----------
 
-ORDNERARTEN = {"smb": 445, "sftp": 22, "webdav": 443}
+ORDNERARTEN = {"smb": 445, "sftp": 22, "webdav": 443, "nfs": 2049}
+
+
+def gio_adresse(o):
+    host = f"[{o['host']}]" if ":" in o["host"] else o["host"]
+    return f"nfs://{host}/{quote(o['pfad'])}"
+
+
+def gio_ort(o):
+    """NFS hängt gio (gvfs) ohne root ein. Liefert den lokalen Pfad unter $XDG_RUNTIME_DIR/gvfs."""
+    url = gio_adresse(o)
+    try:
+        code, _, fehl = lauf(["gio", "mount", "--", url], frist=25)
+    except Fehler as f:
+        if f.art == "fehlt":
+            raise Fehler("Dafür fehlt gio. Installieren: sudo pacman -S glib2 gvfs gvfs-nfs", "This needs gio. Install it: sudo pacman -S glib2 gvfs gvfs-nfs", "fest")
+        raise
+    t = fehl.lower()
+    if code is None:
+        raise Fehler("Keine Antwort in der erlaubten Zeit.", "No answer in time.")
+    if code != 0 and "already mounted" not in t:
+        if "not supported" in t:
+            raise Fehler("Für NFS fehlt gvfs-nfs. Installieren: sudo pacman -S gvfs-nfs", "NFS needs gvfs-nfs. Install it: sudo pacman -S gvfs-nfs", "fest")
+        if any(x in t for x in ("permission", "denied", "not permitted")):
+            raise Fehler("Der Netzspeicher lässt diesen Rechner nicht zu. Steht er in der Freigabe (exports)?", "The storage does not let this computer in. Is it listed in the export?", "fest")
+        if any(x in t for x in ("no such", "not found", "doesn't exist", "does not exist")):
+            raise Fehler("Diesen Ordner gibt es auf dem Netzspeicher nicht.", "This folder does not exist on the storage.", "fest")
+        raise Fehler("Der Netzspeicher antwortet nicht richtig.", "The storage does not answer properly.")
+    _, text, _ = lauf(["gio", "info", "--", url], frist=10)
+    for z in text.splitlines():
+        k, _, w = z.partition(":")
+        w = w.strip()
+        if k.strip() == "local path" and w.startswith(LAUFZEIT + "/gvfs/") and "/../" not in w + "/":
+            return w
+    raise Fehler("gio liefert keinen Ordner. Fehlt gvfs? Installieren: sudo pacman -S gvfs gvfs-nfs", "gio gives no folder. Is gvfs missing? Install it: sudo pacman -S gvfs gvfs-nfs", "fest")
+
+
+def gio_aus(o):
+    with contextlib.suppress(Fehler):
+        lauf(["gio", "mount", "-u", "--", gio_adresse(o)], frist=10)
 
 
 def ordner_liste():
@@ -1403,6 +1442,9 @@ def hostschluessel(o):
 
 def rclone_umwelt(o, passwort=None):
     """Zugangsdaten für rclone nur über die Umgebung, das Passwort verschleiert."""
+    if o["art"] == "nfs":
+        # Eingehängt hat gio; rclone liest und kopiert dort wie in einem lokalen Ordner.
+        return {"RCLONE_CONFIG": "/dev/null", "RCLONE_CONFIG_NETZ_TYPE": "alias", "RCLONE_CONFIG_NETZ_REMOTE": gio_ort(o)}
     u = {"RCLONE_CONFIG": "/dev/null", "RCLONE_CONFIG_NETZ_TYPE": o["art"]}
     setze = lambda k, w: u.__setitem__("RCLONE_CONFIG_NETZ_" + k, str(w))
     if o["art"] == "webdav":
@@ -1497,7 +1539,8 @@ def rclone_liste(o, pfad, umwelt, nur_ordner=False):
 
 
 def quelle(o, unter=""):
-    return "/".join(x for x in (o.get("pfad", ""), unter) if x)
+    # Bei NFS ist der eingehängte Ordner schon die Freigabe.
+    return "/".join(x for x in ("" if o["art"] == "nfs" else o.get("pfad", ""), unter) if x)
 
 
 def puffer(o):
@@ -1520,7 +1563,10 @@ def offen_im_puffer(o, seit=0):
 
 
 def eingehaengt(pfad):
-    """Aus der Liste des Kernels, ohne den Ordner anzufassen: Ein toter Netzordner würde sonst blockieren."""
+    """Aus der Liste des Kernels, ohne den Ordner anzufassen: Ein toter Netzordner würde sonst blockieren.
+    NFS über gio ist ein Verweis in den gvfs-Ordner."""
+    if os.path.islink(pfad):
+        return os.readlink(pfad).startswith(LAUFZEIT + "/gvfs/")
     pfad = os.path.join(os.path.realpath(os.path.dirname(pfad)), os.path.basename(pfad))
     try:
         with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
@@ -1585,6 +1631,9 @@ def ordner_aus_eingabe(o, alte):
             neu["port"] = int(port)
     if art == "smb" and not neu["pfad"]:
         raise Fehler("Bitte die Freigabe eintragen, zum Beispiel „daten“.", "Please enter the share, for example “data”.")
+    if art == "nfs":
+        if not neu["pfad"]:
+            raise Fehler("Bitte den Pfad der Freigabe eintragen, zum Beispiel „srv/daten“.", "Please enter the path of the export, for example “srv/data”.")
     neu["benutzer"] = sauber(o.get("benutzer") or "", 100)
     unter = sorted({pruefe_pfad(p) for p in o.get("offline") or [] if pruefe_pfad(p)})
     # Liegt ein Ordner in einem anderen, reicht der äußere.
@@ -1664,7 +1713,7 @@ def b_ordner_schalte(kennung, an):
     o = ein_ordner(kennung)
     dienst = f"orchard-netzordner@{o['id']}.service"
     if an == "1":
-        for p, paket in (("rclone", "rclone"), ("fusermount3", "fuse3")):
+        for p, paket in (("rclone", "rclone"), ("gio", "glib2 gvfs gvfs-nfs") if o["art"] == "nfs" else ("fusermount3", "fuse3")):
             if not shutil.which(p):
                 raise Fehler(f"Dafür fehlt das Programm {p}. Installieren: sudo pacman -S {paket}", f"This needs the program {p}. Install it: sudo pacman -S {paket}")
         merke_zustand(o["id"], "wartet")
@@ -1678,6 +1727,10 @@ def b_ordner_schalte(kennung, an):
 
 def loese(pfad):
     """Aushängen, ohne auf den Netzspeicher zu warten, und den leeren Ordner wegräumen."""
+    if os.path.islink(pfad):
+        with contextlib.suppress(OSError):
+            os.unlink(pfad)
+        return
     if eingehaengt(pfad):
         try:
             lauf(["fusermount3", "-u", "-z", "--", pfad], frist=8)
@@ -1712,6 +1765,10 @@ def b_ordner_laufen(kennung):
             rclone_liste(o, quelle(o), umwelt)  # klärt Anmeldung und Pfad vor dem Einhängen
             loese(pfad)
             os.makedirs(NETZ, mode=0o700, exist_ok=True)
+            if o["art"] == "nfs":
+                nfs_halten(o, pfad, umwelt["RCLONE_CONFIG_NETZ_REMOTE"], ende)
+                warten = 15
+                continue
             os.makedirs(pfad, mode=0o700, exist_ok=True)
             if not eingehaengt(pfad) and os.listdir(pfad):
                 raise Fehler(f"In {pfad} liegen schon eigene Dateien. Bitte erst woanders hinlegen.", f"There are already files of yours in {pfad}. Please move them first.", "fest")
@@ -1753,6 +1810,8 @@ def b_ordner_laufen(kennung):
             ende.wait(60)
         finally:
             loese(pfad)
+            if o["art"] == "nfs":
+                gio_aus(o)
             if kind is not None and kind.poll() is None:
                 kind.terminate()
                 try:
@@ -1764,6 +1823,25 @@ def b_ordner_laufen(kennung):
     if kopie is not None and kopie.poll() is None:
         kopie.terminate()
     merke_zustand(o["id"], "")
+
+
+def nfs_halten(o, pfad, ort, ende):
+    """NFS: ~/Netz/<Name> zeigt auf den gvfs-Ordner, solange der Netzspeicher antwortet."""
+    if os.path.isdir(pfad) and not os.path.islink(pfad):
+        if os.listdir(pfad):
+            raise Fehler(f"In {pfad} liegen schon eigene Dateien. Bitte erst woanders hinlegen.", f"There are already files of yours in {pfad}. Please move them first.", "fest")
+        os.rmdir(pfad)
+    os.symlink(ort, pfad)
+    merke_zustand(o["id"], "verbunden")
+    kopie, fehlt = None, 0
+    while fehlt < 2:
+        if kopie is None or kopie.poll() is not None:
+            kopie = starte_kopie(o) or kopie
+        if ende.wait(5 if fehlt else 20):
+            break
+        fehlt = 0 if da(o) else fehlt + 1
+    if kopie is not None and kopie.poll() is None:
+        kopie.terminate()
 
 
 def starte_kopie(o):
@@ -2045,6 +2123,113 @@ def b_fern_laufen(adresse, minuten, steuern):
     melde("Fernzugriff ist aus" if de else "Remote access is off", "")
 
 
+# ---------- SSH-Verbindungen aus ~/.ssh/config ----------
+
+SSH_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@:+-]{0,99}")
+TERMINALS = (("kitty", lambda b, t: ["kitty", "--title", t, *b]), ("foot", lambda b, t: ["foot", "--title", t, *b]),
+             ("alacritty", lambda b, t: ["alacritty", "--title", t, "-e", *b]), ("ghostty", lambda b, t: ["ghostty", "-e", *b]))
+
+
+def terminal(befehl, titel="Orchard"):
+    """Befehl in einem Terminal: kitty zuerst, sonst ein anderes vorhandenes."""
+    for name, mach in TERMINALS:
+        if shutil.which(name):
+            return mach(befehl, titel)
+    raise Fehler("Kein Terminal gefunden. Installieren: sudo pacman -S kitty", "No terminal found. Install it: sudo pacman -S kitty")
+
+
+def ssh_konfig(pfad, tiefe=0, gesehen=None):
+    """Einträge aus der ssh-Konfiguration ohne Muster (*, ?, !). Include bis Tiefe 4; Match-Blöcke zählen nicht.
+    Nur gelesen, nie verändert. Wie bei ssh gilt der erste Wert."""
+    import glob
+    gesehen = set() if gesehen is None else gesehen
+    echt = os.path.realpath(pfad)
+    if tiefe > 4 or echt in gesehen:
+        return []
+    gesehen.add(echt)
+    try:
+        with open(pfad, encoding="utf-8", errors="replace") as f:
+            zeilen = f.read(262144).splitlines()
+    except OSError:
+        return []
+    l, jetzt = [], []
+    for z in zeilen:
+        m = re.match(r"\s*([A-Za-z]+)\s*(?:=\s*|\s+)(.*?)\s*$", z)
+        if not m or z.lstrip().startswith("#"):
+            continue
+        k, w = m[1].lower(), m[2]
+        if k == "host":
+            jetzt = [{"name": n} for n in (x.strip('"') for x in w.split()) if not any(c in n for c in "*?!") and SSH_NAME.fullmatch(n)]
+            l += jetzt
+        elif k == "match":
+            jetzt = []
+        elif k == "include":
+            for teil in w.split():
+                teil = os.path.expanduser(teil.strip('"'))
+                for p in sorted(glob.glob(teil if os.path.isabs(teil) else HEIM + "/.ssh/" + teil)):
+                    l += ssh_konfig(p, tiefe + 1, gesehen)
+        elif k in ("hostname", "user", "port", "proxyjump", "proxycommand"):
+            for e in jetzt:
+                e.setdefault(k, sauber(w.strip('"'), 200))
+    return l
+
+
+def ssh_ziele():
+    alle = {}
+    for e in ssh_konfig(HEIM + "/.ssh/config"):
+        a = alle.setdefault(e["name"], {})
+        for k, w in e.items():
+            a.setdefault(k, w)
+    return list(alle.values())[:200]
+
+
+def aufbau(host, port, frist=2.5):
+    """Dauer des Verbindungsaufbaus in ms oder None. Angemeldet wird nicht."""
+    try:
+        anfang = time.monotonic()
+        socket.create_connection((host, port), timeout=frist).close()
+        return round((time.monotonic() - anfang) * 1000, 1)
+    except (OSError, ValueError, UnicodeError):
+        return None
+
+
+def b_ssh_ziele(*arg):
+    """Verbindungen aus ~/.ssh/config als Karten. Mit --pruefe: Antwortet der ssh-Port? (Nur ein Verbindungsaufbau.)"""
+    ueberwacht = {g.get("host"): g["id"] for g in geraete() if g["art"] == "ssh"}
+    l = []
+    for e in ssh_ziele():
+        port = str(e.get("port", "22"))
+        l.append({"name": e["name"], "adresse": e.get("hostname") or e["name"], "benutzer": e.get("user", ""),
+                  "port": int(port) if port.isdigit() and 0 < int(port) < 65536 else 22,
+                  "sprung": bool(e.get("proxyjump") or e.get("proxycommand")), "geraet": ueberwacht.get(e["name"], ""), "da": None, "ms": None})
+    if "--pruefe" in arg:
+        messbar = [x for x in l[:64] if not x["sprung"] and "%" not in x["adresse"]]
+
+        def miss(x):
+            x["ms"] = aufbau(x["adresse"], x["port"])
+            x["da"] = x["ms"] is not None
+
+        faeden = [threading.Thread(target=miss, args=(x,), daemon=True) for x in messbar]
+        for t in faeden:
+            t.start()
+        ende = time.monotonic() + 4
+        for t in faeden:
+            t.join(max(0, ende - time.monotonic()))
+        for x in messbar:
+            if x["da"] is None:
+                x["da"] = False
+    for x in l:
+        aus(dict(x))
+
+
+def b_ssh_verbinde(name):
+    """Öffnet ein Terminal mit „ssh name“. Nur Namen, die in der eigenen Konfiguration stehen."""
+    if not any(e["name"] == name for e in ssh_ziele()):
+        raise Fehler("Diese Verbindung steht nicht in deiner ssh-Konfiguration.", "This connection is not in your ssh configuration.")
+    starte_los(terminal(["ssh", "--", name], name))
+    aus({"verbinde": name})
+
+
 # ---------- Aufruf ----------
 
 BEFEHLE = {
@@ -2054,6 +2239,7 @@ BEFEHLE = {
     "ordner": b_ordner, "ordner-speichere": b_ordner_speichere, "ordner-loesche": b_ordner_loesche, "ordner-pruefe": b_ordner_pruefe,
     "ordner-inhalt": b_ordner_inhalt, "ordner-schalte": b_ordner_schalte, "ordner-laufen": b_ordner_laufen, "offline": b_offline,
     "fern": b_fern, "fern-passwort": b_fern_passwort, "fern-an": b_fern_an, "fern-aus": b_fern_aus, "fern-laufen": b_fern_laufen,
+    "ssh-ziele": b_ssh_ziele, "ssh-verbinde": b_ssh_verbinde,
 }
 
 

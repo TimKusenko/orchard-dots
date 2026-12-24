@@ -41,6 +41,13 @@ case $ziel in
 esac''',
     "systemctl": 'echo "$*" >>"$HOME/systemctl"; case "$*" in *is-enabled*) grep -qs "enable $3" "$HOME/systemctl" && echo enabled;; *is-active*) [ -e "$HOME/fern-aktiv" ] && echo active;; esac; true',
     "systemd-run": 'printf "%s\\n" "$*" >>"$HOME/systemd-run"; mkdir -p "$XDG_RUNTIME_DIR/orchard-fernzugriff"; echo "{\\"adresse\\":\\"x\\"}" >"$XDG_RUNTIME_DIR/orchard-fernzugriff/stand.json"; touch "$HOME/fern-aktiv"',
+    # gio hängt „nfs://host/x" als Verweis auf $HOME/nas/x ein.
+    "gio": '''echo "$*" >>"$HOME/gio"
+case $1 in
+  mount) [ "$2" = -u ] && { rm -f "$XDG_RUNTIME_DIR/gvfs/nfs"; exit 0; }; [ -e "$HOME/gio-verweigert" ] && { echo "mount: permission denied" >&2; exit 2; }
+    mkdir -p "$XDG_RUNTIME_DIR/gvfs"; ln -sfn "$HOME/nas/${3##*/}" "$XDG_RUNTIME_DIR/gvfs/nfs" ;;
+  info) echo "display name: x"; echo "local path: $XDG_RUNTIME_DIR/gvfs/nfs" ;;
+esac''',
     "wayvnc": "exit 0", "fusermount3": "exit 0", "kitty": 'echo "$*" >>"$HOME/kitty"', "xdg-open": 'echo "$*" >>"$HOME/geoeffnet"',
     "ip": '''case "$*" in
   *addr*) cat "$HOME/ip-addr" ;;
@@ -51,10 +58,10 @@ esac''',
     "ss": 'case "$2$3" in *l*) cat "$HOME/ss-ports";; *) cat "$HOME/ss-verbindungen";; esac',
     # rclone über lokale Ordner: „netz:pfad“ liegt unter $HOME/nas. Schreibt Argumente und prüft das Passwort in der Umgebung.
     "rclone": '''echo "$*" >>"$HOME/rclone"
-w() { echo "$1" | sed "s|^netz:|$HOME/nas/|"; }
+w() { if [ "${RCLONE_CONFIG_NETZ_TYPE:-}" = alias ]; then echo "$1" | sed "s|^netz:|$RCLONE_CONFIG_NETZ_REMOTE/|"; else echo "$1" | sed "s|^netz:|$HOME/nas/|"; fi; }
 case $1 in
   obscure) sed "s/^/VERSCHLEIERT-/" | tr a-z n-za-m ;;
-  lsf) [ -z "${RCLONE_CONFIG_NETZ_PASS:-}" ] && { echo "couldn't connect: logon failure" >&2; exit 1; }
+  lsf) [ "${RCLONE_CONFIG_NETZ_TYPE:-}" != alias ] && [ -z "${RCLONE_CONFIG_NETZ_PASS:-}" ] && { echo "couldn't connect: logon failure" >&2; exit 1; }
     for x; do :; done; d=$(w "$x"); [ -d "$d" ] || { echo "directory not found" >&2; exit 3; }; ls "$d" ;;
   sync) echo "$*" >>"$HOME/sync"
     q=$(w "$2"); z="$3"; weg=""; max=0; while [ $# -gt 0 ]; do case $1 in --backup-dir) weg="$2";; --max-delete) max=$2;; --dry-run) probe=1;; esac; shift; done
@@ -460,7 +467,7 @@ class Waechter(Fall):
             if self.lies("kitty") and self.lies("geoeffnet"):
                 break
             time.sleep(0.1)
-        self.assertEqual((self.lies("kitty"), self.lies("geoeffnet")), ("ssh -- srv\n", "https://a.example.com\n"))
+        self.assertEqual((self.lies("kitty"), self.lies("geoeffnet")), ("--title a ssh -- srv\n", "https://a.example.com\n"))
         self.schlecht("aktion", self.neu("ping", "b", host="b"), "neustart", "--ja")
 
     def test_weckpaket(self):
@@ -615,6 +622,36 @@ class Ordner(Fall):
         self.assertEqual(p.returncode, 78)
         self.assertIn("Anmeldung", self.lies(f".local/state/orchard/netzordner/{k}.json"))
 
+    def test_nfs_ueber_gio(self):
+        k = self.ordner(art="nfs", name="Archiv", benutzer="", geheim="")
+        self.assertEqual(self.gut("ordner-inhalt", k), [{"name": "Bilder", "pfad": "Bilder"}])
+        self.assertIn("mount -- nfs://127.0.0.1/daten", self.lies("gio"))
+        self.lege("nas/daten/Bilder/a.jpg", "x")
+        self.gut("offline", k)
+        self.assertEqual(self.lies("Netz-Offline/Archiv/Bilder/a.jpg"), "x")
+        self.gut("ordner-schalte", k, "1")
+        pfad = self.heim + "/Netz/Archiv"
+        p = subprocess.Popen([sys.executable, PROGRAMM, "ordner-laufen", k], env=self.umwelt, stdout=subprocess.DEVNULL)
+        for _ in range(50):
+            if os.path.islink(pfad):
+                break
+            time.sleep(0.1)
+        self.assertEqual(os.readlink(pfad), self.heim + "/lauf/gvfs/nfs")
+        self.assertEqual(self.lies("Netz/Archiv/Bilder/a.jpg"), "x")
+        self.assertTrue(self.gut("ordner")[0]["eingehaengt"])
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(5), 0)
+        self.assertFalse(os.path.lexists(pfad))
+        self.assertIn("mount -u -- nfs://127.0.0.1/daten", self.lies("gio"))
+        self.schlecht("ordner-speichere", ein={"art": "nfs", "name": "x", "host": "127.0.0.1", "pfad": ""})
+
+    def test_nfs_verweigert_wird_nicht_wiederholt(self):
+        k = self.ordner(art="nfs", name="Archiv", benutzer="", geheim="")
+        self.lege("gio-verweigert", "")
+        p = subprocess.run([sys.executable, PROGRAMM, "ordner-laufen", k], env=self.umwelt, capture_output=True, timeout=15)
+        self.assertEqual(p.returncode, 78)
+        self.assertIn("exports", self.lies(f".local/state/orchard/netzordner/{k}.json"))
+
 
 class Fern(Fall):
     def test_adressen_und_rueckfrage(self):
@@ -637,6 +674,49 @@ class Fern(Fall):
         self.assertIn("ausschalten", self.schlecht("fern-passwort", "--neu"))
         os.unlink(self.heim + "/fern-aktiv")
         self.assertNotEqual(self.gut("fern-passwort", "--neu")[0]["passwort"], passwort)
+
+    def test_ssh_ziele_aus_der_konfiguration(self):
+        offen = socket.create_server(("127.0.0.1", 0))
+        port = offen.getsockname()[1]
+        zu = socket.create_server(("127.0.0.1", 0))
+        tot = zu.getsockname()[1]
+        zu.close()
+        self.lege(".ssh/config", f"""# Kommentar
+Host *
+  User alle
+Host server nas-? !boese
+  HostName 127.0.0.1
+  Port {port}
+  User ich
+Host weg
+  HostName 127.0.0.1
+  Port={tot}
+Match host irgendwas
+  User nein
+Include conf.d/*
+Host server
+  User zweiter
+""")
+        self.lege(".ssh/conf.d/sprung", "Host hinten\n  ProxyJump server\nHost -boese\n")
+        self.neu("ssh", "Server", host="server")
+        l = {x["name"]: x for x in self.gut("ssh-ziele", "--pruefe")}
+        offen.close()
+        self.assertEqual(sorted(l), ["hinten", "server", "weg"])
+        self.assertEqual((l["server"]["benutzer"], l["server"]["port"], l["server"]["da"], l["server"]["geraet"]), ("ich", port, True, "server"))
+        self.assertEqual((l["weg"]["da"], l["weg"]["benutzer"]), (False, ""))
+        self.assertEqual((l["hinten"]["sprung"], l["hinten"]["da"]), (True, None))
+        self.assertEqual([x["da"] for x in self.gut("ssh-ziele")], [None, None, None])
+        self.gut("ssh-verbinde", "weg")
+        for _ in range(50):
+            if self.lies("kitty"):
+                break
+            time.sleep(0.1)
+        self.assertEqual(self.lies("kitty"), "--title weg ssh -- weg\n")
+        for n in ("fremd", "-oProxyCommand=x", "nas-?"):
+            self.assertIn("Konfiguration", self.schlecht("ssh-verbinde", n))
+
+    def test_ssh_ohne_konfiguration(self):
+        self.assertEqual(self.gut("ssh-ziele"), [])
 
 
 if __name__ == "__main__":
