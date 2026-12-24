@@ -5,18 +5,28 @@ import qs.bausteine
 Item {
     id: wurzel
 
-    Symbol {
-        x: 13
-        y: 12
-        name: "sticky_note_2"
-        groesse: 17
-        color: Optik.leise
+    // Kopf wie bei den anderen Karten, darunter das Schreibfeld über die ganze Breite.
+    Row {
+        x: 14
+        y: 11
+        spacing: 7
+        Symbol {
+            anchors.verticalCenter: parent.verticalCenter
+            name: "sticky_note_2"
+            groesse: 16
+            color: Optik.akzent
+        }
+        Schrift {
+            anchors.verticalCenter: parent.verticalCenter
+            text: Sprache.t("Notizen", "Notes")
+            font.weight: Font.DemiBold
+        }
     }
     Flickable {
         id: rolle
         anchors.fill: parent
-        anchors.margins: 12
-        anchors.leftMargin: 38
+        anchors.margins: 14
+        anchors.topMargin: 38
         contentHeight: Math.max(height, feld.implicitHeight)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -51,7 +61,7 @@ Item {
             }
             Schrift {
                 visible: feld.text === ""
-                text: Sprache.t("Notiz schreiben …", "Write a note …")
+                text: Sprache.t("Hier tippen, um etwas festzuhalten …", "Type here to jot something down …")
                 leise: true
             }
         }

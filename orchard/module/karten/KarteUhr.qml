@@ -42,7 +42,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 7
             Repeater {
-                model: 3
+                model: 2
                 Rectangle {
                     width: 7
                     height: 7

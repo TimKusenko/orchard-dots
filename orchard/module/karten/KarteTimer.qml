@@ -21,8 +21,8 @@ Item {
                 model: [5, 10, 25, 60]
                 Knopf {
                     required property int modelData
-                    width: 50
-                    text: modelData
+                    width: 58
+                    text: modelData + Sprache.t(" Min", " min")
                     Accessible.name: modelData + Sprache.t(" Minuten", " minutes")
                     onGedrueckt: Wecker.starte(modelData)
                 }
