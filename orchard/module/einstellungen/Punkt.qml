@@ -19,13 +19,20 @@ Item {
     visible: !p.wenn || p.wenn.slice(1).indexOf(Einstellungen.wert(p.wenn[0])) >= 0
     implicitHeight: spalte.implicitHeight + 26
 
+    // Aus der Suche angesprungen: leuchtet kurz in der Akzentfarbe auf.
     Rectangle {
         anchors.fill: parent
         anchors.margins: 4
         radius: Math.max(6, Optik.kartenRundung - 4)
-        color: "transparent"
-        border.width: wurzel.gesucht ? 2 : 0
+        color: Qt.alpha(Optik.akzent, 0.14)
+        border.width: 2
         border.color: Optik.akzent
+        opacity: wurzel.gesucht ? 1 : 0
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Bewegung.an ? 600 : 0
+            }
+        }
     }
     Rectangle {
         visible: wurzel.y > 0
@@ -78,9 +85,9 @@ Item {
         }
         Loader {
             Layout.fillWidth: true
-            active: ["wahl", "tasten", "info", "karten", "widgets", "bau", "reihe"].indexOf(wurzel.p.art) >= 0
+            active: ["wahl", "tasten", "info", "karten", "widgets", "bau", "reihe", "schrift"].indexOf(wurzel.p.art) >= 0
             visible: active
-            sourceComponent: wurzel.p.art === "wahl" ? wahl : wurzel.p.art === "tasten" ? tasten : wurzel.p.art === "karten" ? karten : wurzel.p.art === "widgets" ? widgets : wurzel.p.art === "bau" ? bau : wurzel.p.art === "reihe" ? reihe : info
+            sourceComponent: wurzel.p.art === "wahl" ? wahl : wurzel.p.art === "schrift" ? schrift : wurzel.p.art === "tasten" ? tasten : wurzel.p.art === "karten" ? karten : wurzel.p.art === "widgets" ? widgets : wurzel.p.art === "bau" ? bau : wurzel.p.art === "reihe" ? reihe : info
         }
     }
 
@@ -95,14 +102,22 @@ Item {
     Component {
         id: regler
         RowLayout {
-            spacing: 10
-            Regler {
+            spacing: 12
+            // Rundung zeigt sich gleich an einer kleinen Karte.
+            Rectangle {
+                visible: wurzel.p.w === "optik.rundung"
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                radius: Math.min(13, (wurzel.wert ?? 0) / 48 * 13)
+                color: "transparent"
+                border.width: 2
+                border.color: Optik.leise
+            }
+            Schieber {
                 id: r
                 readonly property real spanne: wurzel.p.bis - wurzel.p.von
                 Layout.preferredWidth: 230
-                Layout.preferredHeight: 22
                 name: wurzel.titel
-                rad: false
                 wert: (wurzel.wert - wurzel.p.von) / spanne
                 schritt: wurzel.p.schritt / spanne
                 onBewegt: v => {
@@ -113,10 +128,11 @@ Item {
                 }
             }
             Schrift {
-                Layout.preferredWidth: 66
+                Layout.preferredWidth: 52
                 horizontalAlignment: Text.AlignRight
                 leise: true
-                text: wurzel.wert + (wurzel.p.einheit ? " " + wurzel.p.einheit : "")
+                font.features: ({ tnum: 1 })
+                text: Number(wurzel.wert).toLocaleString(Sprache.gebiet, "f", wurzel.p.schritt < 1 ? 2 : 0).replace(/[,.]00$/, "") + (wurzel.p.einheit ? " " + wurzel.p.einheit : "")
             }
         }
     }
@@ -170,8 +186,37 @@ Item {
             onGedrueckt: Quickshell.execDetached(["kitty", "--hold", "-e"].concat(wurzel.p.befehl))
         }
     }
+    // Wenige kurze Möglichkeiten als Segment, viele oder lange als einzelne Knöpfe.
     Component {
         id: wahl
+        Loader {
+            sourceComponent: wurzel.p.werte.length <= 4 && wurzel.p.werte.every(w => Sprache.t(w[1], w[2]).length <= 16) ? segment : knoepfe
+        }
+    }
+    Component {
+        id: segment
+        Item {
+            implicitHeight: seg.implicitHeight
+            Segment {
+                id: seg
+                width: implicitWidth
+                height: implicitHeight
+                werte: wurzel.p.werte
+                wert: wurzel.wert
+                onGewaehlt: neu => Einstellungen.setze(wurzel.p.w, neu)
+            }
+        }
+    }
+    Component {
+        id: schrift
+        Schriftwahl {
+            schluessel: wurzel.p.w
+            fest: wurzel.p.fest ?? false
+            leer: wurzel.p.leer ?? false
+        }
+    }
+    Component {
+        id: knoepfe
         Flow {
             spacing: 6
             Repeater {

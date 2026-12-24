@@ -3,14 +3,15 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import qs.dienste
+import "finden.js" as Finden
 
 // Alle Einstellungen als Liste. Eine neue Einstellung braucht nur eine Zeile hier und eine Vorgabe in standard.json.
-// art: schalter, regler (von, bis, schritt, einheit), wahl (werte: [[wert, de, en], …]), text, farbe, tasten, bilder, karten, widgets, befehl (befehl: im Terminal, knopf: [de, en]), info
+// art: schalter, regler (von, bis, schritt, einheit), wahl (werte: [[wert, de, en], …]), text, schrift (fest: nur feste Breite, leer: darf leer sein), farbe, tasten, bilder, karten, widgets, befehl (befehl: im Terminal, knopf: [de, en]), info
 Singleton {
     // mehr: steht zugeklappt unter „Mehr"; wenn: ["name", wert, …]: nur bei diesen Werten zeigen; gruppe: Zwischenüberschrift; bau: eigene Datei; reihe: Auswahl mit Reihenfolge
     readonly property var bereiche: ({ optik: ["Optik", "Look"], flaechen: ["Oberfläche", "Desktop"], apps: ["Programme", "Apps"], system: ["System", "System"] })
     readonly property var _zuordnung: ({
-            aussehen: ["optik", "#b05ce0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"],
+            aussehen: ["optik", "#b05ce0"], schrift: ["optik", "#7c6cf0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
             assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], musik: ["apps", "#f2545b"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"],
             aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
@@ -25,10 +26,16 @@ Singleton {
             { w: "optik.akzent", art: "wahl", de: "Akzentfarbe", en: "Accent colour", werte: [["auto", "Aus dem Bild", "From the wallpaper"], ["fest", "Fest", "Fixed"]] },
             { w: "optik.akzentFarbe", art: "farbe", de: "Feste Farbe", en: "Fixed colour", wenn: ["optik.akzent", "fest"] },
             { w: "optik.rundung", art: "regler", de: "Rundung", en: "Roundness", von: 0, bis: 48, schritt: 1, einheit: "px" },
-            { art: "gruppe", de: "Schrift und Sprache", en: "Font and language" },
-            { w: "optik.schrift", art: "text", de: "Schriftart", en: "Font" },
-            { w: "optik.schriftGroesse", art: "regler", de: "Schriftgröße", en: "Font size", von: 10, bis: 20, schritt: 1, einheit: "px" },
             { w: "sprache", art: "wahl", de: "Sprache", en: "Language", werte: [["auto", "Wie das System", "Same as system"], ["de", "Deutsch", "Deutsch"], ["en", "English", "English"]] }] },
+        { id: "schrift", symbol: "text_fields", de: "Schrift", en: "Fonts", gruppe: "optik", punkte: [
+            { art: "gruppe", de: "Oberfläche", en: "Interface" },
+            { w: "optik.schrift", art: "schrift", de: "Schriftart", en: "Font", hde: "Für alle Texte in Leiste, Fenstern und Menüs.", hen: "For all text in the bar, windows and menus." },
+            { w: "optik.schriftGroesse", art: "regler", de: "Schriftgröße", en: "Font size", von: 10, bis: 20, schritt: 1 },
+            { art: "gruppe", de: "Überschriften", en: "Headings" },
+            { w: "optik.schriftKopf", art: "schrift", leer: true, de: "Schriftart für Überschriften", en: "Heading font", hde: "Für große Titel. Ohne Auswahl wie die Oberfläche.", hen: "For large titles. Without a choice the same as the interface." },
+            { art: "gruppe", de: "Feste Breite (Terminal)", en: "Monospaced (terminal)" },
+            { w: "terminal.schrift", art: "schrift", fest: true, de: "Schriftart mit fester Breite", en: "Monospaced font", hde: "Für das Terminal und überall, wo Befehle oder Code stehen.", hen: "For the terminal and wherever commands or code appear." },
+            { w: "terminal.schriftGroesse", art: "regler", de: "Schriftgröße im Terminal", en: "Terminal font size", von: 6, bis: 32, schritt: 1 }] },
         { id: "glas", symbol: "blur_on", de: "Glas", en: "Glass", gruppe: "optik", punkte: [
             { art: "bau", datei: "GlasProbe", de: "Vorschau und Vorlagen", en: "Preview and presets" },
             { art: "gruppe", de: "Optik", en: "Surfaces" },
@@ -55,7 +62,9 @@ Singleton {
             { art: "gruppe", de: "Karten rechts", en: "Cards on the right" },
             { w: "raender.rechtsKarten", art: "karten", de: "Karten", en: "Cards" }] },
         { id: "bewegung", symbol: "animation", de: "Bewegung", en: "Motion", gruppe: "bewegung", punkte: [
-            { w: "bewegung.tempo", art: "regler", de: "Tempo", en: "Speed", hde: "0 schaltet alle Animationen aus.", hen: "0 turns all animations off.", von: 0, bis: 3, schritt: 0.25, einheit: "×" }] },
+            { w: "optik.animation", art: "wahl", de: "Animationen", en: "Animations", hde: "Aus: alles erscheint sofort. Dezent: kurz und ohne Nachfedern. Verspielt: etwas länger, mit leichtem Nachfedern.", hen: "Off: everything appears at once. Subtle: short, without bounce. Playful: a little longer, with a slight bounce.", werte: [["aus", "Aus", "Off"], ["dezent", "Dezent", "Subtle"], ["normal", "Normal", "Normal"], ["verspielt", "Verspielt", "Playful"]] },
+            { art: "bau", datei: "BewegungsProbe", de: "Vorschau", en: "Preview", wenn: ["optik.animation", "dezent", "normal", "verspielt"] },
+            { w: "bewegung.tempo", mehr: true, art: "regler", de: "Tempo", en: "Speed", hde: "Feinabstimmung: 2 ist doppelt so schnell, 0 schaltet alle Animationen aus.", hen: "Fine-tuning: 2 is twice as fast, 0 turns all animations off.", von: 0, bis: 3, schritt: 0.25, einheit: "×" }] },
         { id: "bild", symbol: "wallpaper", de: "Hintergrundbild", en: "Wallpaper", gruppe: "bild", punkte: [
             { art: "bilder", de: "Bild wählen", en: "Choose image" },
             { w: "bild.ansicht", art: "wahl", de: "Auswahl zeigen als", en: "Show picker as", werte: [["streifen", "Streifen", "Strip"], ["raster", "Raster", "Grid"]] },
@@ -79,7 +88,7 @@ Singleton {
             { w: "leiste.grund", art: "schalter", de: "Glas hinter der Leiste", en: "Glass behind the bar", hde: "Aus: Die Bausteine liegen direkt auf dem Bild.", hen: "Off: the items sit directly on the wallpaper." },
             { w: "leiste.automatischAusblenden", art: "schalter", de: "Automatisch ausblenden", en: "Hide automatically", hde: "Kommt wieder, wenn die Maus den Rand berührt. Bei laufendem Fernzugriff bleibt sie stehen.", hen: "Returns when the pointer touches the edge. Stays visible during remote access." },
             { art: "gruppe", de: "Stil", en: "Style" },
-            { w: "leiste.farbig", art: "schalter", de: "Farbige Knöpfe", en: "Coloured buttons", hde: "WLAN, Ton und Akku leuchten in der Akzentfarbe.", hen: "Wi-Fi, sound and battery light up in the accent colour." },
+            { w: "leiste.farbig", art: "schalter", de: "Farbige Knöpfe", en: "Coloured buttons", hde: "Eingeschaltetes wie „Nicht stören“ oder das Nachtlicht leuchtet in der Akzentfarbe, der Akku beim Laden grün.", hen: "Things that are switched on, such as Do Not Disturb or Night Light, light up in the accent colour, the battery turns green while charging." },
             { w: "leiste.beschriftung", art: "schalter", de: "Beschriftung", en: "Labels", hde: "Name des WLANs und Prozente neben den Symbolen.", hen: "Wi-Fi name and percentages next to the icons." },
             { w: "leiste.aufklapper", art: "schalter", de: "Kleine Infos beim Überfahren", en: "Small info panels on hover" },
             { w: "leiste.titelLaenge", mehr: true, art: "regler", de: "Programmname höchstens", en: "Longest app name", von: 80, bis: 480, schritt: 10, einheit: "px" },
@@ -215,10 +224,10 @@ Singleton {
         { id: "terminal", symbol: "terminal", de: "Terminal", en: "Terminal", gruppe: "terminal", punkte: [
             { w: "terminal.farben", art: "bau", datei: "TerminalVorschau", de: "Vorschau und Farben", en: "Preview and colours" },
             { w: "terminal.prompt", art: "wahl", werte: [["pillen", "Pillen", "Pills"], ["zeilen", "Zweizeilig", "Two lines"], ["schlicht", "Schlicht", "Plain"], ["eigen", "Eigener", "Your own"]], de: "Prompt", en: "Prompt", hde: "„Eigener“ lässt den Prompt aus ~/.zshrc oder ~/.bashrc stehen.", hen: "“Your own” keeps the prompt from ~/.zshrc or ~/.bashrc." },
-            { w: "terminal.schriftGroesse", art: "regler", de: "Schriftgröße", en: "Font size", von: 6, bis: 32, schritt: 1, einheit: "pt" },
+            { w: "terminal.schriftGroesse", art: "regler", de: "Schriftgröße", en: "Font size", von: 6, bis: 32, schritt: 1 },
             { w: "terminal.deckkraft", art: "regler", de: "Deckkraft", en: "Opacity", von: 30, bis: 100, schritt: 5, einheit: "%" },
             { w: "terminal.begruessung", art: "wahl", werte: [["klein", "Kurz", "Short"], ["info", "Mit Systemdaten", "With system details"], ["aus", "Aus", "Off"]], de: "Begrüßung", en: "Greeting" },
-            { w: "terminal.schrift", mehr: true, art: "text", de: "Schriftart", en: "Font", hde: "Name einer Schrift mit fester Breite.", hen: "Name of a monospaced font." },
+            { w: "terminal.schrift", mehr: true, art: "schrift", fest: true, de: "Schriftart", en: "Font", hde: "Schriften mit fester Breite.", hen: "Monospaced fonts." },
             { w: "terminal.schale", mehr: true, art: "wahl", werte: [["zsh", "zsh", "zsh"], ["bash", "bash", "bash"]], de: "Shell", en: "Shell", hde: "Beide mit Prompt und Farben, zsh zusätzlich mit Vorschlägen. Deine ~/.zshrc oder ~/.bashrc wird zum Schluss geladen.", hen: "Both with prompt and colours, zsh also with suggestions. Your ~/.zshrc or ~/.bashrc is loaded last." },
             { w: "terminal.hilfen", mehr: true, art: "schalter", de: "Vorschläge und Farben beim Tippen", en: "Suggestions and colours while typing", hde: "Wirkt in neuen Fenstern.", hen: "Applies to new windows." },
             { w: "terminal.zeilenhoehe", mehr: true, art: "regler", de: "Zeilenhöhe", en: "Line height", von: 80, bis: 200, schritt: 5, einheit: "%" },
@@ -258,15 +267,8 @@ Singleton {
         { id: "ueber", symbol: "info", de: "Über Orchard", en: "About Orchard", gruppe: "", punkte: [{ art: "info", de: "Über Orchard", en: "About Orchard" }] }
     ]
 
+    // Treffer nach Seite gebündelt, beste zuerst (siehe finden.js).
     function suche(frage) {
-        const f = frage.trim().toLowerCase();
-        if (f === "")
-            return [];
-        const l = [];
-        for (const s of liste)
-            for (const p of s.punkte)
-                if (p.art !== "gruppe" && [p.de, p.en, p.hde, p.hen, s.de, s.en].some(t => t && t.toLowerCase().includes(f)))
-                    l.push(Object.assign({ seite: s.id }, p));
-        return l;
+        return Finden.suche(liste, frage);
     }
 }

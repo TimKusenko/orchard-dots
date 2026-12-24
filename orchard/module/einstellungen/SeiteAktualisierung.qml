@@ -210,7 +210,7 @@ Item {
                             width: blatt.width
                             textFormat: Text.PlainText
                             wrapMode: Text.WrapAnywhere
-                            font.family: "monospace"
+                            font.family: Optik.schriftFest
                             font.pixelSize: Optik.klein
                             color: Optik.leise
                             text: wurzel.a.protokoll !== "" ? wurzel.a.protokoll : Sprache.t("Noch nichts.", "Nothing yet.")

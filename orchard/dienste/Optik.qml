@@ -66,7 +66,10 @@ Singleton {
     readonly property color akzent: _lesbar(Einstellungen.wert("optik.akzent", "auto") === "auto" ? ausBild : Einstellungen.wert("optik.akzentFarbe", "#5b8def"))
     readonly property color aufAkzent: _hell(akzent) > 0.5 ? "#101114" : "#ffffff"
 
-    readonly property string schrift: Einstellungen.wert("optik.schrift", "Inter")
+    readonly property string schrift: Einstellungen.wert("optik.schrift", "Inter") || "Inter"
+    // Große Titel; leer heißt wie die Oberfläche. Feste Breite ist dieselbe wie im Terminal.
+    readonly property string schriftKopf: Einstellungen.wert("optik.schriftKopf", "") || schrift
+    readonly property string schriftFest: Einstellungen.wert("terminal.schrift", "JetBrainsMono Nerd Font") || "monospace"
     readonly property int klein: Math.max(9, gross - 2)
     readonly property int gross: Math.max(10, Math.min(22, Einstellungen.wert("optik.schriftGroesse", 13)))
     readonly property int rundung: Math.max(0, Math.min(48, Einstellungen.wert("optik.rundung", 26)))

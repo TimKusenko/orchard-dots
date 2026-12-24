@@ -11,10 +11,13 @@ FloatingWindow {
     property string seite: "aussehen"
     readonly property bool sucht: suche.text.trim() !== ""
     readonly property var aktuell: Seiten.liste.find(s => s.id === seite) ?? Seiten.liste[0]
-    // Gruppen: jede Überschrift beginnt eine neue Karte.
+    readonly property var treffer: sucht ? Seiten.suche(suche.text) : []
+    // Gruppen: jede Überschrift beginnt eine neue Karte. Beim Suchen ist jede Seite eine Gruppe.
     readonly property var gruppen: {
+        if (sucht)
+            return treffer.map(t => ({ kopf: { de: t.de, en: t.en }, seite: t, punkte: t.punkte }));
         const l = [], selten = [];
-        for (const p of sucht ? Seiten.suche(suche.text) : aktuell.punkte) {
+        for (const p of aktuell.punkte) {
             if (p.mehr && !sucht) {
                 selten.push(p);
                 continue;
@@ -34,9 +37,22 @@ FloatingWindow {
     property string ziel: ""
     function springe() {
         const t = Flaechen.seite.split("/");
-        if (t[0] !== "" && Seiten.liste.some(s => s.id === t[0]))
-            seite = t[0];
-        ziel = t[1] ?? "";
+        zeige(t[0] !== "" && Seiten.liste.some(s => s.id === t[0]) ? t[0] : seite, t[1] ?? "");
+    }
+    // Aus der Suche zur Seite springen; die gesuchte Zeile leuchtet kurz auf.
+    function zeige(seiteId, w) {
+        ziel = w ?? "";
+        suche.text = "";
+        seite = seiteId;
+        const s = Seiten.liste.find(x => x.id === seiteId);
+        if (ziel !== "" && s && s.punkte.some(p => p.w === ziel && p.mehr))
+            mehrOffen = true;
+        ziehAus.restart();
+    }
+    Timer {
+        id: ziehAus
+        interval: 2200
+        onTriggered: fenster.ziel = ""
     }
     Component.onCompleted: springe()
     Connections {
@@ -47,6 +63,9 @@ FloatingWindow {
         }
     }
     property bool mehrOffen: false
+    // Wer die Einstellungen öffnet, kann gleich tippen: der erste Buchstabe landet in der Suche.
+    onVisibleChanged: if (visible)
+        Qt.callLater(() => suche.feld.forceActiveFocus())
     onSeiteChanged: {
         rolle.contentY = 0;
         mehrOffen = false;
@@ -57,8 +76,13 @@ FloatingWindow {
     implicitHeight: 660
     minimumSize: Qt.size(640, 420)
     color: "transparent"
-    onVisibleChanged: if (!visible && Flaechen.offen === "einstellungen")
-        Flaechen.schliesse()
+    Connections {
+        target: fenster
+        function onVisibleChanged() {
+            if (!fenster.visible && Flaechen.offen === "einstellungen")
+                Flaechen.schliesse();
+        }
+    }
 
     // Während eine neue Taste aufgenommen wird, darf Hyprland die alten Kürzel nicht auslösen.
     ShortcutInhibitor {
@@ -83,6 +107,8 @@ FloatingWindow {
             width: parent.width - 20
             hinweis: Sprache.t("Suchen", "Search")
             feld.Keys.onEscapePressed: text === "" ? Flaechen.schliesse() : text = ""
+            onAngenommen: if (fenster.treffer.length > 0)
+                fenster.zeige(fenster.treffer[0].seite, fenster.treffer[0].punkte[0].w)
         }
         ListView {
             id: seitenListe
@@ -103,7 +129,6 @@ FloatingWindow {
                 width: ListView.view.width
                 kopf: index > 0 && Seiten.liste[index - 1].bereich === modelData.bereich ? "" : Sprache.t(Seiten.bereiche[modelData.bereich][0], Seiten.bereiche[modelData.bereich][1])
                 symbol: modelData.symbol
-                farbe: modelData.farbe
                 text: Sprache.t(modelData.de, modelData.en)
                 an: fenster.seite === modelData.id && !fenster.sucht
                 onGewaehlt: {
@@ -134,23 +159,16 @@ FloatingWindow {
                 width: parent.width
                 height: 44
                 spacing: 12
-                Rectangle {
-                    Layout.preferredWidth: 38
-                    Layout.preferredHeight: 38
-                    radius: 12
+                Symbol {
+                    Layout.preferredWidth: 30
                     visible: !fenster.sucht
-                    color: fenster.aktuell.farbe
-                    Symbol {
-                        anchors.centerIn: parent
-                        name: fenster.aktuell.symbol
-                        groesse: 22
-                        voll: true
-                        color: "#ffffff"
-                    }
+                    name: fenster.aktuell.symbol
+                    groesse: 28
+                    color: Optik.akzent
                 }
                 Schrift {
                     Layout.fillWidth: true
-                    text: fenster.sucht ? Sprache.t("Treffer", "Results") : Sprache.t(fenster.aktuell.de, fenster.aktuell.en)
+                    text: fenster.sucht ? Sprache.t("Treffer", "Results") + " (" + fenster.treffer.reduce((n, t) => n + t.punkte.length, 0) + ")" : Sprache.t(fenster.aktuell.de, fenster.aktuell.en)
                     groesse: 23
                     font.weight: Font.Bold
                 }
@@ -179,11 +197,59 @@ FloatingWindow {
                     spacing: 6
                     readonly property bool zu: (gruppe.modelData.mehr ?? false) && !fenster.mehrOffen && !gruppe.modelData.punkte.some(p => p.w === fenster.ziel)
                     Schrift {
-                        visible: gruppe.modelData.kopf !== null && !gruppe.modelData.mehr
+                        visible: gruppe.modelData.kopf !== null && !gruppe.modelData.mehr && !gruppe.modelData.seite
                         topPadding: 8
                         leftPadding: 6
                         font.weight: Font.DemiBold
                         text: gruppe.modelData.kopf ? Sprache.t(gruppe.modelData.kopf.de, gruppe.modelData.kopf.en) : ""
+                    }
+                    // Suchtreffer: Seite als Zwischenüberschrift, ein Klick springt hin.
+                    Item {
+                        id: herkunft
+                        visible: gruppe.modelData.seite !== undefined
+                        width: parent.width
+                        height: 34
+                        activeFocusOnTab: visible
+                        Accessible.role: Accessible.Link
+                        Accessible.name: kopfText.text
+                        Keys.onReturnPressed: fenster.zeige(gruppe.modelData.seite.seite, gruppe.modelData.punkte[0].w)
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: herkunftMaus.containsMouse ? Optik.erhoben : "transparent"
+                            border.width: herkunft.activeFocus ? 2 : 0
+                            border.color: Optik.akzent
+                        }
+                        Row {
+                            x: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 8
+                            Symbol {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: gruppe.modelData.seite?.symbol ?? ""
+                                groesse: 18
+                                color: Optik.akzent
+                            }
+                            Schrift {
+                                id: kopfText
+                                anchors.verticalCenter: parent.verticalCenter
+                                font.weight: Font.DemiBold
+                                text: gruppe.modelData.kopf ? Sprache.t(gruppe.modelData.kopf.de, gruppe.modelData.kopf.en) : ""
+                            }
+                            Symbol {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "chevron_right"
+                                groesse: 18
+                                color: Optik.leise
+                            }
+                        }
+                        MouseArea {
+                            id: herkunftMaus
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: fenster.zeige(gruppe.modelData.seite.seite, gruppe.modelData.punkte[0].w)
+                        }
                     }
                     Reiter {
                         visible: gruppe.modelData.mehr ?? false
@@ -206,9 +272,14 @@ FloatingWindow {
                                     required property var modelData
                                     width: zeilen.width
                                     p: modelData
-                                    gesucht: fenster.ziel !== "" && modelData.w === fenster.ziel
+                                    gesucht: !fenster.sucht && fenster.ziel !== "" && modelData.w === fenster.ziel
+                                    function hin() {
+                                        rolle.contentY = Math.max(0, Math.min(rolle.contentHeight - rolle.height, zeile.mapToItem(spalte, 0, 0).y - 120));
+                                    }
                                     Component.onCompleted: if (gesucht)
-                                        Qt.callLater(() => rolle.contentY = Math.max(0, Math.min(rolle.contentHeight - rolle.height, zeile.mapToItem(spalte, 0, 0).y - 120)))
+                                        Qt.callLater(hin)
+                                    onGesuchtChanged: if (gesucht)
+                                        Qt.callLater(hin)
                                 }
                             }
                         }
