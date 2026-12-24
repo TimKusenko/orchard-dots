@@ -1675,11 +1675,18 @@ def ipc(*arg):
     """Ruft die laufende Oberfläche. Gibt deren Antwort zurück oder None."""
     if not shutil.which("qs"):
         return None
-    try:
-        r = subprocess.run(["qs", "-c", "orchard", "ipc", "call"] + list(arg), capture_output=True, timeout=6, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else None
+    # Installiert liegt die Oberfläche unter ~/.config/quickshell/orchard; aus dem Repo gestartet neben bin/.
+    neben = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "orchard")
+    for wo in (["-c", "orchard"], ["-p", neben] if os.path.isfile(neben + "/shell.qml") else None):
+        if not wo:
+            continue
+        try:
+            r = subprocess.run(["qs"] + wo + ["ipc", "call"] + list(arg), capture_output=True, timeout=6, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0:
+            return r.stdout.decode("utf-8", "replace").strip()
+    return None
 
 
 def w_einstellung(e):

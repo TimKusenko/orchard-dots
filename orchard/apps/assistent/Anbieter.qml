@@ -72,7 +72,7 @@ Item {
         id: kopf
         x: 24
         y: 0
-        height: wurzel.entwurf === null ? 0 : implicitHeight
+        height: wurzel.entwurf === null ? 40 : implicitHeight // in der Übersicht Platz für „Neu einrichten“
         visible: wurzel.entwurf !== null
         text: wurzel.entwurf === null ? Sprache.t("Anbieter und Rechte", "Providers and permissions") : wurzel.entwurf.id ? wurzel.entwurf.name : Sprache.t("Eigener Server", "Your own server")
         groesse: Optik.gross + 9

@@ -21,7 +21,8 @@ Flickable {
     property string fehler: ""
     property bool gut: false
     property var angeboten: entwurf?.angeboten ?? []
-    property string standard: entwurf?.modell ?? ""
+    // Die Einrichtung merkt sich das Modell in den Einstellungen, die Seite hier zusätzlich beim Anbieter.
+    property string standard: entwurf?.modell || Einstellungen.wert("assistent.modelle." + (entwurf?.id ?? ""), "")
     readonly property bool beschaeftigt: helfer.laeuft
 
     contentHeight: felder.implicitHeight + 24
@@ -205,19 +206,37 @@ Flickable {
             visible: wurzel.tunnelArt
             spacing: 8
             width: parent.width
-            Suchfeld {
-                id: portHier
+            Column {
                 width: (parent.width - 8) / 2
-                symbol: "computer"
-                hinweis: Sprache.t("Port hier: 18080", "Port here: 18080")
-                text: String(wurzel.entwurf?.dienstPort ?? 18080)
+                spacing: 4
+                Schrift {
+                    text: Sprache.t("Port auf diesem Computer", "Port on this computer")
+                    leise: true
+                    groesse: Optik.klein
+                }
+                Suchfeld {
+                    id: portHier
+                    width: parent.width
+                    symbol: "lan"
+                    hinweis: "18080"
+                    text: String(wurzel.entwurf?.dienstPort ?? 18080)
+                }
             }
-            Suchfeld {
-                id: portMac
+            Column {
                 width: (parent.width - 8) / 2
-                symbol: "laptop"
-                hinweis: Sprache.t("Port am Mac: 8080", "Port on the Mac: 8080")
-                text: String(wurzel.entwurf?.fernPort ?? 8080)
+                spacing: 4
+                Schrift {
+                    text: Sprache.t("Port des Servers am Mac", "Server port on the Mac")
+                    leise: true
+                    groesse: Optik.klein
+                }
+                Suchfeld {
+                    id: portMac
+                    width: parent.width
+                    symbol: "laptop"
+                    hinweis: "8080"
+                    text: String(wurzel.entwurf?.fernPort ?? 8080)
+                }
             }
         }
         Hilfe {
