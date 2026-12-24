@@ -166,6 +166,7 @@ class Laden(unittest.TestCase):
 
     def test_groesse_deutsch(self):
         import importlib.machinery, importlib.util
+        sys.dont_write_bytecode = True  # kein __pycache__ in bin/
         lader = importlib.machinery.SourceFileLoader("laden", HELFER)
         m = importlib.util.module_from_spec(importlib.util.spec_from_loader("laden", lader))
         lader.exec_module(m)
