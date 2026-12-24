@@ -40,24 +40,35 @@ Item {
             onGedrueckt: wurzel.neu()
         }
 
-        GridLayout {
+        // Zwei Spalten, die unabhängig wachsen: Eine hohe Karte lässt keine Lücke neben sich.
+        RowLayout {
+            id: spalten
+            readonly property int anzahl: width > 780 ? 2 : 1
             Layout.fillWidth: true
-            columns: width > 780 ? 2 : 1
-            columnSpacing: 12
-            rowSpacing: 12
+            spacing: 12
             Repeater {
-                model: wurzel.gezeigt
-                DashboardKarte {
-                    required property var modelData
+                model: spalten.anzahl
+                ColumnLayout {
+                    id: spalte
+                    required property int index
+                    Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
-                    d: modelData
-                    dienst: wurzel.dienst
-                    sichtbar: wurzel.sichtbar
-                    onBearbeiten: {
-                        wurzel.bearbeitet = modelData;
-                        wurzel.modus = "form";
+                    Layout.preferredWidth: 1
+                    spacing: 12
+                    Repeater {
+                        model: wurzel.gezeigt.filter((d, i) => i % spalten.anzahl === spalte.index)
+                        DashboardKarte {
+                            required property var modelData
+                            d: modelData
+                            dienst: wurzel.dienst
+                            sichtbar: wurzel.sichtbar
+                            onBearbeiten: {
+                                wurzel.bearbeitet = modelData;
+                                wurzel.modus = "form";
+                            }
+                            onOeffnen: link => wurzel.oeffne(modelData, link)
+                        }
                     }
-                    onOeffnen: link => wurzel.oeffne(modelData, link)
                 }
             }
         }

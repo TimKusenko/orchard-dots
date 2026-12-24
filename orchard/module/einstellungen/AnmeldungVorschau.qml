@@ -21,7 +21,7 @@ ColumnLayout {
         Layout.preferredWidth: Math.min(wurzel.width, 520)
         Layout.preferredHeight: Math.round(Layout.preferredWidth * 768 / 1366)
         radius: Math.max(8, Optik.kartenRundung - 2)
-        color: "#000000"
+        color: Optik.grund
         clip: true
         Sperransicht {
             width: 1366

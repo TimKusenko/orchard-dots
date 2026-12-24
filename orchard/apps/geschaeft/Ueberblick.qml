@@ -178,7 +178,7 @@ Item {
                         }
                         Schrift {
                             width: parent.width
-                            text: !kennkarte.k.ok ? (Sprache.deutsch ? kennkarte.k.fehler : kennkarte.k.error) : kennkarte.k.art === "finanz" ? Dashboards.kennzahlName(Dashboards.liste.find(d => d.id === kennkarte.k.id) ?? {}) : kennkarte.k.art === "uptime" ? ((kennkarte.k.runter ?? 0) > 0 ? Sprache.t("%1 gestört", "%1 down").arg(kennkarte.k.runter) : Sprache.t("alle erreichbar", "all up")) : kennkarte.k.alarme === null || kennkarte.k.alarme === undefined ? Sprache.t("Kennzahlen", "Figures") : Sprache.t("Alarme aktiv", "Alerts firing")
+                            text: !kennkarte.k.ok ? (Sprache.deutsch ? kennkarte.k.fehler : kennkarte.k.error) : kennkarte.k.art === "finanz" ? (kennkarte.k.anzahl !== undefined ? (kennkarte.k.anzahl === 1 ? Sprache.t("1 Rechnung", "1 invoice") : Sprache.t("%1 Rechnungen", "%1 invoices").arg(kennkarte.k.anzahl)) : Dashboards.kennzahlName(Dashboards.liste.find(d => d.id === kennkarte.k.id) ?? {})) : kennkarte.k.art === "uptime" ? ((kennkarte.k.runter ?? 0) > 0 ? Sprache.t("%1 gestört", "%1 down").arg(kennkarte.k.runter) : Sprache.t("alle erreichbar", "all up")) : kennkarte.k.alarme === null || kennkarte.k.alarme === undefined ? Sprache.t("Kennzahlen", "Figures") : Sprache.t("Alarme aktiv", "Alerts firing")
                             leise: true
                             groesse: Optik.klein
                         }

@@ -27,7 +27,7 @@ ShellRoot {
             }
         }
         property string gesucht: ""
-        readonly property bool nurAus: !Infra.an && seite !== "netzwerk"
+        readonly property bool nurAus: !Infra.an && seite !== "netzwerk" && seite !== "dashboards"
 
         titel: Sprache.t("Infrastruktur", "Infrastructure")
         // Während der Einrichtung: ohne Leiste und Werkzeugleiste, nur die Karte.

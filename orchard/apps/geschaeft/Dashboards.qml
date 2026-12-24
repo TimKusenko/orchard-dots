@@ -103,7 +103,7 @@ Singleton {
         return einheit === "" ? s : s + (einheit === "%" ? " %" : " " + einheit);
     }
     function zustandFarbe(z) {
-        return z === "hoch" ? Optik.gut : z === "runter" ? Optik.warnung : z === "wartung" ? Optik.akzent : Optik.leise;
+        return z === "hoch" ? Optik.gut : z === "runter" ? Optik.warnung : Optik.leise;
     }
     function zustandName(z) {
         return ({ hoch: Sprache.t("erreichbar", "up"), runter: Sprache.t("gestört", "down"), wartend: Sprache.t("wartet", "pending"), wartung: Sprache.t("Wartung", "maintenance") })[z] ?? Sprache.t("unbekannt", "unknown");

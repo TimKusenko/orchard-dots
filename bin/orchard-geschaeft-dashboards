@@ -605,6 +605,9 @@ def main():
         return 1
     except Fehler as f:
         aus({"fehler": f.de, "error": f.en})
+        # Aus dem Dock gestartet sieht niemand die Ausgabe: dann als Mitteilung.
+        if args[:1] == ["oeffnen"] and len(args) == 2 and shutil.which("notify-send"):
+            subprocess.run(["notify-send", "-a", "Orchard", t("Dashboard", "Dashboard"), f.de if DEUTSCH else f.en], check=False, timeout=10)
     except (TypeError, ValueError) as f:
         aus({"fehler": f"Ungültige Angabe: {f}", "error": f"Invalid input: {f}"})
     except OSError as f:

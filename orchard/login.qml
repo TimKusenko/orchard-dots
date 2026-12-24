@@ -129,21 +129,25 @@ ShellRoot {
                 unten: [
                     Knopf {
                         visible: wurzel.nutzer.length > 1
+                        flach: true
                         symbol: "group"
                         Accessible.name: Sprache.t("Anderer Benutzer", "Switch user")
                         onGedrueckt: wurzel.wer = (wurzel.wer + 1) % wurzel.nutzer.length
                     },
                     Knopf {
+                        flach: true
                         symbol: "bedtime"
                         Accessible.name: Sprache.t("Schlafen", "Sleep")
                         onGedrueckt: Quickshell.execDetached(["systemctl", "suspend"])
                     },
                     Knopf {
+                        flach: true
                         symbol: "restart_alt"
                         Accessible.name: Sprache.t("Neustart", "Restart")
                         onGedrueckt: Quickshell.execDetached(["systemctl", "reboot"])
                     },
                     Knopf {
+                        flach: true
                         symbol: "power_settings_new"
                         Accessible.name: Sprache.t("Ausschalten", "Shut down")
                         onGedrueckt: Quickshell.execDetached(["systemctl", "poweroff"])

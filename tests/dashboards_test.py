@@ -7,6 +7,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -341,6 +342,24 @@ class Regeln(unittest.TestCase):
         s = g.symbol_svg({"id": "ab", "name": "<b>"})
         self.assertIn(">B</text>", s)
         self.assertNotIn("<b>", s)
+
+    def test_oberflaeche(self):
+        """Die Oberfläche ruft nur Befehle auf, die es gibt."""
+        qml = [*(ROOT / "orchard/apps/geschaeft").glob("Dashboard*.qml"), ROOT / "orchard/apps/geschaeft/Ueberblick.qml"]
+        benutzt = {m for p in qml for m in re.findall(r'(?:Dashboards\.tue|Dashboards\.befehl)\("([a-z-]+)"', p.read_text(encoding="utf-8"))}
+        self.assertGreaterEqual(len(benutzt), 6)
+        self.assertEqual(benutzt - set(g.BEFEHLE), set())
+
+    def test_vorgaben_vorhanden(self):
+        """Jede Einstellung, die Dashboards und Anmeldung lesen, hat eine Vorgabe in standard.json."""
+        vorgaben = json.loads((ROOT / "orchard/standard.json").read_text(encoding="utf-8"))
+        dateien = [*(ROOT / "orchard/apps/geschaeft").glob("Dashboard*.qml"), ROOT / "orchard/module/sperre/Sperransicht.qml", ROOT / "orchard/dienste/Login.qml"]
+        namen = {m for p in dateien for m in re.findall(r'Einstellungen\.wert\("((?:anmeldung|geschaeft|sperre)\.[A-Za-z]+)"', p.read_text(encoding="utf-8"))}
+        self.assertIn("anmeldung.unschaerfe", namen)
+        for n in namen:
+            gruppe, schluessel = n.split(".")
+            self.assertIn(schluessel, vorgaben[gruppe], n)
+        self.assertEqual(g.einstellung.__name__, "einstellung")
 
     def test_keine_schreibenden_anfragen(self):
         # Nur GET – außer der Grafana-Abfrage, die bei Grafana nur liest (/api/ds/query).

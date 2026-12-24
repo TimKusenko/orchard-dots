@@ -121,6 +121,7 @@ Blatt {
         spacing: 12
         Feld {
             id: name
+            Layout.horizontalStretchFactor: 1
             titel: Sprache.t("Name", "Name")
             hinweis: Sprache.t("wie es im Dock heißen soll", "as it should be called in the dock")
             text: wurzel.d.name ?? ""
@@ -131,7 +132,6 @@ Blatt {
             titel: wurzel.art === "finanz" && wurzel.quelle === "json" ? Sprache.t("JSON-Adresse", "JSON address") : Sprache.t("Adresse", "Address")
             hinweis: ({ web: "https://dashboard.example.com", grafana: "https://grafana.example.com", uptime: "https://status.example.com", finanz: wurzel.quelle === "json" ? "https://example.com/api/umsatz" : "https://rechnung.example.com" })[wurzel.art] ?? ""
             text: wurzel.d.adresse ?? ""
-            befehl: true
         }
     }
 

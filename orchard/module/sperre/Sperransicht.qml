@@ -50,7 +50,7 @@ Item {
             return "";
         const h = uhr.date.getHours();
         const vor = (name.split(" ")[0] ?? "");
-        const g = h < 5 ? Sprache.t("Gute Nacht", "Good night") : h < 11 ? Sprache.t("Guten Morgen", "Good morning") : h < 18 ? Sprache.t("Guten Tag", "Good afternoon") : Sprache.t("Guten Abend", "Good evening");
+        const g = h < 5 ? Sprache.t("Hallo", "Hello") : h < 11 ? Sprache.t("Guten Morgen", "Good morning") : h < 18 ? Sprache.t("Guten Tag", "Good afternoon") : Sprache.t("Guten Abend", "Good evening");
         return vor !== "" ? g + ", " + vor : g;
     }
     property real auf: vorschau ? 1 : 0
@@ -90,6 +90,7 @@ Item {
                 autoPaddingEnabled: false
             }
         }
+        // Immer dunkel, auch im hellen Modus: Uhr und Schrift darauf sind weiß (wie die Abdunklung darüber).
         Rectangle {
             anchors.fill: parent
             visible: wurzel.hintergrund === "farbe"
@@ -451,12 +452,22 @@ Item {
     }
 
     // Rechts unten: Knöpfe vom Login oder die Musik auf der Sperre.
-    Row {
-        id: zusatz
+    Item {
+        id: zusatzHuelle
+        visible: zusatz.children.length > 0
+        width: zusatz.implicitWidth + 12
+        height: Math.max(40, zusatz.implicitHeight + 8)
         x: wurzel.width - width - 26
         y: wurzel.height - height - 26 + 20 * (1 - wurzel.auf)
         opacity: wurzel.auf
-        spacing: 10
+        Glas {
+            ort: zusatzHuelle
+        }
+        Row {
+            id: zusatz
+            anchors.centerIn: parent
+            spacing: 4
+        }
     }
     Item {
         id: musik
