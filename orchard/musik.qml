@@ -8,7 +8,8 @@ import qs.dienste
 import qs.bausteine
 import qs.apps.musik
 
-// Musik: eigene Server, Ordner auf diesem Computer, Radio. Argument: eine Seite (start, alben, …, offline) oder „laeuft".
+// Musik: eigene Server, Ordner auf diesem Computer, Radio. Argument: eine Seite (start, entdecken, neu, alben, …,
+// offline) oder „laeuft". Im Vollbildspieler weicht die Seitenleiste.
 // Das Fenster schließen beendet nur die Ansicht; die Musik spielt im Dienst orchard-musik weiter.
 ShellRoot {
     AppFenster {
@@ -21,6 +22,7 @@ ShellRoot {
                 Ansicht.waehle(arg);
         }
         titel: Sprache.t("Musik", "Music")
+        leisteAus: Ansicht.laeuftOffen
         // Werkzeugleiste wie überall: Zurück und Titel links, Hinweis ohne Netz und Suche rechts.
         seitenTitel: Ansicht.laeuftOffen ? Sprache.t("Läuft gerade", "Now playing") : Ansicht.suche !== "" ? Sprache.t("Suche", "Search") : Ansicht.oben ? "" : (seiten.find(s => s.id === Ansicht.seite) ? Sprache.t(seiten.find(s => s.id === Ansicht.seite).de, seiten.find(s => s.id === Ansicht.seite).en) : "")
         suche: true
@@ -66,12 +68,15 @@ ShellRoot {
             }
         ]
         seiten: [
-            { id: "start", symbol: "home", de: "Start", en: "Home" },
-            { id: "alben", symbol: "album", de: "Alben", en: "Albums" },
+            { id: "start", symbol: "play_circle", de: "Jetzt hören", en: "Listen now" },
+            { id: "entdecken", symbol: "explore", de: "Entdecken", en: "Discover" },
+            { id: "neu", symbol: "schedule", de: "Zuletzt hinzugefügt", en: "Recently added" },
             { id: "kuenstler", symbol: "artist", de: "Künstler", en: "Artists" },
+            { id: "alben", symbol: "album", de: "Alben", en: "Albums" },
             { id: "titel", symbol: "music_note", de: "Titel", en: "Songs" },
-            { id: "listen", symbol: "queue_music", de: "Listen", en: "Playlists" },
+            { id: "listen", symbol: "queue_music", de: "Playlists", en: "Playlists" },
             { id: "radio", symbol: "radio", de: "Radio", en: "Radio" },
+            { id: "frei", symbol: "public", de: "Freie Musik", en: "Free music" },
             { id: "offline", symbol: "download_for_offline", de: "Offline", en: "Offline", zusatz: (Bibliothek.laden.wartet ?? 0) > 0 ? "↓ " + Bibliothek.laden.wartet : "" },
             { id: "einrichten", symbol: "tune", de: "Quellen", en: "Sources", zusatz: Bibliothek.quellen.some(q => !q.online) ? "!" : "" }
         ]
@@ -125,18 +130,30 @@ ShellRoot {
             sequence: "Ctrl+Down"
             onActivated: Bibliothek.tue("lautstaerke", { w: Math.max(0, (Bibliothek.stand.lautstaerke ?? 80) - 5) })
         }
+        // Strg+1 … Strg+9: Seiten der Leiste der Reihe nach
+        Repeater {
+            model: 9
+            Item {
+                required property int index
+                Shortcut {
+                    sequence: "Ctrl+" + (parent.index + 1)
+                    enabled: parent.index < fenster.seiten.length
+                    onActivated: Ansicht.waehle(fenster.seiten[parent.index].id)
+                }
+            }
+        }
         Shortcut {
             sequence: "Ctrl+L"
             onActivated: Ansicht.laeuftOffen = !Ansicht.laeuftOffen
         }
         Shortcut {
             sequences: ["Alt+Left", "Backspace", "Escape"]
-            enabled: !(fenster.activeFocusItem instanceof TextInput)
+            enabled: !(fenster.activeFocusItem instanceof TextInput || fenster.activeFocusItem instanceof TextEdit)
             onActivated: Ansicht.zurueck()
         }
         Shortcut {
             sequence: "Space"
-            enabled: !(fenster.activeFocusItem instanceof TextInput)
+            enabled: !(fenster.activeFocusItem instanceof TextInput || fenster.activeFocusItem instanceof TextEdit)
             onActivated: Bibliothek.taste("umschalten")
         }
     }

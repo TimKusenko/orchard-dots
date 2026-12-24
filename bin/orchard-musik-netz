@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""orchard-musik-netz <befehl> -    Auftrag als JSON auf stdin, Antwort als JSON-Zeilen.
+
+Alles hier läuft nur auf Knopfdruck, nie im Hintergrund. Jede Anfrage trägt den User-Agent „Orchard/1.0",
+pro Gegenstelle höchstens eine Anfrage je Sekunde (auch über mehrere Aufrufe hinweg).
+
+  mb-suche      {kuenstler, album}             Vorschläge von MusicBrainz für ein Album
+  mb-vorschau   {album_id, mbid}               was sich ändern würde (nur Musik auf diesem Computer)
+  nachtragen    {album_id, mbid, cover}        Angaben verlustfrei in die Dateien schreiben (ffmpeg -c copy),
+                                               Cover aus dem Cover Art Archive als cover.jpg daneben
+  ia-suche      {q}                            frei lizenzierte Musik im Internet Archive
+  ia-dateien    {kennung}                      die Titel eines Eintrags
+  ia-laden      {kennung, dateien}             lädt nach <Musikordner>/Internet Archive/<Titel>/ samt LIZENZ.txt
+  jamendo-suche {q, kennung}                   frei lizenzierte Titel bei Jamendo (eigene Client-ID nötig)
+  jamendo-laden {kennung, titel: [{…}]}        lädt nach <Musikordner>/Jamendo/<Künstler>/<Album>/
+
+Geladen wird nur, was eine freie Lizenz trägt (Creative Commons oder gemeinfrei) und als Audiodatei ankommt.
+Streamingdienste und Videoseiten werden nicht unterstützt.
+"""
+import contextlib
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import quote, urlencode, urlsplit
+
+UA = "Orchard/1.0"
+TAKT = float(os.environ.get("ORCHARD_NETZ_TAKT", "1.0"))
+MB = os.environ.get("ORCHARD_MB_BASIS", "https://musicbrainz.org")
+CAA = os.environ.get("ORCHARD_CAA_BASIS", "https://coverartarchive.org")
+IA = os.environ.get("ORCHARD_IA_BASIS", "https://archive.org")
+JAMENDO = os.environ.get("ORCHARD_JAMENDO_BASIS", "https://api.jamendo.com")
+AUDIO = (".mp3", ".ogg", ".oga", ".opus", ".flac", ".m4a")
+GRENZE_DATEI = 600 * 1024 * 1024
+FREI = ("creativecommons.org/", "publicdomain")
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def sag(**o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def musik():
+    """bin/orchard-musik als Modul: Musikordner, Datenbank und Namensregeln stehen nur dort."""
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-musik")
+    lader = importlib.machinery.SourceFileLoader("orchard_musik", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_musik", lader))
+    lader.exec_module(m)
+    return m
+
+
+# ---------- Netz ----------
+
+def erlaubt(url):
+    u = urlsplit(url)
+    return u.scheme == "https" or (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost"))
+
+
+class NurSicher(urllib.request.HTTPRedirectHandler):
+    """Weiterleitungen nur auf https (Tests: auf den eigenen Rechner)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not erlaubt(newurl):
+            raise Fehler("Die Gegenstelle leitet auf eine unsichere Adresse um.", "The server redirects to an insecure address.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OEFFNER = urllib.request.build_opener(NurSicher)
+
+
+def takt(host):
+    """Höchstens eine Anfrage je Sekunde und Gegenstelle, auch wenn mehrere Aufrufe gleichzeitig laufen."""
+    ordner = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+    datei = os.path.join(ordner, "orchard-netz-" + re.sub(r"[^a-z0-9.-]", "_", (host or "").lower()) + ".takt")
+    with open(datei, "a+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        try:
+            zuletzt = float(f.read().strip() or 0)
+        except ValueError:
+            zuletzt = 0.0
+        rest = zuletzt + TAKT - time.time()
+        if 0 < rest <= TAKT:
+            time.sleep(rest)
+        f.seek(0)
+        f.truncate()
+        f.write(str(time.time()))
+        f.flush()
+
+
+def oeffne(url, art="application/json"):
+    if not erlaubt(url):
+        raise Fehler("Nur sichere Adressen (https) sind erlaubt.", "Only secure addresses (https) are allowed.")
+    takt(urlsplit(url).hostname)
+    anfrage = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": art})
+    try:
+        return OEFFNER.open(anfrage, timeout=25)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise Fehler("Dazu gibt es dort nichts.", "Nothing found there.") from None
+        if e.code in (429, 503):
+            raise Fehler("Der Dienst ist gerade überlastet. Bitte gleich noch einmal.", "The service is busy right now. Please try again shortly.") from None
+        raise Fehler(f"Der Dienst antwortet mit Fehler {e.code}.", f"The service answers with error {e.code}.") from None
+    except (urllib.error.URLError, OSError) as e:
+        if isinstance(e, Fehler):
+            raise
+        raise Fehler("Keine Verbindung. Ist das Netz da?", "No connection. Is the network up?") from None
+
+
+def json_von(url, grenze=4 * 1024 * 1024):
+    with oeffne(url) as a:
+        daten = a.read(grenze + 1)
+    if len(daten) > grenze:
+        raise Fehler("Die Antwort ist zu groß.", "The answer is too large.")
+    try:
+        return json.loads(daten.decode("utf-8", "replace"))
+    except ValueError:
+        raise Fehler("Die Antwort ist nicht lesbar.", "The answer cannot be read.") from None
+
+
+BILD = {b"\xff\xd8\xff": ".jpg", b"\x89PNG": ".png"}
+
+
+def bild_von(url):
+    with oeffne(url, "image/*") as a:
+        daten = a.read(16 * 1024 * 1024 + 1)
+    if len(daten) > 16 * 1024 * 1024 or not any(daten.startswith(k) for k in BILD):
+        return None, ""
+    return daten, next(e for k, e in BILD.items() if daten.startswith(k))
+
+
+def lade_datei(url, ziel, name=""):
+    """Lädt in eine Teil-Datei neben dem Ziel; erst die fertige, geprüfte bekommt den Namen."""
+    if os.path.exists(ziel):
+        return False  # schon da: nichts doppelt laden
+    teil = os.path.join(os.path.dirname(ziel), ".orchard-teil-" + secrets.token_hex(4))
+    try:
+        with oeffne(url, "audio/*, application/octet-stream") as a:
+            typ = (a.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if typ and not (typ.startswith("audio/") or typ in ("application/octet-stream", "application/ogg", "binary/octet-stream")):
+                raise Fehler("Das ist keine Audiodatei.", "This is not an audio file.")
+            gesamt = int(a.headers.get("Content-Length") or 0)
+            n, zuletzt = 0, 0.0
+            with open(teil, "wb") as f:
+                while True:
+                    stueck = a.read(256 * 1024)
+                    if not stueck:
+                        break
+                    n += len(stueck)
+                    if n > GRENZE_DATEI:
+                        raise Fehler("Die Datei ist zu groß.", "The file is too large.")
+                    f.write(stueck)
+                    if time.monotonic() - zuletzt > 0.3:
+                        zuletzt = time.monotonic()
+                        sag(fortschritt={"name": name, "bytes": n, "gesamt": gesamt})
+        if n == 0 or (gesamt and n != gesamt):
+            raise Fehler("Die Datei kam nicht vollständig an.", "The file did not arrive completely.")
+        if os.path.exists(ziel):
+            os.unlink(teil)
+            return False
+        os.replace(teil, ziel)
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(teil)
+
+
+def frei_lizenziert(url):
+    u = str(url or "").lower()
+    return any(k in u for k in FREI)
+
+
+def lucene(t):
+    return re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r"\\\1", str(t or "").strip())[:200]
+
+
+def text(x, n=300):
+    if isinstance(x, list):
+        x = x[0] if x else ""
+    return str(x or "").strip()[:n]
+
+
+# ---------- MusicBrainz und Cover Art Archive ----------
+
+def mb_suche(a):
+    album, kuenstler = text(a.get("album")), text(a.get("kuenstler"))
+    if not album:
+        raise Fehler("Ohne Albumnamen lässt sich nichts suchen.", "Without an album name there is nothing to search for.")
+    q = f'release:"{lucene(album)}"' + (f' AND artist:"{lucene(kuenstler)}"' if kuenstler and kuenstler not in ("Unbekannt", "Unknown") else "")
+    o = json_von(f"{MB}/ws/2/release/?" + urlencode({"query": q, "fmt": "json", "limit": 10}))
+    aus = []
+    for r in o.get("releases") or []:
+        if not isinstance(r, dict) or not re.fullmatch(r"[0-9a-f-]{36}", str(r.get("id", ""))):
+            continue
+        aus.append({"mbid": r["id"], "titel": text(r.get("title")), "kuenstler": " ".join(text(c.get("name")) + text(c.get("joinphrase"), 20) for c in r.get("artist-credit") or [] if isinstance(c, dict)).strip(),
+                    "jahr": text(r.get("date"), 4), "land": text(r.get("country"), 4), "titelzahl": int(r.get("track-count") or 0),
+                    "treffer": int(r.get("score") or 0)})
+    sag(vorschlaege=aus)
+
+
+def mb_release(mbid):
+    if not re.fullmatch(r"[0-9a-f-]{36}", str(mbid or "")):
+        raise Fehler("Unbekannte Veröffentlichung.", "Unknown release.")
+    r = json_von(f"{MB}/ws/2/release/{mbid}?" + urlencode({"inc": "recordings artist-credits", "fmt": "json"}))
+    kuenstler = " ".join(text(c.get("name")) + text(c.get("joinphrase"), 20) for c in r.get("artist-credit") or [] if isinstance(c, dict)).strip()
+    titel = {}
+    for m in r.get("media") or []:
+        scheibe = int(m.get("position") or 1)
+        for t in m.get("tracks") or []:
+            tk = " ".join(text(c.get("name")) + text(c.get("joinphrase"), 20) for c in t.get("artist-credit") or [] if isinstance(c, dict)).strip()
+            titel[(scheibe, int(t.get("position") or 0))] = {"titel": text(t.get("title")), "kuenstler": tk or kuenstler}
+    return {"album": text(r.get("title")), "kuenstler": kuenstler, "jahr": text(r.get("date"), 10), "titel": titel, "scheiben": len(r.get("media") or [])}
+
+
+def album_dateien(album_id):
+    m = musik()
+    db = os.path.join(m.DATEN, "mediathek.db")
+    if not os.path.exists(db):
+        raise Fehler("Die Mediathek ist noch leer.", "The library is still empty.")
+    with contextlib.closing(sqlite3.connect(f"file:{quote(db)}?mode=ro", uri=True, timeout=10)) as d:
+        d.row_factory = sqlite3.Row
+        zeilen = [dict(r) for r in d.execute("SELECT id, pfad, nr, scheibe, titel, kuenstler, album, jahr FROM titel WHERE album_id=? AND quelle='lokal' ORDER BY scheibe, nr", (str(album_id),))]
+    if not zeilen:
+        raise Fehler("Angaben lassen sich nur bei Musik auf diesem Computer nachtragen.", "Details can only be added to music on this computer.")
+    return m, zeilen
+
+
+def plan(a):
+    m, dateien = album_dateien(a.get("album_id"))
+    r = mb_release(a.get("mbid"))
+    einzel = r["scheiben"] <= 1
+    aenderungen = []
+    for z in dateien:
+        neu = r["titel"].get((1 if einzel else (z["scheibe"] or 1), z["nr"] or 0))
+        aenderungen.append({"id": z["id"], "pfad": z["pfad"], "nr": z["nr"], "alt": z["titel"], "neu": neu["titel"] if neu else z["titel"],
+                            "kuenstler": neu["kuenstler"] if neu else r["kuenstler"]})
+    return m, dateien, r, aenderungen
+
+
+def mb_vorschau(a):
+    _, dateien, r, aend = plan(a)
+    sag(vorschau={"album": {"alt": dateien[0]["album"], "neu": r["album"]}, "kuenstler": r["kuenstler"],
+                  "jahr": {"alt": str(dateien[0]["jahr"] or ""), "neu": r["jahr"][:4]},
+                  "titel": [{"nr": x["nr"], "alt": x["alt"], "neu": x["neu"]} for x in aend if x["alt"] != x["neu"]],
+                  "gleich": sum(1 for x in aend if x["alt"] == x["neu"])})
+
+
+def schreibe_angaben(pfad, werte):
+    """Schreibt Angaben verlustfrei (ohne neu zu kodieren) in eine Kopie und ersetzt das Original erst, wenn alles stimmt."""
+    ordner, name = os.path.split(pfad)
+    endung = os.path.splitext(name)[1].lower()
+    neu = os.path.join(ordner, ".orchard-neu-" + secrets.token_hex(4) + endung)
+    befehl = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", pfad, "-map", "0", "-c", "copy", "-map_metadata", "0"]
+    for k, v in werte.items():
+        befehl += ["-metadata", f"{k}={v}"]
+    befehl.append(neu)
+    try:
+        p = subprocess.run(befehl, capture_output=True, timeout=120)
+        if p.returncode != 0 or os.path.getsize(neu) < 0.5 * os.path.getsize(pfad):
+            raise Fehler("Die Datei ließ sich nicht beschreiben.", "The file could not be written.")
+        st = os.stat(pfad)
+        with contextlib.suppress(OSError):
+            os.chmod(neu, st.st_mode & 0o7777)
+        os.replace(neu, pfad)
+    except (OSError, subprocess.SubprocessError):
+        raise Fehler("Die Datei ließ sich nicht beschreiben.", "The file could not be written.") from None
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(neu)
+
+
+def nachtragen(a):
+    if not shutil.which("ffmpeg"):
+        raise Fehler("ffmpeg fehlt: sudo pacman -S ffmpeg", "ffmpeg is missing: sudo pacman -S ffmpeg")
+    m, dateien, r, aend = plan(a)
+    jahr = r["jahr"][:10]
+    gut, schlecht = 0, []
+    for i, x in enumerate(aend):
+        werte = {"album": r["album"], "album_artist": r["kuenstler"], "artist": x["kuenstler"], "title": x["neu"],
+                 "MUSICBRAINZ_ALBUMID": str(a.get("mbid"))}
+        if jahr:
+            werte["date"] = jahr
+        sag(fortschritt={"name": os.path.basename(x["pfad"]), "n": i, "gesamt": len(aend)})
+        try:
+            schreibe_angaben(x["pfad"], werte)
+            gut += 1
+        except Fehler:
+            schlecht.append(os.path.basename(x["pfad"]))
+    cover = False
+    if a.get("cover"):
+        with contextlib.suppress(Fehler):
+            daten, endung = bild_von(f"{CAA}/release/{a['mbid']}/front-500")
+            if daten:
+                for ordner in sorted({os.path.dirname(x["pfad"]) for x in aend}):
+                    ziel = os.path.join(ordner, "cover" + endung)
+                    teil = ziel + ".orchard-teil"
+                    with open(teil, "wb") as f:
+                        f.write(daten)
+                    os.replace(teil, ziel)
+                    # Ein älteres Cover mit der anderen Endung würde sonst zuerst gefunden.
+                    for andere in (".jpg", ".jpeg", ".png", ".webp"):
+                        if andere != endung and os.path.exists(os.path.join(ordner, "cover" + andere)):
+                            with contextlib.suppress(OSError):
+                                os.replace(os.path.join(ordner, "cover" + andere), os.path.join(ordner, "cover-alt" + andere))
+                cover = True
+    # Der Zwischenspeicher der Cover kennt die alten Bilder noch.
+    for x in aend:
+        h = hashlib.sha1(("l:" + x["id"]).encode()).hexdigest()
+        for g in (300, 600):
+            with contextlib.suppress(OSError):
+                os.unlink(f"{m.PUFFER}/cover/{h[:2]}/{h}-{g}.jpg")
+    sag(ergebnis={"geschrieben": gut, "fehler": schlecht, "cover": cover})
+    if schlecht and not gut:
+        raise Fehler("Keine Datei ließ sich beschreiben.", "No file could be written.")
+
+
+# ---------- Freie Musik: Internet Archive ----------
+
+def ia_suche(a):
+    q = text(a.get("q"), 200)
+    if not q:
+        raise Fehler("Bitte einen Suchbegriff eingeben.", "Please enter a search term.")
+    abfrage = f"({lucene(q)}) AND mediatype:(audio) AND (licenseurl:*creativecommons.org* OR licenseurl:*publicdomain*)"
+    o = json_von(f"{IA}/advancedsearch.php?" + urlencode([("q", abfrage), ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "creator"),
+                                                          ("fl[]", "licenseurl"), ("fl[]", "year"), ("rows", "30"), ("output", "json")]))
+    aus = []
+    for d in (o.get("response") or {}).get("docs") or []:
+        k = text(d.get("identifier"), 120)
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", k) or not frei_lizenziert(text(d.get("licenseurl"))):
+            continue
+        aus.append({"kennung": k, "titel": text(d.get("title")) or k, "kuenstler": text(d.get("creator")), "jahr": text(d.get("year"), 4),
+                    "lizenz": text(d.get("licenseurl"), 200)})
+    sag(treffer=aus)
+
+
+def ia_eintrag(kennung):
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", str(kennung or "")):
+        raise Fehler("Unbekannter Eintrag.", "Unknown item.")
+    o = json_von(f"{IA}/metadata/{kennung}")
+    meta = o.get("metadata") or {}
+    lizenz = text(meta.get("licenseurl"), 200)
+    if not frei_lizenziert(lizenz):
+        raise Fehler("Dieser Eintrag ist nicht frei lizenziert.", "This item is not freely licensed.")
+    nach_stamm = {}
+    rang = {".mp3": 0, ".ogg": 1, ".oga": 1, ".opus": 2, ".flac": 3, ".m4a": 4}
+    for f in o.get("files") or []:
+        n = text(f.get("name"), 300)
+        e = os.path.splitext(n)[1].lower()
+        if e not in AUDIO or "/" in n or n.startswith(".") or "_sample" in n.lower():
+            continue
+        stamm = os.path.splitext(n)[0]
+        alt = nach_stamm.get(stamm)
+        if alt is None or rang[e] < rang[os.path.splitext(alt["name"])[1].lower()]:
+            dauer = f.get("length") or 0
+            with contextlib.suppress(ValueError):
+                dauer = float(dauer) if ":" not in str(dauer) else sum(float(t) * 60 ** i for i, t in enumerate(reversed(str(dauer).split(":"))))
+            nach_stamm[stamm] = {"name": n, "titel": text(f.get("title")) or stamm, "nr": text(f.get("track"), 8), "groesse": int(f.get("size") or 0),
+                                 "dauer": dauer if isinstance(dauer, float) else 0}
+    def nr(x):
+        m = re.match(r"\d+", x["nr"] or "")
+        return (int(m.group()) if m else 9999, x["name"].casefold())
+    return {"kennung": kennung, "titel": text(meta.get("title")) or kennung, "kuenstler": text(meta.get("creator")), "lizenz": lizenz,
+            "dateien": sorted(nach_stamm.values(), key=nr)}
+
+
+def ia_dateien(a):
+    sag(eintrag=ia_eintrag(a.get("kennung")))
+
+
+def lizenz_datei(ordner, quelle, lizenz, titel, kuenstler):
+    p = os.path.join(ordner, "LIZENZ.txt")
+    if not os.path.exists(p):
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(f"{titel}\n{kuenstler}\n\nQuelle / Source: {quelle}\nLizenz / License: {lizenz}\n")
+
+
+def ia_laden(a):
+    e = ia_eintrag(a.get("kennung"))
+    wahl = set(str(x) for x in a.get("dateien") or [])
+    dateien = [f for f in e["dateien"] if not wahl or f["name"] in wahl]
+    if not dateien:
+        raise Fehler("Keine Titel ausgewählt.", "No tracks selected.")
+    m = musik()
+    ordner = os.path.join(m.musikordner(), "Internet Archive", m.sauber(e["titel"]))
+    os.makedirs(ordner, exist_ok=True)
+    lizenz_datei(ordner, f"{IA}/details/{e['kennung']}", e["lizenz"], e["titel"], e["kuenstler"])
+    neu = 0
+    for i, f in enumerate(dateien):
+        sag(fortschritt={"name": f["titel"], "n": i, "gesamt": len(dateien)})
+        if lade_datei(f"{IA}/download/{e['kennung']}/{quote(f['name'])}", os.path.join(ordner, m.sauber(f["name"])), f["titel"]):
+            neu += 1
+    sag(ergebnis={"neu": neu, "ordner": ordner})
+
+
+# ---------- Freie Musik: Jamendo (nur mit eigener Client-ID) ----------
+
+def jamendo_kennung(a):
+    k = str(a.get("kennung") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9]{4,64}", k):
+        raise Fehler("Für Jamendo braucht es eine eigene Client-ID (kostenlos bei Jamendo). Trag sie in den Einstellungen unter Musik ein.",
+                     "Jamendo needs your own client ID (free from Jamendo). Enter it in Settings under Music.")
+    return k
+
+
+def jamendo_suche(a):
+    q = text(a.get("q"), 200)
+    if not q:
+        raise Fehler("Bitte einen Suchbegriff eingeben.", "Please enter a search term.")
+    o = json_von(f"{JAMENDO}/v3.0/tracks/?" + urlencode({"client_id": jamendo_kennung(a), "format": "json", "limit": 30, "search": q,
+                                                          "audiodownload_allowed": "true", "include": "licenses"}))
+    aus = []
+    for t in o.get("results") or []:
+        url, lizenz = text(t.get("audiodownload"), 500), text(t.get("license_ccurl"), 200)
+        if not url or not erlaubt(url) or not frei_lizenziert(lizenz):
+            continue
+        aus.append({"id": text(t.get("id"), 20), "titel": text(t.get("name")), "kuenstler": text(t.get("artist_name")), "album": text(t.get("album_name")),
+                    "dauer": t.get("duration") or 0, "adresse": url, "lizenz": lizenz})
+    sag(treffer=aus)
+
+
+def jamendo_laden(a):
+    jamendo_kennung(a)
+    m = musik()
+    liste = [t for t in a.get("titel") or [] if isinstance(t, dict)][:200]
+    neu = 0
+    for i, t in enumerate(liste):
+        url, lizenz = text(t.get("adresse"), 500), text(t.get("lizenz"), 200)
+        host = urlsplit(url).hostname or ""
+        if not erlaubt(url) or not (host == urlsplit(JAMENDO).hostname or host == "jamendo.com" or host.endswith(".jamendo.com")):
+            continue
+        if not frei_lizenziert(lizenz):
+            continue
+        ordner = os.path.join(m.musikordner(), "Jamendo", m.sauber(text(t.get("kuenstler")) or "Jamendo"), m.sauber(text(t.get("album")) or "Einzeltitel"))
+        os.makedirs(ordner, exist_ok=True)
+        lizenz_datei(ordner, f"https://www.jamendo.com/track/{text(t.get('id'), 20)}", lizenz, text(t.get("album")), text(t.get("kuenstler")))
+        sag(fortschritt={"name": text(t.get("titel")), "n": i, "gesamt": len(liste)})
+        if lade_datei(url, os.path.join(ordner, m.sauber(text(t.get("titel")) or "Titel") + ".mp3"), text(t.get("titel"))):
+            neu += 1
+    sag(ergebnis={"neu": neu})
+
+
+BEFEHLE = {"mb-suche": mb_suche, "mb-vorschau": mb_vorschau, "nachtragen": nachtragen, "ia-suche": ia_suche, "ia-dateien": ia_dateien,
+           "ia-laden": ia_laden, "jamendo-suche": jamendo_suche, "jamendo-laden": jamendo_laden}
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in BEFEHLE or sys.argv[2] != "-":
+        print("orchard-musik-netz " + "|".join(BEFEHLE) + " -", file=sys.stderr)
+        return 64
+    try:
+        a = json.loads(sys.stdin.read() or "{}")
+        if not isinstance(a, dict):
+            raise ValueError
+        BEFEHLE[sys.argv[1]](a)
+        return 0
+    except Fehler as e:
+        sag(fehler=e.de, error=e.en)
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+    except OSError as e:
+        sag(fehler=f"Fehler: {e.strerror or type(e).__name__}", error=f"Error: {e.strerror or type(e).__name__}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -14,6 +14,7 @@ FocusScope {
         Ansicht.menue = menue;
         Ansicht.listenWahl = listenWahl;
         Ansicht.frage = frage;
+        Ansicht.nachtragen = nachtragen;
     }
 
     // Oben: Zurück, Hinweis ohne Netz und Suche stehen in der Werkzeugleiste des Fensters (musik.qml).
@@ -25,7 +26,7 @@ FocusScope {
             left: parent.left
             right: parent.right
             bottom: mini.visible ? mini.top : parent.bottom
-            bottomMargin: 8
+            bottomMargin: 12 // der Inhalt hört über dem Spieler auf, statt hart an ihm abzureißen
         }
         clip: true
         Loader {
@@ -69,6 +70,25 @@ FocusScope {
             }
             Loader {
                 anchors.fill: parent
+                active: wurzel.seite === "entdecken"
+                sourceComponent: Entdecken {}
+            }
+            Loader {
+                anchors.fill: parent
+                active: wurzel.seite === "neu"
+                sourceComponent: Raster {
+                    art: "alben"
+                    titel: Sprache.t("Zuletzt hinzugefügt", "Recently added")
+                    sort: "neu"
+                }
+            }
+            Loader {
+                anchors.fill: parent
+                active: wurzel.seite === "frei"
+                sourceComponent: FreieMusik {}
+            }
+            Loader {
+                anchors.fill: parent
                 active: wurzel.seite === "alben"
                 sourceComponent: Raster {
                     art: "alben"
@@ -94,8 +114,11 @@ FocusScope {
                 active: wurzel.seite === "listen"
                 sourceComponent: Raster {
                     art: "listen"
-                    titel: Sprache.t("Listen", "Playlists")
-                    leerText: Sprache.t("Neue Listen legst du über das Menü eines Titels an („Zu einer Liste …“). Sie landen auch auf dem Server.", "Create playlists from a song’s menu (“Add to playlist …”). They are saved on the server too.")
+                    titel: Sprache.t("Playlists", "Playlists")
+                    leerText: Sprache.t("Neue Playlists legst du über das Menü eines Titels an („Zu einer Liste …“) oder aus einer Textliste. Sie landen auch auf dem Server.", "Create playlists from a song’s menu (“Add to playlist …”) or from a text list. They are saved on the server too.")
+                    aktionText: Sprache.t("Aus Text …", "From text …")
+                    aktionSymbol: "playlist_add"
+                    onAktion: textListe.auf()
                 }
             }
             Loader {
@@ -190,6 +213,12 @@ FocusScope {
     }
     ListenWahl {
         id: listenWahl
+    }
+    TextListe {
+        id: textListe
+    }
+    Nachtragen {
+        id: nachtragen
     }
     Menue {
         id: menue

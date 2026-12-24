@@ -85,7 +85,7 @@ Item {
         anchors.right: rechts.left
         anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(260, wurzel.width * 0.28)
+        width: Math.min(260, wurzel.width * 0.3)
         text: wurzel.titel?.album ?? ""
         leise: true
     }
@@ -95,9 +95,10 @@ Item {
         anchors.rightMargin: 6
         anchors.verticalCenter: parent.verticalCenter
         spacing: 4
+        // Feste Breiten: Nichts erscheint oder verschwindet, sonst springen die Spalten beim Überfahren.
         Symbol {
             anchors.verticalCenter: parent.verticalCenter
-            visible: (wurzel.titel?.offline ?? "") !== ""
+            opacity: (wurzel.titel?.offline ?? "") !== "" ? 1 : 0
             name: wurzel.titel?.offline === "da" ? "download_done" : wurzel.titel?.offline === "fehler" ? "error" : "downloading"
             groesse: 17
             color: wurzel.titel?.offline === "da" ? Optik.akzent : wurzel.titel?.offline === "fehler" ? Optik.warnung : Optik.leise
@@ -106,7 +107,7 @@ Item {
         }
         Herz {
             anchors.verticalCenter: parent.verticalCenter
-            visible: an || maus.containsMouse || activeFocus
+            opacity: an || maus.containsMouse || activeFocus ? 1 : 0
             ziel: wurzel.titel?.id ?? ""
             an: (wurzel.titel?.favorit ?? 0) === 1
             groesse: 17

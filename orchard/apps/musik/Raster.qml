@@ -13,6 +13,9 @@ Item {
     property string sort: sortierungen.length > 0 ? sortierungen[0][0] : "name"
     property var mehr: ({})
     property string leerText: ""
+    property string aktionText: "" // zusätzlicher Knopf im Kopf, z. B. „Aus Text …"
+    property string aktionSymbol: ""
+    signal aktion
     readonly property bool rund: art === "kuenstler"
     readonly property int spalten: Math.max(2, Math.floor((width - 40) / (width > 1100 ? 196 : 172)))
 
@@ -36,6 +39,13 @@ Item {
                 text: modelData[1]
                 onGedrueckt: wurzel.sort = modelData[0]
             }
+        }
+        Knopf {
+            visible: wurzel.aktionText !== ""
+            height: 30
+            symbol: wurzel.aktionSymbol
+            text: wurzel.aktionText
+            onGedrueckt: wurzel.aktion()
         }
     }
     GridView {

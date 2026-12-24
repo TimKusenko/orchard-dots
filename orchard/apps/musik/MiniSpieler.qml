@@ -13,20 +13,44 @@ Karte {
     Component.onCompleted: Bibliothek.gebraucht++
     Component.onDestruction: Bibliothek.gebraucht--
 
-    // Fortschritt als feine Linie am oberen Rand
-    Rectangle {
-        x: wurzel.radius
-        y: 0
-        height: 2
-        radius: 1
-        width: (parent.width - 2 * wurzel.radius) * (Bibliothek.laenge > 0 ? Math.min(1, Bibliothek.ort / Bibliothek.laenge) : 0)
-        color: Optik.akzent
-        visible: Bibliothek.laenge > 0
-    }
     MouseArea {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
         onClicked: Ansicht.laeuftOffen = !Ansicht.laeuftOffen
+    }
+    // Fortschritt: 4 px am unteren Rand, mit 16 px Greiffläche zum Springen.
+    Item {
+        id: spur
+        readonly property bool springbar: wurzel.t !== null && wurzel.t.quelle !== "radio"
+        visible: Bibliothek.laenge > 0
+        x: wurzel.radius
+        width: parent.width - 2 * wurzel.radius
+        height: 16
+        anchors.bottom: parent.bottom
+        z: 2
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
+            height: greifen.containsMouse ? 6 : 4
+            radius: height / 2
+            color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.1)
+            Rectangle {
+                height: parent.height
+                radius: parent.radius
+                width: parent.width * (Bibliothek.laenge > 0 ? Math.min(1, Bibliothek.ort / Bibliothek.laenge) : 0)
+                color: Optik.akzent
+            }
+        }
+        MouseArea {
+            id: greifen
+            anchors.fill: parent
+            enabled: spur.springbar
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: e => Bibliothek.tue("springe", { s: Math.max(0, Math.min(1, e.x / width)) * Bibliothek.laenge })
+        }
+        Accessible.role: Accessible.ProgressBar
+        Accessible.name: Sprache.t("Fortschritt", "Progress")
     }
     Cover {
         id: bild
