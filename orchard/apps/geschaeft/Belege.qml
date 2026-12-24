@@ -64,6 +64,7 @@ Item {
         visible: wurzel.modus === "liste"
         titel: wurzel.angebot ? Sprache.t("Angebote", "Quotes") : Sprache.t("Rechnungen", "Invoices")
         geladen: wurzel.geladen
+        leerSymbol: "receipt_long"
         leer: wurzel.belege.length > 0 ? Sprache.t("Nichts in dieser Auswahl.", "Nothing in this selection.") : wurzel.angebot ? Sprache.t("Noch keine Angebote.", "No quotes yet.") : Sprache.t("Noch keine Rechnungen.", "No invoices yet.")
         filter: [["alle", "Alle", "All"], ["offen", "Offen", "Open"], ["entwurf", "Entwürfe", "Drafts"], ["fertig", "Erledigt", "Done"]]
         aktionen: Knopf {

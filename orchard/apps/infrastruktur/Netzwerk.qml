@@ -93,10 +93,11 @@ Item {
     }
 
     Kopf {
+        // Aktionen stehen rechts neben der Auswahl, damit oben keine leere Zeile bleibt.
         id: kopf
-        x: 24
-        y: 0
-        width: parent.width - 48
+        anchors.right: parent.right
+        anchors.rightMargin: 24
+        anchors.verticalCenter: wahl.verticalCenter
         titel: Sprache.t("Netzwerk", "Network")
         Knopf {
             visible: wurzel.teil === "nachbarn" && wurzel.eintraege.some(e => !e.bekannt)
@@ -121,11 +122,11 @@ Item {
     Auswahl {
         id: wahl
         anchors {
-            top: kopf.bottom
+            top: parent.top
             left: parent.left
-            right: parent.right
-            margins: 24
-            topMargin: 14
+            right: kopf.left
+            leftMargin: 24
+            rightMargin: 12
         }
         werte: [["ueberblick", Sprache.t("Überblick", "Overview"), "speed"], ["nachbarn", Sprache.t("Geräte im Netz", "Devices on the network"), "devices"], ["verbindungen", Sprache.t("Verbindungen", "Connections"), "swap_horiz"], ["ports", Sprache.t("Offene Ports", "Open ports"), "door_open"]]
         wert: wurzel.teil

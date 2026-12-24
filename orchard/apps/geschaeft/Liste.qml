@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam as Gemeinsam
 
 // Seite mit Überschrift, Filter und einer langen Liste.
 Item {
@@ -12,6 +13,7 @@ Item {
     property alias model: liste.model
     property alias delegate: liste.delegate
     property string leer: ""
+    property string leerSymbol: "inbox" // Bild im leeren Zustand
     property bool geladen: true
     property var filter: [] // [[wert, de, en], …]
     property string wahl: filter.length > 0 ? filter[0][0] : ""
@@ -73,13 +75,13 @@ Item {
         groesse: Optik.klein
         horizontalAlignment: Text.AlignRight
     }
-    Schrift {
+    Gemeinsam.Leer {
+        // Kurze Sätze („Noch keine Kunden.") stehen als Titel, lange Erklärungen als Text darunter.
+        readonly property bool kurz: wurzel.leer.length <= 40
         anchors.centerIn: liste
-        width: Math.min(420, liste.width)
         visible: wurzel.geladen && liste.count === 0
-        text: wurzel.leer
-        leise: true
-        wrapMode: Text.Wrap
-        horizontalAlignment: Text.AlignHCenter
+        symbol: wurzel.leerSymbol
+        titel: kurz ? wurzel.leer.replace(/\.$/, "") : ""
+        text: kurz ? "" : wurzel.leer
     }
 }

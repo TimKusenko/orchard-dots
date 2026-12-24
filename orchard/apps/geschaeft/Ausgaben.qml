@@ -42,6 +42,7 @@ Item {
         visible: !wurzel.form
         titel: Sprache.t("Ausgaben", "Expenses")
         geladen: wurzel.d !== null
+        leerSymbol: "shopping_bag"
         leer: Sprache.t("Noch keine Ausgaben.", "No expenses yet.")
         aktionen: Knopf {
             symbol: "add"
