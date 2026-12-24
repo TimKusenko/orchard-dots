@@ -18,6 +18,11 @@ Item {
         modus = id > 0 ? "blatt" : "liste";
         lade();
     }
+    function neu() {
+        nr = 0;
+        d = null;
+        modus = "form";
+    }
     function lade() {
         if (modus === "liste")
             Geschaeft.hole("kunden", {}, o => {
@@ -48,12 +53,10 @@ Item {
             symbol: "add"
             text: Sprache.t("Neuer Kunde", "New customer")
             aktiv: true
-            onGedrueckt: {
-                wurzel.nr = 0;
-                wurzel.d = null;
-                wurzel.modus = "form";
-            }
+            onGedrueckt: wurzel.neu()
         }
+        leerKnopf: Sprache.t("Ersten Kunden anlegen", "Add the first customer")
+        onLeerGewaehlt: wurzel.neu()
         model: wurzel.kunden
         delegate: Zeile {
             required property var modelData

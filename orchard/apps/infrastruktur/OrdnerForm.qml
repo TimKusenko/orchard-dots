@@ -32,8 +32,12 @@ Blatt {
         fehler = "";
         const o = { id: alt?.id ?? "", art: art, name: name.text, pfad: pfad.text, benutzer: benutzer.text, geheim: passwort.text, offline: alt?.offline ?? [], auto: alt?.auto ?? true };
         o[art === "webdav" ? "url" : "host"] = adresse.text.trim();
-        if (art !== "webdav")
+        if (art !== "webdav" && art !== "nfs")
             o.port = port.text;
+        if (art === "nfs") {
+            o.benutzer = "";
+            o.geheim = "";
+        }
         Infra.tue(["ordner-speichere"], o, (ok, l, m) => {
             if (!ok) {
                 speichert = false;
@@ -71,13 +75,13 @@ Blatt {
             groesse: Optik.klein
         }
         Auswahl {
-            werte: [["smb", Sprache.t("Windows-Freigabe (SMB)", "Windows share (SMB)")], ["sftp", "SFTP (ssh)"], ["webdav", "WebDAV"]]
+            werte: [["smb", Sprache.t("Windows-Freigabe (SMB)", "Windows share (SMB)")], ["sftp", "SFTP (ssh)"], ["webdav", "WebDAV"], ["nfs", "NFS"]]
             wert: wurzel.art
             onGewaehlt: w => wurzel.art = w
         }
         Schrift {
             Layout.fillWidth: true
-            text: wurzel.art === "smb" ? Sprache.t("Das Übliche bei Netzspeichern zu Hause.", "The usual choice for storage at home.") : wurzel.art === "sftp" ? Sprache.t("Für Server mit ssh. Verbinde dich einmal im Terminal, damit das Gerät bekannt ist.", "For servers with ssh. Connect once in a terminal so the device is known.") : Sprache.t("Für Cloud-Speicher wie Nextcloud, nur über https.", "For cloud storage such as Nextcloud, over https only.")
+            text: wurzel.art === "smb" ? Sprache.t("Das Übliche bei Netzspeichern zu Hause.", "The usual choice for storage at home.") : wurzel.art === "sftp" ? Sprache.t("Für Server mit ssh. Verbinde dich einmal im Terminal, damit das Gerät bekannt ist.", "For servers with ssh. Connect once in a terminal so the device is known.") : wurzel.art === "nfs" ? Sprache.t("Für Linux-Server und Netzspeicher mit NFS-Freigabe. Ohne Passwort: Der Server entscheidet nach der Adresse dieses Rechners. Braucht gvfs-nfs.", "For Linux servers and storage with an NFS export. No password: the server decides by this computer's address. Needs gvfs-nfs.") : Sprache.t("Für Cloud-Speicher wie Nextcloud, nur über https.", "For cloud storage such as Nextcloud, over https only.")
             leise: true
             groesse: Optik.klein
             wrapMode: Text.Wrap
@@ -92,7 +96,7 @@ Blatt {
         }
         Feld {
             id: port
-            visible: wurzel.art !== "webdav"
+            visible: wurzel.art !== "webdav" && wurzel.art !== "nfs"
             Layout.fillWidth: false
             Layout.preferredWidth: 130
             titel: Sprache.t("Port (freiwillig)", "Port (optional)")
@@ -102,10 +106,11 @@ Blatt {
     }
     Feld {
         id: pfad
-        titel: wurzel.art === "smb" ? Sprache.t("Freigabe und Ordner", "Share and folder") : Sprache.t("Ordner (freiwillig)", "Folder (optional)")
-        hinweis: Sprache.t("daten/dokumente", "data/documents")
+        titel: wurzel.art === "smb" ? Sprache.t("Freigabe und Ordner", "Share and folder") : wurzel.art === "nfs" ? Sprache.t("Pfad der Freigabe", "Path of the export") : Sprache.t("Ordner (freiwillig)", "Folder (optional)")
+        hinweis: wurzel.art === "nfs" ? "srv/daten" : Sprache.t("daten/dokumente", "data/documents")
     }
     RowLayout {
+        visible: wurzel.art !== "nfs"
         spacing: 12
         Feld {
             id: benutzer
@@ -123,6 +128,7 @@ Blatt {
         }
     }
     Schrift {
+        visible: wurzel.art !== "nfs"
         Layout.fillWidth: true
         text: Sprache.t("Das Passwort wird verschlüsselt auf diesem Gerät abgelegt.", "The password is stored encrypted on this device.")
         leise: true

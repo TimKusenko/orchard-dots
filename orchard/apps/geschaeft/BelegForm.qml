@@ -39,7 +39,9 @@ Blatt {
         visible: wurzel.kunden.length === 0
         symbol: "person_add"
         titel: Sprache.t("Lege zuerst einen Kunden an", "Add a customer first")
-        onGewaehlt: Geschaeft.oeffne("kunden", 0)
+        text: Sprache.t("Rechnungen und Angebote gehen immer an einen Kunden.", "Invoices and quotes always go to a customer.")
+        knopf: Sprache.t("Kunden anlegen", "Add customer")
+        onGewaehlt: Geschaeft.neu("kunden", 0)
     }
     Auswahl {
         id: wer
@@ -56,25 +58,22 @@ Blatt {
     }
     RowLayout {
         spacing: 12
-        Feld {
+        Datumsfeld {
             id: von
             visible: !wurzel.angebot
             titel: Sprache.t("Leistung am oder von", "Service on or from")
-            hinweis: Sprache.t("TT.MM.JJJJ", "DD.MM.YYYY")
             text: Geschaeft.tag(wurzel.b.leistung_von)
         }
-        Feld {
+        Datumsfeld {
             id: bis
             visible: !wurzel.angebot
             titel: Sprache.t("bis (freiwillig)", "until (optional)")
-            hinweis: Sprache.t("TT.MM.JJJJ", "DD.MM.YYYY")
             text: Geschaeft.tag(wurzel.b.leistung_bis)
         }
-        Feld {
+        Datumsfeld {
             id: gueltig
             visible: wurzel.angebot
             titel: Sprache.t("Gültig bis (freiwillig)", "Valid until (optional)")
-            hinweis: Sprache.t("TT.MM.JJJJ", "DD.MM.YYYY")
             text: Geschaeft.tag(wurzel.b.gueltig_bis)
         }
         Feld {

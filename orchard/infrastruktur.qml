@@ -27,7 +27,8 @@ ShellRoot {
             }
         }
         property string gesucht: ""
-        readonly property bool nurAus: !Infra.an && seite !== "netzwerk" && seite !== "dashboards"
+        // Netzwerk, ssh-Verbindungen und Bildschirm teilen gehen auch ohne die Überwachung.
+        readonly property bool nurAus: !Infra.an && seite !== "netzwerk" && seite !== "dashboards" && seite !== "fernzugriff"
 
         titel: Sprache.t("Infrastruktur", "Infrastructure")
         // Während der Einrichtung: ohne Leiste und Werkzeugleiste, nur die Karte.
@@ -55,6 +56,14 @@ ShellRoot {
         }
         Connections {
             target: Infra
+            function onNeuesGeraet(art, vorlage) {
+                fenster.seite = "geraete";
+                geraete.neu(art, vorlage);
+            }
+            function onZeigeGeraet(id) {
+                fenster.seite = "geraete";
+                geraete.zeige(id);
+            }
             function onAnChanged() {
                 if (Infra.an)
                     fenster.beginne();

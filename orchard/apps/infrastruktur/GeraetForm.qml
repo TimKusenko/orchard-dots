@@ -13,11 +13,12 @@ Blatt {
     property bool speichert: false
     readonly property var felder: Infra.art(art).felder.filter(f => !f.nur || f.nur === (daten.typ || "shelly"))
 
-    function oeffne(g, vorgabe) {
+    // vorlage: Werte für ein neues Gerät, z. B. aus dem Fernzugriff { name, host }.
+    function oeffne(g, vorgabe, vorlage) {
         alt = g;
         art = g ? g.art : (vorgabe ?? "ping");
-        daten = g ? Object.assign({}, g) : {};
-        name.text = g ? g.name : "";
+        daten = g ? Object.assign({}, g) : Object.assign({}, vorlage ?? {});
+        name.text = g ? g.name : (vorlage?.name ?? "");
         speichert = false;
         auf();
         name.feld.forceActiveFocus();

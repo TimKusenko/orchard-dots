@@ -55,6 +55,25 @@ Item {
     Blatt {
         titel: Sprache.t("Überblick", "Overview")
         visible: wurzel.d !== null
+        // Der schnelle Weg: was man hier am häufigsten anfängt.
+        aktionen: [
+            Knopf {
+                symbol: "shopping_bag"
+                text: Sprache.t("Ausgabe", "Expense")
+                onGedrueckt: Geschaeft.neu("ausgaben", 0)
+            },
+            Knopf {
+                symbol: "request_quote"
+                text: Sprache.t("Angebot", "Quote")
+                onGedrueckt: Geschaeft.neu("angebote", 0)
+            },
+            Knopf {
+                symbol: "add"
+                text: Sprache.t("Neue Rechnung", "New invoice")
+                aktiv: true
+                onGedrueckt: Geschaeft.neu("rechnungen", 0)
+            }
+        ]
 
         Repeater {
             model: wurzel.d?.warnungen ?? []
@@ -63,6 +82,7 @@ Item {
                 symbol: "warning"
                 ton: Optik.warnung
                 titel: Sprache.deutsch ? modelData.de : modelData.en
+                knopf: Sprache.t("Ansehen", "View")
                 onGewaehlt: modelData.lauf ? Geschaeft.oeffne("lauf", modelData.lauf) : modelData.beleg ? Geschaeft.oeffne("rechnungen", modelData.beleg) : Geschaeft.oeffne("systeme", 0)
             }
         }
@@ -71,6 +91,7 @@ Item {
             symbol: "badge"
             titel: Sprache.t("Trage zuerst deine Firmendaten ein", "Enter your company details first")
             text: Sprache.t("Ohne Name, Anschrift und Steuernummer lässt sich keine Rechnung ausstellen.", "No invoice can be issued without name, address and tax number.")
+            knopf: Sprache.t("Jetzt eintragen", "Enter now")
             onGewaehlt: Geschaeft.oeffne("firma", 0)
         }
 
@@ -87,7 +108,7 @@ Item {
                 Karte {
                     required property var modelData
                     Layout.fillWidth: true
-                    implicitHeight: 92
+                    implicitHeight: 86
                     Column {
                         x: 16
                         y: 13
@@ -103,7 +124,7 @@ Item {
                             width: parent.width
                             text: modelData[1]
                             color: modelData[3]
-                            groesse: Optik.gross + 9
+                            groesse: Optik.gross + 6
                             font.weight: Font.DemiBold
                             fontSizeMode: Text.HorizontalFit
                             minimumPixelSize: Optik.gross
@@ -196,6 +217,8 @@ Item {
             readonly property var gezeigt: zeiger >= 0 && monate.length > 0 ? monate[zeiger] : wurzel.d?.summe
             Layout.fillWidth: true
             implicitHeight: 262
+            // Ohne Zahlen bleibt die leere Grafik weg: Der Überblick soll ruhig sein, nicht voller Nullen.
+            visible: hoechst > 0 || (wurzel.d?.jahre ?? []).length > 1
 
             RowLayout {
                 id: jahrzeile
@@ -335,6 +358,7 @@ Item {
         }
         Schrift {
             Layout.fillWidth: true
+            visible: jahreskarte.visible
             text: (wurzel.d?.kleinunternehmer ? Sprache.t("Nach Zahlungsdatum.", "By payment date.") : Sprache.t("Nach Zahlungsdatum, ohne Umsatzsteuer. Im Jahr %1: %2 Umsatzsteuer eingenommen, %3 Vorsteuer bezahlt.", "By payment date, without VAT. In %1: %2 VAT received, %3 input tax paid.").arg(wurzel.jahr).arg(Geschaeft.geld(wurzel.d?.summe.ust_cent ?? 0)).arg(Geschaeft.geld(wurzel.d?.summe.vorsteuer_cent ?? 0))) + " " + Sprache.t("Ersetzt keine Steuerberatung.", "Not a substitute for tax advice.")
             wrapMode: Text.Wrap
             leise: true

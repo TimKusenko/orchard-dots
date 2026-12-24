@@ -91,17 +91,26 @@ Item {
         titel: Sprache.t("Systeme", "Systems")
         geladen: wurzel.geladen
         leerSymbol: "dns"
-        leer: Sprache.t("Trage eigene Server und Kundenseiten ein, dann kannst du sie hier prüfen und warten.", "Add your servers and customer sites to check and maintain them here.")
-        aktionen: Knopf {
-            symbol: "add"
-            text: Sprache.t("Neues System", "New system")
-            aktiv: true
-            onGedrueckt: {
-                wurzel.nr = 0;
-                wurzel.d = null;
-                wurzel.formular();
+        leer: Sprache.t("Server und Seiten, die du für Kunden betreust: prüfen, warten und die Wartung abrechnen. Deine eigenen Geräte behältst du in der Infrastruktur im Blick.", "Servers and sites you look after for customers: check, maintain and bill the maintenance. Keep an eye on your own devices in Infrastructure.")
+        // Eine Liste je Zweck: Überwachung eigener Geräte liegt in der Infrastruktur, hier nur die Wartung für Kunden.
+        aktionen: [
+            Knopf {
+                symbol: "hub"
+                text: Sprache.t("Infrastruktur", "Infrastructure")
+                flach: true
+                onGedrueckt: Quickshell.execDetached(["orchard-app", "infrastruktur", "geraete"])
+            },
+            Knopf {
+                symbol: "add"
+                text: Sprache.t("Neues System", "New system")
+                aktiv: true
+                onGedrueckt: {
+                    wurzel.nr = 0;
+                    wurzel.d = null;
+                    wurzel.formular();
+                }
             }
-        }
+        ]
         model: wurzel.systeme
         delegate: Zeile {
             required property var modelData
@@ -365,10 +374,9 @@ Item {
                     titel: Sprache.t("Wartung alle … Tage (0 = nie)", "Maintenance every … days (0 = never)")
                     text: form.s.intervall_tage ?? "0"
                 }
-                Feld {
+                Datumsfeld {
                     id: letzte
                     titel: Sprache.t("Letzte Wartung", "Last maintenance")
-                    hinweis: Sprache.t("TT.MM.JJJJ", "DD.MM.YYYY")
                     text: Geschaeft.tag(form.s.letzte_wartung)
                 }
             }

@@ -67,6 +67,8 @@ Item {
         leerSymbol: "receipt_long"
         leer: wurzel.belege.length > 0 ? Sprache.t("Nichts in dieser Auswahl.", "Nothing in this selection.") : wurzel.angebot ? Sprache.t("Noch keine Angebote.", "No quotes yet.") : Sprache.t("Noch keine Rechnungen.", "No invoices yet.")
         filter: [["alle", "Alle", "All"], ["offen", "Offen", "Open"], ["entwurf", "Entwürfe", "Drafts"], ["fertig", "Erledigt", "Done"]]
+        leerKnopf: wurzel.belege.length > 0 ? "" : wurzel.angebot ? Sprache.t("Erstes Angebot schreiben", "Write the first quote") : Sprache.t("Erste Rechnung schreiben", "Write the first invoice")
+        onLeerGewaehlt: wurzel.neu(0)
         aktionen: Knopf {
             symbol: "add"
             text: wurzel.angebot ? Sprache.t("Neues Angebot", "New quote") : Sprache.t("Neue Rechnung", "New invoice")

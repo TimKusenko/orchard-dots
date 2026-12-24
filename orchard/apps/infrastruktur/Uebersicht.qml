@@ -12,6 +12,10 @@ Item {
     property bool spaeter: false // Einrichtung aufgeschoben: Seitenleiste zeigen, Leerzustand statt Karte
     readonly property bool richtetEin: Infra.bereit && Infra.eingerichtet.length === 0 && !spaeter
     readonly property int schlecht: Infra.geraete.filter(g => g.bereit === false || (g.warnungen ?? []).length > 0).length
+    function neu(art, vorlage) {
+        spaeter = true;
+        form.oeffne(null, art, vorlage);
+    }
     function zeige(id) {
         if (Infra.geraete.some(g => g.id === id))
             einzelheiten.oeffne(id);

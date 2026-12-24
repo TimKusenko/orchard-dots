@@ -18,23 +18,27 @@ Item {
     property var filter: [] // [[wert, de, en], …]
     property string wahl: filter.length > 0 ? filter[0][0] : ""
     property string unten: ""
+    property string leerKnopf: "" // Knopf im leeren Zustand, z. B. „Neue Rechnung"
+    signal leerGewaehlt
 
     anchors.fill: parent
 
+    // Filter links, Aktionen rechts in derselben Zeile: oben bleibt keine leere Reihe.
     Kopf {
         id: kopf
-        x: 24
+        anchors.right: parent.right
+        anchors.rightMargin: 24
         y: 0
-        width: parent.width - 48
+        width: Math.min(parent.width - 48, _breite() + 24) // so breit, dass Kopf nicht auf „eng" umschaltet
     }
     Flow {
         id: reihe
         anchors {
-            top: kopf.bottom
+            top: parent.top
             left: parent.left
-            right: parent.right
-            margins: 24
-            topMargin: wurzel.filter.length > 0 ? 12 : 0
+            right: kopf.left
+            leftMargin: 24
+            rightMargin: 12
         }
         spacing: 6
         Repeater {
@@ -50,7 +54,7 @@ Item {
     ListView {
         id: liste
         anchors {
-            top: reihe.bottom
+            top: reihe.height > kopf.height ? reihe.bottom : kopf.bottom
             left: parent.left
             right: parent.right
             bottom: fuss.top
@@ -83,5 +87,8 @@ Item {
         symbol: wurzel.leerSymbol
         titel: kurz ? wurzel.leer.replace(/\.$/, "") : ""
         text: kurz ? "" : wurzel.leer
+        knopf: wurzel.leerKnopf
+        knopfSymbol: "add"
+        onGedrueckt: wurzel.leerGewaehlt()
     }
 }
