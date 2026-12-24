@@ -14,7 +14,7 @@ Singleton {
             aussehen: ["optik", "#b05ce0"], schrift: ["optik", "#7c6cf0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"], symbole: ["optik", "#2f9e8f"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
             assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], musik: ["apps", "#f2545b"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"],
-            aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
+            aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], anmeldung: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
         })
     readonly property var liste: Object.keys(_zuordnung).map(id => {
         const s = _alle.find(x => x.id === id);
@@ -207,11 +207,31 @@ Singleton {
             { w: "sperre.beimZuklappen", art: "schalter", de: "Vor dem Schlafen sperren", en: "Lock before sleep" },
             { w: "sperre.musik", art: "schalter", de: "Musik auf der Sperre", en: "Music on the lock screen" },
             { w: "sperre.wetter", art: "schalter", de: "Wetter auf der Sperre", en: "Weather on the lock screen" },
-            { w: "sperre.uhrStil", mehr: true, art: "wahl", de: "Uhr", en: "Clock", werte: [["gross", "Groß", "Large"], ["gestapelt", "Gestapelt", "Stacked"]] },
             { w: "energie.bildschirmAusMinuten", art: "regler", de: "Bildschirm aus nach", en: "Screen off after", von: 0, bis: 60, schritt: 1, einheit: "min" },
             { w: "energie.schlafMinuten", art: "regler", de: "Schlafen nach", en: "Sleep after", von: 0, bis: 120, schritt: 5, einheit: "min" },
             { w: "energie.schlafNurAkku", art: "schalter", de: "Nur im Akkubetrieb schlafen", en: "Sleep on battery only" },
             { w: "energie.nachtWaerme", mehr: true, art: "regler", de: "Farbe des Nachtlichts", en: "Night light colour", von: 2500, bis: 6000, schritt: 100, einheit: "K" }] },
+        { id: "anmeldung", symbol: "login", de: "Anmeldung", en: "Login screen", gruppe: "sperre", punkte: [
+            { art: "bau", datei: "AnmeldungVorschau", de: "Vorschau", en: "Preview" },
+            { art: "gruppe", de: "Hintergrund", en: "Background" },
+            { w: "anmeldung.hintergrund", art: "wahl", de: "Hintergrund", en: "Background", werte: [["bild", "Wie der Schreibtisch", "Same as desktop"], ["eigen", "Eigenes Bild", "Own picture"], ["farbe", "Farbverlauf", "Gradient"]] },
+            { w: "anmeldung.bild", art: "text", leer: true, de: "Eigenes Bild", en: "Own picture", hde: "Voller Pfad oder ~/… – oder oben „Bild wählen“.", hen: "Full path or ~/… – or “Choose picture” above.", wenn: ["anmeldung.hintergrund", "eigen"] },
+            { w: "anmeldung.unschaerfe", art: "regler", de: "Unschärfe", en: "Blur", von: 0, bis: 60, schritt: 2, einheit: "px", wenn: ["anmeldung.hintergrund", "bild", "eigen"] },
+            { w: "anmeldung.abdunkeln", mehr: true, art: "regler", de: "Abdunkeln", en: "Dim", hde: "Macht Uhr und Text auf hellen Bildern lesbar.", hen: "Keeps clock and text readable on bright pictures.", von: 0, bis: 80, schritt: 5, einheit: "%" },
+            { art: "gruppe", de: "Uhr", en: "Clock" },
+            { w: "sperre.uhrStil", art: "wahl", de: "Uhr", en: "Clock", werte: [["gross", "Groß", "Large"], ["gestapelt", "Gestapelt", "Stacked"], ["klein", "Klein", "Small"], ["aus", "Aus", "Off"]] },
+            { w: "anmeldung.uhrSchrift", art: "schrift", leer: true, de: "Schrift der Uhr", en: "Clock font", hde: "Ohne Auswahl wie die Überschriften.", hen: "Without a choice the same as the headings." },
+            { w: "anmeldung.uhrGewicht", art: "wahl", de: "Strichstärke der Uhr", en: "Clock weight", werte: [["duenn", "Dünn", "Light"], ["normal", "Normal", "Regular"], ["halbfett", "Halbfett", "Semibold"], ["fett", "Fett", "Bold"]] },
+            { w: "anmeldung.datum", art: "schalter", de: "Datum zeigen", en: "Show the date" },
+            { art: "gruppe", de: "Anmeldung", en: "Sign-in" },
+            { w: "anmeldung.lage", art: "wahl", de: "Lage des Passwortfelds", en: "Position of the password field", werte: [["unten", "Unten", "Bottom"], ["mitte", "Mitte", "Centre"], ["links", "Links", "Left"]] },
+            { w: "anmeldung.avatar", art: "wahl", de: "Profilbild", en: "Profile picture", werte: [["buchstabe", "Anfangsbuchstabe", "Initial"], ["bild", "Bild", "Picture"], ["aus", "Aus", "Off"]] },
+            { w: "anmeldung.avatarBild", art: "text", leer: true, de: "Bild für das Profil", en: "Profile picture file", hde: "Leer: ~/.face. Oder oben „Profilbild wählen“.", hen: "Empty: ~/.face. Or “Choose profile picture” above.", wenn: ["anmeldung.avatar", "bild"] },
+            { w: "anmeldung.gruss", art: "wahl", de: "Begrüßung", en: "Greeting", werte: [["aus", "Aus", "Off"], ["tageszeit", "Nach Tageszeit", "By time of day"], ["eigen", "Eigener Text", "Own text"]] },
+            { w: "anmeldung.grussText", art: "text", leer: true, de: "Text der Begrüßung", en: "Greeting text", wenn: ["anmeldung.gruss", "eigen"] },
+            { art: "gruppe", de: "Am Rand", en: "At the edge" },
+            { w: "anmeldung.akku", art: "schalter", de: "Akku zeigen", en: "Show battery" },
+            { w: "anmeldung.netz", art: "schalter", de: "Netzwerk zeigen", en: "Show network" }] },
         { id: "musik", symbol: "library_music", de: "Musik", en: "Music", gruppe: "musik", punkte: [
             { w: "musik.normalisieren", art: "wahl", de: "Lautstärke angleichen", en: "Normalize volume", werte: [["aus", "Aus", "Off"], ["track", "Je Titel", "Per track"], ["album", "Je Album", "Per album"]] },
             { w: "musik.ueberblenden", art: "wahl", de: "Überblenden", en: "Crossfade", werte: [[0, "Aus", "Off"], [3, "3 s", "3 s"], [6, "6 s", "6 s"], [10, "10 s", "10 s"]] },
@@ -254,7 +274,9 @@ Singleton {
             { w: "assistent.verlauf", art: "schalter", de: "Gespräche behalten", en: "Keep conversations", hde: "Aus: Beim Schließen wird das Gespräch gelöscht.", hen: "Off: the conversation is deleted when you close it." },
             { w: "assistent.schnellfragen", art: "reihe", de: "Schnellfragen ohne KI", en: "Quick questions without AI", werte: [["akku", "Akku", "Battery"], ["speicher", "Speicher", "Memory"], ["platz", "Platz", "Storage"], ["prozesse", "Langsam?", "Slow?"], ["ip", "Adresse", "Address"], ["warnungen", "Warnungen", "Warnings"]] }] },
         { id: "geschaeft", symbol: "storefront", de: "Geschäft", en: "Business", gruppe: "geschaeft", punkte: [
-            { w: "geschaeft.an", art: "schalter", de: "Geschäft einschalten", en: "Turn on Business", hde: "Kunden, Angebote, Rechnungen, Ausgaben und Wartung. Alles bleibt auf diesem Gerät. Ausschalten löscht nichts.", hen: "Customers, quotes, invoices, expenses and maintenance. Everything stays on this device. Turning it off deletes nothing." }] },
+            { w: "geschaeft.an", art: "schalter", de: "Geschäft einschalten", en: "Turn on Business", hde: "Kunden, Angebote, Rechnungen, Ausgaben und Wartung. Alles bleibt auf diesem Gerät. Ausschalten löscht nichts.", hen: "Customers, quotes, invoices, expenses and maintenance. Everything stays on this device. Turning it off deletes nothing." },
+            { w: "geschaeft.dashboardMinuten", art: "regler", de: "Dashboards abfragen alle", en: "Query dashboards every", hde: "Nur solange Dashboards oder Überblick zu sehen sind.", hen: "Only while dashboards or the overview are visible.", von: 1, bis: 60, schritt: 1, einheit: "min" },
+            { w: "geschaeft.dashboardBrowser", mehr: true, art: "wahl", de: "Browser für Dashboard-Fenster", en: "Browser for dashboard windows", hde: "Chromium-artige Browser öffnen ein schlichtes Fenster, Firefox öffnet im Vollbild.", hen: "Chromium-like browsers open a plain window, Firefox opens full screen.", werte: [["auto", "Automatisch", "Automatic"], ["chromium", "Chromium", "Chromium"], ["firefox", "Firefox", "Firefox"]] }] },
         { id: "infrastruktur", symbol: "dns", de: "Infrastruktur", en: "Infrastructure", gruppe: "infrastruktur", punkte: [
             { w: "infrastruktur.nurNetzteil", art: "schalter", de: "Geräte nur am Netzteil prüfen", en: "Check devices only on mains power", hde: "Ein- und ausgeschaltet wird die Infrastruktur in ihrer App.", hen: "Infrastructure is turned on and off in its app." },
             { w: "infrastruktur.internetZiel", art: "text", de: "Adresse für die Internetmessung", en: "Address for the internet measurement" }] },

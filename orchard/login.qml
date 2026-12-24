@@ -6,8 +6,9 @@ import Quickshell.Wayland
 import Quickshell.Services.Greetd
 import qs.dienste
 import qs.bausteine
+import qs.module.sperre
 
-// Login-Oberfläche für greetd, sieht aus wie die Sperre.
+// Login-Oberfläche für greetd, sieht aus wie die Sperre (Einstellungen → Anmeldung).
 ShellRoot {
     id: wurzel
 
@@ -108,10 +109,11 @@ ShellRoot {
                 interval: 300
                 onTriggered: Quickshell.execDetached(["touch", wurzel.marke + ".da"])
             }
-            Sperrbild {
+            // Dieselbe Ansicht wie die Sperre, mit allen Einstellungen unter „Anmeldung“.
+            Sperransicht {
                 id: bild
                 anchors.fill: parent
-                extras: false
+                login: true
                 name: wurzel.nutzer[wurzel.wer]?.voll ?? ""
                 eingabe: wurzel.eingabe
                 meldung: wurzel.meldung
