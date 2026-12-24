@@ -107,7 +107,7 @@ Item {
             Schrift {
                 width: parent.width
                 horizontalAlignment: Text.AlignRight
-                text: Wetter.da ? Wetter.wort(wurzel.d.code) + "  ↑ " + wurzel.d.tage[0].hoch + "°  ↓ " + wurzel.d.tage[0].tief + "°" : ""
+                text: !Wetter.da ? "" : Wetter.wort(wurzel.d.code) + (wurzel.d.tage?.length ? "  ↑ " + wurzel.d.tage[0].hoch + "°  ↓ " + wurzel.d.tage[0].tief + "°" : "")
                 elide: Text.ElideRight
                 leise: true
                 groesse: Optik.klein

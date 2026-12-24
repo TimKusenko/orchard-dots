@@ -138,7 +138,7 @@ Item {
                         y: 156
                         width: parent.width - 8
                         leise: true
-                        text: Sprache.t("Gefühlt ", "Feels like ") + wurzel.d.gefuehlt + "°  ·  ↑ " + wurzel.d.tage[0].hoch + "°  ↓ " + wurzel.d.tage[0].tief + "°"
+                        text: Sprache.t("Gefühlt ", "Feels like ") + wurzel.d.gefuehlt + "°" + (wurzel.d.tage?.length ? "  ·  ↑ " + wurzel.d.tage[0].hoch + "°  ↓ " + wurzel.d.tage[0].tief + "°" : "")
                     }
                 }
             }
