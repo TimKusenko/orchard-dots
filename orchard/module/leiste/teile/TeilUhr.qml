@@ -10,7 +10,8 @@ Baustein {
 
     readonly property string stil: Teile.wert("uhrStil")
     readonly property bool sekunden: Teile.wert("sekunden")
-    readonly property color farbe: leiste.farbig ? wurzel.leiste.akzent : wurzel.leiste.text
+    // Die Uhr ist immer da und braucht keine Signalfarbe.
+    readonly property color farbe: wurzel.leiste.text
     function zeit(f) {
         return uhr.date.toLocaleString(Sprache.gebiet, f);
     }
@@ -29,7 +30,7 @@ Baustein {
     }
     component Zahl: Schrift {
         color: wurzel.farbe
-        font.weight: Font.Bold
+        font.weight: Font.DemiBold
         font.features: ({ tnum: 1 })
     }
     Row {

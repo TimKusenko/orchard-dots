@@ -18,6 +18,7 @@ Column {
         property string zahl
         property string einheit
         property string name
+        property string genau: ""
         property bool voll: false
         spacing: 7
         Ring {
@@ -50,6 +51,14 @@ Column {
             leise: true
             groesse: Optik.klein
         }
+        Schrift {
+            visible: messung.genau !== ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: messung.genau
+            leise: true
+            groesse: Optik.klein - 1
+            font.features: ({ tnum: 1 })
+        }
     }
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -63,8 +72,10 @@ Column {
         }
         Messung {
             wert: System.ram
-            zahl: System.ramGb.toLocaleString(Sprache.gebiet, "f", 1)
-            einheit: "GB"
+            // Wie der Ring in der Leiste: Prozent, darunter die genaue Menge.
+            zahl: Math.round(System.ram * 100)
+            einheit: "%"
+            genau: System.ramGesamtGb > 0 ? System.ramGb.toLocaleString(Sprache.gebiet, "f", 1) + Sprache.t(" von ", " of ") + System.ramGesamtGb.toLocaleString(Sprache.gebiet, "f", 1) + " GB" : ""
             name: Sprache.t("Speicher", "Memory")
             voll: System.ram > 0.9
         }

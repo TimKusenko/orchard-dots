@@ -7,6 +7,7 @@ Baustein {
     symbol: teil.symbol
     gefuellt: nacht ? Energie.nacht : Mitteilungen.ruhe
     symbolVoll: gefuellt
+    hervor: gefuellt
     onGedrueckt: {
         if (nacht)
             Energie.nacht = !Energie.nacht;

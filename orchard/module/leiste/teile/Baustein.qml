@@ -18,7 +18,8 @@ Item {
     property color symbolFarbe: vorn
     property string text: ""
     property int textLaenge: 120 // längster Text in px
-    property bool gefuellt: false // an oder verbunden: in der Akzentfarbe, wenn die Leiste farbig ist
+    property bool gefuellt: false // an oder verbunden: volles Symbol
+    property bool hervor: false // eingeschaltet (Nicht stören, Laden …): Akzentfläche, wenn die Leiste farbig ist
     property bool warnt: false
     property color fuellung: wurzel.leiste.akzent
     property color aufFuellung: wurzel.leiste.aufAkzent
@@ -34,7 +35,8 @@ Item {
     signal mittig
     signal gedreht(int n)
 
-    readonly property bool bemalt: warnt || gefuellt && leiste.farbig
+    // Ruhe ist der Normalfall: Verbunden oder laut ist kein Grund für Farbe, nur Eingeschaltetes und Warnungen.
+    readonly property bool bemalt: warnt || hervor && leiste.farbig
     readonly property color vorn: warnt ? (wurzel.leiste.dunkel ? "#101114" : "#ffffff") : bemalt ? aufFuellung : wurzel.leiste.text
     readonly property real hoehe: leiste.hoehe - 2 * leiste.rand // für den Inhalt
     readonly property real grundHoehe: leiste.knopfHoehe

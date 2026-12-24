@@ -26,25 +26,16 @@ Baustein {
 
     component Messung: Ring {
         id: messung
-        property string zahl
         property string symbol
         property bool voll: false
         anchors.verticalCenter: parent?.verticalCenter
         width: wurzel.hoehe - 5
         height: width
         spur: wurzel.leiste.beruehrt
-        farbe: voll ? Optik.warnung : wurzel.leiste.akzent
-        Schrift {
-            visible: wurzel.leiste.beschriftung && parent.height >= 19
-            anchors.centerIn: parent
-            text: messung.zahl
-            color: wurzel.leiste.text
-            groesse: Math.max(8, Math.round(parent.height * 0.39))
-            font.weight: Font.Bold
-            font.features: ({ tnum: 1 })
-        }
+        farbe: voll ? Optik.warnung : Qt.alpha(wurzel.leiste.text, 0.85)
+        // Nur ein Symbol: was der Ring misst. Zahlen mit Einheit stehen im Aufklapper.
         Symbol {
-            visible: !wurzel.leiste.beschriftung && parent.height >= 19
+            visible: parent.height >= 19
             anchors.centerIn: parent
             name: messung.symbol
             color: wurzel.leiste.text
@@ -57,20 +48,17 @@ Baustein {
         spacing: 5
         Messung {
             wert: System.cpu
-            zahl: Math.round(System.cpu * 100)
             symbol: "memory"
             voll: System.cpu > 0.9
         }
         Messung {
             wert: System.ram
-            zahl: Math.round(System.ram * 100)
             symbol: "memory_alt"
             voll: System.ram > 0.9
         }
         Messung {
             visible: System.temperatur > 0
             wert: System.temperatur / 100
-            zahl: Math.round(System.temperatur)
             symbol: "thermostat"
             voll: System.temperatur > 85
         }
