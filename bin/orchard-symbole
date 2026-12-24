@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+# orchard-symbole – Symbol-Thema für fremde Programme (GTK, Qt, KDE) und für Dock und Programmliste.
+#   orchard-symbole liste                     installierte Themen als JSON (Familien mit hell/dunkel, Vorschau)
+#   orchard-symbole setze THEMA [hell|dunkel] Thema übernehmen; THEMA „automatisch“ = Papirus, sonst Adwaita
+#   orchard-symbole aktuell                   Name, mit dem die Oberfläche starten soll (für QS_ICON_THEME)
+#   orchard-symbole neustart                  Oberfläche neu starten, damit Dock und Programmliste folgen
+# Läuft nie als root und ändert nur Dateien im eigenen Heim. Orchard-Programme behalten ihre eigenen Symbole
+# (sie liegen in hicolor, und jedes Thema greift am Ende auf hicolor zurück).
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+ -]{0,79}$")
+ENDUNG = re.compile(r"[-_ ](dark|light)$", re.I)
+# Für die Vorschau: je Platz mehrere Namen, der erste vorhandene gewinnt.
+VORSCHAU = (
+    ("system-file-manager", "org.gnome.Nautilus", "folder", "folder-symbolic"),
+    ("utilities-terminal", "org.gnome.Terminal", "terminal", "utilities-terminal-symbolic"),
+    ("web-browser", "firefox", "internet-web-browser", "web-browser-symbolic"),
+    ("accessories-text-editor", "org.gnome.TextEditor", "text-editor", "text-x-generic"),
+    ("multimedia-video-player", "vlc", "mpv", "audio-x-generic"),
+    ("preferences-system", "org.gnome.Settings", "systemsettings", "emblem-system-symbolic"),
+)
+NIE = {"default", "hicolor", "locolor"}
+
+
+def deutsch():
+    s = os.environ.get("ORCHARD_LANG", "")
+    if s:
+        return s == "de"
+    for k in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        v = os.environ.get(k, "")
+        if v:
+            return v.startswith("de")
+    return False
+
+
+def t(de, en):
+    return de if deutsch() else en
+
+
+def heim():
+    return os.path.expanduser("~")
+
+
+def xdg(var, rest):
+    return os.environ.get(var) or os.path.join(heim(), rest)
+
+
+def wurzeln():
+    """Ordner mit Symbol-Themen, das eigene Heim zuerst (wie die freedesktop-Regel)."""
+    l = [os.path.join(xdg("XDG_DATA_HOME", ".local/share"), "icons"), os.path.join(heim(), ".icons")]
+    for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"):
+        if d:
+            l.append(os.path.join(d, "icons"))
+    return l
+
+
+def lies_index(pfad, versteckt_ok=False):
+    """[Icon Theme] aus index.theme als dict; None, wenn es kein Symbol-Thema ist (z. B. nur Mauszeiger)."""
+    werte, abschnitt = {}, ""
+    try:
+        with open(pfad, encoding="utf-8", errors="replace") as f:
+            for z in f:
+                z = z.strip()
+                if z.startswith("["):
+                    abschnitt = z
+                elif abschnitt == "[Icon Theme]" and "=" in z:
+                    k, _, v = z.partition("=")
+                    werte.setdefault(k.strip(), v.strip())
+    except OSError:
+        return None
+    if not werte.get("Directories") or (werte.get("Hidden", "").lower() == "true" and not versteckt_ok):
+        return None
+    return werte
+
+
+def themen():
+    """name → (ordner, index) für jedes installierte Symbol-Thema; das zuerst gefundene gilt."""
+    gefunden = {}
+    for w in wurzeln():
+        try:
+            namen = sorted(os.listdir(w))
+        except OSError:
+            continue
+        for n in namen:
+            if n in gefunden or n in NIE or not NAME.match(n):
+                continue
+            # Adwaita versteckt sich vor Auswahllisten, ist aber das Grund-Thema von GTK: zur Wahl stellen.
+            i = lies_index(os.path.join(w, n, "index.theme"), n == "Adwaita")
+            if i is not None:
+                gefunden[n] = (os.path.join(w, n), i)
+    return gefunden
+
+
+def familie(name):
+    return ENDUNG.sub("", name)
+
+
+def familien(alle):
+    """Familie → {"hell": name, "dunkel": name}; Papirus, Papirus-Dark und Papirus-Light werden eins."""
+    f = {}
+    for n in alle:
+        b = familie(n)
+        e = f.setdefault(b, {})
+        art = (ENDUNG.search(n).group(1).lower() if ENDUNG.search(n) else "")
+        if art == "dark":
+            e["dunkel"] = n
+        elif art == "":
+            e["grund"] = n
+        else:
+            e["licht"] = n
+    aus = {}
+    for b, e in f.items():
+        hell = e.get("grund") or e.get("licht") or e.get("dunkel")
+        aus[b] = {"hell": hell, "dunkel": e.get("dunkel") or hell}
+    return aus
+
+
+def standard(alle):
+    for b in ("Papirus", "Adwaita", "breeze"):
+        if any(familie(n) == b for n in alle):
+            return b
+    return ""
+
+
+def aufloesen(wahl, modus, alle):
+    """Gewählte Familie (oder ein genauer Name) → Name des Themas für hell/dunkel."""
+    if wahl in ("", "automatisch"):
+        wahl = standard(alle)
+        if not wahl:
+            return "hicolor"
+    if wahl in alle and familie(wahl) != wahl:
+        return wahl  # genau diese Variante gewählt
+    fam = familien(alle).get(familie(wahl))
+    if not fam:
+        return None
+    return fam["dunkel" if modus == "dunkel" else "hell"]
+
+
+def symbol_in(ordner, index, namen):
+    """Erstes vorhandenes Symbol aus namen im Thema selbst (ohne Erbe), groß genug für die Vorschau."""
+    dirs = [d.strip() for d in index.get("Directories", "").split(",") if d.strip()]
+    dirs += [d.strip() for d in index.get("ScaledDirectories", "").split(",") if d.strip()]
+
+    def guete(d):
+        m = re.search(r"(\d+)", d)
+        g = int(m.group(1)) if m else 0
+        return (0 if "scalable" in d else 1, -min(g, 64) if g >= 32 else 100 - g)
+
+    for name in namen:
+        for d in sorted(dirs, key=guete):
+            for e in (".svg", ".png"):
+                p = os.path.join(ordner, d, name + e)
+                if os.path.isfile(p):
+                    return p
+    return ""
+
+
+def liste():
+    alle = themen()
+    aus = []
+    for b, fam in sorted(familien(alle).items(), key=lambda x: x[0].lower()):
+        bilder = []
+        for v in (fam["hell"], fam["dunkel"]):  # Varianten erben oft nur: dann zeigt die andere die Bilder
+            ordner, index = alle[v]
+            bilder = [p for p in (symbol_in(ordner, index, n) for n in VORSCHAU) if p]
+            if bilder:
+                break
+        if not bilder:
+            continue
+        titel = alle[fam["hell"]][1].get("Name") or b
+        aus.append({"name": b, "titel": familie(titel) or b, "hell": fam["hell"], "dunkel": fam["dunkel"], "vorschau": bilder[:5]})
+    print(json.dumps({"standard": standard(alle), "themen": aus}, ensure_ascii=False))
+
+
+def ini_setze(pfad, abschnitt, schluessel, wert, anlegen):
+    """Setzt schluessel=wert in [abschnitt], ohne den Rest der Datei anzufassen."""
+    try:
+        with open(pfad, encoding="utf-8", errors="surrogateescape") as f:
+            zeilen = f.read().splitlines()
+    except FileNotFoundError:
+        if not anlegen:
+            return False
+        zeilen = []
+    except OSError:
+        return False
+    kopf, drin, neu, gesetzt = f"[{abschnitt}]", False, [], False
+    for z in zeilen:
+        s = z.strip()
+        if s.startswith("["):
+            if drin and not gesetzt:
+                # vor die Leerzeilen am Ende des Abschnitts
+                i = len(neu)
+                while i > 0 and not neu[i - 1].strip():
+                    i -= 1
+                neu.insert(i, f"{schluessel}={wert}")
+                gesetzt = True
+            drin = s == kopf
+        elif drin and re.match(rf"^{re.escape(schluessel)}\s*=", s):
+            if not gesetzt:
+                neu.append(f"{schluessel}={wert}")
+                gesetzt = True
+            continue
+        neu.append(z)
+    if not gesetzt:
+        if drin:
+            neu.append(f"{schluessel}={wert}")
+        else:
+            if neu and neu[-1].strip():
+                neu.append("")
+            neu += [kopf, f"{schluessel}={wert}"]
+    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+    tmp = pfad + ".orchard-neu"
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write("\n".join(neu) + "\n")
+    os.replace(tmp, pfad)
+    return True
+
+
+def zustand():
+    return os.path.join(xdg("XDG_STATE_HOME", ".local/state"), "orchard")
+
+
+def setze(wahl, modus):
+    alle = themen()
+    if wahl not in ("", "automatisch") and not NAME.match(wahl):
+        print(t("Fehler: ungültiger Name.", "Error: invalid name."), file=sys.stderr)
+        return 2
+    name = aufloesen(wahl, modus, alle)
+    if name is None:
+        print(t(f"Fehler: Symbol-Thema „{wahl}“ ist nicht installiert.", f"Error: icon theme \"{wahl}\" is not installed."), file=sys.stderr)
+        return 2
+    konf = xdg("XDG_CONFIG_HOME", ".config")
+    try:
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", name],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    # GTK liest unter Wayland gsettings; settings.ini nur anpassen, wenn es sie schon gibt.
+    for g in ("gtk-3.0", "gtk-4.0"):
+        ini_setze(os.path.join(konf, g, "settings.ini"), "Settings", "gtk-icon-theme-name", name, False)
+    # KDE-Programme lesen kdeglobals auch außerhalb von Plasma; qt5ct/qt6ct nur, wenn eingerichtet.
+    ini_setze(os.path.join(konf, "kdeglobals"), "Icons", "Theme", name, True)
+    for q in ("qt5ct", "qt6ct"):
+        ini_setze(os.path.join(konf, q, q + ".conf"), "Appearance", "icon_theme", name, False)
+    os.makedirs(zustand(), exist_ok=True)
+    with open(os.path.join(zustand(), "symbolthema"), "w", encoding="utf-8") as f:
+        f.write(name + "\n")
+    print(name)
+    return 0
+
+
+def aktuell():
+    try:
+        with open(os.path.join(zustand(), "symbolthema"), encoding="utf-8") as f:
+            name = f.read().strip()
+        if NAME.match(name) and (name == "hicolor" or name in themen()):
+            print(name)
+            return 0
+    except OSError:
+        pass
+    alle = themen()
+    print(aufloesen("automatisch", "dunkel", alle))
+    return 0
+
+
+def neustart():
+    """Merker für orchard-start setzen und die Oberfläche beenden; orchard-start startet sie neu."""
+    os.makedirs(zustand(), exist_ok=True)
+    # Nur wenn orchard-start wacht (es hält start.lock): sonst bliebe nach dem Beenden nichts übrig.
+    try:
+        with open(os.path.join(zustand(), "start.lock"), "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(f, fcntl.LOCK_UN)
+        print(t("Fehler: Die Oberfläche läuft nicht über orchard-start; bitte neu anmelden.",
+                "Error: the desktop was not started by orchard-start; please log in again."), file=sys.stderr)
+        return 1
+    except BlockingIOError:
+        pass
+    open(os.path.join(zustand(), "neustart"), "w").close()
+    try:
+        r = subprocess.run(["qs", "-c", "orchard", "kill"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+        return 0 if r.returncode == 0 else 1
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+
+
+def hilfe():
+    print(t("""Aufruf: orchard-symbole liste | setze THEMA [hell|dunkel] | aktuell | neustart
+
+  liste      installierte Symbol-Themen als JSON
+  setze      Thema für GTK, Qt und KDE übernehmen („automatisch“ = Papirus)
+  aktuell    Thema, mit dem die Oberfläche startet
+  neustart   Oberfläche neu starten, damit Dock und Programmliste folgen""",
+            """Usage: orchard-symbole list | set THEME [light|dark] | current | restart
+
+  list       installed icon themes as JSON
+  set        apply the theme to GTK, Qt and KDE ("automatisch" = Papirus)
+  current    theme the desktop starts with
+  restart    restart the desktop so the dock and app list follow"""))
+
+
+def main(a):
+    if os.geteuid() == 0:
+        print(t("Fehler: nicht als root ausführen.", "Error: do not run as root."), file=sys.stderr)
+        return 1
+    if not a or a[0] in ("-h", "--help", "hilfe", "help"):
+        hilfe()
+        return 0 if a else 2
+    b = a[0]
+    if b in ("liste", "list") and len(a) == 1:
+        liste()
+        return 0
+    if b in ("setze", "set") and len(a) in (2, 3):
+        modus = {"hell": "hell", "light": "hell", "dunkel": "dunkel", "dark": "dunkel"}.get(a[2] if len(a) == 3 else "dunkel")
+        if modus is None:
+            hilfe()
+            return 2
+        return setze(a[1], modus)
+    if b in ("aktuell", "current") and len(a) == 1:
+        return aktuell()
+    if b in ("neustart", "restart") and len(a) == 1:
+        return neustart()
+    hilfe()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
