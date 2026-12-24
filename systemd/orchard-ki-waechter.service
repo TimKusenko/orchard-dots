@@ -1,0 +1,12 @@
+[Unit]
+Description=Orchard: Wächter des Assistenten (Speicher, Platten, Akku, Updates, Dienste)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/orchard-ki-waechter
+# Ohne Modell und ohne Netz; die Prüfung dauert unter einer Sekunde. Das hier ist nur die letzte Grenze.
+TimeoutStartSec=60
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes

@@ -95,7 +95,7 @@ Item {
 
     // ── Wer antwortet? ──
     readonly property var programme: leitung.anbieter.filter(a => a.art === "claude" || a.art === "codex")
-    readonly property string wahlArt: !leitung.gewaehlt ? "" : leitung.wahl.art === "ollama" ? "hier" : leitung.wahl.art === "openai" || leitung.wahl.art === "eigen" && !leitung.wahl.lokal ? "cloud" : leitung.wahl.art === "eigen" ? "server" : "programm"
+    readonly property string wahlArt: !leitung.gewaehlt ? "" : leitung.wahl.art === "ollama" ? "hier" : leitung.wahl.art === "mac" ? "mac" : leitung.wahl.art === "openai" || leitung.wahl.art === "eigen" && !leitung.wahl.lokal ? "cloud" : leitung.wahl.art === "eigen" ? "server" : "programm"
 
     // ── Ollama ──
     property var ollama: null
@@ -175,6 +175,24 @@ Item {
                 weiter();
         });
     }
+    // Mac: speichern, Schlüssel, bei Bedarf den Tunnel-Dienst starten, dann die Modelle holen.
+    function verbindeMac(neu, schluessel) {
+        los(["orchard-ki", "anbieter-setze"], JSON.stringify(neu), z => {
+            const id = z[0].gespeichert;
+            kennung = id;
+            const modelle = () => los(["orchard-ki", "mac", id], "", m => {
+                gefunden = m[0].mac.modelle;
+                leitung.ladeAnbieter();
+                auswahl = m[0].mac.geladen[0] ?? (gefunden.includes(leitung.modell) ? leitung.modell : gefunden[0] ?? "");
+                gehe("modell");
+            });
+            const tunnel = () => neu.dienst ? los(["orchard-ki", "mac-tunnel", id, "an"], "", modelle) : modelle();
+            if (schluessel !== "")
+                los(["orchard-ki", "schluessel", id], schluessel, tunnel);
+            else
+                tunnel();
+        });
+    }
     onFehlerChanged: if (/Schlüssel|key/.test(fehler))
         schluesselZeigen = true
 
@@ -189,6 +207,8 @@ Item {
             return "";
         if (a.art === "ollama")
             return host(a) === "127.0.0.1" || host(a) === "localhost" ? Sprache.t("Deine Nachrichten bleiben auf diesem Computer.", "Your messages stay on this computer.") : Sprache.t("Deine Nachrichten gehen an %1 in deinem Netz.", "Your messages go to %1 on your network.").arg(host(a));
+        if (a.art === "mac")
+            return Sprache.t("Deine Nachrichten gehen an deinen Mac und bleiben bei dir. Er lädt das Modell bei der ersten Frage.", "Your messages go to your Mac and stay with you. It loads the model on the first question.");
         if (a.art === "eigen" && a.lokal)
             return Sprache.t("Deine Nachrichten gehen an deinen Server %1 und bleiben in deinem Netz.", "Your messages go to your server %1 and stay on your network.").arg(host(a));
         if (a.art === "openai")
@@ -206,6 +226,7 @@ Item {
                 ollama: ollamaSchritt,
                 ollamaModell: ollamaModell,
                 server: server,
+                mac: macSchritt,
                 cloud: cloud,
                 modell: modellSchritt,
                 programm: programm,
@@ -230,6 +251,7 @@ Item {
             Repeater {
                 model: [
                     { id: "hier", symbol: "computer", de: "Auf diesem Computer", en: "On this computer", tde: "Kostenlos und privat. Braucht 1–3 GB Platz.", ten: "Free and private. Needs 1–3 GB of space.", lokal: true },
+                    { id: "mac", symbol: "laptop", de: "Mac mit MLX", en: "Mac with MLX", tde: "Dein Mac rechnet, über Tailscale oder einen SSH-Tunnel. Modelle lädt er nur bei Bedarf.", ten: "Your Mac does the work, via Tailscale or an SSH tunnel. It loads models only when needed.", lokal: true },
                     { id: "server", symbol: "dns", de: "Eigener Server", en: "Your own server", tde: "Ein Rechner in deinem Netz, z. B. mit Ollama oder llama.cpp.", ten: "A computer on your network, e.g. running Ollama or llama.cpp.", lokal: true },
                     { id: "cloud", symbol: "cloud", de: "Cloud", en: "Cloud", tde: "OpenAI oder ein anderer Anbieter, mit eigenem Schlüssel. Kostet pro Frage.", ten: "OpenAI or another provider, with your own key. Costs per question.", lokal: false },
                     { id: "programm", symbol: "terminal", de: "Claude Code oder Codex", en: "Claude Code or Codex", tde: wurzel.programme.some(p => p.vorhanden) ? Sprache.t("Installiert. Liest in einem Projektordner mit.", "Installed. Reads along in a project folder.") : Sprache.t("Noch nicht installiert. Hier steht, wie es geht.", "Not installed yet. See how to get it."), ten: "", lokal: false }
@@ -429,6 +451,63 @@ Item {
                 symbol: "key"
                 text: Sprache.t("Der Server braucht einen Schlüssel", "The server needs a key")
                 onGedrueckt: wurzel.schluesselZeigen = true
+            }
+        }
+    }
+
+    Component {
+        id: macSchritt
+        Schritt {
+            id: s
+            readonly property var alt: wurzel.leitung.anbieter.find(a => a.art === "mac") ?? null
+            property bool tunnelArt: (alt?.dienst ?? "") !== ""
+            breite: wurzel.breite
+            zurueck: true
+            nummer: 1
+            von: 3
+            symbol: "laptop"
+            beschaeftigt: wurzel.beschaeftigt
+            fehler: wurzel.fehler
+            frage: Sprache.t("Wie erreicht Orchard deinen Mac?", "How does Orchard reach your Mac?")
+            text: tunnelArt ? Sprache.t("Ein Name aus deiner SSH-Konfiguration. Orchard hält den Tunnel als eigenen Dienst offen; die Anmeldung muss ohne Passwort klappen.", "A name from your SSH configuration. Orchard keeps the tunnel open as its own service; signing in must work without a password.") : Sprache.t("Die Adresse des Servers, sie endet auf /v1. Mit Tailscale reicht der Name des Mac im Tailnetz.", "The server address, it ends in /v1. With Tailscale the Mac's name in your tailnet is enough.")
+            haupt: Sprache.t("Verbinden", "Connect")
+            hauptSymbol: "link"
+            hauptGeht: tunnelArt ? ziel.text.trim() !== "" : ziel.text.trim().length > 8
+            neben: tunnelArt ? Sprache.t("Adresse eingeben", "Enter an address") : Sprache.t("SSH-Tunnel nehmen", "Use an SSH tunnel")
+            onNebenGewaehlt: {
+                tunnelArt = !tunnelArt;
+                ziel.text = tunnelArt ? (alt?.dienst ?? "") : (alt && !alt.dienst ? alt.adresse : "");
+            }
+            onWeiter: {
+                const k = schluessel.text.trim();
+                schluessel.text = "";
+                const neu = { id: alt?.id, art: "mac", name: alt?.name ?? "Mac", lokal: true, angeboten: alt?.angeboten ?? [], modell: alt?.modell ?? "" };
+                if (tunnelArt)
+                    neu.dienst = ziel.text.trim();
+                else
+                    neu.adresse = ziel.text.trim();
+                wurzel.verbindeMac(neu, k);
+            }
+            Suchfeld {
+                id: ziel
+                width: parent.width
+                implicitHeight: 42
+                symbol: s.tunnelArt ? "vpn_key" : "link"
+                hinweis: s.tunnelArt ? "mein-mac" : "http://mein-mac:8080/v1"
+                text: s.tunnelArt ? (s.alt?.dienst ?? "") : (s.alt && !s.alt.dienst ? s.alt.adresse : "")
+                onAngenommen: if (s.hauptGeht)
+                    s.weiter()
+                Component.onCompleted: feld.forceActiveFocus()
+            }
+            Suchfeld {
+                id: schluessel
+                width: parent.width
+                implicitHeight: 42
+                symbol: "key"
+                geheim: true
+                hinweis: s.alt?.schluessel ? Sprache.t("Schlüssel gespeichert, leer lassen zum Behalten", "Key stored, leave empty to keep it") : Sprache.t("Schlüssel des Servers, wird verschlüsselt abgelegt", "Server key, stored encrypted")
+                onAngenommen: if (s.hauptGeht)
+                    s.weiter()
             }
         }
     }

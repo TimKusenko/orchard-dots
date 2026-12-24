@@ -1,0 +1,15 @@
+# SSH-Tunnel zum eigenen KI-Server (z. B. Mac mit MLX). Der Assistent legt ki-tunnel.env an
+# (ZIEL = Name aus ~/.ssh/config, LOKAL und FERN = Ports) und schaltet den Dienst ein und aus.
+[Unit]
+Description=Orchard: SSH-Tunnel zum KI-Server
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/orchard/ki-tunnel.env
+ExecStart=/usr/bin/ssh -N -T -a -x -o BatchMode=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o PermitLocalCommand=no -L 127.0.0.1:${LOKAL}:127.0.0.1:${FERN} -- ${ZIEL}
+Restart=on-failure
+RestartSec=20
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

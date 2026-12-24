@@ -8,6 +8,9 @@ trap 'rm -rf "$TMP"' EXIT
 aus="$(PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tests/ki_test.py" "$ROOT" "$TMP" 2>&1)"
 assert_eq "Helfer des Assistenten" "0" "$?"
 printf '%s\n' "$aus"
+aus="$(PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tests/ki_waechter_test.py" "$ROOT" "$TMP" 2>&1)"
+assert_eq "Wächter des Assistenten" "0" "$?"
+printf '%s\n' "$aus"
 
 # Darstellung der Antworten: nie rohes HTML, keine Bilder, Verweise nur mit http(s).
 if command -v node >/dev/null 2>&1; then

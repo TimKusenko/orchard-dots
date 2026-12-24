@@ -1,0 +1,12 @@
+# Schaltet der Assistent ein und aus (Einstellung assistent.waechter). Den Abstand hält der Wächter
+# selbst ein (assistent.waechterMinuten); der Timer weckt ihn nur alle 15 Minuten.
+[Unit]
+Description=Orchard: Wächter des Assistenten regelmäßig wecken
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=2min
+
+[Install]
+WantedBy=timers.target

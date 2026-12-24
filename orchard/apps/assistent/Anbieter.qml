@@ -72,7 +72,7 @@ Item {
         id: kopf
         x: 24
         y: 0
-        height: wurzel.entwurf === null ? 0 : implicitHeight
+        height: wurzel.entwurf === null ? 40 : implicitHeight // in der Übersicht Platz für „Neu einrichten“
         visible: wurzel.entwurf !== null
         text: wurzel.entwurf === null ? Sprache.t("Anbieter und Rechte", "Providers and permissions") : wurzel.entwurf.id ? wurzel.entwurf.name : Sprache.t("Eigener Server", "Your own server")
         groesse: Optik.gross + 9
@@ -129,7 +129,7 @@ Item {
             Symbol {
                 x: 14
                 height: parent.height
-                name: karte.programm ? "terminal" : karte.modelData.art === "eigen" ? "dns" : "memory"
+                name: karte.programm ? "terminal" : karte.modelData.art === "eigen" ? "dns" : karte.modelData.art === "mac" ? "laptop" : "memory"
                 groesse: 22
             }
             Column {
@@ -151,7 +151,7 @@ Item {
                     width: parent.width
                     leise: true
                     groesse: Optik.klein
-                    text: karte.programm ? (!karte.modelData.vorhanden ? Sprache.t("Nicht installiert", "Not installed") : karte.modelData.ordner ? Sprache.t("Nur lesen in ", "Read only in ") + karte.modelData.ordner : Sprache.t("Projektordner fehlt", "Project folder missing")) : karte.modelData.adresse + (karte.modelData.tunnel ? Sprache.t("  ·  über SSH ", "  ·  via SSH ") + karte.modelData.tunnel : "") + (karte.modelData.schluessel ? Sprache.t("  ·  Schlüssel gespeichert", "  ·  key stored") : "")
+                    text: karte.programm ? (!karte.modelData.vorhanden ? Sprache.t("Nicht installiert", "Not installed") : karte.modelData.ordner ? Sprache.t("Nur lesen in ", "Read only in ") + karte.modelData.ordner : Sprache.t("Projektordner fehlt", "Project folder missing")) : (karte.modelData.dienst ? Sprache.t("SSH-Tunnel zu ", "SSH tunnel to ") + karte.modelData.dienst + (karte.modelData.tunnelAktiv ? Sprache.t(" (offen)", " (open)") : Sprache.t(" (zu)", " (closed)")) : karte.modelData.adresse) + (karte.modelData.tunnel ? Sprache.t("  ·  über SSH ", "  ·  via SSH ") + karte.modelData.tunnel : "") + (karte.modelData.angeboten ? Sprache.t("  ·  %1 Modelle angeboten", "  ·  %1 models offered").arg(karte.modelData.angeboten.length) : "") + (karte.modelData.schluessel ? Sprache.t("  ·  Schlüssel gespeichert", "  ·  key stored") : "")
                 }
             }
             Row {
@@ -183,12 +183,19 @@ Item {
             width: liste.width
             topPadding: 12
             spacing: 10
-            Row {
+            Flow {
+                width: parent.width
                 spacing: 8
                 Knopf {
                     symbol: "add"
                     text: Sprache.t("Eigenen Server hinzufügen", "Add your own server")
                     onGedrueckt: wurzel.bearbeite({ name: "", art: "eigen", adresse: "http://127.0.0.1:8080/v1", lokal: true })
+                }
+                Knopf {
+                    symbol: "laptop"
+                    text: Sprache.t("Mac mit MLX verbinden", "Connect a Mac with MLX")
+                    visible: !wurzel.leitung.anbieter.some(a => a.art === "mac")
+                    onGedrueckt: wurzel.bearbeite({ name: "Mac", art: "mac", lokal: true })
                 }
                 Knopf {
                     flach: true
@@ -292,7 +299,7 @@ Item {
             leftMargin: 24
             rightMargin: 24
         }
-        active: wurzel.entwurf !== null
+        active: wurzel.entwurf !== null && wurzel.entwurf.art !== "mac"
         sourceComponent: Flickable {
             id: formular
             readonly property var e: wurzel.entwurf ?? ({})
@@ -449,6 +456,31 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    Loader {
+        anchors {
+            top: hinweis.bottom
+            topMargin: 16
+            left: parent.left
+            right: parent.right
+            bottom: parent.bottom
+            leftMargin: 24
+            rightMargin: 24
+        }
+        active: wurzel.entwurf !== null && wurzel.entwurf.art === "mac"
+        sourceComponent: MacServer {
+            leitung: wurzel.leitung
+            entwurf: wurzel.entwurf
+            onSchliessen: {
+                wurzel.melde("");
+                wurzel.entwurf = null;
+                wurzel.leitung.ladeAnbieter();
+            }
+            onEntfernen: a => wurzel.rueckfrage.frage(Sprache.t("Mac entfernen?", "Remove the Mac?"), a.name + "\n" + Sprache.t("Der gespeicherte Schlüssel wird auch gelöscht, ein Tunnel geschlossen.", "The stored key is deleted as well, a tunnel is closed."), Sprache.t("Entfernen", "Remove"), true, () => {
+                speichern.rufe(["orchard-ki", "anbieter-loesche", a.id]);
+            })
         }
     }
 

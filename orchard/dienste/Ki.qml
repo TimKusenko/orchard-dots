@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.bausteine
 import qs.apps.assistent
 
@@ -37,6 +38,32 @@ Singleton {
             }
         }
     }
+    // Der Wächter braucht kein Modell: ein kleiner Timer des Nutzers, abschaltbar in den Einstellungen.
+    readonly property bool waechter: Einstellungen.wert("assistent.waechter", true)
+    onWaechterChanged: _schalteWaechter()
+    function _schalteWaechter() {
+        if (Einstellungen.bereit)
+            Quickshell.execDetached(["orchard-ki-waechter", "--schalte", waechter ? "an" : "aus"]);
+    }
+    Connections {
+        target: Einstellungen
+        function onBereitChanged() {
+            wurzel._schalteWaechter();
+        }
+    }
+    Component.onCompleted: _schalteWaechter()
+
+    // Für Werkzeuge des Helfers, immer erst nach dem Ja des Nutzers aufgerufen.
+    IpcHandler {
+        target: "assistent"
+        function timer(minuten: int): string {
+            if (minuten < 1 || minuten > 1440)
+                return "ungültig";
+            Wecker.starte(minuten);
+            return "ok";
+        }
+    }
+
     readonly property var leitung: lader.item
     readonly property string gewaehlt: Einstellungen.wert("assistent.anbieter", "")
     // Vor dem ersten Laden zählt, was gewählt wurde; danach auch, ob es den Anbieter noch gibt.
