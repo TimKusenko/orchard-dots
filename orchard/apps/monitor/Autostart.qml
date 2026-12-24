@@ -269,7 +269,7 @@ Item {
             width: Math.min(460, parent.width - 40)
             height: Math.min(520, parent.height - 40)
             radius: Optik.rundung
-            color: Optik.dunkel ? "#24262c" : "#ffffff"
+            color: Optik.dunkel ? Qt.tint(Rahmen.inhalt, Qt.rgba(1, 1, 1, 0.06)) : Rahmen.inhalt
             border.width: 1
             border.color: Optik.linie
             MouseArea {
