@@ -34,6 +34,7 @@ gdk-pixbuf2
 qt6-imageformats
 cava
 pacman-contrib
+archlinux-appstream-data   # Namen, Beschreibungen und Symbole im Laden
 wl-clipboard
 grim
 slurp
