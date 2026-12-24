@@ -133,13 +133,14 @@ Item {
                 color: Optik.dunkel ? "#0b0b0d" : "#d9d9de"
             }
         }
+        // Nur bei laufender Musik: ein pausierter Animator hinge weiter im Zeichentakt.
+        // Weiter ab der letzten Stellung, damit die Platte beim Fortsetzen nicht springt.
         RotationAnimator on rotation {
-            from: 0
-            to: 360
+            from: scheibe.rotation % 360
+            to: scheibe.rotation % 360 + 360
             duration: 9000
             loops: Animation.Infinite
-            running: wurzel.sichtbar && wurzel.da && Bewegung.an
-            paused: running && !wurzel.laeuft
+            running: wurzel.sichtbar && wurzel.da && wurzel.laeuft && Bewegung.an
         }
     }
     // Glanz: steht still, während die Platte darunter dreht – wie Licht auf echtem Vinyl.
