@@ -1,6 +1,7 @@
 import QtQuick
 import qs.dienste
 import qs.bausteine
+import qs.module.karten
 
 // Temperatur der nächsten 24 Stunden; alle drei Stunden mit Zahl, Symbol und Regenchance.
 Item {
@@ -11,7 +12,7 @@ Item {
     readonly property real hoch: Math.max(...stunden.map(s => s.genau))
     readonly property int rand: 18
     readonly property int kurveOben: 24
-    readonly property int kurveH: Math.max(20, height - kurveOben - 62)
+    readonly property int kurveH: Math.max(20, height - kurveOben - 70)
     function ortX(i) {
         return rand + i / Math.max(1, stunden.length - 1) * (width - 2 * rand);
     }
@@ -82,12 +83,12 @@ Item {
                 border.width: 2.5
                 border.color: Optik.akzent
             }
-            Symbol {
+            WetterSymbol {
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: wurzel.height - 52
-                name: Wetter.symbol(punkt.modelData.code, punkt.modelData.tag)
-                groesse: 20
-                voll: true
+                y: wurzel.height - 60
+                code: punkt.modelData.code
+                tag: punkt.modelData.tag
+                groesse: 28
             }
             Schrift {
                 anchors.horizontalCenter: parent.horizontalCenter
