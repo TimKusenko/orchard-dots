@@ -263,7 +263,7 @@ Item {
                     titel: Sprache.t(modelData.de, modelData.en)
                     text: modelData.ten === "" ? modelData.tde : Sprache.t(modelData.tde, modelData.ten)
                     marke: modelData.lokal ? Sprache.t("Lokal", "Local") : "Cloud"
-                    markenFarbe: modelData.lokal ? Optik.gut : Optik.warnung
+                    markenFarbe: modelData.lokal ? Optik.gut : Optik.leise
                     gewaehlt: wurzel.wahlArt === modelData.id
                     onGedrueckt: {
                         if (modelData.id === "hier") {
@@ -620,7 +620,7 @@ Item {
                     titel: modelData.name
                     text: modelData.vorhanden ? (modelData.ordner ? Sprache.t("Installiert · ", "Installed · ") + modelData.ordner.replace(wurzel.leitung.heim, "~") : Sprache.t("Installiert", "Installed")) : modelData.art === "codex" ? Sprache.t("Nicht installiert. Im Terminal: sudo pacman -S openai-codex", "Not installed. In a terminal: sudo pacman -S openai-codex") : Sprache.t("Nicht installiert. Anleitung: code.claude.com/docs", "Not installed. Guide: code.claude.com/docs")
                     marke: modelData.vorhanden ? "" : Sprache.t("fehlt", "missing")
-                    markenFarbe: Optik.warnung
+                    markenFarbe: Optik.leise
                     opacity: modelData.vorhanden ? 1 : 0.6
                     gewaehlt: wurzel.leitung.gewaehlt && wurzel.leitung.wahl.id === modelData.id
                     onGedrueckt: {

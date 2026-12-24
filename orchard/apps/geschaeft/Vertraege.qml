@@ -109,10 +109,10 @@ Item {
             }
             RowLayout {
                 spacing: 12
-                Feld {
+                Datumsfeld {
                     id: naechste
+                    leerErlaubt: false
                     titel: Sprache.t("Nächste Rechnung am", "Next invoice on")
-                    hinweis: Sprache.t("TT.MM.JJJJ", "DD.MM.YYYY")
                     text: Geschaeft.tag(blatt.v.naechste)
                 }
                 Feld {
@@ -120,10 +120,9 @@ Item {
                     titel: Sprache.t("Alle … Monate", "Every … months")
                     text: blatt.v.monate ?? "1"
                 }
-                Feld {
+                Datumsfeld {
                     id: ende
                     titel: Sprache.t("Ende (freiwillig)", "End (optional)")
-                    hinweis: Sprache.t("TT.MM.JJJJ", "DD.MM.YYYY")
                     text: Geschaeft.tag(blatt.v.ende)
                 }
             }

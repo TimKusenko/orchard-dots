@@ -253,9 +253,10 @@ Blatt {
                         rechts: true
                         text: Geschaeft.feldbetrag(wurzel.b.offen_cent > 0 ? wurzel.b.offen_cent : -wurzel.b.bezahlt_cent)
                     }
-                    Feld {
+                    Datumsfeld {
                         id: am
-                        Layout.maximumWidth: 130
+                        leerErlaubt: false
+                        Layout.maximumWidth: 150
                         titel: Sprache.t("Datum", "Date")
                         text: Geschaeft.heute()
                     }

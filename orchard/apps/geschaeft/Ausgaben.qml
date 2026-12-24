@@ -23,6 +23,9 @@ Item {
                 wurzel.bearbeite(a);
         });
     }
+    function neu() {
+        bearbeite(null);
+    }
     function bearbeite(a) {
         wurzel.a = a;
         wurzel.form = true;
@@ -44,6 +47,8 @@ Item {
         geladen: wurzel.d !== null
         leerSymbol: "shopping_bag"
         leer: Sprache.t("Noch keine Ausgaben.", "No expenses yet.")
+        leerKnopf: Sprache.t("Ausgabe erfassen", "Add an expense")
+        onLeerGewaehlt: wurzel.bearbeite(null)
         aktionen: Knopf {
             symbol: "add"
             text: Sprache.t("Neue Ausgabe", "New expense")
@@ -90,9 +95,10 @@ Item {
             ]
             RowLayout {
                 spacing: 12
-                Feld {
+                Datumsfeld {
                     id: am
-                    Layout.maximumWidth: 140
+                    leerErlaubt: false
+                    Layout.maximumWidth: 150
                     titel: Sprache.t("Datum", "Date")
                     text: blatt.a.datum ? Geschaeft.tag(blatt.a.datum) : Geschaeft.heute()
                 }

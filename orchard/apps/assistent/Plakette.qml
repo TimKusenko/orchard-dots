@@ -2,14 +2,14 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Zeigt, ob eine Antwort das Gerät bzw. das eigene Netz verlässt.
+// Zeigt, ob eine Antwort das Gerät bzw. das eigene Netz verlässt. Ruhig in beiden Fällen: Cloud ist kein Fehler.
 Rectangle {
     property bool lokal: false
-    readonly property color farbe: lokal ? Optik.gut : Optik.warnung
+    readonly property color farbe: lokal ? Optik.gut : Optik.leise
     implicitWidth: zeile.implicitWidth + 14
     implicitHeight: 20
     radius: 10
-    color: Qt.alpha(farbe, 0.16)
+    color: lokal ? Qt.alpha(farbe, 0.16) : Qt.alpha(Optik.text, 0.08)
     Row {
         id: zeile
         anchors.centerIn: parent

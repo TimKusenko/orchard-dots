@@ -14,6 +14,7 @@ Rectangle {
     property string neben: ""
     property string zustand: ""
     property color ton: Optik.text
+    property string knopf: "" // z. B. „Jetzt eintragen": rechts mit Pfeil, damit man sieht, dass es weitergeht
     signal gewaehlt
 
     Layout.fillWidth: true
@@ -60,6 +61,21 @@ Rectangle {
                 text: wurzel.text
                 leise: true
                 groesse: Optik.klein
+            }
+        }
+        Row {
+            visible: wurzel.knopf !== ""
+            spacing: 2
+            Schrift {
+                anchors.verticalCenter: parent.verticalCenter
+                text: wurzel.knopf
+                color: Optik.akzent
+                font.weight: Font.DemiBold
+            }
+            Symbol {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "chevron_right"
+                color: Optik.akzent
             }
         }
         Marke {

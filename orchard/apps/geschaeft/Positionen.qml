@@ -130,12 +130,25 @@ ColumnLayout {
                             onGedrueckt: karte.setze("satz", karte.satz === 19 ? 7 : karte.satz === 7 ? 0 : 19)
                         }
                     }
-                    Schrift {
+                    // Summe der Position, beschriftet wie die anderen Felder.
+                    ColumnLayout {
                         Layout.minimumWidth: 90
                         Layout.alignment: Qt.AlignBottom
-                        Layout.preferredHeight: 36
-                        horizontalAlignment: Text.AlignRight
-                        text: karte.fehler || !wurzel.ergebnis || wurzel.ergebnis.zeilen[karte.index] === undefined ? "–" : Geschaeft.geld(wurzel.ergebnis.zeilen[karte.index])
+                        spacing: 5
+                        Schrift {
+                            Layout.alignment: Qt.AlignRight
+                            text: Sprache.t("Summe", "Total")
+                            leise: true
+                            groesse: Optik.klein
+                        }
+                        Schrift {
+                            Layout.alignment: Qt.AlignRight
+                            Layout.preferredHeight: 36
+                            verticalAlignment: Text.AlignVCenter
+                            text: karte.fehler || !wurzel.ergebnis || wurzel.ergebnis.zeilen[karte.index] === undefined ? Geschaeft.geld(0) : Geschaeft.geld(wurzel.ergebnis.zeilen[karte.index])
+                            leise: karte.fehler !== null || !wurzel.ergebnis || wurzel.ergebnis.zeilen[karte.index] === undefined
+                            font.weight: Font.DemiBold
+                        }
                     }
                 }
                 Schrift {

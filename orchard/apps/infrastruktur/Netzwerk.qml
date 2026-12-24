@@ -5,7 +5,8 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 
-// Das eigene Netz: Durchsatz, Adressen, Verbindungen, offene Ports, Nachbarn. Gemessen wird nur, solange die Seite zu sehen ist.
+// Das eigene Netz: Router und Internet, Geräte im Netz, Adressen, Verbindungen, offene Ports.
+// Den Datenverkehr dieses Rechners zeigt der Monitor; hier geht es um das Netz.
 Item {
     id: wurzel
 
@@ -13,8 +14,7 @@ Item {
     property var netz: ({})
     property var latenz: []
     property var eintraege: []
-    property var runter: []
-    property var rauf: []
+    property var nachbarn: []
     property string fehler: ""
     property string geladen: ""
     property var umbenennen: null
@@ -27,6 +27,7 @@ Item {
         fehler = "";
         if (t === "ueberblick") {
             abfrage.rufe(["orchard-infra", "netz"]);
+            zaehler.rufe(["orchard-infra", "nachbarn"]);
             return;
         }
         _hole(t === "nachbarn" ? "nachbarn" : t);
@@ -42,28 +43,18 @@ Item {
             o.name = name;
         Infra.tue(["nachbar"], o, ok => ok && wurzel._hole("nachbarn"));
     }
-    onVisibleChanged: {
-        System.gebraucht += visible ? 1 : -1;
-        if (visible) {
-            runter = [];
-            rauf = [];
-            oeffne(teil);
-        }
-    }
-    Component.onCompleted: if (visible) {
-        System.gebraucht++;
-        oeffne(teil);
-    }
-    Timer {
-        interval: 2000
-        running: wurzel.visible && wurzel.teil === "ueberblick"
-        repeat: true
-        onRunningChanged: if (running)
-            System.takt = interval
-        onTriggered: {
-            const t = Date.now() / 1000;
-            wurzel.runter = wurzel.runter.concat([[t, System.runter]]).slice(-60);
-            wurzel.rauf = wurzel.rauf.concat([[t, System.rauf]]).slice(-60);
+    onVisibleChanged: if (visible)
+        oeffne(teil)
+    Component.onCompleted: if (visible)
+        oeffne(teil)
+    Ruf {
+        id: zaehler
+        property var neu: []
+        onZeile: o => neu.push(o)
+        onFertig: code => {
+            if (code === 0)
+                wurzel.nachbarn = neu;
+            neu = [];
         }
     }
     Ruf {
@@ -146,46 +137,82 @@ Item {
         Seite {
             anchors.fill: parent
             visible: wurzel.teil === "ueberblick"
+            // Auf einen Blick: Router, Internet, Geräte im Netz.
             GridLayout {
                 Layout.fillWidth: true
-                columns: 2
+                columns: width > 620 ? 3 : 1
                 columnSpacing: 12
+                rowSpacing: 12
                 uniformCellWidths: true
                 Repeater {
-                    model: [0, 1]
+                    model: {
+                        const m = z => wurzel.latenz.find(x => x.ziel === z);
+                        const r = m("router"), i = m("internet"), da = wurzel.nachbarn.filter(n => n.da), neu = wurzel.nachbarn.filter(n => !n.bekannt);
+                        const ms = x => x.ms < 1 ? "< 1 ms" : Math.round(x.ms) + " ms";
+                        // Gemessen wird nur auf Wunsch (Karte antippen): Es gehen Signale ins Internet.
+                        const offen = messung.laeuft ? "" : Sprache.t("Antippen zum Messen", "Tap to measure");
+                        return [
+                            { symbol: "router", titel: Sprache.t("Router", "Router"), wert: r ? (r.ms === null ? Sprache.t("Antwortet nicht", "No answer") : ms(r)) : messung.laeuft ? "…" : "–", unten: r ? "" : offen, leise: true, gut: r ? r.ms !== null && r.verlust === 0 : null, teil: "messen" },
+                            { symbol: "public", titel: Sprache.t("Internet", "Internet"), wert: i ? (i.ms === null ? Sprache.t("Nicht erreichbar", "Unreachable") : ms(i)) : messung.laeuft ? "…" : "–", unten: i ? "" : offen, leise: true, gut: i ? i.ms !== null && i.verlust === 0 : null, teil: "messen" },
+                            { symbol: "devices", titel: Sprache.t("Geräte im Netz", "Devices on the network"), wert: String(da.length), unten: neu.length > 0 ? (neu.length === 1 ? Sprache.t("1 neues", "1 new") : Sprache.t("%1 neue", "%1 new").arg(neu.length)) : "", leise: false, gut: null, teil: "nachbarn" }];
+                    }
                     Karte {
-                        id: strom
-                        required property int modelData
-                        readonly property bool ab: modelData === 0
+                        id: blick
+                        required property var modelData
                         Layout.fillWidth: true
-                        implicitHeight: 118
+                        implicitHeight: 96
+                        color: blickMaus.containsMouse ? Optik.beruehrt : Optik.erhoben
+                        MouseArea {
+                            id: blickMaus
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: blick.modelData.teil !== "messen" || !messung.laeuft
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: blick.modelData.teil === "messen" ? messung.rufe(["orchard-infra", "latenz"]) : wurzel.oeffne(blick.modelData.teil)
+                        }
                         Symbol {
+                            id: blickZeichen
                             x: 14
-                            y: 12
-                            name: strom.ab ? "download" : "upload"
+                            y: 14
+                            name: blick.modelData.symbol
                             color: Optik.akzent
                         }
                         Schrift {
-                            x: 40
-                            y: 13
-                            text: strom.ab ? Sprache.t("Herunter", "Download") : Sprache.t("Hinauf", "Upload")
+                            anchors.left: blickZeichen.right
+                            anchors.leftMargin: 8
+                            anchors.right: blickPunkt.left
+                            anchors.verticalCenter: blickZeichen.verticalCenter
+                            text: blick.modelData.titel
                             leise: true
                         }
-                        Schrift {
+                        Rectangle {
+                            id: blickPunkt
                             anchors.right: parent.right
-                            anchors.rightMargin: 14
-                            y: 10
-                            text: System.menge(strom.ab ? System.runter : System.rauf) + "/s"
-                            groesse: Optik.gross + 4
-                            font.weight: Font.DemiBold
+                            anchors.rightMargin: 15
+                            anchors.verticalCenter: blickZeichen.verticalCenter
+                            visible: blick.modelData.gut !== null
+                            width: 9
+                            height: 9
+                            radius: 4.5
+                            color: blick.modelData.gut ? Optik.gut : Optik.warnung
                         }
-                        Kurve {
-                            anchors.fill: parent
-                            anchors.margins: 12
-                            anchors.topMargin: 44
-                            spanne: 120
-                            punkte: strom.ab ? wurzel.runter : wurzel.rauf
-                            hoechstens: Math.max(20000, ...punkte.map(p => p[1])) * 1.1
+                        Row {
+                            x: 14
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 12
+                            spacing: 8
+                            Schrift {
+                                text: blick.modelData.wert
+                                groesse: Optik.gross + 8
+                                font.weight: Font.DemiBold
+                            }
+                            Schrift {
+                                anchors.baseline: parent.children[0].baseline
+                                visible: text !== ""
+                                text: blick.modelData.unten ?? ""
+                                color: blick.modelData.leise ? Optik.leise : Optik.warnung
+                                groesse: Optik.klein
+                            }
                         }
                     }
                 }
@@ -202,7 +229,7 @@ Item {
                     RowLayout {
                         Schrift {
                             Layout.fillWidth: true
-                            text: Sprache.t("Erreichbarkeit", "Reachability")
+                            text: Sprache.t("Erreichbarkeit im Einzelnen", "Reachability in detail")
                             font.weight: Font.DemiBold
                         }
                         Knopf {
@@ -251,7 +278,7 @@ Item {
                     width: parent.width - 28
                     spacing: 7
                     Schrift {
-                        text: Sprache.t("Dieser Rechner", "This computer")
+                        text: Sprache.t("Deine Verbindung", "Your connection")
                         font.weight: Font.DemiBold
                     }
                     Repeater {
@@ -286,6 +313,26 @@ Item {
                             }
                         }
                     }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                spacing: 10
+                Symbol {
+                    name: "monitoring"
+                    color: Optik.leise
+                }
+                Schrift {
+                    Layout.fillWidth: true
+                    text: Sprache.t("Wie viel dieser Rechner gerade sendet und empfängt, zeigt der Monitor.", "How much this computer is sending and receiving right now is shown in the Monitor.")
+                    leise: true
+                    wrapMode: Text.Wrap
+                }
+                Knopf {
+                    symbol: "open_in_new"
+                    text: Sprache.t("Monitor öffnen", "Open Monitor")
+                    onGedrueckt: Quickshell.execDetached(["orchard-app", "monitor", "leistung"])
                 }
             }
         }

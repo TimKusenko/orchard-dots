@@ -27,6 +27,10 @@ Singleton {
     property var _jetzt: null
     property var _antwort: []
 
+    // Aus anderen Seiten (z. B. Fernzugriff): ein Gerät anlegen oder zeigen. Das Fenster wechselt dafür zu „Geräte".
+    signal neuesGeraet(string art, var vorlage)
+    signal zeigeGeraet(string id)
+
     function melde(text, gut) {
         meldung = text;
         meldungGut = gut === true;

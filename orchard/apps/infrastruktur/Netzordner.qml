@@ -141,7 +141,7 @@ Item {
                             Layout.fillWidth: true
                             leise: true
                             groesse: Optik.klein
-                            text: ({ smb: "SMB", sftp: "SFTP", webdav: "WebDAV" })[k.o.art] + " · " + (k.o.url || [k.o.host, k.o.pfad].filter(t => t).join("/"))
+                            text: ({ smb: "SMB", sftp: "SFTP", webdav: "WebDAV", nfs: "NFS" })[k.o.art] + " · " + (k.o.url || [k.o.host, k.o.pfad].filter(t => t).join("/"))
                         }
                     }
                     Schrift {
