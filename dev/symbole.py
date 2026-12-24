@@ -2,6 +2,7 @@
 """Zeichnet Logo, Schriftzug und Programm-Symbole: docs/logo/, orchard/bilder/, menue/symbole/. Alles selbst gezeichnet."""
 import math
 import os
+import re
 
 WURZEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 GRUEN = "#57c27e"
@@ -51,23 +52,88 @@ for name, farbe in (("hell", "#f6f6f8"), ("dunkel", "#17181c")):
              f'<path d="{pfad}" fill="none" stroke="{farbe}" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="{BLATT}" fill="{GRUEN}"/>')
 
 # ── Programm-Symbole ──
+# Jedes Symbol: Grundform (Superellipse, „weiche Ecke“) mit Verlauf, Glanz oben, Tiefe unten,
+# feinem Lichtrand; darauf das Zeichen in Ebenen, jede mit eigenem Verlauf und weichem Schatten.
+# Nur Mittel, die Qt und GTK gleich zeichnen (Verläufe, Deckkraft, Transform) – keine Filter, Masken, Clips.
 W = "#ffffff"
 
 
-def strich(d, b=8, f=W, o=1):
-    return f'<path d="{d}" fill="none" stroke="{f}" stroke-width="{b}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="{o}"/>'
+def z(v):
+    return f"{v:.2f}".rstrip("0").rstrip(".")
 
 
-def form(d, f=W, o=1):
-    return f'<path d="{d}" fill="{f}" fill-opacity="{o}"/>'
+def superellipse(x, y, s, n=5.0, k=48):
+    """Geschlossener, glatter Pfad durch k Punkte der Superellipse |u|^n + |v|^n = 1 (Catmull-Rom → Bézier)."""
+    r = s / 2
+    pt = []
+    for i in range(k):
+        t = 2 * math.pi * i / k
+        c, si = math.cos(t), math.sin(t)
+        pt.append((x + r + r * math.copysign(abs(c) ** (2 / n), c), y + r + r * math.copysign(abs(si) ** (2 / n), si)))
+    d = f"M{z(pt[0][0])} {z(pt[0][1])}"
+    for i in range(k):
+        p0, p1, p2, p3 = pt[i - 1], pt[i], pt[(i + 1) % k], pt[(i + 2) % k]
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        d += f"C{z(c1[0])} {z(c1[1])} {z(c2[0])} {z(c2[1])} {z(p2[0])} {z(p2[1])}"
+    return d + "Z"
 
 
-def kasten(x, y, b, h, r, f=W, o=1):
-    return f'<rect x="{x}" y="{y}" width="{b}" height="{h}" rx="{r}" fill="{f}" fill-opacity="{o}"/>'
+FORM = superellipse(8, 8, 112)
+RAND = superellipse(9, 9, 110)
 
 
-def punkt(x, y, r, f=W, o=1):
-    return f'<circle cx="{x}" cy="{y}" r="{r}" fill="{f}" fill-opacity="{o}"/>'
+class Bau:
+    """Sammelt die Verläufe eines Symbols."""
+
+    def __init__(self):
+        self.defs, self.n = [], 0
+
+    def _stops(self, stops):
+        return "".join(f'<stop offset="{s[0]}" stop-color="{s[1]}"' + (f' stop-opacity="{s[2]}"' if len(s) > 2 else "") + "/>" for s in stops)
+
+    def lin(self, *stops, x1=0, y1=0, x2=0, y2=1):
+        self.n += 1
+        self.defs.append(f'<linearGradient id="v{self.n}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}">{self._stops(stops)}</linearGradient>')
+        return f"url(#v{self.n})"
+
+    def rad(self, *stops, cx=.5, cy=.5, r=.5):
+        self.n += 1
+        self.defs.append(f'<radialGradient id="v{self.n}" cx="{cx}" cy="{cy}" r="{r}">{self._stops(stops)}</radialGradient>')
+        return f"url(#v{self.n})"
+
+    def weiss(self, ton):
+        return self.lin((0, W), (1, ton))
+
+
+def _o(art, o):
+    return f' {art}-opacity="{z(o)}"' if o != 1 else ""
+
+
+def pfad(d, f, o=1):
+    return f'<path d="{d}" fill="{f}"{_o("fill", o)}/>'
+
+
+def strich(d, f, b=8, o=1):
+    return f'<path d="{d}" fill="none" stroke="{f}" stroke-width="{z(b)}" stroke-linecap="round" stroke-linejoin="round"{_o("stroke", o)}/>'
+
+
+def kasten(x, y, b, h, r, f, o=1, dreh=""):
+    t = f' transform="{dreh}"' if dreh else ""
+    return f'<rect x="{z(x)}" y="{z(y)}" width="{z(b)}" height="{z(h)}" rx="{z(r)}" fill="{f}"{_o("fill", o)}{t}/>'
+
+
+def punkt(x, y, r, f, o=1):
+    return f'<circle cx="{z(x)}" cy="{z(y)}" r="{z(r)}" fill="{f}"{_o("fill", o)}/>'
+
+
+def oval(x, y, rx, ry, f, dreh="", o=1):
+    t = f' transform="{dreh}"' if dreh else ""
+    return f'<ellipse cx="{z(x)}" cy="{z(y)}" rx="{z(rx)}" ry="{z(ry)}" fill="{f}"{_o("fill", o)}{t}/>'
+
+
+def gruppe(inhalt, dreh):
+    return f'<g transform="{dreh}">{inhalt}</g>'
 
 
 def zahnrad(cx, cy, r, n=8):
@@ -79,26 +145,162 @@ def zahnrad(cx, cy, r, n=8):
     return "M" + "L".join(p) + "Z"
 
 
+def schatten(koerper, tief):
+    """Weicher Schatten: zwei versetzte, blasse Kopien der Umrisse in der dunklen Farbe des Grundes."""
+    s = re.sub(r'(fill|stroke)="(?!none)[^"]*"', rf'\1="{tief}"', koerper)
+    s = re.sub(r' (fill|stroke)-opacity="[^"]*"', "", s)
+    return f'<g transform="translate(0 4.5)" opacity=".14">{s}</g><g transform="translate(0 1.6)" opacity=".2">{s}</g>'
+
+
+# Jedes Zeichen ist eine Liste von Ebenen: (Körper mit Schatten, Einzelheiten ohne Schatten).
+def z_orchard(b):
+    ring = RING.replace('r="36"', 'r="25"').replace('cx="58" cy="76"', 'cx="60" cy="72"').replace('"16"', '"11.5"') % "#f6f6f8"
+    return [(ring + '<path d="M65.5 47C65.5 33 77 25 95 25C95 42 84 50 65.5 47Z" fill="#63d28c"/>', "")]
+
+
+def z_dateien(b):
+    hinten = pfad("M26 41a9 9 0 0 1 9-9h16.5a9 9 0 0 1 6.6 2.9L64 41h30a9 9 0 0 1 9 9v6H26z", b.lin((0, "#e4f2ff"), (1, "#a8d1ff")))
+    d = "rotate(-5 64 58)"
+    blatt = kasten(36, 41, 56, 34, 4, W, dreh=d)
+    zeile = kasten(42, 47, 30, 3, 1.5, "#9cc6f5", dreh=d)
+    vorne = pfad("M24 60a9 9 0 0 1 9-9h62a9 9 0 0 1 9 9l-2.6 27.5A10 10 0 0 1 91.4 96H36.6a10 10 0 0 1-9.9-8.5z", b.weiss("#d6e9ff"))
+    licht = strich("M33 52.6h62", W, 1.4, .9)
+    griff = kasten(53, 79, 22, 5, 2.5, "#1868e0", .32)
+    return [(hinten, ""), (blatt, zeile), (vorne, licht + griff)]
+
+
+def z_musik(b):
+    w = b.weiss("#ffd9e2")
+    koerper = (pfad("M49 42.5l46-11v13.5l-46 11z", w) + kasten(48, 44, 7.5, 43, 3.75, w) + kasten(87.5, 33, 7.5, 43, 3.75, w)
+               + oval(42.5, 86, 13.5, 10.5, w, "rotate(-22 42.5 86)") + oval(82, 76, 13.5, 10.5, w, "rotate(-22 82 76)"))
+    glanz = oval(37.5, 82.5, 4.5, 2.4, W, "rotate(-22 37.5 82.5)", .75) + oval(77, 72.5, 4.5, 2.4, W, "rotate(-22 77 72.5)", .75)
+    return [(koerper, glanz)]
+
+
+def z_notizen(b):
+    hinten = kasten(33, 30, 62, 70, 11, W, .5, "rotate(7 64 65)")
+    vorne = kasten(30, 26, 64, 74, 11, b.weiss("#fff3d1"))
+    band = pfad("M30 37a11 11 0 0 1 11-11h42a11 11 0 0 1 11 11v6H30z", b.lin((0, "#ffd45a"), (1, "#f6b322")))
+    zeilen = "".join(kasten(40, y, w, 4.5, 2.25, "#e2a83a", o) for y, w, o in ((55, 44, .6), (67, 44, .42), (79, 26, .42)))
+    stift = gruppe(kasten(70, 75.5, 38, 9, 2, b.lin((0, "#ffad5c"), (1, "#f0661c"))) + kasten(104, 75.5, 6, 9, 2, "#ff8fae")
+                   + pfad("M70 75.5l-10 4.5 10 4.5z", "#ffe2bf") + pfad("M63.4 78.5l-3.4 1.5 3.4 1.5z", "#4a3a30"), "rotate(-42 86 80)")
+    return [(hinten, ""), (vorne, band + zeilen), (stift, "")]
+
+
+def z_fotos(b):
+    hinten = kasten(30, 30, 64, 56, 8, W, .5, "rotate(-9 62 58)")
+    d = "rotate(5 66 67)"
+    vorne = kasten(32, 38, 68, 60, 9, b.weiss("#efe9fb"), dreh=d)
+    bild = gruppe(kasten(38, 44, 56, 38, 5, b.lin((0, "#8fd1ff"), (1, "#ffd9b8")))
+                  + punkt(80, 54, 5.5, "#ffb13b")
+                  + pfad("M38 72l13-11 9 7 12-13 22 19v3a5 5 0 0 1-5 5H43a5 5 0 0 1-5-5z", b.lin((0, "#9677f5"), (1, "#5a3fd2"))), d)
+    return [(hinten, ""), (vorne, bild)]
+
+
+def z_rechner(b):
+    anzeige = kasten(29, 25, 70, 23, 8, "#07090c", .5) + kasten(53, 31, 18, 3, 1.5, W, .45) + kasten(61, 38, 31, 5, 2.5, W, .95)
+    grau, orange = b.lin((0, "#aeb4c0"), (1, "#7d8492")), b.lin((0, "#ffc062"), (1, "#f5820e"))
+    tasten = "".join(kasten(29 + 18.3 * s, 55 + 17 * r, 15, 14, 5, orange if s == 3 else grau) for r in range(3) for s in range(4))
+    zeichen = strich("M91.4 59v6M88.4 62h6", W, 2.2) + strich("M88.4 79h6", W, 2.2) + strich("M88.4 94.5h6M88.4 97.5h6", W, 2.2)
+    return [("", anzeige), (tasten, zeichen)]
+
+
+def z_monitor(b):
+    gitter = "".join(strich(f"M27 {y}h74", W, 1.2, .08) for y in (42, 60, 78, 96))
+    linie = "M27 72h11l8-18 10 32 12-47 10 31 8-9h15"
+    flaeche = pfad(linie + "V96H27z", b.lin((0, "#4cf09a", .42), (1, "#4cf09a", 0)))
+    zug = strich(linie, b.lin((0, "#9cf9c6"), (1, "#28c96f"), x2=1, y2=0), 6.5)
+    licht = punkt(101, 61, 12, b.rad((0, "#7cf7b4", .6), (1, "#7cf7b4", 0))) + punkt(101, 61, 4.6, W)
+    return [("", gitter + flaeche), (zug, licht)]
+
+
+def z_laden(b):
+    w = b.weiss("#dfe4ff")
+    schale = pfad("M27 69h17a5 5 0 0 1 5 5 7 7 0 0 0 7 7h16a7 7 0 0 0 7-7 5 5 0 0 1 5-5h17v18a13 13 0 0 1-13 13H40a13 13 0 0 1-13-13z", w)
+    pfeil = kasten(58.5, 25, 11, 37, 5.5, w) + strich("M47 51l17 17 17-17", w, 11)
+    return [(schale, ""), (pfeil, "")]
+
+
+def z_programme(b):
+    farben = (("#ff8f85", "#ef4450"), ("#ffc670", "#f28a1c"), ("#ffe57f", "#efbc17"), ("#8ff0a6", "#2dbd60"), ("#82e9e1", "#17a79e"),
+              ("#8fc5ff", "#2f7bf0"), ("#aba6ff", "#5a4ee6"), ("#e1a6ff", "#a14ce0"), ("#ffa6d0", "#e4478e"))
+    k = "".join(kasten(30 + 24 * (i % 3), 30 + 24 * (i // 3), 20, 20, 6.5, b.lin((0, o), (1, u))) for i, (o, u) in enumerate(farben))
+    return [(k, "")]
+
+
+def z_geschaeft(b):
+    zack = "".join(f"l-8 {6 if i % 2 else -6}" for i in range(7))
+    beleg = pfad(f"M40 25h44a6 6 0 0 1 6 6v68{zack}V31a6 6 0 0 1 6-6z", b.weiss("#fff1dc"))
+    zeilen = "".join(kasten(42, y, w, 5, 2.5, "#d27c22", o) for y, w, o in ((37, 34, .6), (49, 24, .38), (61, 28, .38)))
+    muenze = punkt(86, 84, 19, b.lin((0, "#ffe58f"), (1, "#f19c1c")))
+    praegung = ('<circle cx="86" cy="84" r="14.5" fill="none" stroke="#fff6cf" stroke-opacity=".75" stroke-width="1.6"/>'
+                + strich("M91.1 77.9A8 8 0 1 0 91.1 90.1", "#a4570b", 3.2) + strich("M76.5 81.6h10M76.5 86.6h10", "#a4570b", 2.6))
+    return [(beleg, zeilen), (muenze, praegung)]
+
+
+def z_infrastruktur(b):
+    ebenen = []
+    for i, led in enumerate(("#34d17a", "#34d17a", "#ffb21f")):
+        y = 29 + 24 * i
+        schlitze = "".join(kasten(73 + 5.5 * k, y + 6, 2.4, 9, 1.2, "#0a8274", .38) for k in range(4))
+        ebenen.append((kasten(27, y, 74, 21, 7.5, b.weiss("#d8f4ef")), punkt(39, y + 10.5, 3.6, led) + punkt(38.2, y + 9.6, 1.2, W, .8) + schlitze))
+    return ebenen
+
+
+def z_assistent(b):
+    schein = punkt(62, 66, 44, b.rad((0, W, .3), (.6, W, .07), (1, W, 0)))
+    gross = pfad("M58 31c3.7 20.5 12.2 29 32.5 32.5-20.3 3.7-28.8 12.2-32.5 32.5-3.7-20.3-12.2-28.8-32.5-32.5 20.3-3.5 28.8-12 32.5-32.5z", b.weiss("#ded2ff"))
+    klein = pfad("M92 25c1.6 8.4 5 11.8 13.4 13.4-8.4 1.6-11.8 5-13.4 13.4-1.6-8.4-5-11.8-13.4-13.4 8.4-1.6 11.8-5 13.4-13.4z", b.weiss("#e6ddff"))
+    return [("", schein), (gross + klein, punkt(94, 92, 4, W, .85))]
+
+
+def z_einstellungen(b):
+    w = b.weiss("#c3c9d3")
+    rad = pfad(zahnrad(64, 64, 27, 10), w) + punkt(64, 64, 27, w)
+    innen = punkt(64, 64, 19, b.lin((0, "#5c6474"), (1, "#7b8494"))) + punkt(64, 64, 13, b.weiss("#bcc3cf")) + punkt(64, 64, 5, "#5c6474")
+    return [(rad, innen)]
+
+
+def z_terminal(b):
+    schirm = kasten(22, 26, 84, 76, 14, "#000000", .22)
+    zeichen = strich("M37 47l18 17-18 17", b.weiss("#dfe3ea"), 9.5)
+    # Waagrechte Striche haben keine Höhe: ein Verlauf über ihre Ausmaße bliebe unsichtbar.
+    zeiger = strich("M66 82h24", "#58dc8c", 9.5)
+    return [("", schirm), (zeichen + zeiger, "")]
+
+
+# name: (Verlauf oben, Verlauf unten, Schattenfarbe, Zeichen)
 SYMBOLE = {
-    "orchard": ("#34373f", "#15161a", RING.replace('r="36"', 'r="25"').replace('cx="58" cy="76"', 'cx="60" cy="72"').replace('"16"', '"11.5"') % "#f6f6f8"
-                + '<path d="M65.500 47C65.500 33 77 25 95 25C95 42 84 50 65.500 47Z" fill="#63d28c"/>'),
-    "orchard-dateien": ("#63bcff", "#1f6fe5", form("M28 42a9 9 0 0 1 9-9h16a9 9 0 0 1 6.500 2.800l5.500 6.200h26a9 9 0 0 1 9 9v8H28z", W, .62) + kasten(28, 50, 72, 45, 10) + kasten(54, 80, 20, 5, 2.5, "#1f6fe5", .45)),
-    "orchard-einstellungen": ("#a3acba", "#4d5564", form(zahnrad(64, 64, 27)) + punkt(64, 64, 25) + punkt(64, 64, 12.5, "#626b7a")),
-    "orchard-programme": ("#ffb25e", "#ee5a4a", "".join(kasten(32 + 23.5 * (i % 3), 32 + 23.5 * (i // 3), 17, 17, 6, W, 1 if i != 4 else .62) for i in range(9))),
-    "orchard-assistent": ("#b48cff", "#5a3fd8", form("M58 32c3.600 20 12 28.400 32 32-20 3.600-28.400 12-32 32-3.600-20-12-28.400-32-32 20-3.600 28.400-12 32-32z") + form("M91 27c1.500 7.800 4.700 11 12.500 12.500C95.700 41 92.500 44.200 91 52c-1.500-7.800-4.700-11-12.500-12.500C86.300 38 89.500 34.800 91 27z", W, .75)),
-    "orchard-infrastruktur": ("#3cd6c0", "#0a8577", "".join(kasten(30, 33 + 23 * i, 68, 18, 7, W, (1, .8, .6)[i]) + punkt(41, 42 + 23 * i, 3.6, "#0a8577") + kasten(72, 40 + 23 * i, 17, 4, 2, "#0a8577", .55) for i in range(3))),
-    "orchard-geschaeft": ("#f6c667", "#bf7420", form("M37 30h54v66l-9-6.500-9 6.500-9-6.500-9 6.500-9-6.500-9 6.500z") + kasten(47, 43, 34, 6, 3, "#bf7420", .75) + kasten(47, 56, 22, 6, 3, "#bf7420", .4) + kasten(62, 70, 19, 6, 3, "#bf7420", .75)),
-    "orchard-terminal": ("#454a57", "#17181d", strich("M36 45l19 19-19 19", 9.5) + strich("M65 84h27", 9.5, "#63d28c")),
-    "orchard-fotos": ("#ff9d6c", "#7a4fe0", kasten(28, 33, 72, 62, 13) + punkt(47, 51, 7, "#ffa24d") + '<path d="M34 84l17-19 11 12 15-20 17 23v2a7 7 0 0 1-7 7H41a7 7 0 0 1-7-5z" fill="#7a4fe0"/>' + form("M34 84l17-19 11 12 4 6-9 6H41a7 7 0 0 1-7-5z", "#a98bf0")),
-    "orchard-musik": ("#ff7a90", "#e0274f", strich("M52 84V41l38-9v43", 8) + form("M48 43.500l46-11v13l-46 11z") + punkt(43.5, 85, 12) + punkt(81.5, 76, 12)),
-    "orchard-notizen": ("#ffe07a", "#f2b01e", kasten(31, 28, 66, 72, 12) + kasten(43, 43, 42, 6, 3, "#b98206", .75) + kasten(43, 57, 42, 6, 3, "#b98206", .38) + kasten(43, 71, 25, 6, 3, "#b98206", .38)),
-    "orchard-rechner": ("#6b7280", "#272b33", kasten(34, 28, 60, 20, 8, W, .92) + "".join(punkt(43 + 21 * (i % 3), 62 + 15.5 * (i // 3), 6.2, "#ffa033" if i % 3 == 2 else W, 1 if i % 3 == 2 else .88) for i in range(9) if i < 9)),
-    "orchard-monitor": ("#5be08f", "#128a52", strich("M26 66h16l9-25 15 48 11-35 6 12h19", 8.5)),
-    "orchard-laden": ("#5aa9ff", "#4a3fe0", form("M36 48h56l5 42a9 9 0 0 1-9 10H40a9 9 0 0 1-9-10z") + strich("M49 56V43a15 15 0 0 1 30 0v13", 7.5, W, .8) + strich("M64 64v21m-9.500-9l9.500 9.500 9.500-9.500", 6.5, "#4a3fe0")),
+    "orchard": ("#3b3f48", "#141519", "#000000", z_orchard),
+    "orchard-dateien": ("#66c3ff", "#1866e0", "#0b3a8c", z_dateien),
+    "orchard-einstellungen": ("#adb5c2", "#495060", "#262b35", z_einstellungen),
+    "orchard-programme": ("#4a505d", "#1b1e25", "#000000", z_programme),
+    "orchard-assistent": ("#a27fff", "#3a2ab3", "#1d1266", z_assistent),
+    "orchard-infrastruktur": ("#48dfc8", "#0a8072", "#03443c", z_infrastruktur),
+    "orchard-geschaeft": ("#ffd06f", "#d97618", "#7a3c05", z_geschaeft),
+    "orchard-terminal": ("#4a505e", "#14161b", "#000000", z_terminal),
+    "orchard-fotos": ("#ffa56f", "#7a4de0", "#3a1d80", z_fotos),
+    "orchard-musik": ("#ff7893", "#d81c48", "#7a0a24", z_musik),
+    "orchard-notizen": ("#ffe381", "#f2a414", "#8a5200", z_notizen),
+    "orchard-rechner": ("#5c6370", "#1b1e25", "#000000", z_rechner),
+    "orchard-monitor": ("#323d4c", "#0f1318", "#000000", z_monitor),
+    "orchard-laden": ("#66b0ff", "#4a39e0", "#1f1680", z_laden),
 }
-for name, (oben, unten, zeichen) in SYMBOLE.items():
-    schreibe(f"menue/symbole/{name}.svg", "0 0 128 128", "\n".join((
-        f'<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{oben}"/><stop offset="1" stop-color="{unten}"/></linearGradient>'
-        '<linearGradient id="k" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity=".16"/></linearGradient></defs>',
-        '<rect x="8" y="8" width="112" height="112" rx="31" fill="url(#g)"/>',
-        '<rect x="9" y="9" width="110" height="110" rx="30" fill="none" stroke="url(#k)" stroke-width="2"/>', zeichen)))
+
+
+def symbol(oben, unten, tief, zeichen):
+    b = Bau()
+    teile = [pfad(FORM, b.lin((0, oben), (1, unten))),
+             pfad(FORM, b.rad((0, W, .34), (.55, W, .06), (1, W, 0), cx=.5, cy=0, r=.8)),
+             pfad(FORM, b.lin((0, "#000", 0), (.62, "#000", 0), (1, "#000", .16))),
+             f'<path d="{RAND}" fill="none" stroke="{b.lin((0, W, .6), (.4, W, .1), (1, W, .18))}" stroke-width="1.6"/>']
+    for koerper, einzel in zeichen(b):
+        if koerper:
+            teile += [schatten(koerper, tief), koerper]
+        if einzel:
+            teile.append(einzel)
+    return "<defs>" + "".join(b.defs) + "</defs>\n" + "\n".join(teile)
+
+
+for name, (oben, unten, tief, zeichen) in SYMBOLE.items():
+    schreibe(f"menue/symbole/{name}.svg", "0 0 128 128", symbol(oben, unten, tief, zeichen))
