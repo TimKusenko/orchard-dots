@@ -10,6 +10,7 @@ Column {
     property var alben: []
     property int kachel: 150
     property string mehrText: ""
+    property string art: "album" // oder „kuenstler" (runde Kacheln)
     signal mehr
 
     visible: alben.length > 0
@@ -70,8 +71,9 @@ Column {
             required property var modelData
             width: wurzel.kachel
             album: modelData
-            onOeffnen: Ansicht.oeffne("album", modelData.id)
-            onMenue: (x, y) => Ansicht.albumMenue(this, x, y, modelData)
+            rund: wurzel.art === "kuenstler"
+            onOeffnen: Ansicht.oeffne(wurzel.art, modelData.id)
+            onMenue: (x, y) => Ansicht.albumMenue(this, x, y, modelData, wurzel.art)
         }
     }
 }

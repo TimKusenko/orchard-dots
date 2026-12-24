@@ -460,6 +460,86 @@ def ffprobe(pfad):
                 tags.setdefault(k.lower(), v)
     return f, tags, bild
 
+# ---------- Playlist aus Text: unscharfer Abgleich ----------
+
+KLAMMERN = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
+ZUSATZ = re.compile(r"\b(feat|ft|featuring|remaster(ed)?|live|radio edit|version|mono|stereo|bonus track)\b.*$")
+TRENNER = re.compile(r"\s+[-–—]\s+|\t|\s+/\s+")
+
+
+def grob(t):
+    """Für den Vergleich: klein, Umlaute wie ausgeschrieben (ü = ue), ohne Akzente, Klammerzusätze und Satzzeichen."""
+    t = str(t or "").casefold().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    t = KLAMMERN.sub(" ", falte(t))
+    t = ZUSATZ.sub(" ", t)
+    t = re.sub(r"^(the|die|der|das)\s+", "", re.sub(r"[^\w\s]", " ", t).strip())
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def zeile_lesen(z):
+    """„Künstler – Titel", „Titel", „3. Titel", eine .m3u-Zeile oder ein Dateipfad → (künstler, titel) oder None."""
+    z = z.strip().lstrip("\ufeff")
+    if not z or z.startswith("#"):
+        return None
+    if "/" in z and os.path.splitext(z)[1].lower() in ENDUNGEN:
+        z = os.path.splitext(os.path.basename(z))[0]
+    z = re.sub(r"^\s*\d{1,3}\s*[.)]\s+", "", z)  # Nummerierung
+    z = re.sub(r"^\s*\d{1,3}\s*[-–—]\s+(?=\S)", "", z)  # Titelnummer im Dateinamen („04 - Titel")
+    teile = TRENNER.split(z, maxsplit=1)
+    if len(teile) == 2 and teile[0].strip() and teile[1].strip():
+        return teile[0].strip(), teile[1].strip()
+    return "", z
+
+
+def abgleichen(zeilen, titel, schwelle=0.82):
+    """Ordnet jeder Textzeile den passendsten Titel der Bibliothek zu.
+    zeilen: Textzeilen; titel: [{id, titel, kuenstler}]. Antwort: ([(zeile, id)], [zeile ohne Treffer])."""
+    import difflib
+    nach_titel, woerter = {}, {}
+    vorbereitet = []
+    for t in titel:
+        g, k = grob(t.get("titel")), grob(t.get("kuenstler"))
+        vorbereitet.append((t["id"], g, k))
+        nach_titel.setdefault(g, []).append(len(vorbereitet) - 1)
+        for w in set(g.split()):
+            if len(w) >= 3:
+                woerter.setdefault(w, set()).add(len(vorbereitet) - 1)
+    gefunden, fehlt = [], []
+    for roh in zeilen:
+        z = zeile_lesen(roh)
+        if z is None:
+            continue
+        k, t = grob(z[0]), grob(z[1])
+        # „Titel – Künstler" kommt auch vor: beide Lesarten probieren.
+        lesarten = [(k, t)] + ([(t, k)] if k else [])
+        bester, wert = None, 0.0
+        for k_, t_ in lesarten:
+            if not t_:
+                continue
+            kandidaten = set(nach_titel.get(t_, []))
+            if not kandidaten:
+                for w in t_.split():
+                    kandidaten |= woerter.get(w, set())
+            for i in kandidaten:
+                tid, g, gk = vorbereitet[i]
+                m = difflib.SequenceMatcher(None, t_, g)
+                if m.real_quick_ratio() < schwelle * 0.9 or m.quick_ratio() < schwelle * 0.9:
+                    continue
+                w = 1.0 if t_ == g else m.ratio()
+                if k_:
+                    if k_ == gk or (k_ and gk and (k_ in gk or gk in k_)):
+                        w += 0.3
+                    else:
+                        r = difflib.SequenceMatcher(None, k_, gk).ratio()
+                        w += 0.3 * r if r >= 0.6 else -0.4
+                if w > wert:
+                    bester, wert = tid, w
+        if bester is not None and wert >= schwelle:
+            gefunden.append((roh.strip(), bester))
+        else:
+            fehlt.append(roh.strip())
+    return gefunden, fehlt
+
 
 def rg(tags, art):
     w = tags.get("replaygain_" + art + "_gain") or tags.get("r128_" + art + "_gain")
@@ -698,10 +778,55 @@ class Dienst:
             "neu": reihe("1 ORDER BY a.hinzu DESC"),
             "oft": reihe("a.gehoert>0 ORDER BY a.gehoert DESC"),
             "favoriten": self.mit_offline(self.m.alle(f"SELECT {self.TITEL} FROM titel t WHERE {tw} AND t.favorit=1 ORDER BY t.zuletzt DESC, t.such LIMIT 8", *tp)),
-            "zufall": reihe("1 ORDER BY random()", 10),
+            # Bei kleiner Sammlung wiederholt sich sonst nur, was unter „Neu“ schon steht.
+            "zufall": reihe("1 ORDER BY random()", 10) if self.m.eins(f"SELECT count(*) n FROM alben a WHERE {w}", *p)["n"] >= 12 else [],
             "gesamt": self.m.eins("SELECT count(*) n FROM titel")["n"],
             "quellen": len(self.quellen),
         }
+
+    def b_entdecken(self, a):
+        """Entdecken aus der eigenen Bibliothek: Zufall, nie gehört, lange nicht gehört, zufällige Titel."""
+        w, p = self.filter_alben()
+        tw, tp = self.filter_titel()
+
+        def reihe(sql, n=14):
+            return self.m.alle(f"SELECT {self.ALBUM} FROM alben a WHERE {w} AND {sql} LIMIT {n}", *p)
+        return {
+            "zufall": reihe("1 ORDER BY random()", 12),
+            "nie": reihe("a.gehoert=0 ORDER BY random()"),
+            "lange": reihe(f"a.zuletzt>0 AND a.zuletzt<{int(time.time()) - 30 * 86400} ORDER BY a.zuletzt"),
+            "titel": self.mit_offline(self.m.alle(f"SELECT {self.TITEL} FROM titel t WHERE {tw} ORDER BY random() LIMIT 10", *tp)),
+            "kuenstler": self.m.alle(f"SELECT k.id, k.quelle, k.name, k.alben, k.cover FROM kuenstler k WHERE k.id IN (SELECT a.kuenstler_id FROM alben a WHERE {w}) ORDER BY random() LIMIT 12", *p),
+            "alben": self.m.eins(f"SELECT count(*) n FROM alben a WHERE {w}", *p)["n"],
+        }
+
+    def b_liste_aus_text(self, a):
+        """Eine Liste aus Text: eine Zeile je Titel („Künstler – Titel" oder nur der Titel)."""
+        text = str(a.get("text", ""))[:500_000]
+        if a.get("datei"):
+            p = os.path.expanduser(str(a["datei"]))
+            try:
+                if os.path.getsize(p) > 2_000_000:
+                    raise Fehler("Die Datei ist zu groß für eine Liste.", "The file is too large for a playlist.")
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                raise Fehler("Die Datei lässt sich nicht lesen.", "The file cannot be read.") from None
+        zeilen = text.splitlines()[:5000]
+        if not any(zeile_lesen(z) for z in zeilen):
+            raise Fehler("Im Text steht kein Titel.", "There is no song in the text.")
+        tw, tp = self.filter_titel()
+        titel = self.m.alle(f"SELECT t.id, t.titel, t.kuenstler, t.quelle FROM titel t WHERE {tw}", *tp)
+        gefunden, fehlt = abgleichen(zeilen, titel)
+        if not gefunden:
+            return {"ok": True, "id": "", "gefunden": 0, "fehlt": fehlt}
+        ids = [i for _, i in gefunden]
+        quelle = {t["id"]: t["quelle"] for t in titel}
+        qs = {quelle[i] for i in ids}
+        name = str(a.get("name", "")).strip()[:200] or ("Aus Text" if deutsch() else "From text")
+        # Aus verschiedenen Quellen gemischt: die Liste bleibt auf diesem Computer.
+        o = self.b_liste_neu({"name": name, "titel": ids, "quelle": qs.pop() if len(qs) == 1 else "lokal"})
+        return {"ok": True, "id": o["id"], "gefunden": len(ids), "fehlt": fehlt}
 
     def b_album(self, a):
         al = self.m.eins(f"SELECT {self.ALBUM}, a.hinzu FROM alben a WHERE a.id=?", a.get("id"))
@@ -2262,11 +2387,12 @@ class Dienst:
         "favorit": "b_favorit", "bewertung": "b_bewertung", "liste_neu": "b_liste_neu", "liste_aendere": "b_liste_aendere",
         "liste_loesche": "b_liste_loesche", "liedtext": "b_liedtext", "laden": "b_laden", "laden_pause": "b_laden_pause",
         "offline_loesche": "b_offline_loesche", "offline": "b_offline", "schlange": "b_schlange", "schlange_aendere": "b_schlange_aendere",
-        "lautstaerke": "b_lautstaerke", "modus": "b_modus", "schlaf": "b_schlaf",
+        "lautstaerke": "b_lautstaerke", "modus": "b_modus", "schlaf": "b_schlaf", "entdecken": "b_entdecken",
+        "liste_aus_text": "b_liste_aus_text",
     }
     ASYNC = {"hallo": "b_hallo", "spiele": "b_spiele", "einreihen": "b_einreihen", "taste": "b_taste", "springe": "b_springe"}
     # Diese dürfen im Hintergrund laufen (Netz), alle anderen sind kurz.
-    LANGSAM = {"pruefe", "quelle_speichere", "liste_neu", "liste_aendere", "liste_loesche", "liedtext"}
+    LANGSAM = {"pruefe", "quelle_speichere", "liste_neu", "liste_aus_text", "liste_aendere", "liste_loesche", "liedtext"}
 
     async def befehl(self, a):
         b = a.get("b")

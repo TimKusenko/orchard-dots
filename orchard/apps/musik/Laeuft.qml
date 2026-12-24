@@ -3,14 +3,15 @@ import qs.dienste
 import qs.bausteine
 import qs.module.musik
 
-// „Läuft gerade": Platte, Welle, Knöpfe – daneben Liedtext oder Warteschlange.
+// „Läuft gerade" als Vollbild: unscharf vergrößertes Cover als Grund, großes Cover, Knöpfe – daneben
+// Liedtext oder Warteschlange. Die Seitenleiste des Fensters weicht solange (musik.qml).
 Item {
     id: wurzel
 
     readonly property var t: Bibliothek.titel
     readonly property var s: Bibliothek.stand
     readonly property bool breit: width >= 760
-    // Schmal teilen sich Platte, Liedtext und Warteschlange einen Platz.
+    // Schmal teilen sich Cover, Liedtext und Warteschlange einen Platz.
     property string schmal: Ansicht.laeuftReiter === "schlange" ? "schlange" : "laeuft"
     readonly property string reiter: breit ? Ansicht.laeuftReiter : schmal
     Component.onCompleted: Bibliothek.gebraucht++
@@ -20,7 +21,7 @@ Item {
         anchors.fill: parent
         radius: Optik.kartenRundung
         cover: Bibliothek.cover(wurzel.t?.cover ?? "", 300)
-        staerke: 0.38
+        staerke: 0.75
     }
     MouseArea {
         anchors.fill: parent
@@ -40,16 +41,17 @@ Item {
             anchors.centerIn: parent
             width: parent.width
             spacing: 6
-            Platte {
+            Cover {
                 anchors.horizontalCenter: parent.horizontalCenter
-                // In flachen Fenstern weicht die Platte, die Knöpfe bleiben.
-                readonly property real mass: Math.min(parent.width * 0.86, buehne.height - 290, 340)
-                visible: mass >= 150
-                width: visible ? mass : 0
-                height: visible ? mass : 0
-                cover: Bibliothek.cover(wurzel.t?.cover ?? "", 600)
-                laeuft: Bibliothek.laeuft
-                da: wurzel.t !== null
+                // In flachen Fenstern weicht das Cover, die Knöpfe bleiben.
+                readonly property real kante: Math.min(parent.width * 0.86, buehne.height - 290, 320)
+                visible: kante >= 150
+                width: visible ? kante : 0
+                height: visible ? kante : 0
+                radius: 12
+                mass: 600
+                cover: wurzel.t?.cover ?? ""
+                symbol: wurzel.t?.quelle === "radio" ? "radio" : "music_note"
             }
             Item {
                 width: 1
@@ -59,13 +61,14 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: wurzel.t?.titel ?? Sprache.t("Nichts läuft", "Nothing playing")
-                groesse: Optik.gross + 9
+                groesse: 22
                 font.weight: Font.Bold
             }
             Schrift {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: (wurzel.t?.kuenstler ?? "") + (wurzel.t?.album ? "  ·  " + wurzel.t.album : "")
+                groesse: 15
                 color: Optik.akzent
                 MouseArea {
                     anchors.fill: parent

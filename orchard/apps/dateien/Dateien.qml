@@ -13,7 +13,9 @@ FocusScope {
     property string argument: ""
     property var geschnitten: ({})
     readonly property var pfade: ordner.gewaehlt.map(e => ordner.ganz(e))
-    readonly property bool hierRein: ordner.schreibbar && !ordner.sucht && !ordner.papierkorb
+    readonly property bool hierRein: ordner.schreibbar && !ordner.sucht && !ordner.papierkorb && !ordner.archiv
+    // Rückgängig (Strg+Z): die letzten Verschiebungen, Umbenennungen und Papierkorb-Aufträge, neueste hinten.
+    property var rueck: []
     focus: true
 
     Component.onCompleted: {
@@ -41,21 +43,30 @@ FocusScope {
     function anzahl(n) {
         return n === 1 ? Sprache.t("1 Eintrag", "1 item") : Sprache.t("%1 Einträge", "%1 items").arg(n);
     }
+    readonly property var lesbar: /\.(zip|jar|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i
     function oeffne(e) {
         if (ordner.papierkorb)
             return;
+        const p = ordner.ganz(e);
         if (e.art === "ordner")
-            ordner.gehe(ordner.ganz(e));
+            ordner.gehe(p);
+        else if (p.startsWith("archiv:"))
+            holen.rufe(["orchard-dateien", "archiv-hole", "-"], Pfad.json({ pfade: [p] })); // erst herausholen, dann öffnen
+        else if (e.art === "archiv" && lesbar.test(e.name) && Einstellungen.wert("dateien.archivAlsOrdner", true))
+            ordner.gehe("archiv:" + p + "!"); // ein Archiv öffnet sich wie ein Ordner
         else
-            starten(["orchard-dateien", "oeffne", "-"], { pfade: [ordner.ganz(e)] });
+            starten(["orchard-dateien", "oeffne", "-"], { pfade: [p] });
         ansicht.forceActiveFocus();
+    }
+    function entpackeArchiv(datei) {
+        anlegen("entpacke", { pfad: datei });
     }
     function starten(befehl, auftrag) {
         start.rufe(befehl, Pfad.json(auftrag));
     }
     function kopieren(schneiden) {
         const p = pfade;
-        if (p.length === 0 || ordner.papierkorb)
+        if (p.length === 0 || ordner.papierkorb || ordner.archiv)
             return;
         ablage.weiter = null;
         const g = {};
@@ -87,8 +98,45 @@ FocusScope {
             befehl: befehl,
             auftrag: auftrag,
             text: { kopiere: Sprache.t("%1 kopieren", "Copying %1"), verschiebe: Sprache.t("%1 verschieben", "Moving %1"), wiederherstelle: Sprache.t("%1 wiederherstellen", "Restoring %1") }[befehl].arg(anzahl(n)),
-            danach: e => e.length > 0 && auftrag.ziel === ordner.pfad ? ordner._markiere = Pfad.name(e[0].ziel) : null
+            danach: e => {
+                if (e.length > 0 && befehl === "verschiebe")
+                    merke({ art: "verschiebe", paare: e.map(x => ({ quelle: x.quelle, ziel: x.ziel })) }, Sprache.t("%1 verschoben", "Moved %1").arg(anzahl(e.length)));
+                else if (e.length > 0 && befehl === "kopiere")
+                    merke({ art: "kopiere", ziele: e.map(x => x.ziel) }, "");
+                if (e.length > 0 && auftrag.ziel === ordner.pfad)
+                    ordner._markiere = Pfad.name(e[0].ziel);
+            }
         });
+    }
+    // --- Rückgängig ---
+    function merke(schritt, meldung) {
+        rueck = rueck.concat([schritt]).slice(-20);
+        if (meldung !== "")
+            melde(meldung, false, true);
+    }
+    function rueckgaengig() {
+        if (rueck.length === 0) {
+            melde(Sprache.t("Es gibt nichts rückgängig zu machen.", "There is nothing to undo."), false);
+            return;
+        }
+        const s = rueck[rueck.length - 1];
+        rueck = rueck.slice(0, -1);
+        weg.stop();
+        meldung.visible = false;
+        if (s.art === "benenne")
+            auftraege.neu({ befehl: "benenne", auftrag: { pfad: s.nach, name: Pfad.name(s.von) }, text: "", danach: e => e.length > 0 ? ordner._markiere = e[0].name : null });
+        else if (s.art === "papierkorb")
+            auftraege.neu({ befehl: "aus-papierkorb", auftrag: { pfade: s.pfade }, text: Sprache.t("Aus dem Papierkorb zurückholen", "Restoring from the trash") });
+        else if (s.art === "kopiere")
+            auftraege.neu({ befehl: "papierkorb", auftrag: { pfade: s.ziele }, text: Sprache.t("Kopie in den Papierkorb legen", "Moving the copy to the trash") });
+        else if (s.art === "verschiebe") {
+            // nach Herkunftsordnern sortiert zurück
+            const nach = {};
+            for (const x of s.paare)
+                (nach[Pfad.eltern(x.quelle)] = nach[Pfad.eltern(x.quelle)] ?? []).push(x.ziel);
+            for (const ziel in nach)
+                auftraege.neu({ befehl: "verschiebe", auftrag: { pfade: nach[ziel], ziel: ziel }, text: Sprache.t("Zurückverschieben", "Moving back") });
+        }
     }
     function abgelegt(uris, ziel, x, y) {
         // Im eigenen Ordner oder auf sich selbst losgelassen: nur ein zittriger Klick.
@@ -113,8 +161,13 @@ FocusScope {
         const p = pfade, erster = ordner.gewaehlt[0];
         if (p.length === 0)
             return;
+        if (ordner.archiv)
+            return;
         if (!endgueltig && !ordner.papierkorb) {
-            auftraege.neu({ befehl: "papierkorb", auftrag: { pfade: p }, text: Sprache.t("%1 in den Papierkorb legen", "Moving %1 to the trash").arg(anzahl(p.length)) });
+            auftraege.neu({ befehl: "papierkorb", auftrag: { pfade: p }, text: Sprache.t("%1 in den Papierkorb legen", "Moving %1 to the trash").arg(anzahl(p.length)), danach: (e, gut) => {
+                    if (gut)
+                        merke({ art: "papierkorb", pfade: p }, p.length === 1 ? Sprache.t("„%1“ liegt im Papierkorb", "“%1” is in the trash").arg(Pfad.zeige(Pfad.name(p[0]))) : Sprache.t("%1 im Papierkorb", "%1 in the trash").arg(anzahl(p.length)));
+                } });
             return;
         }
         rueckfrage.frage(Sprache.t("Endgültig löschen?", "Delete permanently?"), (p.length === 1 ? "„" + Pfad.zeige(erster.name) + "“" : anzahl(p.length) + ":\n" + ordner.gewaehlt.slice(0, 8).map(e => Pfad.zeige(e.name)).join("\n") + (p.length > 8 ? "\n…" : "")) + "\n\n" + Sprache.t("Das lässt sich nicht rückgängig machen.", "This cannot be undone."), Sprache.t("Löschen", "Delete"), true, () => auftraege.neu({ befehl: "loesche", auftrag: { pfade: p }, text: Sprache.t("%1 löschen", "Deleting %1").arg(anzahl(p.length)) }));
@@ -123,12 +176,17 @@ FocusScope {
         rueckfrage.frage(Sprache.t("Papierkorb leeren?", "Empty the trash?"), Sprache.t("Alles darin wird endgültig gelöscht. Das lässt sich nicht rückgängig machen.", "Everything in it is deleted permanently. This cannot be undone."), Sprache.t("Leeren", "Empty"), true, () => auftraege.neu({ befehl: "leere", auftrag: {}, text: Sprache.t("Papierkorb leeren", "Emptying the trash") }));
     }
     function umbenennen() {
-        if (ordner.gewaehlt.length !== 1 || ordner.papierkorb)
+        if (ordner.gewaehlt.length !== 1 || ordner.papierkorb || ordner.archiv)
             return;
         const e = ordner.gewaehlt[0], p = ordner.ganz(e);
         eingabe.frage(Sprache.t("Umbenennen", "Rename"), e.name, Sprache.t("Umbenennen", "Rename"), (n, gleich) => {
             if (!gleich)
-                anlegen("benenne", { pfad: p, name: n });
+                auftraege.neu({ befehl: "benenne", auftrag: { pfad: p, name: n }, text: "", danach: (r, gut) => {
+                        if (r.length > 0) {
+                            ordner._markiere = r[0].name;
+                            merke({ art: "benenne", von: p, nach: r[0].ziel }, "");
+                        }
+                    } });
         }, e.art === "ordner" ? e.name.length : Pfad.stamm(e.name));
     }
     function neuerEintrag(datei) {
@@ -145,11 +203,12 @@ FocusScope {
         const name = p.length === 1 ? Pfad.name(p[0]) : Pfad.name(hier) === "/" ? "Archiv" : Pfad.name(hier);
         eingabe.frage(Sprache.t("Packen (.zip, .tar.gz, .tar.xz, .7z)", "Compress (.zip, .tar.gz, .tar.xz, .7z)"), name + ".zip", Sprache.t("Packen", "Compress"), n => anlegen("packe", { pfade: p, name: /\.(zip|7z|tar|tar\.gz|tar\.xz|tar\.zst)$/i.test(n) ? n : n + ".zip", ziel: hier }), name.length);
     }
-    function melde(text, schlimm) {
+    function melde(text, schlimm, mitRueck) {
         meldung.text = text;
         meldung.schlimm = schlimm;
+        meldung.rueck = mitRueck === true;
         meldung.visible = true;
-        weg.interval = schlimm ? 12000 : 4000;
+        weg.interval = schlimm ? 12000 : mitRueck ? 6000 : 4000;
         weg.restart();
     }
 
@@ -158,6 +217,16 @@ FocusScope {
         const g = ordner.gewaehlt, p = pfade, einer = g.length === 1, e = g[0];
         if (g.length === 0)
             return;
+        if (ordner.archiv) {
+            const hier = Pfad.eltern(ordner.archivDatei);
+            menue.zeige(x, y, [
+                { symbol: "open_in_new", text: Sprache.t("Öffnen", "Open"), taste: "↵", aus: !einer, tun: () => oeffne(e) },
+                { symbol: "visibility", text: Sprache.t("Vorschau", "Preview"), taste: Sprache.t("Leer", "Space"), aus: !einer || e.art === "ordner", tun: () => vorschau.zeige(e, p[0]) },
+                null,
+                { symbol: "unarchive", text: Sprache.t("Nach „%1“ herausholen", "Extract to “%1”").arg(Pfad.zeige(Pfad.name(hier))), tun: () => auftraege.neu({ befehl: "archiv-hole", auftrag: { pfade: p, ziel: hier }, text: Sprache.t("%1 herausholen", "Extracting %1").arg(anzahl(p.length)) }) }
+            ]);
+            return;
+        }
         if (ordner.papierkorb) {
             menue.zeige(x, y, [
                 { symbol: "restore_from_trash", text: Sprache.t("Wiederherstellen", "Restore"), tun: () => uebertrage("wiederherstelle", { pfade: p }) },
@@ -178,9 +247,11 @@ FocusScope {
             { symbol: "content_cut", text: Sprache.t("Ausschneiden", "Cut"), taste: Sprache.t("Strg+X", "Ctrl+X"), tun: () => kopieren(true) },
             { symbol: "content_copy", text: Sprache.t("Kopieren", "Copy"), taste: Sprache.t("Strg+C", "Ctrl+C"), tun: () => kopieren(false) },
             { symbol: "edit", text: Sprache.t("Umbenennen", "Rename"), taste: "F2", aus: !einer, tun: () => umbenennen() },
-            { symbol: "bookmark_add", text: Sprache.t("Lesezeichen setzen", "Add bookmark"), aus: !einer || !istOrdner, tun: () => orte.lesezeichen({ dazu: p[0] }) },
+            { symbol: "bookmark_add", text: Sprache.t("Zu Favoriten", "Add to favourites"), aus: !einer || !istOrdner, tun: () => orte.lesezeichen({ dazu: p[0] }) },
+            { symbol: "palette", text: Sprache.t("Ordner anpassen …", "Customize folder …"), aus: !einer || !istOrdner || ordner.sucht, tun: () => anpassen.zeige(p[0], e) },
             null,
             { symbol: "folder_zip", text: Sprache.t("Packen …", "Compress …"), aus: !selberOrdner, tun: () => packen() },
+            { symbol: "folder_zip", text: Sprache.t("Inhalt ansehen", "Browse contents"), aus: !einer || e.art !== "archiv" || !lesbar.test(e.name), tun: () => ordner.gehe("archiv:" + p[0] + "!") },
             { symbol: "unarchive", text: Sprache.t("Hier entpacken", "Extract here"), aus: !einer || e.art !== "archiv", tun: () => anlegen("entpacke", { pfad: p[0] }) },
             { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => eigenschaften.zeige(p) },
             null,
@@ -188,6 +259,10 @@ FocusScope {
         ]);
     }
     function menueFlaeche(x, y) {
+        if (ordner.archiv) {
+            menue.zeige(x, y, [{ symbol: "unarchive", text: Sprache.t("Alles entpacken", "Extract all"), tun: () => entpackeArchiv(ordner.archivDatei) }, { symbol: "close", text: Sprache.t("Archiv schließen", "Close archive"), tun: () => ordner.gehe(Pfad.eltern(ordner.archivDatei), Pfad.name(ordner.archivDatei)) }]);
+            return;
+        }
         if (ordner.papierkorb) {
             menue.zeige(x, y, [{ symbol: "delete_forever", text: Sprache.t("Papierkorb leeren", "Empty trash"), gefahr: true, aus: ordner.alle.length === 0, tun: () => leeren() }, { symbol: "refresh", text: Sprache.t("Neu laden", "Reload"), taste: "F5", tun: () => ordner.neuLaden() }]);
             return;
@@ -213,14 +288,15 @@ FocusScope {
             null,
             { symbol: ordner.zeigeVersteckte ? "visibility_off" : "visibility", text: ordner.zeigeVersteckte ? Sprache.t("Versteckte ausblenden", "Hide hidden files") : Sprache.t("Versteckte zeigen", "Show hidden files"), taste: Sprache.t("Strg+H", "Ctrl+H"), tun: () => Einstellungen.setze("dateien.versteckt", !ordner.zeigeVersteckte) },
             { symbol: "tab", text: Sprache.t("Neuer Reiter", "New tab"), taste: Sprache.t("Strg+T", "Ctrl+T"), tun: () => oeffneOrt(ordner.pfad) },
-            { symbol: "bookmark_add", text: Sprache.t("Lesezeichen setzen", "Add bookmark"), tun: () => orte.lesezeichen({ dazu: ordner.pfad }) },
+            { symbol: "bookmark_add", text: Sprache.t("Zu Favoriten", "Add to favourites"), tun: () => orte.lesezeichen({ dazu: ordner.pfad }) },
+            { symbol: "palette", text: Sprache.t("Diesen Ordner anpassen …", "Customize this folder …"), aus: ordner.sucht, tun: () => anpassen.zeige(ordner.pfad, {}) },
             { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => eigenschaften.zeige([ordner.pfad]) }
         ]);
     }
     function menueOrt(o, x, y) {
         menue.zeige(x, y, [
             { symbol: "tab", text: Sprache.t("In neuem Reiter öffnen", "Open in new tab"), aus: !o.pfad, tun: () => oeffneOrt(o.pfad) },
-            { symbol: "bookmark_remove", text: Sprache.t("Lesezeichen entfernen", "Remove bookmark"), aus: o.art !== "lesezeichen", tun: () => orte.lesezeichen({ weg: o.pfad }) },
+            { symbol: "bookmark_remove", text: Sprache.t("Aus Favoriten entfernen", "Remove from favourites"), aus: o.art !== "lesezeichen", tun: () => orte.lesezeichen({ weg: o.pfad }) },
             { symbol: "hard_drive", text: Sprache.t("Einhängen", "Mount"), aus: o.art !== "geraet" || o.pfad !== "", tun: () => orte.geraet(o, true) },
             { symbol: "eject", text: Sprache.t("Aushängen", "Unmount"), aus: o.art !== "geraet" || o.pfad === "", tun: () => orte.geraet(o, false) },
             { symbol: "delete_forever", text: Sprache.t("Papierkorb leeren", "Empty trash"), gefahr: true, aus: o.art !== "papierkorb", tun: () => leeren() }
@@ -262,6 +338,8 @@ FocusScope {
                 return;
             case Qt.Key_R:
                 return ordner.neuLaden();
+            case Qt.Key_Z:
+                return rueckgaengig();
             }
         } else if (alt) {
             if (e.key === Qt.Key_Left)
@@ -463,7 +541,9 @@ FocusScope {
                         teile.push(Sprache.t("sucht …", "searching …"));
                     if (!ordner.sucht && !ordner.papierkorb && ordner.frei > 0)
                         teile.push(Sprache.t("%1 frei", "%1 free").arg(Pfad.groesse(ordner.frei, Sprache.gebiet)));
-                    if (!ordner.schreibbar && !ordner.papierkorb && ordner.fehler === "" && !ordner.laedt)
+                    if (ordner.archiv)
+                        teile.push(Sprache.t("Archiv, nur lesen", "archive, read-only"));
+                    else if (!ordner.schreibbar && !ordner.papierkorb && ordner.fehler === "" && !ordner.laedt)
                         teile.push(Sprache.t("nur lesen", "read-only"));
                     return teile.join("  ·  ");
                 }
@@ -476,6 +556,13 @@ FocusScope {
                     verticalCenter: parent.verticalCenter
                 }
                 spacing: 6
+                Knopf {
+                    visible: ordner.archiv
+                    height: 30
+                    symbol: "unarchive"
+                    text: Sprache.t("Alles entpacken", "Extract all")
+                    onGedrueckt: wurzel.entpackeArchiv(ordner.archivDatei)
+                }
                 Knopf {
                     visible: ordner.papierkorb && ordner.gewaehlt.length > 0
                     height: 30
@@ -515,6 +602,7 @@ FocusScope {
             id: meldung
             property alias text: meldungstext.text
             property bool schlimm: false
+            property bool rueck: false
             visible: false
             z: 11
             anchors {
@@ -522,8 +610,8 @@ FocusScope {
                 bottom: parent.bottom
                 bottomMargin: 46
             }
-            width: Math.min(parent.width - 40, meldungstext.implicitWidth + 80)
-            height: meldungstext.height + 22
+            width: Math.min(parent.width - 40, meldungstext.implicitWidth + 80 + (rueck ? rueckKnopf.implicitWidth + 12 : 0))
+            height: Math.max(meldungstext.height + 22, rueck ? 46 : 0)
             radius: Math.min(16, Optik.rundung)
             color: Optik.dunkel ? "#24262c" : "#ffffff"
             border.width: 1
@@ -537,13 +625,26 @@ FocusScope {
             Schrift {
                 id: meldungstext
                 x: 40
-                width: parent.width - 56
+                width: parent.width - 56 - (meldung.rueck ? rueckKnopf.width + 12 : 0)
                 anchors.verticalCenter: parent.verticalCenter
                 wrapMode: Text.Wrap
             }
             MouseArea {
                 anchors.fill: parent
                 onClicked: meldung.visible = false
+            }
+            Knopf {
+                id: rueckKnopf
+                visible: meldung.rueck
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                height: 32
+                flach: true
+                symbol: "undo"
+                text: Sprache.t("Rückgängig", "Undo")
+                Accessible.name: Sprache.t("Rückgängig (Strg+Z)", "Undo (Ctrl+Z)")
+                onGedrueckt: wurzel.rueckgaengig()
             }
             Timer {
                 id: weg
@@ -558,6 +659,21 @@ FocusScope {
             if (code !== 0 && meldung !== "")
                 wurzel.melde(meldung, true);
         }
+    }
+    Ruf {
+        id: holen
+        onZeile: o => {
+            if (o.ergebnis?.ziel)
+                wurzel.starten(["orchard-dateien", "oeffne", "-"], { pfade: [o.ergebnis.ziel] });
+        }
+        onFertig: (code, meldung) => {
+            if (code !== 0 && meldung !== "")
+                wurzel.melde(meldung, true);
+        }
+    }
+    Anpassen {
+        id: anpassen
+        onGeaendert: ordner.neuLaden()
     }
     Ruf {
         id: ablage

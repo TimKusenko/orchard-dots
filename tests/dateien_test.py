@@ -636,6 +636,119 @@ class Archive(Basis):
         self.assertEqual(os.listdir(self.heim), ["k.zip"])
 
 
+class ArchivWieOrdner(Basis):
+    def archiv(self):
+        import zipfile
+        self.schreibe("q/a/b/x.txt", "hallo")
+        self.schreibe("q/a/y.md", "eins")
+        with zipfile.ZipFile(self.p("p.zip"), "w") as z:
+            z.write(self.p("q/a/b/x.txt"), "a/b/x.txt")
+            z.write(self.p("q/a/y.md"), "a/y.md")
+            z.writestr("../boese.txt", "nein")
+            z.writestr("/abs.txt", "abs")
+        with tarfile.open(self.p("p.tar.gz"), "w:gz") as t:
+            t.add(self.p("q/a"), "a")
+        return "archiv:" + self.p("p.zip") + "!"
+
+    def namen(self):
+        return [(e["name"], e["art"]) for z in self.feld("eintraege") for e in z]
+
+    def test_lesen_wie_ordner(self):
+        w = self.archiv()
+        self.assertEqual(self.tue("liste", pfad=w), 0, self.zeilen)
+        self.assertEqual(self.namen(), [("a", "ordner"), ("abs.txt", "text")])  # „..“ fällt weg
+        self.assertFalse(self.feld("schreibbar")[0])
+        self.assertEqual(self.tue("liste", pfad=w + "/a"), 0)
+        self.assertEqual(self.namen(), [("b", "ordner"), ("y.md", "text")])
+        self.assertEqual(self.tue("liste", pfad="archiv:" + self.p("p.tar.gz") + "!/a/b"), 0, self.zeilen)
+        self.assertEqual(self.namen(), [("x.txt", "text")])
+        self.assertEqual(self.tue("liste", pfad=w + "/fehlt"), 1)
+        self.assertEqual(self.tue("text", pfad=w + "/a/b/x.txt"), 0)
+        self.assertEqual(self.feld("text"), ["hallo"])
+        self.assertEqual(self.tue("liste", pfad=w + "/../../etc"), 1)
+
+    def test_herausholen(self):
+        w = self.archiv()
+        os.mkdir(self.p("ziel"))
+        self.assertEqual(self.tue("archiv-hole", pfade=[w + "/a"], ziel=self.p("ziel")), 0, self.zeilen)
+        self.assertEqual(baum(self.p("ziel")), {"a": "ordner", "a/b": "ordner", "a/b/x.txt": b"hallo", "a/y.md": b"eins"})
+        self.assertEqual(self.tue("archiv-hole", pfade=[w + "/a/y.md"], ziel=self.p("ziel")), 0)
+        self.assertEqual(self.feld("ergebnis")[0]["name"], "y.md")
+        self.assertEqual(self.lies("ziel/y.md"), b"eins")
+        # ohne Ziel: zum Ansehen in den Zwischenspeicher, nie daneben
+        self.assertEqual(self.tue("archiv-hole", pfade=[w + "/a/b/x.txt"]), 0)
+        z = self.feld("ergebnis")[0]["ziel"]
+        self.assertTrue(z.startswith(os.path.join(self.heim, ".cache", "orchard", "archiv")), z)
+        self.keine_teile()
+        self.assertFalse(os.path.exists(os.path.join(self.t, "boese.txt")))
+
+    def test_kaputt_und_unbekannt(self):
+        self.schreibe("k.zip", b"PK\x03\x04kaputt")
+        self.assertEqual(self.tue("liste", pfad="archiv:" + self.p("k.zip") + "!"), 1)
+        self.schreibe("x.7z", b"7z")
+        self.assertEqual(self.tue("liste", pfad="archiv:" + self.p("x.7z") + "!"), 1)
+
+
+class Anpassen(Basis):
+    def test_farbe_symbol_ansicht(self):
+        os.makedirs(self.p("o/rot"))
+        self.assertEqual(self.tue("anpassen", pfad=self.p("o/rot"), farbe="rot", symbol="star"), 0)
+        self.assertEqual(self.tue("anpassen", pfad=self.p("o"), ansicht="spalten"), 0)
+        self.assertEqual(self.tue("liste", pfad=self.p("o")), 0)
+        self.assertEqual(self.feld("anpassung"), [{"ansicht": "spalten"}])
+        e = [e for z in self.feld("eintraege") for e in z][0]
+        self.assertEqual((e["farbe"], e["symbol"], "ansicht" in e), ("rot", "star", False))
+        self.assertEqual(self.tue("anpassen", pfad=self.p("o/rot"), farbe="#ff0000"), 1)
+        self.assertEqual(self.tue("anpassen", pfad=self.p("o/rot"), farbe="", symbol=""), 0)
+        self.assertNotIn(self.p("o/rot"), D.anpassungen())
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(D.konfig(), "ordner.json")).st_mode), 0o600)
+
+    def test_unlesbar_ist_leer(self):
+        os.makedirs(D.konfig(), exist_ok=True)
+        with open(os.path.join(D.konfig(), "ordner.json"), "w") as f:
+            f.write("{kaputt")
+        self.assertEqual(D.anpassungen(), {})
+
+
+class Standard(Basis):
+    def test_xdg_mime(self):
+        app = os.path.join(self.heim, ".local/share/applications")
+        os.makedirs(app)
+        with open(os.path.join(app, "lesen.desktop"), "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Lesen\nExec=lesen %f\nMimeType=text/plain;\n")
+        bin_ = os.path.join(self.t, "bin")
+        os.mkdir(bin_)
+        with open(os.path.join(bin_, "xdg-mime"), "w") as f:
+            f.write('#!/bin/sh\necho "$@" >> "%s"\n' % os.path.join(self.t, "aufrufe"))
+        os.chmod(os.path.join(bin_, "xdg-mime"), 0o755)
+        with mock.patch.dict(os.environ, {"PATH": bin_ + ":" + os.environ["PATH"], "XDG_DATA_HOME": os.path.join(self.heim, ".local/share")}):
+            self.assertEqual(self.tue("standard", typ="text/plain", id="lesen.desktop"), 0, self.zeilen)
+            self.assertEqual(self.tue("standard", typ="text/plain; rm", id="lesen.desktop"), 1)
+            self.assertEqual(self.tue("standard", typ="text/plain", id="gibtsnicht.desktop"), 1)
+        with open(os.path.join(self.t, "aufrufe")) as f:
+            self.assertEqual(f.read(), "default lesen.desktop text/plain\n")
+
+
+class Rueckgaengig(PapierkorbEigen):
+    def test_aus_dem_papierkorb_zurueck(self):
+        self.schreibe("a/eins.txt", "1")
+        self.schreibe("a/zwei.txt", "2")
+        self.assertEqual(self.tue("papierkorb", pfade=[self.p("a/eins.txt"), self.p("a/zwei.txt")]), 0)
+        self.assertEqual(self.tue("aus-papierkorb", pfade=[self.p("a/eins.txt")]), 0, self.zeilen)
+        self.assertEqual(self.lies("a/eins.txt"), b"1")
+        self.assertFalse(os.path.exists(self.p("a/zwei.txt")))
+        self.assertEqual(self.tue("aus-papierkorb", pfade=[self.p("a/eins.txt")]), 1)
+
+
+class PdfVorschau(Basis):
+    def test_ohne_poppler_klare_meldung(self):
+        self.schreibe("d.pdf", b"%PDF-1.4\n")
+        with mock.patch.object(D.shutil, "which", lambda n: None):
+            self.assertEqual(self.tue("vorschaubild", pfad=self.p("d.pdf")), 1)
+        self.schreibe("d.txt", "x")
+        self.assertEqual(self.tue("vorschaubild", pfad=self.p("d.txt")), 1)
+
+
 # Lädt den Helfer in einem eigenen Prozess und verändert vorher etwas daran.
 VORSPANN = """
 import importlib.machinery as m, importlib.util as u, sys, time, errno

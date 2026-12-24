@@ -218,13 +218,16 @@ Singleton {
             { w: "musik.platz", art: "wahl", de: "Platz für Offline-Musik", en: "Space for offline music", werte: [[5, "5 GB", "5 GB"], [10, "10 GB", "10 GB"], [20, "20 GB", "20 GB"], [50, "50 GB", "50 GB"]] },
             { w: "musik.scrobbeln", art: "schalter", de: "Gehörtes an den Server melden", en: "Report plays to the server" },
             { w: "musik.lueckenlos", mehr: true, art: "schalter", de: "Lückenlos abspielen", en: "Gapless playback" },
+            { w: "musik.jamendoKennung", mehr: true, art: "text", de: "Jamendo-Client-ID", en: "Jamendo client ID", hde: "Für freie Musik von Jamendo: kostenlos auf developer.jamendo.com. Leer: nur Internet Archive.", hen: "For free music from Jamendo: free at developer.jamendo.com. Empty: Internet Archive only." },
             { w: "musik.qualitaetGetaktet", mehr: true, art: "wahl", de: "Qualität im Handy-Netz", en: "Quality on metered networks", werte: [["original", "Original", "Original"], ["320", "320 kbit/s", "320 kbit/s"], ["192", "192 kbit/s", "192 kbit/s"], ["128", "128 kbit/s", "128 kbit/s"]] }] },
         { id: "dateien", symbol: "folder", de: "Dateien", en: "Files", gruppe: "dateien", punkte: [
-            { w: "dateien.ansicht", art: "wahl", werte: [["symbole", "Symbole", "Icons"], ["liste", "Liste", "List"]], de: "Ansicht", en: "View" },
+            { w: "dateien.ansicht", art: "wahl", werte: [["symbole", "Symbole", "Icons"], ["liste", "Liste", "List"], ["spalten", "Spalten", "Columns"]], de: "Ansicht", en: "View" },
+            { w: "dateien.ansichtJeOrdner", art: "schalter", de: "Ansicht je Ordner merken", en: "Remember the view per folder", hde: "Jeder Ordner behält Symbole, Liste oder Spalten, wie du ihn zuletzt gesehen hast.", hen: "Each folder keeps icons, list or columns the way you last saw it." },
             { w: "dateien.symbolGroesse", mehr: true, art: "regler", de: "Größe der Symbole", en: "Icon size", von: 48, bis: 192, schritt: 8, einheit: "px" },
             { w: "dateien.sortierung", art: "wahl", werte: [["name", "Name", "Name"], ["groesse", "Größe", "Size"], ["zeit", "Geändert", "Modified"], ["art", "Art", "Kind"]], de: "Sortieren nach", en: "Sort by" },
             { w: "dateien.absteigend", art: "schalter", de: "Absteigend sortieren", en: "Sort descending" },
             { w: "dateien.versteckt", art: "schalter", de: "Versteckte Dateien zeigen", en: "Show hidden files" },
+            { w: "dateien.archivAlsOrdner", art: "schalter", de: "Archive wie Ordner öffnen", en: "Open archives like folders", hde: "ZIP- und tar-Archive öffnen sich zum Ansehen, ohne sie zu entpacken.", hen: "ZIP and tar archives open for browsing without extracting them." },
             { w: "dateien.vorschaubilder", art: "schalter", de: "Vorschaubilder", en: "Thumbnails", hde: "Kleine Bilder statt Symbolen.", hen: "Small pictures instead of icons." }] },
         { id: "terminal", symbol: "terminal", de: "Terminal", en: "Terminal", gruppe: "terminal", punkte: [
             { w: "terminal.farben", art: "bau", datei: "TerminalVorschau", de: "Vorschau und Farben", en: "Preview and colours" },

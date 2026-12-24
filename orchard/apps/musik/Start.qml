@@ -3,12 +3,12 @@ import QtQuick.Controls
 import qs.dienste
 import qs.bausteine
 
-// Start: Weiterhören, Neu, Favoriten, Oft gehört, Zufallsalben.
+// Jetzt hören: Weiterhören, Neu, Favoriten, Oft gehört, Zufallsalben (erst ab 12 Alben) – alle Kacheln gleich groß.
 Flickable {
     id: wurzel
 
     property var daten: ({})
-    readonly property int kachel: width > 1000 ? 170 : width > 700 ? 150 : 128
+    readonly property int kachel: width > 700 ? 176 : 140
 
     function lade() {
         Bibliothek.rufe("start", {}, o => {
@@ -44,7 +44,7 @@ Flickable {
             width: parent.width
             titel: Sprache.t("Weiterhören", "Jump back in")
             alben: wurzel.daten.weiter ?? []
-            kachel: wurzel.kachel + 20
+            kachel: wurzel.kachel
         }
         Regal {
             width: parent.width

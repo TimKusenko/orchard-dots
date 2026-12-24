@@ -18,6 +18,7 @@ Singleton {
     property Item menue: null
     property Item listenWahl: null
     property Item frage: null
+    property Item nachtragen: null
 
     function waehle(s) {
         seite = s;
@@ -72,6 +73,6 @@ Singleton {
             null,
             { symbol: "download", text: Sprache.t("Herunterladen", "Download"), aus: a.quelle === "lokal", tun: () => laden(art, a.id) },
             { symbol: "person", text: Sprache.t("Zum Künstler", "Go to artist"), aus: !a.kuenstler_id || art !== "album", tun: () => oeffne("kuenstler", a.kuenstler_id) }
-        ]);
+        ].concat(art === "album" && a.quelle === "lokal" && nachtragen ? [null, { symbol: "travel_explore", text: Sprache.t("Angaben nachtragen …", "Fill in details …"), tun: () => nachtragen.zeige(a) }] : []));
     }
 }
