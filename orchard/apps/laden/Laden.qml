@@ -5,25 +5,78 @@ import qs.dienste
 import qs.bausteine
 import qs.apps.gemeinsam
 
-// Programme holen: Startseite nach Themen, Suche in Arch-Paketen (und Flatpak, falls da),
-// installierte Pakete. Installiert und entfernt wird sichtbar im Terminal.
+// Programme holen wie ein Laden: Entdecken mit Karten nach Kategorien, je Kategorie eine Seite,
+// Suche mit „Programmen“ vorn und eingeklappten „Weiteren Paketen“, Installiert und Updates.
+// Arch-Pakete installieren sich hier mit Fortschritt (eine Passwortfrage über pkexec, feste Argumente);
+// AUR, Flatpak und jedes Entfernen laufen sichtbar im Terminal, dort fragt pacman bzw. yay selbst nach.
 Item {
     id: wurzel
 
-    property string seite: "entdecken"
+    property string seite: "entdecken" // entdecken | kat:<Name> | installiert | updates
+    property var katalog: ({ kategorien: {}, apps: {} })
     property var themen: []
     property string aur: ""
     property bool flatpak: false
+    property bool geladen: false
+    property bool ohneListe: false
     property var treffer: null // null = keine Suche
-    property var installiert: []
     property bool sucht: false
+    property bool weitereAuf: false
+    property var installiert: []
+    property bool installiertGeladen: false
+    property var updates: null
+    property bool updatesSucht: false
+    property bool updatesLos: false
     property var offen: null
     property string wartet: "" // Paket, für das gerade ein Terminal läuft
+    property string holt: "" // Paket, das gerade über pkexec kommt
+    property int prozent: -1
+    property var holEintrag: null
+    property bool holImTerminal: false // keine Passwortabfrage möglich → Terminal
     property string suchtext: "" // aus der Werkzeugleiste
-    property bool ohneListe: false
+    property string meldung: ""
+    readonly property bool beschaeftigt: holt !== "" || wartet !== ""
     readonly property string frage: suchtext.trim()
+    readonly property string kategorie: seite.startsWith("kat:") ? seite.slice(4) : ""
+    readonly property bool imLaden: seite === "entdecken" || kategorie !== ""
+    // Für die Seitenleiste: eine Seite je Kategorie, in der Reihenfolge der Vorschlagsliste
+    readonly property var kategorieSeiten: themen.map(t => ({
+                id: "kat:" + t.name,
+                symbol: katalog.kategorien?.[t.name]?.symbol ?? "apps",
+                de: katalog.kategorien?.[t.name]?.de ?? t.name,
+                en: katalog.kategorien?.[t.name]?.en ?? t.name
+            }))
+    readonly property var installiertGezeigt: frage.length < 2 ? installiert : installiert.filter(t => (t.name + " " + t.paket + " " + (t.text ?? "")).toLowerCase().includes(frage.toLowerCase()))
+    readonly property int updateZahl: updates ? (updates.arch?.pakete?.length ?? 0) + (updates.aur?.pakete?.length ?? 0) + (updates.flatpak?.pakete?.length ?? 0) : 0
     onSuchtextChanged: tipper.restart()
 
+    // --- Was die Karten und Zeilen brauchen ---
+    function beschreibung(e) {
+        const k = katalog.apps?.[e.id];
+        return k ? Sprache.t(k.de, k.en) : e.text ?? "";
+    }
+    function kategorieName(k) {
+        const x = katalog.kategorien?.[k];
+        return x ? Sprache.t(x.de, x.en) : k;
+    }
+    function eintragFuer(e) {
+        return DesktopEntries.heuristicLookup(e.id || e.paket) ?? DesktopEntries.heuristicLookup(e.paket);
+    }
+    // Die Starter laden nach dem Fenster; über die Anzahl rechnen die Knöpfe neu, sobald sie da sind.
+    readonly property int _starter: DesktopEntries.applications.values.length
+    function kannOeffnen(e) {
+        return _starter >= 0 && eintragFuer(e) !== null;
+    }
+    // Installierte Programme heißen wie ihr Starter („Kitty“ statt „kitty“).
+    function anzeigeName(e) {
+        const d = _starter >= 0 && e.da && e.programm !== false ? eintragFuer(e) : null;
+        return d?.name || e.name;
+    }
+    function programmOeffnen(e) {
+        const d = eintragFuer(e);
+        if (d)
+            d.execute();
+    }
     function start() {
         anfang.rufe(["orchard-laden", "start", "-"], "{}");
     }
@@ -32,22 +85,82 @@ Item {
         detail.d = null;
         info.rufe(["orchard-laden", "details", "-"], JSON.stringify({ quelle: e.quelle, paket: e.paket }));
     }
-    function tue(was) {
-        const e = offen;
-        if (!e)
+    // Arch-Pakete direkt mit Fortschritt, alles andere im Terminal.
+    function hole(e) {
+        if (beschaeftigt)
+            return;
+        if (e.quelle === "repo") {
+            holt = e.paket;
+            holEintrag = e;
+            holImTerminal = false;
+            prozent = 0;
+            holer.rufe(["orchard-laden", "hole", "-"], JSON.stringify({ paket: e.paket }));
+        } else
+            terminal_(e, "installiere");
+    }
+    function entferne(e) {
+        terminal_(e, "entferne");
+    }
+    function terminal_(e, was) {
+        if (beschaeftigt)
             return;
         wartet = e.paket;
         // setsid: das Terminal läuft weiter, auch wenn dieses Fenster vorher geschlossen wird.
         terminal.command = ["setsid", "-w", "kitty", "--class", "orchard-laden-terminal", "--title", (was === "installiere" ? Sprache.t("Installieren: ", "Installing: ") : Sprache.t("Entfernen: ", "Removing: ")) + e.paket, "env", "ORCHARD_LANG=" + (Sprache.deutsch ? "de" : "en"), "orchard-laden", "tun", was, e.quelle, e.paket];
         terminal.running = true;
     }
+    function frisch() {
+        start();
+        if (offen)
+            info.rufe(["orchard-laden", "details", "-"], JSON.stringify({ quelle: offen.quelle, paket: offen.paket }));
+        if (seite === "installiert" || installiertGeladen)
+            liste.rufe(["orchard-laden", "installiert", "-"], "{}");
+        if (treffer !== null)
+            tipper.restart();
+    }
+    function sucheUpdates() {
+        updatesSucht = true;
+        neues.rufe(["orchard-aktualisieren", "suche"], "");
+    }
+    function alleAktualisieren() {
+        Quickshell.execDetached(["env", "ORCHARD_LANG=" + (Sprache.deutsch ? "de" : "en"), "orchard-aktualisieren", "los"]);
+        updatesLos = true;
+    }
+    function melde(t) {
+        meldung = t;
+        weg.restart();
+    }
     Component.onCompleted: start()
     onSeiteChanged: {
         offen = null;
+        weitereAuf = false;
         if (seite === "installiert")
             liste.rufe(["orchard-laden", "installiert", "-"], "{}");
+        if (seite === "updates" && updates === null && !updatesSucht)
+            sucheUpdates();
     }
 
+    FileView {
+        path: Qt.resolvedUrl("katalog.json").toString().replace("file://", "")
+        onLoaded: {
+            try {
+                wurzel.katalog = JSON.parse(text());
+            } catch (e) {
+                console.warn("katalog.json ist kein gültiges JSON");
+            }
+        }
+    }
+    Timer {
+        id: weg
+        interval: 5000
+        onTriggered: wurzel.meldung = ""
+    }
+    // Skelett-Karten erst, wenn die Antwort länger als 2 s braucht
+    Timer {
+        id: skelett
+        interval: 2000
+        running: !wurzel.geladen
+    }
     Ruf {
         id: anfang
         onZeile: o => {
@@ -55,7 +168,9 @@ Item {
             wurzel.aur = o.aur ?? "";
             wurzel.flatpak = o.flatpak === true;
             wurzel.ohneListe = o.ohneListe === true;
+            wurzel.geladen = true;
         }
+        onFertig: wurzel.geladen = true
     }
     Ruf {
         id: sucher
@@ -70,8 +185,10 @@ Item {
     Ruf {
         id: liste
         onZeile: o => {
-            if (o.fertig)
+            if (o.fertig) {
                 wurzel.installiert = o.treffer;
+                wurzel.installiertGeladen = true;
+            }
         }
     }
     Ruf {
@@ -81,12 +198,47 @@ Item {
                 detail.d = o;
         }
     }
+    Ruf {
+        id: holer
+        onZeile: o => {
+            if (o.terminal === true)
+                wurzel.holImTerminal = true;
+            else if (o.prozent !== undefined)
+                wurzel.prozent = o.prozent;
+        }
+        onFertig: (code, m) => {
+            const name = wurzel.holt;
+            wurzel.holt = "";
+            wurzel.prozent = -1;
+            if (code === 0) {
+                Klang.spiele("mitteilung");
+                wurzel.melde(Sprache.t("%1 ist installiert", "%1 is installed").arg(wurzel.holEintrag?.name ?? name));
+            } else if (m !== "")
+                wurzel.melde(m);
+            if (code !== 0 && wurzel.holImTerminal && wurzel.holEintrag)
+                wurzel.terminal_(wurzel.holEintrag, "installiere");
+            else
+                wurzel.frisch();
+        }
+    }
+    Ruf {
+        id: neues
+        onZeile: o => {
+            if (o.ausgelassen === undefined)
+                wurzel.updates = o;
+            wurzel.updatesSucht = false;
+        }
+        onFertig: wurzel.updatesSucht = false
+    }
     Timer {
         id: tipper
         interval: 350
         onTriggered: {
+            if (!wurzel.imLaden)
+                return;
             if (wurzel.frage.length < 2) {
                 wurzel.treffer = null;
+                wurzel.weitereAuf = false;
                 return;
             }
             wurzel.sucht = true;
@@ -97,11 +249,7 @@ Item {
         id: terminal
         onExited: {
             wurzel.wartet = "";
-            wurzel.start();
-            if (wurzel.offen)
-                info.rufe(["orchard-laden", "details", "-"], JSON.stringify({ quelle: wurzel.offen.quelle, paket: wurzel.offen.paket }));
-            if (wurzel.seite === "installiert")
-                liste.rufe(["orchard-laden", "installiert", "-"], "{}");
+            wurzel.frisch();
         }
     }
 
@@ -111,94 +259,334 @@ Item {
         visible: wurzel.offen === null
         Flickable {
             id: flaeche
-            anchors {
-                top: parent.top
-                topMargin: 4
-                left: parent.left
-                right: parent.right
-                bottom: parent.bottom
-            }
+            anchors.fill: parent
             clip: true
             contentHeight: spalte.height + 30
             boundsBehavior: Flickable.StopAtBounds
             Column {
                 id: spalte
-                x: Math.max(24, (parent.width - 760) / 2)
-                width: Math.min(760, parent.width - 48)
-                spacing: 6
+                x: Rahmen.rand
+                width: parent.width - 2 * Rahmen.rand
+                spacing: 10
+                readonly property int spalten: Math.max(1, Math.floor((width + 12) / 312))
+                readonly property real karte: (width - (spalten - 1) * 12) / spalten
 
-                // Startseite
-                Schrift {
-                    visible: wurzel.seite === "entdecken" && wurzel.treffer === null && wurzel.themen.length > 0
-                    text: Sprache.t("Ausgewählt für den Anfang", "Picked to get started")
-                    groesse: Optik.gross + 6
-                    font.weight: Font.Bold
-                    bottomPadding: 6
-                }
+                // Suche: Programme, darunter eingeklappt die weiteren Pakete
                 Repeater {
-                    model: wurzel.seite === "entdecken" && wurzel.treffer === null ? wurzel.themen : []
-                    Column {
-                        required property var modelData
-                        width: spalte.width
-                        spacing: 2
-                        bottomPadding: 10
-                        Schrift {
-                            text: modelData.name
-                            font.weight: Font.DemiBold
-                            leise: true
-                            bottomPadding: 4
-                        }
-                        Repeater {
-                            model: modelData.apps
-                            Eintrag {
-                                required property var modelData
-                                width: spalte.width
-                                e: modelData
-                                onOeffne: wurzel.oeffne(modelData)
-                            }
-                        }
-                    }
-                }
-                // Treffer / Installiert
-                Schrift {
-                    visible: wurzel.seite === "installiert"
-                    text: Sprache.t("Selbst installiert · %1", "Installed by you · %1").arg(wurzel.installiert.length)
-                    groesse: Optik.gross + 6
-                    font.weight: Font.Bold
-                    bottomPadding: 6
-                }
-                Repeater {
-                    model: wurzel.seite === "installiert" ? wurzel.installiert : wurzel.treffer ?? []
+                    model: wurzel.treffer !== null && wurzel.imLaden ? wurzel.treffer.filter(t => t.programm !== false) : []
                     Eintrag {
                         required property var modelData
                         width: spalte.width
                         e: modelData
-                        onOeffne: wurzel.oeffne(modelData)
+                        laden: wurzel
+                    }
+                }
+                Klappe_ {
+                    width: spalte.width
+                    auf: wurzel.weitereAuf
+                    onUmschalten: wurzel.weitereAuf = !wurzel.weitereAuf
+                    visible: wurzel.treffer !== null && wurzel.imLaden && anzahl > 0
+                    anzahl: wurzel.treffer ? wurzel.treffer.filter(t => t.programm === false).length : 0
+                }
+                Repeater {
+                    model: wurzel.treffer !== null && wurzel.weitereAuf && wurzel.imLaden ? wurzel.treffer.filter(t => t.programm === false) : []
+                    Eintrag {
+                        required property var modelData
+                        width: spalte.width
+                        e: modelData
+                        laden: wurzel
+                    }
+                }
+
+                // Entdecken: jede Kategorie mit ihren Karten; eine Kategorie-Seite zeigt nur ihre.
+                Repeater {
+                    model: wurzel.treffer === null && wurzel.imLaden ? wurzel.themen.filter(t => wurzel.kategorie === "" || t.name === wurzel.kategorie) : []
+                    Column {
+                        id: thema
+                        required property var modelData
+                        width: spalte.width
+                        spacing: 10
+                        bottomPadding: 12
+                        Item {
+                            visible: wurzel.kategorie === ""
+                            width: parent.width
+                            height: 30
+                            Row {
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+                                Symbol {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: wurzel.katalog.kategorien?.[thema.modelData.name]?.symbol ?? "apps"
+                                    groesse: 20
+                                    color: Optik.akzent
+                                }
+                                Schrift {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: wurzel.kategorieName(thema.modelData.name)
+                                    groesse: Optik.gross + 3
+                                    font.weight: Font.Bold
+                                }
+                            }
+                            Knopf {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                flach: true
+                                height: 28
+                                text: Sprache.t("Alle zeigen", "See all")
+                                onGedrueckt: wurzel.seite = "kat:" + thema.modelData.name
+                            }
+                        }
+                        Grid {
+                            columns: spalte.spalten
+                            columnSpacing: 12
+                            rowSpacing: 12
+                            Repeater {
+                                model: thema.modelData.apps
+                                Kachel {
+                                    required property var modelData
+                                    width: spalte.karte
+                                    e: modelData
+                                    laden: wurzel
+                                }
+                            }
+                        }
+                    }
+                }
+                // Skelett, solange die Liste auf sich warten lässt
+                Grid {
+                    visible: !wurzel.geladen && !skelett.running && wurzel.treffer === null && wurzel.seite !== "installiert" && wurzel.seite !== "updates"
+                    columns: spalte.spalten
+                    columnSpacing: 12
+                    rowSpacing: 12
+                    Repeater {
+                        model: 6
+                        Karte {
+                            width: spalte.karte
+                            height: 96
+                            radius: Optik.kartenRundung + 2
+                            Rectangle {
+                                x: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 52
+                                height: 52
+                                radius: 14
+                                color: Optik.beruehrt
+                            }
+                            Column {
+                                x: 82
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+                                Rectangle {
+                                    width: 120
+                                    height: 12
+                                    radius: 6
+                                    color: Optik.beruehrt
+                                }
+                                Rectangle {
+                                    width: 180
+                                    height: 10
+                                    radius: 5
+                                    color: Optik.beruehrt
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Installiert: Programme vorn, Bibliotheken und Hilfen eingeklappt
+                Repeater {
+                    model: wurzel.seite === "installiert" ? wurzel.installiertGezeigt.filter(t => t.programm !== false) : []
+                    Eintrag {
+                        required property var modelData
+                        width: spalte.width
+                        e: modelData
+                        laden: wurzel
+                    }
+                }
+                Klappe_ {
+                    width: spalte.width
+                    auf: wurzel.weitereAuf
+                    onUmschalten: wurzel.weitereAuf = !wurzel.weitereAuf
+                    visible: wurzel.seite === "installiert" && anzahl > 0
+                    anzahl: wurzel.installiertGezeigt.filter(t => t.programm === false).length
+                }
+                Repeater {
+                    model: wurzel.seite === "installiert" && wurzel.weitereAuf ? wurzel.installiertGezeigt.filter(t => t.programm === false) : []
+                    Eintrag {
+                        required property var modelData
+                        width: spalte.width
+                        e: modelData
+                        laden: wurzel
+                    }
+                }
+
+                // Updates
+                Karte {
+                    visible: wurzel.seite === "updates" && wurzel.updates !== null
+                    width: spalte.width
+                    height: 84
+                    radius: Optik.kartenRundung + 2
+                    Symbol {
+                        x: 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: wurzel.updateZahl > 0 ? "system_update_alt" : "verified"
+                        groesse: 32
+                        color: wurzel.updateZahl > 0 ? Optik.akzent : Optik.gut
+                    }
+                    Column {
+                        x: 66
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - x - updKnopf.width - 30
+                        spacing: 2
+                        Schrift {
+                            width: parent.width
+                            text: wurzel.updateZahl === 0 ? Sprache.t("Alles ist aktuell", "Everything is up to date") : wurzel.updateZahl === 1 ? Sprache.t("1 Update verfügbar", "1 update available") : Sprache.t("%1 Updates verfügbar", "%1 updates available").arg(wurzel.updateZahl)
+                            groesse: Optik.gross + 2
+                            font.weight: Font.Bold
+                        }
+                        Schrift {
+                            width: parent.width
+                            text: wurzel.updateZahl === 0 && !wurzel.updatesLos ? Sprache.t("Gerade nachgesehen. Orchard sucht auch von selbst regelmäßig.", "Just checked. Orchard also checks on its own regularly.") : wurzel.updatesLos ? Sprache.t("Läuft im Hintergrund – den Fortschritt zeigen die Einstellungen.", "Running in the background – Settings show the progress.") : Sprache.t("Arch-Pakete mit einer Passwortfrage, AUR danach im Terminal.", "Arch packages with one password prompt, AUR afterwards in the terminal.")
+                            leise: true
+                            groesse: Optik.klein
+                        }
+                    }
+                    Knopf {
+                        id: updKnopf
+                        anchors.right: parent.right
+                        anchors.rightMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        aktiv: !wurzel.updatesLos
+                        visible: wurzel.updateZahl > 0 || wurzel.updatesLos
+                        symbol: wurzel.updatesLos ? "settings" : "download"
+                        text: wurzel.updatesLos ? Sprache.t("Einstellungen", "Settings") : Sprache.t("Alle aktualisieren", "Update all")
+                        onGedrueckt: {
+                            if (wurzel.updatesLos)
+                                Quickshell.execDetached(["qs", "-c", "orchard", "ipc", "call", "flaeche", "seite", "einstellungen", "aktualisierung"]);
+                            else
+                                wurzel.alleAktualisieren();
+                        }
+                    }
+                }
+                Repeater {
+                    model: wurzel.seite === "updates" && wurzel.updates ? [["arch", "Arch"], ["aur", "AUR"], ["flatpak", "Flatpak"]].filter(q => (wurzel.updates[q[0]]?.pakete?.length ?? 0) > 0) : []
+                    Column {
+                        id: quelle
+                        required property var modelData
+                        width: spalte.width
+                        spacing: 0
+                        Schrift {
+                            text: quelle.modelData[1] + "  ·  " + wurzel.updates[quelle.modelData[0]].pakete.length
+                            leise: true
+                            font.weight: Font.DemiBold
+                            topPadding: 8
+                            bottomPadding: 6
+                        }
+                        Repeater {
+                            model: wurzel.updates[quelle.modelData[0]].pakete.slice(0, 200)
+                            Item {
+                                required property var modelData
+                                required property int index
+                                width: quelle.width
+                                height: 36
+                                Rectangle {
+                                    visible: parent.index > 0
+                                    width: parent.width
+                                    height: 1
+                                    color: Optik.linie
+                                }
+                                Schrift {
+                                    x: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width * 0.5
+                                    text: parent.modelData.name
+                                    font.weight: parent.modelData.wichtig ? Font.DemiBold : Font.Normal
+                                }
+                                Schrift {
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width * 0.45
+                                    horizontalAlignment: Text.AlignRight
+                                    text: (parent.modelData.alt ?? "") + (parent.modelData.neu ? "  →  " + parent.modelData.neu : "")
+                                    leise: true
+                                    groesse: Optik.klein
+                                    elide: Text.ElideLeft
+                                    font.features: ({ tnum: 1 })
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+
+        // Leer- und Ladezustände
         Leer {
             anchors.centerIn: flaeche
-            visible: wurzel.seite === "entdecken" && wurzel.treffer !== null && wurzel.treffer.length === 0 || wurzel.sucht && wurzel.treffer === null
+            visible: wurzel.imLaden && (wurzel.treffer !== null && wurzel.treffer.length === 0 || wurzel.sucht && wurzel.treffer === null)
             symbol: wurzel.sucht ? "search" : "search_off"
             titel: wurzel.sucht ? Sprache.t("Suche …", "Searching …") : Sprache.t("Nichts gefunden", "Nothing found")
             text: wurzel.sucht ? "" : Sprache.t("Für „%1“ gibt es kein Programm. Versuch ein anderes Wort.", "There is no program for “%1”. Try another word.").arg(wurzel.frage)
         }
-        // Startseite ohne Vorschlagsliste: erklären statt leer lassen.
         Leer {
             anchors.centerIn: flaeche
-            visible: wurzel.seite === "entdecken" && wurzel.treffer === null && !wurzel.sucht && wurzel.themen.length === 0
+            visible: wurzel.imLaden && wurzel.geladen && wurzel.treffer === null && !wurzel.sucht && wurzel.themen.length === 0
             symbol: wurzel.ohneListe ? "list_alt" : "storefront"
             titel: wurzel.ohneListe ? Sprache.t("Die Vorschlagsliste fehlt", "The list of suggestions is missing") : Sprache.t("Programme suchen", "Search for programs")
             text: Sprache.t("Die Suche oben rechts findet trotzdem jedes Programm.", "The search at the top right still finds every program.")
         }
         Leer {
             anchors.centerIn: flaeche
-            visible: wurzel.seite === "installiert" && wurzel.installiert.length === 0
-            symbol: "inventory_2"
-            titel: Sprache.t("Noch nichts selbst installiert", "Nothing installed by you yet")
-            text: Sprache.t("Was du hier holst, erscheint in dieser Liste.", "What you get here shows up in this list.")
+            visible: wurzel.seite === "installiert" && wurzel.installiertGeladen && wurzel.installiertGezeigt.length === 0
+            symbol: wurzel.installiert.length === 0 ? "inventory_2" : "search_off"
+            titel: wurzel.installiert.length === 0 ? Sprache.t("Noch nichts selbst installiert", "Nothing installed by you yet") : Sprache.t("Nichts gefunden", "Nothing found")
+            text: wurzel.installiert.length === 0 ? Sprache.t("Was du hier holst, erscheint in dieser Liste.", "What you get here shows up in this list.") : Sprache.t("Unter den installierten Programmen passt nichts zu „%1“.", "Nothing installed matches “%1”.").arg(wurzel.frage)
+        }
+        Leer {
+            anchors.centerIn: flaeche
+            visible: wurzel.seite === "updates" && wurzel.updates === null
+            symbol: wurzel.updatesSucht ? "sync" : "cloud_off"
+            titel: wurzel.updatesSucht ? Sprache.t("Suche nach Updates …", "Looking for updates …") : Sprache.t("Keine Antwort", "No answer")
+            text: wurzel.updatesSucht ? Sprache.t("Das dauert ein paar Sekunden.", "This takes a few seconds.") : Sprache.t("Die Suche nach Updates hat nicht geklappt.", "Looking for updates did not work.")
+            knopf: wurzel.updatesSucht ? "" : Sprache.t("Noch einmal", "Try again")
+            knopfSymbol: "refresh"
+            onGedrueckt: wurzel.sucheUpdates()
+        }
+    }
+
+    // „Weitere Pakete · n“ zum Aufklappen
+    component Klappe_: Item {
+        id: klappe
+        property int anzahl: 0
+        property bool auf: false
+        signal umschalten
+        height: 40
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+            Symbol {
+                anchors.verticalCenter: parent.verticalCenter
+                name: klappe.auf ? "expand_more" : "chevron_right"
+                color: Optik.leise
+            }
+            Schrift {
+                anchors.verticalCenter: parent.verticalCenter
+                text: Sprache.t("Weitere Pakete", "More packages") + "  ·  " + klappe.anzahl
+                leise: true
+                font.weight: Font.DemiBold
+            }
+            Schrift {
+                anchors.verticalCenter: parent.verticalCenter
+                text: Sprache.t("Hilfen, Sprachen, Bibliotheken", "Help, languages, libraries")
+                leise: true
+                groesse: Optik.klein
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: klappe.umschalten()
         }
     }
 
@@ -207,9 +595,28 @@ Item {
         anchors.fill: parent
         visible: wurzel.offen !== null
         e: wurzel.offen
-        aur: wurzel.aur
-        wartet: wurzel.offen !== null && wurzel.wartet === wurzel.offen.paket
+        laden: wurzel
         onZurueck: wurzel.offen = null
-        onTue: was => wurzel.tue(was)
+    }
+
+    // Meldung unten
+    Rectangle {
+        visible: wurzel.meldung !== ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 20
+        width: Math.min(parent.width - 40, meldungText.implicitWidth + 36)
+        height: 40
+        radius: 20
+        color: Optik.dunkel ? Qt.tint(Rahmen.inhalt, Qt.rgba(1, 1, 1, 0.06)) : Rahmen.inhalt
+        border.width: 1
+        border.color: Optik.linie
+        Schrift {
+            id: meldungText
+            anchors.centerIn: parent
+            width: parent.width - 36
+            horizontalAlignment: Text.AlignHCenter
+            text: wurzel.meldung
+        }
     }
 }

@@ -6,6 +6,9 @@ Für die App (Auftrag als JSON auf stdin, Antwort als JSON-Zeilen):
   orchard-laden suche -        {text}            Arch-Pakete (pacman -Ss) und Flatpak, falls da
   orchard-laden details -      {quelle, paket}   Beschreibung, Version, Größe, Quelle
   orchard-laden installiert -                    selbst installierte Pakete
+  orchard-laden hole -         {paket}           Arch-Paket installieren mit Fortschritt (JSON-Zeilen):
+                               pkexec /usr/bin/pacman -S --needed mit festen Argumenten, eine Passwortfrage.
+                               Nur Installieren; Entfernen und AUR laufen sichtbar im Terminal.
 
 Im Terminal (sichtbar, mit sudo-Frage, ohne --noconfirm):
   orchard-laden tun installiere|entferne repo|aur|flatpak <paket>
@@ -13,17 +16,26 @@ Im Terminal (sichtbar, mit sudo-Frage, ohne --noconfirm):
 Paketnamen werden streng geprüft und nie an eine Shell gegeben. AUR nur über yay/paru, nie mit sudo.
 Pakete, die Orchard selbst braucht (packages/pacman.txt), lassen sich hier nicht entfernen.
 """
+import gzip
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
+import xml.etree.ElementTree as ET
 
 DE = os.environ.get("ORCHARD_LANG", "de") == "de"
 NAME = re.compile(r"^[a-z0-9@_+][a-z0-9@._+-]{0,127}$")
 FLATPAK = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$")
 QUELLEN = ("repo", "aur", "flatpak")
+PACMAN = "/usr/bin/pacman"  # fest: pkexec bekommt nie einen Pfad aus der Umgebung
+# Pakete, die kein eigenes Programm sind: Hilfen, Sprachen, Bibliotheken, Entwicklerstände …
+BEIWERK = re.compile(r"(-help-|-docs?$|-doc-|^lib|-git$|-debug$|-i18n|-l10n|-lang(-|$)|-data$|-headers$|-devel?$|^(python|perl|ruby|haskell|ocaml|r|node|lua\d*|go|rust)-|^texlive-|^(ttf|otf|noto)-|-fonts?$|-plugins?$|-common$|-runtime$|-themes?$|-icons?$|-sdk$|-bin-debug$)")
+QUELLNAME = {"repo": "Arch", "aur": "AUR", "flatpak": "Flatpak"}
+# ORCHARD_APPSTREAM (Ordner, mit : getrennt) nur für Tests
+APPSTREAM = tuple(os.environ["ORCHARD_APPSTREAM"].split(":")) if os.environ.get("ORCHARD_APPSTREAM") else ("/usr/share/swcatalog/xml", "/usr/share/app-info/xmls")
 
 
 class Fehler(Exception):
@@ -39,6 +51,121 @@ def t(de, en):
 def sag(**o):
     sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
     sys.stdout.flush()
+
+
+def groesse_text(roh):
+    """„157.72 MiB“ (pacman) → „165 MB“ / „1,2 GB“: dezimal wie auf der Packung, deutsches Komma."""
+    m = re.match(r"^\s*([\d.,]+)\s*([KMGT]?i?B)\s*$", str(roh or ""))
+    if not m:
+        return str(roh or "")
+    zahl = float(m.group(1).replace(",", "."))
+    einheit = m.group(2)
+    faktor = {"B": 1, "KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3, "TiB": 1024 ** 4, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}.get(einheit, 1)
+    b = zahl * faktor
+    for grenze, name in ((1e9, "GB"), (1e6, "MB"), (1e3, "kB")):
+        if b >= grenze:
+            w = b / grenze
+            t = f"{w:.1f}" if w < 10 else f"{w:.0f}"
+            return (t.replace(".", ",") if DE else t) + " " + name
+    return f"{b:.0f} B"
+
+
+def puffer():
+    return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "orchard")
+
+
+def appstream():
+    """Paketname → {name, text, icon} aus den AppStream-Daten (archlinux-appstream-data), falls da.
+    Einmal gelesen, dann aus dem Zwischenspeicher, bis sich die Daten ändern."""
+    dateien = []
+    for o in APPSTREAM:
+        try:
+            dateien += [os.path.join(o, n) for n in sorted(os.listdir(o)) if n.endswith((".xml.gz", ".xml"))]
+        except OSError:
+            continue
+    if not dateien:
+        return {}
+    stempel = [int(os.stat(d).st_mtime) for d in dateien]
+    ablage = os.path.join(puffer(), "laden-appstream.json")
+    try:
+        with open(ablage, encoding="utf-8") as f:
+            alt = json.load(f)
+        if alt.get("stempel") == stempel and alt.get("sprache") == DE:
+            return alt["pakete"]
+    except (OSError, ValueError, KeyError):
+        pass
+    sprache = "de" if DE else "en"
+    l = {}
+    for d in dateien:
+        try:
+            with (gzip.open(d) if d.endswith(".gz") else open(d, "rb")) as f:
+                for _, el in ET.iterparse(f):
+                    if el.tag != "component":
+                        continue
+                    if el.get("type") in ("desktop-application", "desktop"):
+                        paket = el.findtext("pkgname")
+                        if paket and NAME.match(paket):
+                            def wahl(tag):
+                                beste = ""
+                                for x in el.findall(tag):
+                                    lang = x.get("{http://www.w3.org/XML/1998/namespace}lang")
+                                    if lang == sprache:
+                                        return (x.text or "").strip()
+                                    if lang is None and not beste:
+                                        beste = (x.text or "").strip()
+                                return beste
+                            symbol = next((i.text for i in el.findall("icon") if i.get("type") == "stock" and i.text), "")
+                            kennung = (el.findtext("launchable") or el.findtext("id") or "").removesuffix(".desktop")
+                            l.setdefault(paket, {"name": wahl("name")[:80], "text": wahl("summary")[:200], "icon": symbol[:120], "id": kennung[:120]})
+                    el.clear()
+        except (OSError, ET.ParseError, EOFError):
+            continue
+    try:
+        os.makedirs(puffer(), mode=0o700, exist_ok=True)
+        with open(ablage + ".neu", "w", encoding="utf-8") as f:
+            json.dump({"stempel": stempel, "sprache": DE, "pakete": l}, f, ensure_ascii=False)
+        os.replace(ablage + ".neu", ablage)
+    except OSError:
+        pass
+    return l
+
+
+def beiwerk(paket, alle=()):
+    """Hilfen, Bibliotheken, Entwicklerstände … – und Zusätze wie „vlc-plugin-aom“, wenn „vlc“ selbst dabei ist."""
+    if BEIWERK.search(paket):
+        return True
+    teile = paket.split("-")
+    return any("-".join(teile[:i]) in alle for i in range(1, len(teile)))
+
+
+def mit_starter():
+    """Pakete, die einen Programmstarter (.desktop) mitbringen – das sind die „echten“ Programme."""
+    o = os.environ.get("ORCHARD_STARTER", "/usr/share/applications")  # Umgebung nur für Tests
+    try:
+        dateien = [os.path.join(o, n) for n in os.listdir(o) if n.endswith(".desktop")]
+    except OSError:
+        return set()
+    def sichtbar(d):  # Starter mit NoDisplay=true gehören zu Hilfsdiensten
+        try:
+            with open(d, encoding="utf-8", errors="replace") as f:
+                return not re.search(r"^NoDisplay\s*=\s*true", f.read(), re.M)
+        except OSError:
+            return False
+    dateien = [d for d in dateien if sichtbar(d)]
+    if not dateien:
+        return set()
+    _, aus = lauf(["pacman", "-Qo", "--"] + dateien)
+    return {m.group(1) for m in re.finditer(r" is owned by (\S+) ", aus)}
+
+
+def vorschlaege():
+    """Paket → (id, Name) aus packages/apps.txt, für schöne Namen und eigene Beschreibungen."""
+    l = {}
+    for z in zeilen("apps.txt") or []:
+        teile = z.split("|")
+        if len(teile) == 5 and NAME.match(teile[4]):
+            l.setdefault(teile[4], (teile[1], teile[2]))
+    return l
 
 
 def gueltig(quelle, paket):
@@ -144,17 +271,29 @@ def suche(a):
                 continue
             beschr = z[i + 1].strip() if i + 1 < len(z) and z[i + 1].startswith(" ") else ""
             l.append({"quelle": "repo", "repo": m.group(1), "paket": m.group(2), "name": m.group(2), "version": m.group(3), "da": "[installed" in m.group(4), "text": beschr})
-    # Genaue Treffer zuerst, dann solche mit dem Suchwort im Namen
+    # Programme (AppStream-Eintrag, sonst kein Beiwerk) vorn mit schönem Namen; Hilfen, Bibliotheken
+    # und Entwicklerstände als „Weitere Pakete“. Genaue Treffer zuerst.
+    katalog, eigene = appstream(), vorschlaege()
+    namen = {x["paket"] for x in l}
+    for x in l:
+        a = katalog.get(x["paket"])
+        x["programm"] = x["paket"] in eigene or (bool(a) if katalog else not beiwerk(x["paket"], namen))
+        if a:
+            x.update(name=a["name"] or x["name"], text=a["text"] or x["text"], icon=a["icon"], id=a["id"])
+        elif x["programm"]:
+            x["name"] = x["paket"][:1].upper() + x["paket"][1:]
+        if x["paket"] in eigene:
+            x["id"], x["name"] = eigene[x["paket"]]
     w = worte[0].lower()
-    l.sort(key=lambda x: (x["paket"] != w, w not in x["paket"], len(x["paket"])))
-    l = l[:60]
+    l.sort(key=lambda x: (not x["programm"], x["paket"] != w, w not in x["paket"], len(x["paket"])))
+    l = l[:80]
     if shutil.which("flatpak"):
         code, aus = lauf(["flatpak", "search", "--columns=application,name,description,version", "--"] + worte, 30)
         if code == 0:
             for z in aus.splitlines()[:30]:
                 s = z.split("\t")
                 if len(s) >= 3 and FLATPAK.match(s[0]):
-                    l.append({"quelle": "flatpak", "repo": "flathub", "paket": s[0], "name": s[1], "text": s[2], "version": s[3] if len(s) > 3 else "", "da": s[0] in flatpaks()})
+                    l.append({"quelle": "flatpak", "repo": "flathub", "paket": s[0], "name": s[1], "text": s[2], "version": s[3] if len(s) > 3 else "", "da": s[0] in flatpaks(), "programm": True})
     sag(treffer=l, fertig=True)
 
 
@@ -176,32 +315,95 @@ def details(a):
     if quelle == "flatpak":
         code, aus = lauf(["flatpak", "remote-info", "flathub", paket], 30) if shutil.which("flatpak") else (1, "")
         f = felder(aus)
-        sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Summary", ""), version=f.get("Version", ""), groesse=f.get("Installed", f.get("Download", "")), url=f.get("Homepage", ""), herkunft="Flathub", da=paket in flatpaks(), gibt=code == 0)
+        sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Summary", ""), version=f.get("Version", ""), groesse=groesse_text(f.get("Installed", f.get("Download", ""))), url=f.get("Homepage", ""), herkunft="Flathub", abzeichen=QUELLNAME[quelle], da=paket in flatpaks(), gibt=code == 0)
         return
     if quelle == "aur":
         h = aur_helfer()
         code, aus = lauf([h, "-Si", "--aur", paket] if h == "yay" else [h, "-Si", paket], 60) if h else (1, "")
         f = felder(aus)
-        sag(paket=paket, quelle=quelle, name=paket, text=f.get("Description", ""), version=f.get("Version", ""), groesse="", url=f.get("URL", ""), herkunft="AUR", da=paket in installierte(), gibt=code == 0, helfer=h)
+        sag(paket=paket, quelle=quelle, name=paket, text=f.get("Description", ""), version=f.get("Version", ""), groesse="", url=f.get("URL", ""), herkunft="AUR", abzeichen=QUELLNAME[quelle], da=paket in installierte(), gibt=code == 0, helfer=h)
         return
     da = paket in installierte()
     code, aus = lauf(["pacman", "-Si", "--", paket])
     if code != 0 and da:
         code, aus = lauf(["pacman", "-Qi", "--", paket])
     f = felder(aus)
-    sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Description", ""), version=f.get("Version", ""), groesse=f.get("Installed Size", ""), laden=f.get("Download Size", ""), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), da=da, gibt=code == 0, schutz=geschuetzt(paket), ohneListe=zeilen("pacman.txt") is None)
+    a = appstream().get(paket) or {}
+    sag(paket=paket, quelle=quelle, name=a.get("name") or f.get("Name", paket), text=a.get("text") or f.get("Description", ""), version=f.get("Version", ""), groesse=groesse_text(f.get("Installed Size", "")), laden=groesse_text(f.get("Download Size", "")), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), abzeichen=QUELLNAME[quelle], da=da, gibt=code == 0, schutz=geschuetzt(paket), ohneListe=zeilen("pacman.txt") is None)
 
 
 def installiert(_):
     code, aus = lauf(["pacman", "-Qei"])
     l = []
+    katalog, eigene, starter = appstream(), vorschlaege(), mit_starter()
     for block in aus.split("\n\n") if code == 0 else []:
         f = felder(block)
         if f.get("Name"):
-            l.append({"quelle": "repo", "paket": f["Name"], "name": f["Name"], "text": f.get("Description", ""), "version": f.get("Version", ""), "da": True})
+            n = f["Name"]
+            a = katalog.get(n) or {}
+            l.append({"quelle": "repo", "paket": n, "name": a.get("name") or n, "text": a.get("text") or f.get("Description", ""), "version": f.get("Version", ""), "da": True, "programm": n in eigene or bool(a) or n in starter, "icon": a.get("icon", ""), "id": eigene[n][0] if n in eigene else a.get("id", "")})
+            if n in eigene:
+                l[-1]["name"] = eigene[n][1]
     for p in sorted(flatpaks()):
-        l.append({"quelle": "flatpak", "paket": p, "name": p.split(".")[-1], "text": "Flatpak", "version": "", "da": True})
+        l.append({"quelle": "flatpak", "paket": p, "name": p.split(".")[-1], "text": "Flatpak", "version": "", "da": True, "programm": True, "id": p})
     sag(treffer=l, fertig=True)
+
+
+def fortschritt(zeile, prozent):
+    """Ungefährer Fortschritt aus pacmans Zeilen: Laden bis 60, Prüfen 60–70, Einrichten 70–95, Nacharbeit bis 99."""
+    m = re.match(r"\(\s*(\d+)/(\d+)\) (installing|upgrading|reinstalling) ", zeile)
+    if m:
+        return max(prozent, 70 + 25 * int(m[1]) // max(1, int(m[2]))), "einrichten"
+    if zeile.startswith(":: Running post-transaction hooks"):
+        return max(prozent, 95), "abschluss"
+    if "checking package integrity" in zeile or "checking keys in keyring" in zeile or zeile.startswith(":: Processing package changes"):
+        return max(prozent, 60), "pruefen"
+    if zeile.endswith("downloading...") or zeile.startswith(":: Retrieving packages"):
+        return min(60, max(prozent, 5) + 5), "laden"
+    return prozent, ""
+
+
+def hole(a):
+    """Arch-Paket ohne Terminal installieren. Nur pacman läuft als root, über pkexec mit festen Argumenten."""
+    paket = gueltig("repo", a.get("paket"))
+    if paket in installierte():
+        sag(fertig=True, code=0, prozent=100)
+        return
+    befehl = [shutil.which("pkexec") or "/usr/bin/pkexec", PACMAN, "-S", "--needed", "--noconfirm", "--noprogressbar", "--color", "never", "--", paket]
+    sag(prozent=0, schritt="passwort")
+    try:
+        p = subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, LC_ALL="C", LANG="C"))
+    except OSError:
+        raise Fehler("pkexec fehlt – installiere über das Terminal.", "pkexec is missing – install via the terminal.")
+    prozent, schritt, letzte, zuletzt = 0, "", [], 0.0
+    for zeile in p.stdout:
+        zeile = zeile.rstrip()
+        letzte = (letzte + [zeile])[-12:]
+        neu, s = fortschritt(zeile, prozent)
+        if (neu != prozent or s and s != schritt) and time.time() - zuletzt > 0.2:
+            prozent, schritt, zuletzt = neu, s or schritt, time.time()
+            sag(prozent=prozent, schritt=schritt)
+    code = p.wait()
+    if code == 0:
+        sag(fertig=True, code=0, prozent=100)
+        return
+    text = "\n".join(letzte)
+    if code == 126:
+        de, en = "Abgebrochen – kein Passwort eingegeben.", "Cancelled – no password entered."
+    elif code == 127:
+        # Keine Passwortabfrage möglich (kein Polkit-Agent): die Oberfläche nimmt dann das Terminal.
+        sag(terminal=True)
+        de, en = "Die Passwortabfrage kam nicht – es geht im Terminal weiter.", "The password prompt did not appear – continuing in the terminal."
+    elif "unable to lock database" in text:
+        de, en = "Gerade läuft schon eine andere Installation. Bitte später noch einmal.", "Another installation is running. Please try again later."
+    elif "target not found" in text or "failed retrieving file" in text or "404" in text:
+        de, en = "Das Paket ist nicht (mehr) zu bekommen. Erst das System aktualisieren, dann noch einmal.", "The package cannot be fetched. Update the system first, then try again."
+    elif "conflict" in text:
+        de, en = "Das Paket verträgt sich nicht mit etwas Installiertem. Im Terminal installieren, dort fragt pacman nach.", "The package conflicts with something installed. Install it in the terminal, pacman asks there."
+    else:
+        de, en = f"Nicht geklappt (Code {code}).", f"Did not work (code {code})."
+    sag(fertig=True, code=code, fehler=de, error=en)
+    sys.exit(1)
 
 
 def tun(argv):
@@ -261,7 +463,7 @@ def warte(code):
     return code
 
 
-BEFEHLE = {"start": start, "suche": suche, "details": details, "installiert": installiert}
+BEFEHLE = {"start": start, "suche": suche, "details": details, "installiert": installiert, "hole": hole}
 
 
 def main():

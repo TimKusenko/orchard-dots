@@ -3,24 +3,25 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 
-// Ein Programm im Einzelnen: was es ist, woher es kommt, wie groß es ist. Installieren und Entfernen
-// laufen sichtbar im Terminal; dort fragt sudo nach dem Passwort und pacman nach der Zustimmung.
+// Ein Programm im Einzelnen: Symbol, Name, Kurzbeschreibung, großer Laden-Knopf mit Fortschritt,
+// Abzeichen (Quelle, Größe, Version) und ein Steckbrief. Entfernen läuft sichtbar im Terminal;
+// dort fragt pacman nach der Zustimmung (nie --noconfirm).
 Item {
     id: wurzel
 
-    property var e: null // Eintrag aus Liste oder Themen
+    property var e: null // Eintrag aus Liste oder Karten
     property var d: null // Antwort von „details"
-    property string aur: ""
-    property bool wartet: false // ein Terminal läuft gerade für dieses Paket
+    required property var laden // Laden.qml
     signal zurueck
-    signal tue(string was)
 
     readonly property bool da: d ? d.da : e ? e.da === true : false
+    readonly property bool aurOhneHelfer: e !== null && e.quelle === "aur" && laden.aur === ""
+    readonly property var zeige: e ? Object.assign({}, e, { da: da }) : null
 
     Knopf {
         id: zurueckKnopf
-        x: 20
-        y: 16
+        x: Rahmen.rand - 8
+        y: 4
         flach: true
         symbol: "arrow_back"
         text: Sprache.t("Zurück", "Back")
@@ -36,79 +37,110 @@ Item {
         }
         clip: true
         contentHeight: inhalt.height + 30
+        boundsBehavior: Flickable.StopAtBounds
         Column {
             id: inhalt
-            x: Math.max(24, (parent.width - 760) / 2)
-            width: Math.min(760, parent.width - 48)
+            x: Math.max(Rahmen.rand, (parent.width - 760) / 2)
+            width: Math.min(760, parent.width - 2 * Rahmen.rand)
             spacing: 18
-            Row {
-                spacing: 18
+
+            // Kopf
+            Item {
                 width: parent.width
-                Image {
-                    id: bild
-                    width: 72
-                    height: 72
-                    sourceSize: Qt.size(144, 144)
-                    source: wurzel.e ? Quickshell.iconPath(wurzel.e.id ?? wurzel.e.paket, true) || Quickshell.iconPath(wurzel.e.paket, true) : ""
-                    visible: status === Image.Ready
-                }
-                Rectangle {
-                    visible: !bild.visible
-                    width: 72
-                    height: 72
-                    radius: 20
-                    color: Qt.rgba(Optik.akzent.r, Optik.akzent.g, Optik.akzent.b, 0.2)
-                    Symbol {
-                        anchors.centerIn: parent
-                        name: "package_2"
-                        groesse: 36
-                        color: Optik.akzent
-                    }
+                height: 96
+                Symbolbild {
+                    anchors.verticalCenter: parent.verticalCenter
+                    e: wurzel.e
+                    mass: 88
                 }
                 Column {
+                    x: 108
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 90 - knopf.width - 20
+                    width: parent.width - x - knopf.width - 16
                     spacing: 4
                     Schrift {
                         width: parent.width
-                        text: wurzel.e ? wurzel.e.name : ""
-                        groesse: Optik.gross + 9
+                        text: wurzel.d && wurzel.d.name && wurzel.d.name !== wurzel.d.paket ? wurzel.d.name : wurzel.e ? wurzel.e.name : ""
+                        groesse: Optik.gross + 10
                         font.weight: Font.Bold
                     }
                     Schrift {
                         width: parent.width
-                        text: !wurzel.d ? Sprache.t("Wird nachgesehen …", "Looking it up …") : wurzel.d.text
+                        text: !wurzel.e ? "" : wurzel.laden.beschreibung(wurzel.e) || (!wurzel.d ? Sprache.t("Wird nachgesehen …", "Looking it up …") : wurzel.d.text)
                         wrapMode: Text.Wrap
                         elide: Text.ElideNone
+                        maximumLineCount: 3
                         leise: true
                     }
                 }
-                Knopf {
+                Holknopf {
                     id: knopf
+                    anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    aktiv: !wurzel.da
-                    enabled: wurzel.d !== null && !wurzel.wartet && (wurzel.da ? !wurzel.d.schutz : wurzel.d.gibt && (wurzel.e.quelle !== "aur" || wurzel.aur !== ""))
-                    symbol: wurzel.wartet ? "hourglass" : wurzel.da ? "delete" : "download"
-                    text: wurzel.wartet ? Sprache.t("Im Terminal …", "In terminal …") : wurzel.da ? Sprache.t("Entfernen", "Remove") : Sprache.t("Installieren", "Install")
-                    onGedrueckt: wurzel.tue(wurzel.da ? "entferne" : "installiere")
+                    gross: true
+                    da: wurzel.da
+                    prozent: wurzel.e && wurzel.laden.holt === wurzel.e.paket ? wurzel.laden.prozent : -1
+                    wartet: wurzel.e !== null && wurzel.laden.wartet === wurzel.e.paket
+                    gesperrt: wurzel.laden.beschaeftigt || wurzel.d === null || !wurzel.d.gibt || wurzel.aurOhneHelfer
+                    oeffnenGeht: wurzel.da && wurzel.e !== null && wurzel.laden.kannOeffnen(wurzel.e)
+                    onLaden: wurzel.laden.hole(wurzel.e)
+                    onOeffnen: wurzel.laden.programmOeffnen(wurzel.e)
                 }
             }
+
+            // Abzeichen wie im Laden: Quelle, Größe, Version
+            Row {
+                visible: wurzel.d !== null
+                spacing: 8
+                Repeater {
+                    model: !wurzel.d ? [] : [
+                        [wurzel.e.quelle === "aur" ? "group" : wurzel.e.quelle === "flatpak" ? "deployed_code" : "verified", wurzel.d.abzeichen ?? ""],
+                        ["hard_drive", wurzel.d.groesse ?? ""],
+                        ["tag", wurzel.d.version ?? ""]
+                    ].filter(z => z[1] !== "")
+                    Rectangle {
+                        required property var modelData
+                        width: reihe.implicitWidth + 22
+                        height: 30
+                        radius: 15
+                        color: Optik.beruehrt
+                        Row {
+                            id: reihe
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Symbol {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: modelData[0]
+                                groesse: 15
+                                color: Optik.leise
+                            }
+                            Schrift {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData[1]
+                                groesse: Optik.klein + 1
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                    }
+                }
+            }
+
             // Hinweise
             Rectangle {
                 visible: wurzel.e !== null && wurzel.e.quelle === "aur"
                 width: parent.width
                 height: aurText.implicitHeight + 28
                 radius: Optik.kartenRundung
-                color: Qt.rgba(0.9, 0.55, 0.2, 0.16)
+                color: Qt.alpha(Optik.warnung, 0.1)
                 border.width: 1
-                border.color: Qt.rgba(0.9, 0.55, 0.2, 0.45)
+                border.color: Qt.alpha(Optik.warnung, 0.35)
                 Row {
                     x: 14
                     y: 14
                     spacing: 10
                     Symbol {
                         name: "warning"
-                        color: "#e08a3c"
+                        color: Optik.warnung
                         groesse: 20
                     }
                     Schrift {
@@ -116,7 +148,7 @@ Item {
                         width: inhalt.width - 60
                         wrapMode: Text.Wrap
                         elide: Text.ElideNone
-                        text: wurzel.aur === "" ? Sprache.t("Dieses Programm kommt aus dem AUR. Dafür braucht es yay oder paru – beides ist nicht installiert.", "This program comes from the AUR. That needs yay or paru – neither is installed.") : Sprache.t("Aus dem AUR: Pakete von Freiwilligen, ungeprüft. %1 zeigt im Terminal das Bauskript – erst lesen, dann zustimmen.", "From the AUR: packages by volunteers, unreviewed. %1 shows the build script in the terminal – read it before agreeing.").arg(wurzel.aur)
+                        text: wurzel.laden.aur === "" ? Sprache.t("Dieses Programm kommt aus dem AUR. Dafür braucht es yay oder paru – beides ist nicht installiert.", "This program comes from the AUR. That needs yay or paru – neither is installed.") : Sprache.t("Aus dem AUR: Pakete von Freiwilligen, ungeprüft. Installiert wird im Terminal; %1 zeigt dort das Bauskript – erst lesen, dann zustimmen.", "From the AUR: packages by volunteers, unreviewed. It installs in the terminal; %1 shows the build script there – read it before agreeing.").arg(wurzel.laden.aur)
                     }
                 }
             }
@@ -129,13 +161,14 @@ Item {
                 leise: true
             }
             Schrift {
-                visible: wurzel.d !== null && !wurzel.d.gibt && !wurzel.da && !(wurzel.e.quelle === "aur" && wurzel.aur === "")
+                visible: wurzel.d !== null && !wurzel.d.gibt && !wurzel.da && !wurzel.aurOhneHelfer
                 width: parent.width
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
                 text: Sprache.t("Dieses Paket ist in den eingerichteten Quellen nicht zu finden.", "This package cannot be found in the configured sources.")
                 leise: true
             }
+
             // Steckbrief
             Karte {
                 width: parent.width
@@ -149,7 +182,7 @@ Item {
                     Repeater {
                         model: !wurzel.d ? [] : [
                             [Sprache.t("Paket", "Package"), wurzel.d.paket],
-                            [Sprache.t("Quelle", "Source"), wurzel.d.herkunft === "local" ? Sprache.t("Nur lokal installiert", "Installed locally only") : wurzel.d.herkunft],
+                            [Sprache.t("Quelle", "Source"), wurzel.d.herkunft === "local" ? Sprache.t("Nur lokal installiert", "Installed locally only") : (wurzel.d.abzeichen ?? "") + (wurzel.d.herkunft && wurzel.d.herkunft !== wurzel.d.abzeichen ? " · " + wurzel.d.herkunft : "")],
                             [Sprache.t("Version", "Version"), wurzel.d.version],
                             [Sprache.t("Größe installiert", "Installed size"), wurzel.d.groesse],
                             [Sprache.t("Download", "Download"), wurzel.d.laden ?? ""],
@@ -178,7 +211,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - 180
                                 text: parent.modelData[1]
-                                color: parent.modelData[0] === Sprache.t("Webseite", "Website") ? Optik.akzent : Optik.text
+                                color: /^https?:\/\//.test(text) ? Optik.akzent : Optik.text
                                 MouseArea {
                                     anchors.fill: parent
                                     enabled: /^https?:\/\//.test(parent.text)
@@ -189,6 +222,17 @@ Item {
                         }
                     }
                 }
+            }
+
+            // Entfernen: bewusst unten, leise, und immer mit Rückfrage im Terminal
+            Knopf {
+                visible: wurzel.da && wurzel.d !== null && !wurzel.d.schutz
+                enabled: !wurzel.laden.beschaeftigt
+                flach: true
+                farbe: "transparent"
+                symbol: "delete"
+                text: Sprache.t("Entfernen …", "Remove …")
+                onGedrueckt: wurzel.laden.entferne(wurzel.e)
             }
         }
     }
