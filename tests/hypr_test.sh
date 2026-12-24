@@ -60,6 +60,21 @@ OUT="$(lauf "$H")"
 assert_eq "kaputte Nutzerdateien: Vorgaben gelten, Shell startet" "ja ja" "$(hat "$OUT" "bind SUPER + Return => ") $(hat "$OUT" "exec orchard-start")"
 assert_eq "Werte der Shell: richtiger Typ gilt, falscher nicht" "ja ja" "$(hat "$OUT" "decoration.blur.enabled=false") $(hat "$OUT" "decoration.rounding=12")"
 
+# Fensteranimationen folgen dem Stil aus Einstellungen → Bewegung.
+neu stil
+echo "KEYMAP=us" >"$H/etc/vconsole.conf"
+OUT="$(lauf "$H")"
+assert_eq "ohne Stil: Kurve normal" "ja ja" "$(hat "$OUT" "curve orchard 0.2,0.9,0.25,1.04") $(hat "$OUT" "anim windows orchard popin 90% ")"
+echo 'return { stil = "dezent", tempo = 2 }' >"$H/.config/orchard/hypr-werte.lua"
+OUT="$(lauf "$H")"
+assert_eq "dezent: ohne Nachfedern, kaum Wachsen, Tempo gilt" "ja ja ja" "$(hat "$OUT" "curve orchard 0.22,0.9,0.3,1") $(hat "$OUT" "anim windows orchard popin 96% ") $(hat "$OUT" "anim windows orchard popin 96% 1.80")"
+echo 'return { stil = "verspielt" }' >"$H/.config/orchard/hypr-werte.lua"
+OUT="$(lauf "$H")"
+assert_eq "verspielt: federt deutlich" "ja ja" "$(hat "$OUT" "curve orchard 0.3,1.3,0.42,1") $(hat "$OUT" "anim windows orchard popin 82% ")"
+echo 'return { stil = "unsinn" }' >"$H/.config/orchard/hypr-werte.lua"
+assert_eq "unbekannter Stil: normal" "ja" "$(hat "$(lauf "$H")" "curve orchard 0.2,0.9,0.25,1.04")"
+assert_eq "Shell schreibt den Stil" "1" "$(grep -c '\["stil", JSON.stringify(Bewegung.stil)\]' "$REPO/orchard/dienste/Hypr.qml")"
+
 rm "$H/.config/quickshell/orchard/tasten.json"
 OUT="$(lauf "$H")"
 assert_eq "ohne tasten.json bleibt ein Terminal erreichbar" "ja ja" "$(hat "$OUT" "bind SUPER + Return => ") $(hat "$OUT" "bind CTRL + ALT + T => ")"

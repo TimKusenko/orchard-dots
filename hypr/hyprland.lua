@@ -84,10 +84,18 @@ hl.config({
 })
 
 -- Bewegung: tempo 2 = doppelt so schnell. Hyprland rechnet in Zehntelsekunden.
+-- Der Stil (Einstellungen → Bewegung) wählt die Kurve: dezent ohne Nachfedern und kaum Wachsen,
+-- verspielt mit deutlichem Überschwingen. Das Tempo des Stils steckt schon in „tempo“.
 local tempo = math.max(0.25, wert("tempo", 1))
-hl.curve("orchard", { type = "bezier", points = { { 0.2, 0.9 }, { 0.25, 1.04 } } })
+local stile = {
+    dezent = { kurve = { { 0.22, 0.9 }, { 0.3, 1 } }, popin = "96%" },
+    normal = { kurve = { { 0.2, 0.9 }, { 0.25, 1.04 } }, popin = "90%" },
+    verspielt = { kurve = { { 0.3, 1.3 }, { 0.42, 1 } }, popin = "82%" },
+}
+local stil = stile[wert("stil", "normal")] or stile.normal
+hl.curve("orchard", { type = "bezier", points = stil.kurve })
 hl.curve("orchardRaus", { type = "bezier", points = { { 0.3, 0 }, { 0.8, 0.15 } } })
-hl.animation({ leaf = "windows", enabled = true, speed = 3.6 / tempo, bezier = "orchard", style = "popin 90%" })
+hl.animation({ leaf = "windows", enabled = true, speed = 3.6 / tempo, bezier = "orchard", style = "popin " .. stil.popin })
 hl.animation({ leaf = "windowsOut", enabled = true, speed = 1.8 / tempo, bezier = "orchardRaus", style = "popin 92%" })
 hl.animation({ leaf = "fade", enabled = true, speed = 2 / tempo, bezier = "orchard" })
 hl.animation({ leaf = "border", enabled = true, speed = 3 / tempo, bezier = "orchard" })
