@@ -24,6 +24,7 @@ ShellRoot {
             { id: "wiederkehrend", symbol: "event_repeat", de: "Wiederkehrend", en: "Recurring" },
             { id: "ausgaben", symbol: "shopping_bag", de: "Ausgaben", en: "Expenses" },
             { id: "systeme", symbol: "dns", de: "Systeme", en: "Systems" },
+            { id: "dashboards", symbol: "dashboard", de: "Dashboards", en: "Dashboards" },
             { id: "firma", symbol: "badge", de: "Firmendaten", en: "Company" }] : []
         leisteAus: !Geschaeft.an || einrichtung.zeigt
         // Suche oben rechts wie in allen Programmen; sie durchsucht alles.
@@ -79,7 +80,7 @@ ShellRoot {
             }
             Repeater {
                 id: lader
-                model: Geschaeft.an ? [["ueberblick", ueberblick], ["kunden", kunden], ["angebote", angebote], ["rechnungen", rechnungen], ["wiederkehrend", vertraege], ["ausgaben", ausgaben], ["systeme", systeme], ["firma", firma]] : []
+                model: Geschaeft.an ? [["ueberblick", ueberblick], ["kunden", kunden], ["angebote", angebote], ["rechnungen", rechnungen], ["wiederkehrend", vertraege], ["ausgaben", ausgaben], ["systeme", systeme], ["dashboards", dashboards], ["firma", firma]] : []
                 Loader {
                     required property var modelData
                     readonly property bool dran: fenster.seite === modelData[0]
@@ -125,6 +126,10 @@ ShellRoot {
         Component {
             id: systeme
             Systeme {}
+        }
+        Component {
+            id: dashboards
+            DashboardSeite {}
         }
         Component {
             id: firma

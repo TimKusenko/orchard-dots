@@ -1,0 +1,619 @@
+#!/usr/bin/env python3
+"""Bestehende Dashboards an Orchard anbinden: Web-Adressen als eigenes App-Fenster, Grafana,
+Uptime-Kuma-Statusseiten und Rechnungs-/Finanz-Programme (Invoice Ninja, Firefly III, beliebiges JSON).
+
+    orchard-geschaeft-dashboards <befehl>            Eingabe: ein JSON-Objekt über stdin
+    orchard-geschaeft-dashboards oeffnen <kennung>   für die .desktop-Dateien
+
+Nur lesend: Es wird nie etwas an die Dienste geschickt, das dort etwas ändert. Schlüssel (Tokens)
+liegen getrennt in einer Datei mit den Rechten 0600 und gehen nie zurück an die Oberfläche.
+"""
+
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date
+from pathlib import Path
+
+HOME = Path.home()
+KONF = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "orchard"
+DATEN = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+LISTE = KONF / "dashboards.json"
+SCHLUESSEL = KONF / "dashboards-schluessel.json"
+PROFILE = DATEN / "orchard/dashboards"
+ANWENDUNGEN = DATEN / "applications"
+SYMBOLE = DATEN / "icons/hicolor/scalable/apps"
+DEUTSCH = (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").startswith("de")
+ARTEN = ("web", "grafana", "uptime", "finanz")
+QUELLEN = ("invoiceninja", "firefly", "json")
+KENNZAHLEN = {"invoiceninja": ("offen", "ueberfaellig"), "firefly": ("kontostand", "ausgaben", "einnahmen", "vermoegen")}
+CHROMIUM = ("chromium", "google-chrome-stable", "google-chrome", "brave", "brave-browser", "vivaldi-stable", "microsoft-edge-stable")
+GROESSE = 5_000_000  # mehr liest niemand von einer Antwort
+WARTEN = 10  # Sekunden je Anfrage
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def t(de, en):
+    return de if DEUTSCH else en
+
+
+def aus(o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def text(wert, laenge=200):
+    s = " ".join(str(wert if wert is not None else "").split())
+    s = "".join(z for z in s if ord(z) >= 32 and not 0x7F <= ord(z) < 0xA0)
+    if len(s) > laenge:
+        raise Fehler(f"Text zu lang (höchstens {laenge} Zeichen).", f"Text too long (at most {laenge} characters).")
+    return s
+
+
+def adresse(url, pflicht=True):
+    url = text(url, 2000).rstrip("/") if url else ""
+    if not url and not pflicht:
+        return ""
+    try:
+        u = urllib.parse.urlsplit(url)
+        gut = u.scheme in ("http", "https") and bool(u.hostname) and (u.port is None or u.port > 0)
+    except ValueError:
+        gut = False
+    if not gut:
+        raise Fehler("Die Adresse muss mit http:// oder https:// anfangen.", "The address must start with http:// or https://.")
+    return url
+
+
+# ── Dateien ─────────────────────────────────────────────────────────────────
+
+def schreibe(pfad, inhalt, rechte=0o600):
+    """Atomar: erst eine Temp-Datei mit den richtigen Rechten, dann umbenennen."""
+    pfad.parent.mkdir(parents=True, exist_ok=True)
+    fd, neu = tempfile.mkstemp(dir=pfad.parent, prefix=".neu-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(inhalt)
+        os.chmod(neu, rechte)
+        os.replace(neu, pfad)
+    except BaseException:
+        Path(neu).unlink(missing_ok=True)
+        raise
+
+
+def lies(pfad, ersatz):
+    try:
+        o = json.loads(pfad.read_text(encoding="utf-8"))
+        return o if isinstance(o, type(ersatz)) else ersatz
+    except (OSError, ValueError):
+        return ersatz
+
+
+def alle():
+    return [d for d in lies(LISTE, {"dashboards": []}).get("dashboards", []) if isinstance(d, dict) and d.get("id")]
+
+
+def speichere_alle(liste):
+    schreibe(LISTE, json.dumps({"dashboards": liste}, ensure_ascii=False, indent=1) + "\n")
+
+
+def schluessel_von(kennung):
+    return lies(SCHLUESSEL, {}).get(kennung, "")
+
+
+def setze_schluessel(kennung, wert):
+    s = lies(SCHLUESSEL, {})
+    if wert:
+        s[kennung] = wert
+    else:
+        s.pop(kennung, None)
+    schreibe(SCHLUESSEL, json.dumps(s, ensure_ascii=False) + "\n", 0o600)
+
+
+def finde(kennung):
+    d = next((d for d in alle() if d["id"] == kennung), None)
+    if d is None:
+        raise Fehler("Dieses Dashboard gibt es nicht mehr.", "This dashboard no longer exists.")
+    return d
+
+
+def einstellung(name, ersatz):
+    """Liest einen Wert aus Orchards Einstellungen (nur das, was der Nutzer geändert hat)."""
+    k = lies(KONF / "einstellungen.json", {})
+    for teil in name.split("."):
+        k = k.get(teil) if isinstance(k, dict) else None
+    return k if isinstance(k, type(ersatz)) else ersatz
+
+
+# ── Prüfen der Eingaben ─────────────────────────────────────────────────────
+
+def bereinige(roh):
+    art = roh.get("art")
+    if art not in ARTEN:
+        raise Fehler("Unbekannte Art.", "Unknown type.")
+    d = {"id": roh.get("id") or "", "art": art, "name": text(roh.get("name"), 80), "adresse": adresse(roh.get("adresse"))}
+    if not d["name"]:
+        d["name"] = urllib.parse.urlsplit(d["adresse"]).hostname or "Dashboard"
+    if art == "grafana":
+        d["uid"] = text(roh.get("uid"), 80)
+        d["panels"] = max(1, min(12, int(roh.get("panels") or 6)))
+    elif art == "uptime":
+        d["seite"] = text(roh.get("seite"), 80)
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", d["seite"]):
+            raise Fehler("Bitte den Namen der Statusseite angeben (der Teil nach /status/).", "Please enter the status page name (the part after /status/).")
+    elif art == "finanz":
+        q = roh.get("quelle")
+        if q not in QUELLEN:
+            raise Fehler("Bitte ein Programm wählen.", "Please choose an app.")
+        d["quelle"] = q
+        d["kennzahl"] = roh.get("kennzahl") if roh.get("kennzahl") in KENNZAHLEN.get(q, ()) else (KENNZAHLEN[q][0] if q in KENNZAHLEN else "")
+        d["feld"] = text(roh.get("feld"), 200) if q == "json" else ""
+        d["kopf"] = text(roh.get("kopf") or "Authorization", 60) if q == "json" else ""
+        if q == "json":
+            if not d["feld"]:
+                raise Fehler("Bitte den Feldpfad angeben, zum Beispiel data.summe.", "Please enter the field path, for example data.total.")
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", d["kopf"]):
+                raise Fehler("Der Name des Kopffelds enthält ungültige Zeichen.", "The header name contains invalid characters.")
+        d["einheit"] = text(roh.get("einheit"), 12)
+    d["ueberblick"] = roh.get("ueberblick", art in ("finanz", "uptime")) is True
+    d["dock"] = roh.get("dock", art == "web") is True
+    return d
+
+
+# ── Netz ────────────────────────────────────────────────────────────────────
+
+def hole_json(url, kopf=None, daten=None):
+    """GET (oder POST mit daten) mit Zeitlimit und Größendeckel. Schlüssel gehen nicht mit, wenn umgeleitet wird."""
+    anfrage = urllib.request.Request(url, data=json.dumps(daten).encode() if daten is not None else None,
+                                     headers={"User-Agent": "Orchard", "Accept": "application/json"})
+    if daten is not None:
+        anfrage.add_header("Content-Type", "application/json")
+    for k, v in (kopf or {}).items():
+        anfrage.add_unredirected_header(k, v)
+    try:
+        with urllib.request.urlopen(anfrage, timeout=WARTEN) as a:
+            roh = a.read(GROESSE + 1)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise Fehler("Zugang abgelehnt. Bitte den Schlüssel prüfen.", "Access denied. Please check the key.") from None
+        if e.code == 404:
+            raise Fehler("Unter dieser Adresse gibt es das nicht (404).", "Nothing found at this address (404).") from None
+        raise Fehler(f"Der Dienst antwortet mit Fehler {e.code}.", f"The service answers with error {e.code}.") from None
+    except (OSError, ValueError) as e:
+        grund = str(getattr(e, "reason", e))[:160]
+        raise Fehler(f"Keine Verbindung: {grund}", f"No connection: {grund}") from None
+    if len(roh) > GROESSE:
+        raise Fehler("Die Antwort ist zu groß.", "The answer is too large.")
+    try:
+        return json.loads(roh.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise Fehler("Die Antwort ist kein JSON. Stimmt die Adresse?", "The answer is not JSON. Is the address right?") from None
+
+
+def zahl(w):
+    if isinstance(w, bool):
+        return None
+    if isinstance(w, (int, float)):
+        return float(w)
+    if isinstance(w, str):
+        try:
+            return float(w.strip().replace(",", "."))
+        except ValueError:
+            return None
+    return None
+
+
+def feldpfad(o, pfad):
+    """„a.b.0.c" geht hinein. „liste[]" nimmt jedes Element: Zahlen werden addiert, sonst gezählt.
+    „liste[].betrag" addiert betrag aus jedem Element."""
+    werte = [o]
+    summe = False
+    for teil in [p for p in pfad.split(".") if p != ""]:
+        alle_ = teil.endswith("[]")
+        name = teil[:-2] if alle_ else teil
+        neu = []
+        for w in werte:
+            if name != "":
+                if isinstance(w, dict) and name in w:
+                    w = w[name]
+                elif isinstance(w, list) and re.fullmatch(r"-?\d+", name) and -len(w) <= int(name) < len(w):
+                    w = w[int(name)]
+                else:
+                    continue
+            if alle_:
+                if isinstance(w, list):
+                    neu.extend(w)
+                    summe = True
+            else:
+                neu.append(w)
+        werte = neu
+    if not werte and not summe:
+        raise Fehler(f"Das Feld „{pfad}“ gibt es in der Antwort nicht.", f"The field “{pfad}” is not in the answer.")
+    zahlen = [zahl(w) for w in werte]
+    if summe:
+        if all(z is not None for z in zahlen):
+            return sum(zahlen)
+        return float(len(werte))
+    if zahlen[0] is None:
+        raise Fehler(f"Im Feld „{pfad}“ steht keine Zahl.", f"The field “{pfad}” does not contain a number.")
+    return zahlen[0]
+
+
+def kopf_fuer(d, schluessel):
+    if not schluessel:
+        return {}
+    if d["art"] == "grafana":
+        return {"Authorization": "Bearer " + schluessel}
+    q = d.get("quelle")
+    if q == "invoiceninja":
+        return {"X-API-TOKEN": schluessel, "X-Requested-With": "XMLHttpRequest"}
+    if q == "firefly":
+        return {"Authorization": "Bearer " + schluessel}
+    k = d.get("kopf") or "Authorization"
+    return {k: ("Bearer " + schluessel if k.lower() == "authorization" and " " not in schluessel else schluessel)}
+
+
+# ── Abfragen je Art ─────────────────────────────────────────────────────────
+
+def grafana_dashboards(d, schluessel):
+    o = hole_json(d["adresse"] + "/api/search?type=dash-db&limit=200", kopf_fuer(d, schluessel))
+    if not isinstance(o, list):
+        raise Fehler("Unerwartete Antwort von Grafana.", "Unexpected answer from Grafana.")
+    return [{"uid": x.get("uid", ""), "titel": x.get("title", ""), "ordner": x.get("folderTitle", "")} for x in o if isinstance(x, dict) and x.get("uid")]
+
+
+def _panels(liste):
+    for p in liste or []:
+        if not isinstance(p, dict):
+            continue
+        if p.get("type") == "row":
+            yield from _panels(p.get("panels"))
+        elif p.get("targets"):
+            yield p
+
+
+EINHEITEN = {"percent": "%", "percentunit": "%", "s": "s", "ms": "ms", "bytes": "B", "decbytes": "B", "celsius": "°C", "watt": "W", "reqps": "/s", "currencyEUR": "€", "currencyUSD": "$"}
+
+
+def grafana_wert(d, schluessel, p):
+    """Letzter Wert der ersten Abfrage eines Panels über /api/ds/query. Klappt es nicht, bleibt der Wert leer."""
+    ziel = dict(p["targets"][0])
+    ziel.setdefault("refId", "A")
+    if not ziel.get("datasource"):
+        ziel["datasource"] = p.get("datasource")
+    ziel.update({"intervalMs": 60000, "maxDataPoints": 60})
+    o = hole_json(d["adresse"] + "/api/ds/query", kopf_fuer(d, schluessel), {"queries": [ziel], "from": "now-1h", "to": "now"})
+    rahmen = (((o.get("results") or {}).get(ziel["refId"]) or {}).get("frames") or []) if isinstance(o, dict) else []
+    for r in rahmen:
+        spalten = ((r.get("data") or {}).get("values") or [])
+        for spalte in reversed(spalten):
+            werte = [zahl(w) for w in spalte if zahl(w) is not None]
+            if werte:
+                return werte[-1]
+    return None
+
+
+def abfrage_grafana(d, schluessel):
+    erg = {"art": "grafana", "panels": [], "alarme": None}
+    if not d.get("uid"):
+        erg["dashboards"] = grafana_dashboards(d, schluessel)
+        return erg
+    o = hole_json(d["adresse"] + "/api/dashboards/uid/" + urllib.parse.quote(d["uid"], safe=""), kopf_fuer(d, schluessel))
+    db = (o or {}).get("dashboard") or {}
+    erg["titel"] = db.get("title", "")
+    erg["link"] = d["adresse"] + ((o.get("meta") or {}).get("url") or "")
+    panels = list(_panels(db.get("panels")))[: d.get("panels", 6)]
+    ergebnisse = [None] * len(panels)
+
+    def frage(i, p):
+        try:
+            ergebnisse[i] = grafana_wert(d, schluessel, p)
+        except Fehler:
+            ergebnisse[i] = None
+
+    faeden = [threading.Thread(target=frage, args=(i, p), daemon=True) for i, p in enumerate(panels)]
+    for f in faeden:
+        f.start()
+    for f in faeden:
+        f.join(WARTEN + 2)
+    for p, w in zip(panels, ergebnisse):
+        vorgabe = (p.get("fieldConfig") or {}).get("defaults") or {}
+        erg["panels"].append({"titel": p.get("title") or t("Ohne Titel", "Untitled"), "wert": w, "einheit": EINHEITEN.get(vorgabe.get("unit", ""), ""),
+                              "stellen": vorgabe.get("decimals") if isinstance(vorgabe.get("decimals"), int) else None})
+    try:
+        alarme = hole_json(d["adresse"] + "/api/alertmanager/grafana/api/v2/alerts?active=true&silenced=false&inhibited=false", kopf_fuer(d, schluessel))
+        erg["alarme"] = len(alarme) if isinstance(alarme, list) else None
+    except Fehler:
+        pass
+    return erg
+
+
+ZUSTAND = {0: "runter", 1: "hoch", 2: "wartend", 3: "wartung"}
+
+
+def abfrage_uptime(d, _schluessel):
+    seite = urllib.parse.quote(d["seite"], safe="")
+    o = hole_json(f"{d['adresse']}/api/status-page/{seite}")
+    puls = hole_json(f"{d['adresse']}/api/status-page/heartbeat/{seite}")
+    if not isinstance(o, dict) or not isinstance(puls, dict):
+        raise Fehler("Unerwartete Antwort von der Statusseite.", "Unexpected answer from the status page.")
+    schlaege = puls.get("heartbeatList") or {}
+    anteile = puls.get("uptimeList") or {}
+    monitore = []
+    for g in o.get("publicGroupList") or []:
+        for m in (g or {}).get("monitorList") or []:
+            kennung = str(m.get("id"))
+            letzte = (schlaege.get(kennung) or [{}])[-1] or {}
+            anteil = zahl(anteile.get(kennung + "_24"))
+            monitore.append({"name": m.get("name", ""), "gruppe": g.get("name", ""), "zustand": ZUSTAND.get(letzte.get("status"), "unbekannt"),
+                             "ping": letzte.get("ping") if isinstance(letzte.get("ping"), (int, float)) else None,
+                             "anteil": round(anteil * 100, 2) if anteil is not None else None, "meldung": text(letzte.get("msg"), 300)})
+    hoch = sum(1 for m in monitore if m["zustand"] == "hoch")
+    return {"art": "uptime", "titel": (o.get("config") or {}).get("title", ""), "monitore": monitore, "hoch": hoch,
+            "runter": sum(1 for m in monitore if m["zustand"] == "runter"), "link": f"{d['adresse']}/status/{seite}"}
+
+
+FIREFLY = {"kontostand": "balance-in-", "ausgaben": "spent-in-", "einnahmen": "earned-in-", "vermoegen": "net-worth-in-"}
+
+
+def abfrage_finanz(d, schluessel):
+    q, kopf = d["quelle"], kopf_fuer(d, schluessel)
+    einheit = d.get("einheit", "")
+    if q == "invoiceninja":
+        status = "overdue" if d["kennzahl"] == "ueberfaellig" else "unpaid"
+        o = hole_json(f"{d['adresse']}/api/v1/invoices?client_status={status}&per_page=500", kopf)
+        wert = feldpfad(o, "data[].balance") if (o or {}).get("data") else 0.0
+        anzahl = len(o.get("data") or []) if isinstance(o, dict) else 0
+        return {"art": "finanz", "wert": wert, "einheit": einheit or "€", "anzahl": anzahl}
+    if q == "firefly":
+        h = date.today()
+        o = hole_json(f"{d['adresse']}/api/v1/summary/basic?start={h.replace(day=1).isoformat()}&end={h.isoformat()}", kopf)
+        vorne = FIREFLY[d["kennzahl"]]
+        treffer = [v for k, v in sorted((o or {}).items()) if k.startswith(vorne) and isinstance(v, dict)] if isinstance(o, dict) else []
+        if not treffer:
+            raise Fehler("Firefly III liefert diese Kennzahl nicht.", "Firefly III does not provide this figure.")
+        w = treffer[0]
+        return {"art": "finanz", "wert": zahl(w.get("monetary_value")) or 0.0, "einheit": einheit or w.get("currency_symbol") or w.get("currency_code") or ""}
+    return {"art": "finanz", "wert": feldpfad(hole_json(d["adresse"], kopf), d["feld"]), "einheit": einheit}
+
+
+def abfrage(d, schluessel):
+    if d["art"] == "grafana":
+        return abfrage_grafana(d, schluessel)
+    if d["art"] == "uptime":
+        return abfrage_uptime(d, schluessel)
+    if d["art"] == "finanz":
+        return abfrage_finanz(d, schluessel)
+    return {"art": "web"}
+
+
+# ── App-Fenster ─────────────────────────────────────────────────────────────
+
+def browser():
+    """Erster gefundener Browser, der ein Fenster ohne Leisten kann. Die Einstellung hat Vorrang."""
+    wunsch = einstellung("geschaeft.dashboardBrowser", "auto")
+    namen = CHROMIUM if wunsch == "chromium" else ("firefox",) if wunsch == "firefox" else CHROMIUM + ("firefox",)
+    for n in namen:
+        if shutil.which(n):
+            return n
+    return None
+
+
+def fensterklasse(d, b):
+    """So nennt sich das Fenster; damit findet das Dock das passende Symbol."""
+    if b in CHROMIUM:
+        u = urllib.parse.urlsplit(d["adresse"])
+        return "chrome-" + ((u.hostname or "") + "_" + (u.path or "/")).replace("/", "_") + "-Default"
+    return "orchard-dashboard-" + d["id"]
+
+
+def befehl(d, b):
+    profil = PROFILE / ("profil-" + d["id"])
+    if b in CHROMIUM:
+        return [b, "--app=" + d["adresse"], "--user-data-dir=" + str(profil), "--class=orchard-dashboard-" + d["id"], "--no-first-run", "--no-default-browser-check"]
+    return [b, "--new-instance", "--profile", str(profil), "--name", "orchard-dashboard-" + d["id"], "--kiosk", d["adresse"]]
+
+
+FARBEN = (("#5b8def", "#3a5fc4"), ("#34b27b", "#1f7f55"), ("#e0884a", "#b35d22"), ("#a36be6", "#7442b8"), ("#e0607e", "#b03a58"), ("#3fb0c4", "#237d8f"))
+
+
+def symbol_svg(d):
+    """Eigenes Symbol: abgerundetes Quadrat mit Verlauf und dem ersten Buchstaben."""
+    oben, unten = FARBEN[int.from_bytes(d["id"].encode(), "big") % len(FARBEN)]
+    zeichen = next((z for z in d["name"] if z.isalnum()), "D").upper()
+    zeichen = zeichen.replace("&", "&amp;").replace("<", "&lt;")
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<defs><linearGradient id="v" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{oben}"/><stop offset="1" stop-color="{unten}"/></linearGradient></defs>
+<rect x="8" y="8" width="112" height="112" rx="28" fill="url(#v)"/>
+<rect x="8.5" y="8.5" width="111" height="111" rx="27.5" fill="none" stroke="#ffffff" stroke-opacity="0.22"/>
+<text x="64" y="84" text-anchor="middle" font-family="Inter, sans-serif" font-size="56" font-weight="600" fill="#ffffff">{zeichen}</text>
+</svg>
+"""
+
+
+def desktop_name(d):
+    return "orchard-dashboard-" + d["id"]
+
+
+def schreibe_starter(d):
+    """.desktop-Datei und Symbol: Das Dashboard steht dann in der Programmliste und im Dock."""
+    b = browser()
+    name = desktop_name(d)
+    schreibe(SYMBOLE / (name + ".svg"), symbol_svg(d), 0o644)
+    sauber = d["name"].replace("\n", " ")
+    zeilen = ["[Desktop Entry]", "Type=Application", f"Name={sauber}", f"Comment={t('Dashboard', 'Dashboard')} · {urllib.parse.urlsplit(d['adresse']).hostname}",
+              f"Exec=orchard-geschaeft-dashboards oeffnen {d['id']}", f"Icon={name}", "Categories=Office;Network;", "Terminal=false",
+              "X-Orchard-Dashboard=" + d["id"]]
+    if b:
+        zeilen.append("StartupWMClass=" + fensterklasse(d, b))
+    schreibe(ANWENDUNGEN / (name + ".desktop"), "\n".join(zeilen) + "\n", 0o644)
+
+
+def entferne_starter(d):
+    for p in (ANWENDUNGEN / (desktop_name(d) + ".desktop"), SYMBOLE / (desktop_name(d) + ".svg")):
+        p.unlink(missing_ok=True)
+
+
+def oeffne(d):
+    b = browser()
+    if not b:
+        raise Fehler("Kein passender Browser gefunden. Installieren: sudo pacman -S chromium", "No suitable browser found. Install one: sudo pacman -S chromium")
+    (PROFILE / ("profil-" + d["id"])).mkdir(parents=True, exist_ok=True, mode=0o700)
+    subprocess.Popen(befehl(d, b), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return b
+
+
+# ── Befehle ─────────────────────────────────────────────────────────────────
+
+def oeffentlich(d):
+    return {**d, "hat_schluessel": bool(schluessel_von(d["id"]))}
+
+
+def b_liste(_e):
+    aus({"dashboards": [oeffentlich(d) for d in alle()], "browser": browser()})
+
+
+def b_speichern(e):
+    roh = e.get("dashboard")
+    if not isinstance(roh, dict):
+        raise Fehler("Es fehlen die Angaben.", "Details are missing.")
+    d = bereinige(roh)
+    liste = alle()
+    alt = next((x for x in liste if x["id"] == d["id"]), None) if d["id"] else None
+    if d["id"] and alt is None:
+        raise Fehler("Dieses Dashboard gibt es nicht mehr.", "This dashboard no longer exists.")
+    if not d["id"]:
+        d["id"] = secrets.token_hex(4)
+    if "schluessel" in e:
+        s = str(e.get("schluessel") or "").strip()
+        if len(s) > 4000 or re.search(r"[\x00-\x1f]", s):
+            raise Fehler("Der Schlüssel enthält ungültige Zeichen.", "The key contains invalid characters.")
+        setze_schluessel(d["id"], s)
+    liste = [d if x["id"] == d["id"] else x for x in liste] if alt else liste + [d]
+    speichere_alle(liste)
+    if d["dock"]:
+        schreibe_starter(d)
+    else:
+        entferne_starter(d)
+    aus({"ok": True, "id": d["id"]})
+
+
+def b_loeschen(e):
+    d = finde(str(e.get("id") or ""))
+    speichere_alle([x for x in alle() if x["id"] != d["id"]])
+    setze_schluessel(d["id"], "")
+    entferne_starter(d)
+    shutil.rmtree(PROFILE / ("profil-" + d["id"]), ignore_errors=True)
+    aus({"ok": True})
+
+
+def b_reihenfolge(e):
+    folge = [str(k) for k in e.get("ids") or []]
+    liste = alle()
+    liste.sort(key=lambda d: folge.index(d["id"]) if d["id"] in folge else len(folge))
+    speichere_alle(liste)
+    aus({"ok": True})
+
+
+def _ziel(e):
+    """Gespeichertes Dashboard (id) oder eines aus dem Formular, das noch nicht gespeichert ist."""
+    if isinstance(e.get("dashboard"), dict):
+        d = bereinige(e["dashboard"])
+        s = str(e["schluessel"]) if "schluessel" in e else schluessel_von(d["id"]) if d["id"] else ""
+        return d, s
+    d = finde(str(e.get("id") or ""))
+    return d, schluessel_von(d["id"])
+
+
+def b_abfragen(e):
+    d, s = _ziel(e)
+    aus({"ok": True, "id": d["id"], **abfrage(d, s)})
+
+
+def b_grafana_dashboards(e):
+    d, s = _ziel(e)
+    aus({"ok": True, "dashboards": grafana_dashboards(d, s)})
+
+
+def b_kennzahlen(_e):
+    """Für den Überblick: alle markierten Dashboards gleichzeitig, jedes mit eigenem Ergebnis oder Fehler."""
+    gewaehlt = [d for d in alle() if d.get("ueberblick") and d["art"] in ("finanz", "uptime", "grafana")]
+    erg = [None] * len(gewaehlt)
+
+    def frage(i, d):
+        try:
+            erg[i] = {"id": d["id"], "name": d["name"], "ok": True, **abfrage(d, schluessel_von(d["id"]))}
+        except Fehler as f:
+            erg[i] = {"id": d["id"], "name": d["name"], "art": d["art"], "ok": False, "fehler": f.de, "error": f.en}
+
+    faeden = [threading.Thread(target=frage, args=(i, d), daemon=True) for i, d in enumerate(gewaehlt)]
+    for f in faeden:
+        f.start()
+    for f in faeden:
+        f.join(3 * WARTEN)
+    aus({"ok": True, "kennzahlen": [x for x in erg if x is not None]})
+
+
+def b_oeffnen(e):
+    d = finde(str(e.get("id") or ""))
+    # Grafana und Statusseiten öffnen auf Wunsch eine Unterseite, aber nur auf demselben Server.
+    link = str(e.get("link") or "")
+    ziel = link if link.startswith(d["adresse"] + "/") and not re.search(r"[\s\x00-\x1f]", link) else d["adresse"]
+    aus({"ok": True, "browser": oeffne({**d, "adresse": ziel})})
+
+
+BEFEHLE = {n[2:].replace("_", "-"): f for n, f in list(globals().items()) if n.startswith("b_") and callable(f)}
+
+
+def main():
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    args = sys.argv[1:]
+    if args[:1] in (["-h"], ["--help"]):
+        print(t("Aufruf: ", "Usage: ") + "orchard-geschaeft-dashboards <" + "|".join(BEFEHLE) + ">   (JSON: stdin)")
+        return 0
+    try:
+        if len(args) == 2 and args[0] == "oeffnen":
+            d = {"id": args[1]}
+        elif len(args) == 1 and args[0] in BEFEHLE:
+            roh = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read(1_000_000)
+            try:
+                d = json.loads(roh) if roh.strip() else {}
+            except ValueError:
+                d = None
+            if not isinstance(d, dict):
+                raise Fehler("Die Eingabe ist kein JSON-Objekt.", "The input is not a JSON object.")
+        else:
+            aus({"fehler": "Unbekannter Befehl.", "error": "Unknown command."})
+            return 1
+        BEFEHLE[args[0]](d)
+        return 0
+    except BrokenPipeError:
+        return 1
+    except Fehler as f:
+        aus({"fehler": f.de, "error": f.en})
+        # Aus dem Dock gestartet sieht niemand die Ausgabe: dann als Mitteilung.
+        if args[:1] == ["oeffnen"] and len(args) == 2 and shutil.which("notify-send"):
+            subprocess.run(["notify-send", "-a", "Orchard", t("Dashboard", "Dashboard"), f.de if DEUTSCH else f.en], check=False, timeout=10)
+    except (TypeError, ValueError) as f:
+        aus({"fehler": f"Ungültige Angabe: {f}", "error": f"Invalid input: {f}"})
+    except OSError as f:
+        aus({"fehler": f"Datei nicht benutzbar: {f.strerror or f}", "error": f"File not usable: {f.strerror or f}"})
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

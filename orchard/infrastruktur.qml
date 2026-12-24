@@ -8,6 +8,7 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 import qs.apps.infrastruktur
+import qs.apps.geschaeft as G
 
 // Geräte, Netzwerk, Netzordner, Fernzugriff. Argument: eine Seite oder die Kennung eines Geräts.
 ShellRoot {
@@ -26,7 +27,7 @@ ShellRoot {
             }
         }
         property string gesucht: ""
-        readonly property bool nurAus: !Infra.an && seite !== "netzwerk"
+        readonly property bool nurAus: !Infra.an && seite !== "netzwerk" && seite !== "dashboards"
 
         titel: Sprache.t("Infrastruktur", "Infrastructure")
         // Während der Einrichtung: ohne Leiste und Werkzeugleiste, nur die Karte.
@@ -38,7 +39,8 @@ ShellRoot {
             { id: "netzwerk", symbol: "lan", de: "Netzwerk", en: "Network" },
             { id: "ordner", symbol: "folder_shared", de: "Netzordner", en: "Network folders" },
             { id: "fernzugriff", symbol: "cast", de: "Fernzugriff", en: "Remote access" },
-            { id: "dauerbetrieb", symbol: "schedule", de: "Dauerbetrieb", en: "Always on" }]
+            { id: "dauerbetrieb", symbol: "schedule", de: "Dauerbetrieb", en: "Always on" },
+            { id: "dashboards", symbol: "dashboard", de: "Dashboards", en: "Dashboards" }]
         onGerufen: arg => gehe(arg)
         Component.onCompleted: {
             Infra.rueckfrage = rueckfrage;
@@ -82,7 +84,7 @@ ShellRoot {
             visible: Infra.an && fenster.seite === "geraete"
         }
         Repeater {
-            model: [["netzwerk", netzwerk], ["ordner", ordner], ["fernzugriff", fernzugriff], ["dauerbetrieb", dauerbetrieb]]
+            model: [["netzwerk", netzwerk], ["ordner", ordner], ["fernzugriff", fernzugriff], ["dauerbetrieb", dauerbetrieb], ["dashboards", dashboards]]
             // Seiten entstehen beim ersten Besuch und behalten danach ihren Stand.
             Loader {
                 required property var modelData
@@ -110,6 +112,14 @@ ShellRoot {
         Component {
             id: dauerbetrieb
             Dauerbetrieb {}
+        }
+        // Grafana, Statusseiten und Web-Dashboards; dieselben Einträge wie im Geschäft.
+        Component {
+            id: dashboards
+            G.DashboardSeite {
+                dienst: Infra
+                arten: ["grafana", "uptime", "web"]
+            }
         }
         Meldung {}
         Rueckfrage {

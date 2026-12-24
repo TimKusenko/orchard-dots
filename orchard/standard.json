@@ -27,7 +27,8 @@
   "assistent": { "an": true, "anbieter": "", "ordner": [], "seite": "rechts", "breite": 440, "schnellfragen": ["akku", "speicher", "platz", "prozesse", "ip", "warnungen"], "verlauf": true, "waechter": true, "waechterMinuten": 15, "websuche": true },
   "infrastruktur": { "an": false, "waechter": true, "minuten": 5, "nurNetzteil": true, "platteProzent": 90, "tlsTage": 14, "temperatur": 85, "akkuProzent": 15, "internetZiel": "ping.archlinux.org" },
   "fernzugriff": { "minuten": 30, "steuern": true },
-  "geschaeft": { "an": false },
+  "geschaeft": { "an": false, "dashboardMinuten": 5, "dashboardBrowser": "auto" },
+  "anmeldung": { "hintergrund": "bild", "bild": "", "unschaerfe": 0, "abdunkeln": 35, "uhrSchrift": "", "uhrGewicht": "halbfett", "datum": true, "gruss": "aus", "grussText": "", "avatar": "buchstabe", "avatarBild": "", "lage": "unten", "akku": true, "netz": false },
   "sperre": { "an": true, "nachMinuten": 10, "beimZuklappen": true, "musik": true, "uhrStil": "gross", "wetter": true },
   "energie": { "bildschirmAusMinuten": 12, "schlafMinuten": 30, "schlafNurAkku": true, "nachtWaerme": 4200 }
 }

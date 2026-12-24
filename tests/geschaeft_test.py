@@ -697,8 +697,9 @@ class Wartung(Basis):
 class Regeln(unittest.TestCase):
     def test_oberflaeche(self):
         """Die Oberfläche ruft nur Befehle auf, die es gibt."""
-        qml = [ROOT / "orchard/geschaeft.qml", *(ROOT / "orchard/apps/geschaeft").glob("*.qml")]
-        benutzt = {m for p in qml for m in re.findall(r'(?:tue|hole|befehl)\("([a-z-]+)"', p.read_text(encoding="utf-8"))}
+        # Die Dashboard-Dateien rufen orchard-geschaeft-dashboards; die prüft tests/dashboards_test.py.
+        qml = [ROOT / "orchard/geschaeft.qml", *(p for p in (ROOT / "orchard/apps/geschaeft").glob("*.qml") if not p.name.startswith("Dashboard"))]
+        benutzt = {m for p in qml for m in re.findall(r'(?<!Dashboards\.)(?:tue|hole|befehl)\("([a-z-]+)"', p.read_text(encoding="utf-8"))}
         self.assertTrue(benutzt)
         self.assertEqual(benutzt - set(g.BEFEHLE_CLI), set())
 

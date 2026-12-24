@@ -15,9 +15,35 @@ Item {
             wurzel.jahr = o.jahr;
         });
     }
-    onVisibleChanged: if (visible)
-        lade()
-    Component.onCompleted: lade()
+    onVisibleChanged: if (visible) {
+        lade();
+        ladeKennzahlen(false);
+    }
+
+    // Kennzahlen aus Dashboards: nur solange der Überblick zu sehen ist, höchstens alle paar Minuten.
+    property var kennzahlen: []
+    property double _kennZuletzt: 0
+    function ladeKennzahlen(sofort) {
+        if (!sofort && Date.now() - _kennZuletzt < 30000)
+            return;
+        _kennZuletzt = Date.now();
+        kennruf.rufe(Dashboards.befehl("kennzahlen"), "{}");
+    }
+    Component.onCompleted: {
+        lade();
+        Dashboards.lade();
+        ladeKennzahlen(true);
+    }
+    Ruf {
+        id: kennruf
+        onZeile: o => wurzel.kennzahlen = o.kennzahlen ?? []
+    }
+    Timer {
+        running: wurzel.visible
+        repeat: true
+        interval: Math.max(1, Einstellungen.wert("geschaeft.dashboardMinuten", 5)) * 60000
+        onTriggered: wurzel.ladeKennzahlen(true)
+    }
     Connections {
         target: Geschaeft
         function onStandChanged() {
@@ -85,6 +111,74 @@ Item {
                         Schrift {
                             width: parent.width
                             text: modelData[2]
+                            leise: true
+                            groesse: Optik.klein
+                        }
+                    }
+                }
+            }
+        }
+
+        // Kennzahlen aus angebundenen Dashboards (Finanz-Programme, Statusseiten, Grafana)
+        GridLayout {
+            Layout.fillWidth: true
+            visible: wurzel.kennzahlen.length > 0
+            columns: width > 560 ? 3 : 1
+            columnSpacing: 12
+            rowSpacing: 12
+            uniformCellWidths: true
+            Repeater {
+                model: wurzel.kennzahlen
+                Karte {
+                    id: kennkarte
+                    required property var modelData
+                    readonly property var k: modelData
+                    readonly property bool warnt: !k.ok || (k.runter ?? 0) > 0 || (k.alarme ?? 0) > 0
+                    Layout.fillWidth: true
+                    implicitHeight: 92
+                    beruehrt: kennmaus.containsMouse
+                    Accessible.role: Accessible.Button
+                    Accessible.name: k.name
+                    MouseArea {
+                        id: kennmaus
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Geschaeft.oeffne("dashboards", 0)
+                    }
+                    Column {
+                        x: 16
+                        y: 13
+                        width: parent.width - 32
+                        spacing: 3
+                        Row {
+                            width: parent.width
+                            spacing: 6
+                            Symbol {
+                                name: Dashboards.symbol(kennkarte.k.art)
+                                groesse: 15
+                                color: Optik.leise
+                            }
+                            Schrift {
+                                width: parent.width - 21
+                                text: kennkarte.k.name
+                                leise: true
+                                groesse: Optik.klein
+                            }
+                        }
+                        Schrift {
+                            width: parent.width
+                            text: !kennkarte.k.ok ? Sprache.t("Nicht erreichbar", "Not reachable") : kennkarte.k.art === "finanz" ? Dashboards.zahl(kennkarte.k.wert, kennkarte.k.einheit) : kennkarte.k.art === "uptime" ? kennkarte.k.hoch + " / " + kennkarte.k.monitore.length : kennkarte.k.alarme === null || kennkarte.k.alarme === undefined ? String(kennkarte.k.panels?.length ?? 0) : String(kennkarte.k.alarme)
+                            color: kennkarte.warnt ? Optik.warnung : Optik.text
+                            groesse: Optik.gross + 9
+                            font.weight: Font.DemiBold
+                            font.features: ({ tnum: 1 })
+                            fontSizeMode: Text.HorizontalFit
+                            minimumPixelSize: Optik.gross
+                        }
+                        Schrift {
+                            width: parent.width
+                            text: !kennkarte.k.ok ? (Sprache.deutsch ? kennkarte.k.fehler : kennkarte.k.error) : kennkarte.k.art === "finanz" ? (kennkarte.k.anzahl !== undefined ? (kennkarte.k.anzahl === 1 ? Sprache.t("1 Rechnung", "1 invoice") : Sprache.t("%1 Rechnungen", "%1 invoices").arg(kennkarte.k.anzahl)) : Dashboards.kennzahlName(Dashboards.liste.find(d => d.id === kennkarte.k.id) ?? {})) : kennkarte.k.art === "uptime" ? ((kennkarte.k.runter ?? 0) > 0 ? Sprache.t("%1 gestört", "%1 down").arg(kennkarte.k.runter) : Sprache.t("alle erreichbar", "all up")) : kennkarte.k.alarme === null || kennkarte.k.alarme === undefined ? Sprache.t("Kennzahlen", "Figures") : Sprache.t("Alarme aktiv", "Alerts firing")
                             leise: true
                             groesse: Optik.klein
                         }

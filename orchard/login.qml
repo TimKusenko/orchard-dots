@@ -6,8 +6,9 @@ import Quickshell.Wayland
 import Quickshell.Services.Greetd
 import qs.dienste
 import qs.bausteine
+import qs.module.sperre
 
-// Login-Oberfläche für greetd, sieht aus wie die Sperre.
+// Login-Oberfläche für greetd, sieht aus wie die Sperre (Einstellungen → Anmeldung).
 ShellRoot {
     id: wurzel
 
@@ -108,10 +109,11 @@ ShellRoot {
                 interval: 300
                 onTriggered: Quickshell.execDetached(["touch", wurzel.marke + ".da"])
             }
-            Sperrbild {
+            // Dieselbe Ansicht wie die Sperre, mit allen Einstellungen unter „Anmeldung“.
+            Sperransicht {
                 id: bild
                 anchors.fill: parent
-                extras: false
+                login: true
                 name: wurzel.nutzer[wurzel.wer]?.voll ?? ""
                 eingabe: wurzel.eingabe
                 meldung: wurzel.meldung
@@ -127,21 +129,25 @@ ShellRoot {
                 unten: [
                     Knopf {
                         visible: wurzel.nutzer.length > 1
+                        flach: true
                         symbol: "group"
                         Accessible.name: Sprache.t("Anderer Benutzer", "Switch user")
                         onGedrueckt: wurzel.wer = (wurzel.wer + 1) % wurzel.nutzer.length
                     },
                     Knopf {
+                        flach: true
                         symbol: "bedtime"
                         Accessible.name: Sprache.t("Schlafen", "Sleep")
                         onGedrueckt: Quickshell.execDetached(["systemctl", "suspend"])
                     },
                     Knopf {
+                        flach: true
                         symbol: "restart_alt"
                         Accessible.name: Sprache.t("Neustart", "Restart")
                         onGedrueckt: Quickshell.execDetached(["systemctl", "reboot"])
                     },
                     Knopf {
+                        flach: true
                         symbol: "power_settings_new"
                         Accessible.name: Sprache.t("Ausschalten", "Shut down")
                         onGedrueckt: Quickshell.execDetached(["systemctl", "poweroff"])
