@@ -16,7 +16,7 @@ Column {
     readonly property var stil: ({
             akzent: String(Optik.akzent),
             mono: "JetBrainsMono Nerd Font",
-            grund: Optik.dunkel ? "#2b2d33" : "#e3e4e9"
+            grund: String(Optik.beruehrt)
         })
     readonly property var bloecke: Zeilen.bloecke(text, stil)
     spacing: 4

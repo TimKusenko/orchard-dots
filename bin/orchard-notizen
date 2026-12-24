@@ -12,6 +12,9 @@ nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atom
   benenne    {ordner, pfad, titel}     Datei umbenennen, nie überschreiben
   sichere    {ordner, pfad, text}      Text als Kopie neben die Notiz legen (Konflikt)
   papierkorb {ordner, pfad}            in den Papierkorb (orchard-dateien), sonst nichts
+  dupliziere {ordner, pfad}            Kopie „Name Kopie.md“ daneben, nie überschreiben
+  verschiebe {ordner, pfad, nach}      in einen Unterordner („“ = oberste Ebene), nie überschreiben
+  neuer_ordner {ordner, name}          Unterordner anlegen
 """
 import json
 import os
@@ -110,6 +113,36 @@ def anfang(text):
     return " ".join(zeilen)[:200]
 
 
+def schlagwoerter(text):
+    """#Schlagwörter im Text und tags: in den Kopfdaten (wie in Obsidian), klein und ohne Doppelte."""
+    l = []
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if m:
+        kopf = m.group(1)
+        z = re.search(r"^tags:\s*\[(.*?)\]\s*$", kopf, re.M)
+        if z:
+            l += [t.strip(" '\"#") for t in z.group(1).split(",")]
+        else:
+            z = re.search(r"^tags:\s*\n((?:\s*-\s*.+\n?)+)", kopf, re.M)
+            if z:
+                l += [t.strip().lstrip("-").strip(" '\"#") for t in z.group(1).splitlines()]
+            else:
+                z = re.search(r"^tags:\s*(\S.*)$", kopf, re.M)
+                if z:
+                    l += [t.strip(" '\"#,") for t in re.split(r"[\s,]+", z.group(1))]
+        text = text[m.end():]
+    text = re.sub(r"```.*?```", "", text, flags=re.S)  # nicht in Code
+    text = re.sub(r"`[^`\n]*`", "", text)
+    text = re.sub(r"\]\([^)]*\)", "]", text)  # nicht in Adressen (…/#anker)
+    l += re.findall(r"(?:^|(?<=\s))#([^\W\d_][\w/-]{0,40})", text)
+    aus = []
+    for t in l:
+        t = t.lower().strip("/-")
+        if t and t not in aus and re.match(r"^[\w/-]{1,40}$", t):
+            aus.append(t)
+    return aus[:20]
+
+
 def aufgaben(text):
     offen = len(re.findall(r"^\s*[-*+]\s+\[ \]", text, re.M))
     fertig = len(re.findall(r"^\s*[-*+]\s+\[[xX]\]", text, re.M))
@@ -126,7 +159,12 @@ def eintrag(w, p):
     text = lies(p)
     offen, fertig = aufgaben(text)
     rel = os.path.relpath(p, w)
-    return {"pfad": rel, "titel": os.path.splitext(os.path.basename(p))[0], "ordner": os.path.dirname(rel), "anfang": anfang(text), "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig}
+    titel = os.path.splitext(os.path.basename(p))[0]
+    erste = next((z.strip() for z in re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.S).splitlines() if z.strip()), "")
+    vorn = anfang(text)
+    if erste.lower() == titel.lower() and vorn.lower().startswith(titel.lower()):
+        vorn = vorn[len(titel):].strip()  # erste Zeile = Name: die Vorschau zeigt, was danach kommt
+    return {"pfad": rel, "titel": titel, "ordner": os.path.dirname(rel), "anfang": vorn, "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig, "tags": schlagwoerter(text)}
 
 
 def liste(a):
@@ -266,7 +304,66 @@ def papierkorb(a):
     sag(ok=True)
 
 
-BEFEHLE = {"liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb}
+def dupliziere(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    if not os.path.isfile(p):
+        raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+    stamm, endung = os.path.splitext(os.path.basename(p))
+    with open(p, "rb") as f:
+        inhalt = f.read()
+    for _ in range(5):
+        ziel = freier_pfad(os.path.dirname(p), f"{stamm} {'Kopie' if DE else 'copy'}", endung or ".md")
+        try:
+            fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            break
+        except FileExistsError:
+            continue
+    with os.fdopen(fd, "wb") as f:
+        f.write(inhalt)
+        f.flush()
+        os.fsync(f.fileno())
+    sag(pfad=os.path.relpath(ziel, w))
+
+
+def verschiebe(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    if not os.path.isfile(p):
+        raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+    nach = innen(w, a.get("nach") or "")
+    if not os.path.isdir(nach):
+        raise Fehler("Diesen Ordner gibt es nicht.", "This folder does not exist.")
+    if os.path.dirname(p) == nach:
+        sag(pfad=os.path.relpath(p, w))
+        return
+    stamm, endung = os.path.splitext(os.path.basename(p))
+    ziel = os.path.join(nach, os.path.basename(p))
+    if os.path.lexists(ziel):
+        ziel = freier_pfad(nach, stamm, endung or ".md")
+    try:  # link statt rename: ersetzt nie eine Datei, die inzwischen da ist
+        os.link(p, ziel)
+        os.unlink(p)
+    except OSError:
+        if os.path.lexists(ziel):
+            raise Fehler("Dort gibt es schon eine Notiz mit diesem Namen.", "A note with this name already exists there.")
+        os.rename(p, ziel)
+    sag(pfad=os.path.relpath(ziel, w))
+
+
+def neuer_ordner(a):
+    w = wurzel(a)
+    name = sauberer_name(a.get("name"))
+    if not name or name.startswith("."):
+        raise Fehler("Der Name ist leer.", "The name is empty.")
+    p = innen(w, name)
+    if os.path.exists(p):
+        raise Fehler("Diesen Ordner gibt es schon.", "This folder already exists.")
+    os.makedirs(p)
+    sag(ordner=os.path.relpath(p, w))
+
+
+BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb}
 
 
 def main():
