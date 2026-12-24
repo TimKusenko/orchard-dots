@@ -47,7 +47,7 @@ Singleton {
     // Tönung des Glases: ein Hauch der Bildfarbe, damit sie nicht kalt wirkt.
     readonly property color glasGrund: {
         // Ohne Glas trägt die Fläche mehr von der Bildfarbe, damit sie nicht grau wirkt.
-        const m = glas ? (dunkel ? 0.12 : 0.05) : (dunkel ? 0.2 : 0.09);
+        const m = glas ? (dunkel ? 0.12 : 0.05) : (dunkel ? 0.05 : 0.03);
         return Qt.rgba(grund.r * (1 - m) + ausBild.r * m, grund.g * (1 - m) + ausBild.g * m * 0.8, grund.b * (1 - m) + ausBild.b * m, 1);
     }
     readonly property real _karte: _teil("karten", 45) * 2
