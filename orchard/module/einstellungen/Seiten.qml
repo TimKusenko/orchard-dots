@@ -133,10 +133,10 @@ Singleton {
             { w: "anzeige.prozent", mehr: true, art: "schalter", de: "Zahl zeigen", en: "Show the number" }] },
         { id: "uebersicht", symbol: "dashboard", de: "Übersicht", en: "Overview", gruppe: "uebersicht", punkte: [
             { w: "uebersicht.an", art: "schalter", de: "Übersicht benutzen", en: "Use the overview", hde: "Maus an den oberen Rand oder Klick auf die Uhr.", hen: "Move the mouse to the top edge or click the clock." },
-            { w: "uebersicht.reiter", art: "reihe", de: "Reiter", en: "Tabs", werte: [["dashboard", "Dashboard", "Dashboard"], ["medien", "Medien", "Media"], ["wetter", "Wetter", "Weather"], ["auslastung", "Auslastung", "Performance"]] },
-            { w: "uebersicht.start", art: "wahl", de: "Öffnet mit", en: "Opens with", werte: [["zuletzt", "Zuletzt offen", "Last used"], ["dashboard", "Dashboard", "Dashboard"], ["medien", "Medien", "Media"], ["wetter", "Wetter", "Weather"], ["auslastung", "Auslastung", "Performance"]] },
+            { w: "uebersicht.reiter", art: "reihe", de: "Reiter", en: "Tabs", werte: [["dashboard", "Übersicht", "Overview"], ["medien", "Medien", "Media"], ["wetter", "Wetter", "Weather"], ["auslastung", "Auslastung", "Performance"]] },
+            { w: "uebersicht.start", art: "wahl", de: "Öffnet mit", en: "Opens with", werte: [["zuletzt", "Zuletzt offen", "Last used"], ["dashboard", "Übersicht", "Overview"], ["medien", "Medien", "Media"], ["wetter", "Wetter", "Weather"], ["auslastung", "Auslastung", "Performance"]] },
             { w: "uebersicht.groesse", mehr: true, art: "regler", de: "Größe", en: "Size", von: 80, bis: 130, schritt: 5, einheit: "%" },
-            { art: "gruppe", de: "Dashboard", en: "Dashboard" },
+            { art: "gruppe", de: "Startseite der Übersicht", en: "Overview start page" },
             { w: "uebersicht.kacheln", art: "reihe", de: "Kacheln", en: "Tiles", hde: "Jede Kachel hat ihren festen Platz; die Reihenfolge ändert nichts.", hen: "Every tile has its fixed place; the order changes nothing.", werte: [["wetter", "Wetter", "Weather"], ["person", "Benutzer und System", "User and system"], ["uhr", "Uhr", "Clock"], ["kalender", "Kalender", "Calendar"], ["auslastung", "Auslastung", "Performance"], ["musik", "Musik", "Music"]] },
             { w: "uebersicht.karten", art: "karten", de: "Weitere Karten darunter", en: "More cards below" },
             { w: "uebersicht.woche", mehr: true, art: "wahl", de: "Woche beginnt am", en: "Week starts on", werte: [["mo", "Montag", "Monday"], ["so", "Sonntag", "Sunday"]] },
@@ -153,7 +153,8 @@ Singleton {
         { id: "widgets", symbol: "widgets", de: "Widgets", en: "Widgets", gruppe: "widgets", punkte: [
             { w: "widgets.an", art: "schalter", de: "Widgets auf dem Schreibtisch", en: "Widgets on the desktop" },
             { w: "widgets.uhrStil", art: "wahl", de: "Uhr", en: "Clock", werte: [["karte", "Karte", "Card"], ["gross", "Groß", "Large"], ["analog", "Zeiger", "Analogue"]] },
-            { w: "widgets.liste", art: "widgets", de: "Karten", en: "Cards", hde: "Auf dem Schreibtisch mit der Maus am Griff verschieben; das Kreuz entfernt sie.", hen: "Drag them by the handle on the desktop; the cross removes them." }] },
+            { w: "widgets.liste", art: "widgets", de: "Karten", en: "Cards", hde: "Auf dem Schreibtisch mit der Maus am Griff verschieben; das Kreuz entfernt sie.", hen: "Drag them by the handle on the desktop; the cross removes them." },
+            { w: "widgets.einrasten", art: "schalter", de: "Beim Verschieben einrasten", en: "Snap while moving", hde: "Karten richten sich an den Kanten der anderen aus.", hen: "Cards line up with the edges of the others." }] },
         { id: "programme", symbol: "apps", de: "Programme", en: "Apps", gruppe: "programme", punkte: [
             { w: "programme.an", art: "schalter", de: "Ansicht aller Programme", en: "View of all apps" },
             { w: "programme.groesse", mehr: true, art: "regler", de: "Größe der Felder", en: "Tile size", von: 84, bis: 160, schritt: 4, einheit: "px" },
