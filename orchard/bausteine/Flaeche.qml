@@ -75,38 +75,37 @@ Item {
         anchors.bottomMargin: -wurzel.polster.height
         active: wurzel.mitGlas
         sourceComponent: Item {
-            // Kleines Bild, weich vergrößert: so ist es weichgezeichnet, ohne dass ein Filter rechnet.
-            Image {
-                id: klein
-                visible: false
-                width: wurzel.bildMass.width
-                height: wurzel.bildMass.height
-                source: Bild.quelle
-                sourceSize: wurzel.bildMass
-                fillMode: Image.PreserveAspectCrop
-                smooth: true
-                asynchronous: true
-                retainWhileLoading: true
+            id: glas
+            // Das weichgezeichnete Bild teilen sich alle Glasflächen dieses Fensters (GlasQuelle).
+            readonly property var fenster: Window.window
+            property var geteilt: null
+            function neu() {
+                const alt = geteilt;
+                geteilt = GlasQuelle.hole(fenster, wurzel.bildMass);
+                if (alt)
+                    GlasQuelle.gib(alt);
+            }
+            onFensterChanged: neu()
+            Component.onCompleted: neu()
+            Component.onDestruction: if (geteilt)
+                GlasQuelle.gib(geteilt)
+            Connections {
+                target: wurzel
+                function onBildMassChanged() {
+                    glas.neu();
+                }
             }
             Rectangle {
                 anchors.fill: parent
                 radius: wurzel.radius
                 color: Qt.alpha(Optik.grund, 0.9)
-                visible: klein.status === Image.Error
-            }
-            ShaderEffectSource {
-                id: quelle
-                sourceItem: klein
-                live: true // zeichnet nur neu, wenn sich das Bild ändert
-                smooth: true
-                textureSize: wurzel.bildMass
-                visible: false
+                visible: glas.geteilt !== null && glas.geteilt.status === Image.Error
             }
             ShaderEffect {
                 anchors.fill: parent
-                visible: klein.status !== Image.Error
+                visible: glas.geteilt !== null && glas.geteilt.status !== Image.Error
                 fragmentShader: Qt.resolvedUrl("../shader/glas.frag.qsb")
-                property var bild: quelle
+                property var bild: glas.geteilt?.textur ?? platzhalter
                 property real radius: wurzel.radius
                 property real randBreite: Math.min(30, Math.min(wurzel.width, wurzel.height) * 0.45)
                 property real brechung: Math.min(150, wurzel.height * 1.8) * Optik.brechung
@@ -122,6 +121,14 @@ Item {
                 property real saettigung: Optik.saettigung
                 property real offen: Optik.stufe === "glasplus" ? 1 : 0
                 property real dunkel: Optik.dunkel ? 1 : 0
+            }
+            // Bis das geteilte Bild da ist, braucht der Shader trotzdem eine Quelle.
+            Item {
+                id: platzhalter
+                visible: false
+                width: 1
+                height: 1
+                layer.enabled: glas.geteilt === null
             }
         }
     }

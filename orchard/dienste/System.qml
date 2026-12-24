@@ -114,7 +114,7 @@ Singleton {
                 }
                 wurzel._ticks = { alle: alle, t: jetzt };
                 if (v)
-                    wurzel.programme = l.sort((a, b) => b.cpu - a.cpu || b.ram - a.ram).slice(0, 5);
+                    wurzel.programme = l.sort((a, b) => b.cpu - a.cpu || b.ram - a.ram).slice(0, 7);
             }
         }
     }

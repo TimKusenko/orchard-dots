@@ -12,7 +12,9 @@ Item {
 
     readonly property int luecke: 10
     readonly property int obenH: 104
-    readonly property int untenH: 250
+    // Die Seite ist mindestens so hoch wie die Übersicht (500): die mittlere Reihe nimmt den Rest.
+    readonly property int ziel: 500
+    readonly property int untenH: Math.max(230, Math.min(300, ziel - (ganzOben.length > 0 ? obenH + luecke : 0) - (plan.teile.length > 0 ? plan.hoehe + luecke : 0)))
     readonly property var kacheln: Einstellungen.wert("uebersicht.kacheln", ["wetter", "person", "uhr", "kalender", "auslastung", "musik"])
     function hat(id) {
         return kacheln.indexOf(id) >= 0;

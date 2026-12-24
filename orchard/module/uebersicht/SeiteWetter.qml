@@ -1,6 +1,7 @@
 import QtQuick
 import qs.dienste
 import qs.bausteine
+import qs.module.karten
 
 Item {
     id: wurzel
@@ -8,15 +9,22 @@ Item {
     property bool sucht: false
     readonly property var d: Wetter.daten
     readonly property int linksB: 256
-    implicitHeight: 400
+    readonly property int jetztH: 214
+    implicitHeight: 500
     Component.onCompleted: Wetter.gebraucht++
     Component.onDestruction: Wetter.gebraucht--
 
-    // Farbe einer Temperatur: kalt blau, mild grün, heiß orange
+    // Farbe einer Temperatur: kalt ein gedämpftes Blau, mild hell und neutral, warm der Akzent.
+    // Über die neutrale Mitte gemischt, damit kein Lila oder Grün entsteht.
+    readonly property color kalt: Qt.hsla(0.58, 0.55, Optik.dunkel ? 0.68 : 0.5, 1)
+    readonly property color mild: Optik.dunkel ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.66, 0.67, 0.7, 1)
+    function _misch(a, b, t) {
+        return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1);
+    }
     function farbe(grad) {
         const c = Wetter.fahrenheit ? (grad - 32) / 1.8 : grad;
-        const h = 0.6 - 0.54 * Math.max(0, Math.min(1, (c + 8) / 40));
-        return Qt.hsla(h, 0.68, Optik.dunkel ? 0.68 : 0.5, 1);
+        const t = Math.max(0, Math.min(1, (c + 5) / 30));
+        return t < 0.5 ? _misch(kalt, mild, t * 2) : _misch(mild, Optik.akzent, t * 2 - 1);
     }
 
     // Ort suchen, wo sonst das Jetzt steht
@@ -86,7 +94,7 @@ Item {
                 id: jetzt
                 visible: !wurzel.sucht
                 width: wurzel.linksB
-                height: 196
+                height: wurzel.jetztH
                 Item {
                     anchors.fill: parent
                     anchors.margins: 12
@@ -101,19 +109,17 @@ Item {
                         Accessible.name: Sprache.t("Ort ändern", "Change the place")
                         onGedrueckt: wurzel.sucht = true
                     }
-                    Symbol {
+                    WetterSymbol {
                         anchors.right: parent.right
-                        anchors.rightMargin: 4
                         anchors.verticalCenter: zahl.verticalCenter
-                        name: Wetter.symbol(wurzel.d.code, wurzel.d.tag)
-                        groesse: 74
-                        voll: true
-                        color: Optik.akzent
+                        code: wurzel.d.code
+                        tag: wurzel.d.tag
+                        groesse: 92
                     }
                     Schrift {
                         id: zahl
                         x: 4
-                        y: 36
+                        y: 42
                         text: wurzel.d.grad + "°"
                         groesse: 66
                         font.weight: Font.DemiBold
@@ -121,7 +127,7 @@ Item {
                     }
                     Schrift {
                         x: 5
-                        y: 119
+                        y: 130
                         width: parent.width - 8
                         text: Wetter.wort(wurzel.d.code)
                         groesse: Optik.gross + 3
@@ -129,7 +135,7 @@ Item {
                     }
                     Schrift {
                         x: 5
-                        y: 144
+                        y: 156
                         width: parent.width - 8
                         leise: true
                         text: Sprache.t("Gefühlt ", "Feels like ") + wurzel.d.gefuehlt + "°  ·  ↑ " + wurzel.d.tage[0].hoch + "°  ↓ " + wurzel.d.tage[0].tief + "°"
@@ -138,8 +144,9 @@ Item {
             }
             // Einzelheiten
             Grid {
+                id: einzeln
                 visible: !wurzel.sucht
-                y: 206
+                y: wurzel.jetztH + 10
                 columns: 2
                 spacing: 10
                 Repeater {
@@ -148,7 +155,7 @@ Item {
                         id: kachel
                         required property var modelData
                         width: (wurzel.linksB - 10) / 2
-                        height: 58
+                        height: (wurzel.height - einzeln.y - 20) / 3
                         Symbol {
                             x: 12
                             anchors.verticalCenter: parent.verticalCenter
@@ -158,7 +165,7 @@ Item {
                         }
                         Schrift {
                             x: 43
-                            y: 10
+                            y: parent.height / 2 - 19
                             width: parent.width - 48
                             text: kachel.modelData[1]
                             leise: true
@@ -166,7 +173,7 @@ Item {
                         }
                         Schrift {
                             x: 43
-                            y: 27
+                            y: parent.height / 2 - 2
                             width: parent.width - 48
                             text: kachel.modelData[2]
                             groesse: Optik.gross + 1
@@ -180,7 +187,7 @@ Item {
                 id: verlauf
                 x: wurzel.linksB + 10
                 width: parent.width - x
-                height: 172
+                height: wurzel.jetztH
                 StundenKurve {
                     anchors.fill: parent
                     anchors.margins: 12
@@ -193,7 +200,7 @@ Item {
                 readonly property real tief: Math.min(...wurzel.d.tage.map(t => t.tief))
                 readonly property real hoch: Math.max(...wurzel.d.tage.map(t => t.hoch))
                 x: verlauf.x
-                y: 182
+                y: wurzel.jetztH + 10
                 width: verlauf.width
                 height: parent.height - y
                 Column {
@@ -206,19 +213,18 @@ Item {
                             required property var modelData
                             required property int index
                             width: parent.width
-                            height: 28
+                            height: 35
                             Schrift {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 92
                                 text: tag.index === 0 ? Sprache.t("Heute", "Today") : Sprache.gebiet.dayName(new Date(tag.modelData.datum + "T12:00").getDay(), Locale.LongFormat)
                                 font.weight: tag.index === 0 ? Font.DemiBold : Font.Normal
                             }
-                            Symbol {
-                                x: 98
+                            WetterSymbol {
+                                x: 96
                                 anchors.verticalCenter: parent.verticalCenter
-                                name: Wetter.symbol(tag.modelData.code)
-                                groesse: 20
-                                voll: true
+                                code: tag.modelData.code
+                                groesse: 26
                             }
                             Schrift {
                                 x: 126
@@ -258,6 +264,10 @@ Item {
                                             color: wurzel.farbe(tag.modelData.tief)
                                         }
                                         GradientStop {
+                                            position: 0.5
+                                            color: wurzel.farbe((tag.modelData.tief + tag.modelData.hoch) / 2)
+                                        }
+                                        GradientStop {
                                             position: 1
                                             color: wurzel.farbe(tag.modelData.hoch)
                                         }
@@ -270,7 +280,7 @@ Item {
                                     width: 10
                                     height: 10
                                     radius: 5
-                                    color: "#ffffff"
+                                    color: Optik.text
                                     border.width: 2
                                     border.color: Optik.dunkel ? Qt.rgba(0, 0, 0, 0.5) : Qt.rgba(0, 0, 0, 0.35)
                                 }

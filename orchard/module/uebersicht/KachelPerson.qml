@@ -5,24 +5,37 @@ import Quickshell.Widgets
 import qs.dienste
 import qs.bausteine
 
-// Wer hier arbeitet und worauf. Das Bild kommt aus ~/.face, sonst steht da der Anfangsbuchstabe.
+// Begrüßung mit Bild (aus ~/.face, sonst der Anfangsbuchstabe) und wie lange der Rechner schon läuft.
+// Der Name kommt aus dem Benutzerkonto (voller Name, sonst der Anmeldename).
 Item {
     id: wurzel
 
-    readonly property string name: Quickshell.env("USER") || Quickshell.env("LOGNAME") || ""
+    readonly property string kurz: Quickshell.env("USER") || Quickshell.env("LOGNAME") || ""
+    property string voll: ""
+    readonly property string name: {
+        const n = (voll || kurz).split(" ")[0];
+        return n.slice(0, 1).toUpperCase() + n.slice(1);
+    }
     property string bild: ""
-    property string arch: "Arch Linux"
+    SystemClock {
+        id: uhr
+        precision: SystemClock.Hours
+    }
+    readonly property string gruss: {
+        const h = uhr.hours;
+        return h < 5 ? Sprache.t("Gute Nacht", "Good night") : h < 11 ? Sprache.t("Guten Morgen", "Good morning") : h < 18 ? Sprache.t("Guten Tag", "Good afternoon") : Sprache.t("Guten Abend", "Good evening");
+    }
     Component.onCompleted: System.gebraucht++
     Component.onDestruction: System.gebraucht--
 
     Process {
         running: true
-        command: ["sh", "-c", ". /etc/os-release; echo \"$NAME\"; for b in ~/.face ~/.face.icon; do [ -r \"$b\" ] && echo \"$b\" && exit; done"]
+        command: ["sh", "-c", "getent passwd \"$(id -un)\" | cut -d: -f5 | cut -d, -f1; for b in ~/.face ~/.face.icon; do [ -r \"$b\" ] && echo \"$b\" && exit; done"]
         stdout: StdioCollector {
             onStreamFinished: {
-                const z = text.trim().split("\n");
-                wurzel.arch = z[0] || wurzel.arch;
-                wurzel.bild = z[1] ? "file://" + z[1] : "";
+                const z = text.split("\n");
+                wurzel.voll = (z[0] || "").trim();
+                wurzel.bild = z[1] ? "file://" + z[1].trim() : "";
             }
         }
     }
@@ -61,12 +74,13 @@ Item {
         spacing: 5
         Schrift {
             width: parent.width
-            text: wurzel.name
+            text: wurzel.gruss + (wurzel.name !== "" ? ", " + wurzel.name : "")
+            elide: Text.ElideRight
             groesse: Optik.gross + 4
             font.weight: Font.DemiBold
         }
         Repeater {
-            model: [["deployed_code", wurzel.arch + " · Hyprland"], ["schedule", Sprache.t("An seit ", "Up ") + System.dauer(System.laufzeit)]]
+            model: [["schedule", Sprache.t("Eingeschaltet: ", "On for ") + System.dauer(System.laufzeit)]]
             Row {
                 required property var modelData
                 width: parent.width

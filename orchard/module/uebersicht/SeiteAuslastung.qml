@@ -6,7 +6,9 @@ Item {
     id: wurzel
 
     readonly property bool mitGrafik: System.grafikMhz > 0 || System.grafik >= 0
-    readonly property color zweite: Qt.hsla((Optik.akzent.hslHue + 0.42) % 1, Math.min(0.6, Optik.akzent.hslSaturation), Optik.akzent.hslLightness, 1)
+    // Zweite Linie (Hochladen, Temperatur): derselbe Akzent, nur halb so kräftig – keine fremde Farbe.
+    readonly property color zweite: Qt.alpha(Optik.akzent, 0.5)
+    readonly property real kurveH: (height - 196 - 10) / 2
     implicitHeight: 404
     function zahl(n, stellen) {
         return n.toLocaleString(Sprache.gebiet, "f", stellen);
@@ -122,7 +124,7 @@ Item {
         property alias mindestens: bild.mindestens
         default property alias rechts: ecke.data
         width: 340
-        height: 99
+        height: wurzel.kurveH
         Schrift {
             x: 14
             y: 10
@@ -159,7 +161,7 @@ Item {
         }
     }
     Kurve {
-        y: 305
+        y: 196 + wurzel.kurveH + 10
         titel: Sprache.t("Netz", "Network")
         mindestens: 20000
         reihen: [{ werte: System.netzVerlauf.map(w => w[0]), farbe: Optik.akzent }, { werte: System.netzVerlauf.map(w => w[1]), farbe: wurzel.zweite }]
@@ -169,7 +171,7 @@ Item {
         }
         Wert {
             text: "↑ " + System.menge(System.rauf) + "/s"
-            color: wurzel.zweite
+            color: Optik.leise
         }
     }
 

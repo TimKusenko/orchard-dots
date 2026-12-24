@@ -4,8 +4,9 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 
-// Wächst oben aus dem Rand: Reiter Dashboard, Medien, Wetter, Auslastung.
+// Wächst oben aus dem Rand: Reiter Übersicht, Medien, Wetter, Auslastung.
 // Geladen ist immer nur der sichtbare Reiter (beim Wechsel kurz auch der vorige).
+// Alle Reiter sind gleich hoch: die Fläche springt beim Wechseln nicht.
 Klappe {
     id: fenster
 
@@ -14,7 +15,7 @@ Klappe {
     readonly property int rand: 16
     readonly property int innen: 770
     readonly property var alle: [
-        { id: "dashboard", symbol: "dashboard", text: Sprache.t("Dashboard", "Dashboard"), datei: "SeiteDashboard.qml" },
+        { id: "dashboard", symbol: "dashboard", text: Sprache.t("Übersicht", "Overview"), datei: "SeiteDashboard.qml" },
         { id: "medien", symbol: "queue_music", text: Sprache.t("Medien", "Media"), datei: "SeiteMedien.qml" },
         { id: "wetter", symbol: "partly_cloudy_day", text: Sprache.t("Wetter", "Weather"), datei: "SeiteWetter.qml" },
         { id: "auslastung", symbol: "speed", text: Sprache.t("Auslastung", "Performance"), datei: "SeiteAuslastung.qml" }
@@ -30,7 +31,8 @@ Klappe {
     readonly property string seite: (reiter[stelle] ?? reiter[0])?.id ?? "dashboard"
     property string vorige: ""
     property int richtung: 1
-    property real inhaltHoehe: 360
+    // Feste Höhe für alle Reiter; was mehr braucht (viele Karten), rollt.
+    readonly property int inhaltHoehe: 500
 
     name: "uebersicht"
     lage: "oben"
@@ -91,13 +93,24 @@ Klappe {
             e.accepted = true;
         }
 
+        // Stufe schlicht heißt deckend: sonst schimmern Leiste und Widgets darunter durch.
+        Rectangle {
+            visible: Optik.stufe === "schlicht"
+            anchors.fill: parent
+            topLeftRadius: 0
+            topRightRadius: 0
+            bottomLeftRadius: Optik.rundung
+            bottomRightRadius: Optik.rundung
+            color: Qt.alpha(Optik.glasGrund, 0.85)
+        }
         ReiterLeiste {
             id: leiste
-            readonly property real hoehe: visible ? 70 : fenster.rand
+            readonly property real hoehe: visible ? 58 : fenster.rand
             visible: fenster.reiter.length > 1
             x: fenster.rand
+            y: 10
             width: parent.width - 2 * x
-            height: 58
+            height: 36
             reiter: fenster.reiter
             stelle: fenster.stelle
             onGewaehlt: id => fenster.waehle(id)
@@ -139,23 +152,17 @@ Klappe {
                     height: parent.height
                     opacity: hier ? Math.max(0, buehne.lauf * 1.5 - 0.5) : Math.max(0, 1 - buehne.lauf * 2.2)
                     enabled: hier
-                    contentHeight: (inhalt.item?.implicitHeight ?? 0) + fenster.rand
+                    contentHeight: inhalt.height + fenster.rand
                     interactive: contentHeight > height + 1
                     boundsBehavior: Flickable.StopAtBounds
                     Loader {
                         id: inhalt
                         width: parent.width
+                        height: Math.max(fenster.inhaltHoehe, item?.implicitHeight ?? 0)
                         active: fenster.visible && blatt.visible
                         source: Qt.resolvedUrl(blatt.modelData.datei)
                         onLoaded: if (blatt.modelData.id === "dashboard")
                             item.wechsle.connect(id => fenster.waehle(id))
-                    }
-                    Binding {
-                        when: blatt.hier && inhalt.item !== null
-                        target: fenster
-                        property: "inhaltHoehe"
-                        value: inhalt.item?.implicitHeight ?? 0
-                        restoreMode: Binding.RestoreNone
                     }
                 }
             }

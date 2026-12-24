@@ -13,20 +13,21 @@ Item {
     property color farbe: Optik.akzent
     property color grund: Optik.beruehrt
     property real gezeigt: 0
-    // Kleine Änderungen springen: sonst liefe bei jedem Messwert eine Animation.
-    property bool _gross: true
+    // Nur das erste Füllen gleitet; danach springt jeder Messwert – sonst wäre die Fläche
+    // bei Messungen alle 2 s ständig in Bewegung und zeichnete dauernd neu.
+    property bool _erst: true
     onWertChanged: _zeige()
     Component.onCompleted: _zeige()
     function _zeige() {
-        const n = Math.max(0, Math.min(1, wert || 0));
-        _gross = Math.abs(n - gezeigt) > 0.03;
-        gezeigt = n;
+        gezeigt = Math.max(0, Math.min(1, wert || 0));
+        if (gezeigt > 0)
+            Qt.callLater(() => wurzel._erst = false);
     }
     readonly property real halb: Math.max(1, Math.min(width, height) / 2 - dicke / 2)
     readonly property real luecke: spanne >= 360 && gezeigt <= 0 ? 0 : (dicke * 1.9) / halb * 180 / Math.PI
 
     Behavior on gezeigt {
-        enabled: wurzel._gross
+        enabled: wurzel._erst
         NumberAnimation {
             duration: Bewegung.oeffnen
             easing.type: Easing.OutCubic

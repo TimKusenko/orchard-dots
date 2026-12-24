@@ -41,12 +41,11 @@ Item {
         visible: Wetter.da && wurzel.knapp
         anchors.centerIn: parent
         spacing: 14
-        Symbol {
+        WetterSymbol {
             anchors.verticalCenter: parent.verticalCenter
-            name: Wetter.da ? Wetter.symbol(wurzel.d.code, wurzel.d.tag) : ""
-            groesse: 58
-            voll: true
-            color: Optik.akzent
+            code: Wetter.da ? wurzel.d.code : 0
+            tag: Wetter.da ? wurzel.d.tag : true
+            groesse: 62
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
@@ -63,50 +62,53 @@ Item {
             Schrift {
                 width: Math.min(implicitWidth, wurzel.width - 100)
                 text: Wetter.da ? wurzel.d.ort : ""
+                elide: Text.ElideRight
                 leise: true
                 groesse: Optik.klein
             }
         }
     }
 
+    // Karte: oben jetzt, darunter die nächsten Stunden in gleich breiten Spalten.
     Item {
         visible: Wetter.da && !wurzel.knapp
         anchors.fill: parent
-        anchors.margins: 14
-        Symbol {
+        anchors.margins: 12
+        anchors.topMargin: 10
+        WetterSymbol {
             id: bild
-            anchors.verticalCenter: jetzt.verticalCenter
-            name: Wetter.da ? Wetter.symbol(wurzel.d.code, wurzel.d.tag) : ""
-            groesse: 40
-            voll: true
-            color: Optik.akzent
+            code: Wetter.da ? wurzel.d.code : 0
+            tag: Wetter.da ? wurzel.d.tag : true
+            groesse: 38
         }
         Schrift {
             id: jetzt
             anchors.left: bild.right
-            anchors.leftMargin: 8
-            y: -4
+            anchors.leftMargin: 6
+            anchors.verticalCenter: bild.verticalCenter
             text: Wetter.da ? wurzel.d.grad + "°" : ""
-            groesse: 34
+            groesse: 30
             font.weight: Font.DemiBold
         }
         Column {
             anchors {
                 left: jetzt.right
                 right: parent.right
-                leftMargin: 12
-                verticalCenter: jetzt.verticalCenter
+                leftMargin: 10
+                verticalCenter: bild.verticalCenter
             }
             Schrift {
                 width: parent.width
                 horizontalAlignment: Text.AlignRight
                 text: Wetter.da ? wurzel.d.ort : ""
+                elide: Text.ElideRight
                 font.weight: Font.DemiBold
             }
             Schrift {
                 width: parent.width
                 horizontalAlignment: Text.AlignRight
-                text: Wetter.da ? Wetter.wort(wurzel.d.code) : ""
+                text: Wetter.da ? Wetter.wort(wurzel.d.code) + "  ↑ " + wurzel.d.tage[0].hoch + "°  ↓ " + wurzel.d.tage[0].tief + "°" : ""
+                elide: Text.ElideRight
                 leise: true
                 groesse: Optik.klein
             }
@@ -115,27 +117,29 @@ Item {
             anchors.bottom: parent.bottom
             width: parent.width
             Repeater {
-                model: Wetter.da ? wurzel.d.tage.slice(1, 4) : []
-                Row {
-                    id: tag
+                model: Wetter.da ? wurzel.d.stunden.filter((s, i) => i > 0 && i % 3 === 0).slice(0, 5) : []
+                Column {
+                    id: stunde
                     required property var modelData
-                    width: parent.width / 3
-                    spacing: 4
+                    width: parent.width / 5
+                    spacing: 1
                     Schrift {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Sprache.gebiet.dayName(new Date(tag.modelData.datum + "T12:00").getDay(), Locale.ShortFormat).slice(0, 2)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: stunde.modelData.uhr + Sprache.t(" Uhr", ":00")
                         leise: true
-                        groesse: Optik.klein
+                        groesse: Optik.klein - 1
                     }
-                    Symbol {
-                        name: Wetter.symbol(tag.modelData.code)
-                        groesse: 16
-                        voll: true
+                    WetterSymbol {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        code: stunde.modelData.code
+                        tag: stunde.modelData.tag
+                        groesse: 20
                     }
                     Schrift {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: tag.modelData.hoch + "°"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: stunde.modelData.grad + "°"
                         groesse: Optik.klein
+                        font.weight: Font.DemiBold
                     }
                 }
             }

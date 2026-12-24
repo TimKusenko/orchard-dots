@@ -4,6 +4,7 @@ import Quickshell.Wayland
 import qs.dienste
 import qs.bausteine
 import qs.module.karten
+import "einrasten.js" as Einrasten
 
 // Karten auf dem Schreibtisch, unter den Fenstern. Unter der Maus erscheint ein Griff zum Verschieben;
 // ziehen geht auch an der Karte selbst. Rechtsklick oder das Kreuz entfernt sie.
@@ -12,6 +13,7 @@ PanelWindow {
 
     readonly property var liste: Einstellungen.wert("widgets.liste", []).filter(w => w && Karten.karte(w.id))
     readonly property real oben: Flaechen.obenBelegt + 10
+    readonly property bool einrasten: Einstellungen.wert("widgets.einrasten", true)
     readonly property string uhrStil: {
         const s = Einstellungen.wert("widgets.uhrStil", "karte");
         return s === "gross" || s === "analog" ? s : "karte";
@@ -89,8 +91,18 @@ PanelWindow {
             }
             function legeAb() {
                 const r = v => Math.round(v * 10000) / 10000;
-                // Auf ein 10er-Raster, damit Karten leicht in einer Linie stehen.
-                const gx = Math.round((x - 10) / 10) * 10, gy = Math.round((y - fenster.oben) / 10) * 10;
+                // Erst an Kanten der anderen Karten einrasten (bündig oder mit Lücke daneben), sonst auf ein 10er-Raster.
+                const andere = [];
+                for (let i = 0; i < teile.count; i++) {
+                    const t = teile.itemAt(i);
+                    if (t && t !== teil)
+                        andere.push(t);
+                }
+                const zx = fenster.einrasten ? Einrasten.ziele(andere.map(t => ({ von: t.x, groesse: t.width })), width, Karten.luecke) : [];
+                const zy = fenster.einrasten ? Einrasten.ziele(andere.map(t => ({ von: t.y, groesse: t.height })), height, Karten.luecke) : [];
+                const ex = Einrasten.naechste(x, zx, 16), ey = Einrasten.naechste(y, zy, 16);
+                const gx = ex !== null ? ex - 10 : Math.round((x - 10) / 10) * 10;
+                const gy = ey !== null ? ey - fenster.oben : Math.round((y - fenster.oben) / 10) * 10;
                 const nx = r(Math.max(0, Math.min(1, gx / frei))), ny = r(Math.max(0, Math.min(1, gy / freiH)));
                 x = Qt.binding(() => 10 + Math.max(0, Math.min(1, teil.modelData.x)) * teil.frei);
                 y = Qt.binding(() => fenster.oben + Math.max(0, Math.min(1, teil.modelData.y)) * teil.freiH);

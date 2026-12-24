@@ -10,7 +10,16 @@ Canvas {
     property real hoechstens: 0 // oberes Ende, 0 = von selbst
     property real mindestens: 1 // kleinste Skala, wenn sie von selbst wächst
 
-    onReihenChanged: requestPaint()
+    // Auf ganze Prozent der Skala gerundet: was gleich aussähe, wird nicht neu gezeichnet.
+    property string _gemalt: ""
+    onReihenChanged: {
+        const oben = hoechstens > 0 ? hoechstens : Math.max(mindestens, ...reihen.map(r => Math.max(0, ...r.werte))) * 1.1;
+        const schluessel = reihen.map(r => r.farbe + ":" + r.werte.slice(-anzahl).map(v => Math.round(v / oben * 100)).join(",")).join("|");
+        if (schluessel === _gemalt)
+            return;
+        _gemalt = schluessel;
+        requestPaint();
+    }
     onWidthChanged: requestPaint()
     onHeightChanged: requestPaint()
     onPaint: {
