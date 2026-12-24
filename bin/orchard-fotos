@@ -7,7 +7,8 @@ Originale werden nie verändert: Bearbeitetes landet immer als neue Datei danebe
 
   liste      {ordner, flach?}   alle Bilder mit Aufnahmedatum (EXIF, sonst Änderungszeit)
   vorschau   (Zeilen: Pfade)    Vorschaubilder im Freedesktop-Zwischenspeicher, neueste Bitte zuerst
-  bearbeite  {pfad, drehen, schnitt:[x,y,b,h] 0…1, hell, kontrast}  → Kopie, gibt pfad zurück
+  bearbeite  {pfad, drehen, schnitt:[x,y,b,h] 0…1, hell, kontrast, saettigung}  → Kopie, gibt pfad zurück
+             (hell, kontrast −0,5…0,5; saettigung −1 grau … 0 unverändert … 1 doppelt)
   zeige      {pfad}             Format, das Qt nicht kann: große PNG-Kopie im Zwischenspeicher
   papierkorb {pfad}             in den Papierkorb (orchard-dateien)
 """
@@ -93,6 +94,7 @@ def pb():
             ("gdk_pixbuf_get_has_alpha", i, [v]),
             ("gdk_pixbuf_get_pixels_with_length", c.POINTER(c.c_ubyte), [v, c.POINTER(c.c_uint)]),
             ("gdk_pixbuf_savev", i, [v, s, s, c.POINTER(s), c.POINTER(s), v]),
+            ("gdk_pixbuf_saturate_and_pixelate", None, [v, v, c.c_float, i]),
         ]:
             f = getattr(L, n)
             f.restype, f.argtypes = r, a
@@ -297,7 +299,12 @@ def bearbeite(a):
                 neu = L.gdk_pixbuf_copy(teil)
                 weg.append(neu)
                 bild = neu
-        hell, kontrast = float(a.get("hell") or 0), float(a.get("kontrast") or 0)
+        hell, kontrast, satt = regler(a, "hell", 0.5), regler(a, "kontrast", 0.5), regler(a, "saettigung", 1)
+        if satt:
+            neu = L.gdk_pixbuf_copy(bild)
+            weg.append(neu)
+            L.gdk_pixbuf_saturate_and_pixelate(bild, neu, c.c_float(1 + satt), 0)
+            bild = neu
         if hell or kontrast:
             neu = L.gdk_pixbuf_copy(bild)
             weg.append(neu)
@@ -314,6 +321,15 @@ def bearbeite(a):
     finally:
         for x in reversed(weg):
             G.g_object_unref(x)
+
+
+def regler(a, name, grenze):
+    """Zahl aus dem Auftrag, auf ±grenze begrenzt; Unsinn zählt als 0."""
+    try:
+        w = float(a.get(name) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(-grenze, min(grenze, w)) if w == w else 0.0
 
 
 def tabelle(hell, kontrast):

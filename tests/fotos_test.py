@@ -91,6 +91,13 @@ class Fotos(unittest.TestCase):
             self.assertIn("Vierteln", json.loads(r.stdout)["fehler"], winkel)
         self.assertEqual(sorted(os.listdir(self.o)), [".versteckt", "Urlaub", "a.jpg", "c.png", "text.txt"])
 
+    def test_regler_begrenzt(self):
+        self.assertEqual(F.regler({"saettigung": 5}, "saettigung", 1), 1)
+        self.assertEqual(F.regler({"hell": -3}, "hell", 0.5), -0.5)
+        self.assertEqual(F.regler({"hell": "x"}, "hell", 0.5), 0)
+        self.assertEqual(F.regler({"hell": float("nan")}, "hell", 0.5), 0)
+        self.assertEqual(F.regler({}, "kontrast", 0.5), 0)
+
     def test_falscher_auftrag(self):
         r = subprocess.run([sys.executable, HELFER, "bearbeite", "-"], input="[1]", capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 1)
