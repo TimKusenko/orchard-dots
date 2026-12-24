@@ -39,11 +39,11 @@ behind = "[ ⇣$count](bg:19 fg:3)"
 diverged = "[ ⇡$ahead_count ⇣$behind_count](bg:19 fg:3)"
 
 [username]
-format = "[\uE0B6](fg:19)[$user](bg:19 fg:5)[\uE0B4](fg:19) "
+format = "[\uE0B6](fg:19)[$user](bg:19)[\uE0B4](fg:19) "
 show_always = false
 
 [hostname]
-format = "[\uE0B6](fg:19)[@$hostname](bg:19 fg:5)[\uE0B4](fg:19) "
+format = "[\uE0B6](fg:19)[@$hostname](bg:19)[\uE0B4](fg:19) "
 ssh_only = true
 
 [container]

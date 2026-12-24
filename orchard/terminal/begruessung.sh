@@ -51,12 +51,12 @@ text="$(
   printf '%shilfe%s %s%s%s\n' "$a" "$n" "$l" "$(t 'zeigt Tasten und Abkürzungen' 'shows keys and shortcuts')" "$n"
 )"
 
-# Das Zeichen: logo.txt, sonst ein kleiner Baum. Steuerzeichen fallen weg.
+# Ein eigenes Zeichen nur aus logo.txt, sonst ruhig ohne. Steuerzeichen fallen weg.
 logo="$(head -n 14 "$hier/logo.txt" 2>/dev/null | tr -d '\000-\010\013-\037\177')"
-[ -n "$logo" ] || logo='  ▄██▄
- ██████
- ▀▀██▀▀
-   ▐▌'
+if [ -z "$logo" ]; then
+  printf '\n%s\n\n' "$text" | sed 's/^./  &/'
+  exit 0
+fi
 printf '%s\n\036\n%s\n' "$logo" "$text" | awk -v a="$a" -v n="$n" -v platz="$spalten" '
   function breite(s) { gsub(/\033\[[0-9;]*m/, "", s); return length(s) }
   $0 == "\036" { rechts = 1; next }
