@@ -307,10 +307,12 @@ FocusScope {
     // --- Aufbau ---
     Orte {
         id: orte
-        x: 10
-        y: 10
-        width: Math.max(170, Math.min(208, wurzel.width * 0.22))
-        height: parent.height - 20
+        x: 8
+        y: 8
+        width: Math.max(180, Math.min(Rahmen.leiste_, wurzel.width * 0.24))
+        height: parent.height - 16
+        schirmB: wurzel.width
+        schirmH: wurzel.height
         pfad: ordner.pfad
         onGehe: p => {
             ordner.gehe(p);

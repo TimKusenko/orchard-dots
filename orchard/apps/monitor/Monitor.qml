@@ -7,6 +7,7 @@ Item {
 
     property string seite: "leistung"
     property bool sichtbar: true
+    property string filter: "" // Suche aus der Werkzeugleiste
     readonly property alias messung: messung_
 
     Messung {
@@ -28,6 +29,7 @@ Item {
         id: laufend
         Laufend {
             messung: wurzel.messung
+            filter: wurzel.filter
         }
     }
     Component {

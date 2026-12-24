@@ -2,11 +2,11 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Inhalt des Fensters: oben Zurück und Suche, in der Mitte die Seite, unten der Mini-Player.
+// Inhalt des Fensters: in der Mitte die Seite, unten der Mini-Player. Zurück und Suche stehen in der
+// Werkzeugleiste des gemeinsamen Rahmens (musik.qml).
 FocusScope {
     id: wurzel
 
-    property alias suchfeld: suche
     readonly property bool zurueckGeht: Ansicht.laeuftOffen || Ansicht.weg.length > 0 || Ansicht.suche !== ""
     readonly property string seite: Ansicht.suche !== "" ? "suche" : Ansicht.oben ? "detail" : Ansicht.seite
 
@@ -16,75 +16,12 @@ FocusScope {
         Ansicht.frage = frage;
     }
 
-    // Oben
-    Item {
-        id: oben
-        x: 20
-        y: 12
-        width: parent.width - 40
-        height: 40
-        Knopf {
-            id: zurueck
-            visible: wurzel.zurueckGeht
-            anchors.verticalCenter: parent.verticalCenter
-            width: 36
-            height: 36
-            flach: true
-            symbol: Ansicht.laeuftOffen ? "keyboard_arrow_down" : "arrow_back"
-            Accessible.name: Sprache.t("Zurück", "Back")
-            onGedrueckt: Ansicht.zurueck()
-        }
-        Rectangle {
-            visible: Bibliothek.ohneNetz
-            anchors.left: zurueck.visible ? zurueck.right : parent.left
-            anchors.leftMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-            width: netz.implicitWidth + 40
-            height: 30
-            radius: 15
-            color: Qt.alpha(Optik.warnung, 0.16)
-            Symbol {
-                x: 10
-                anchors.verticalCenter: parent.verticalCenter
-                name: "cloud_off"
-                groesse: 16
-                color: Optik.warnung
-            }
-            Schrift {
-                id: netz
-                x: 32
-                anchors.verticalCenter: parent.verticalCenter
-                text: Einstellungen.wert("musik.nurOffline", false) ? Sprache.t("Nur Heruntergeladenes", "Downloads only") : Sprache.t("Ohne Netz · nur Heruntergeladenes", "Offline · downloads only")
-                groesse: Optik.klein
-                color: Optik.warnung
-            }
-        }
-        Suchfeld {
-            id: suche
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(320, parent.width * 0.45)
-            height: 36
-            hinweis: Sprache.t("Suchen  (Strg+F)", "Search  (Ctrl+F)")
-            text: Ansicht.suche
-            onTextChanged: if (text !== Ansicht.suche) {
-                Ansicht.suche = text;
-                Ansicht.weg = [];
-                Ansicht.laeuftOffen = false;
-            }
-            feld.Keys.onEscapePressed: {
-                Ansicht.suche = "";
-                wurzel.forceActiveFocus();
-            }
-        }
-    }
-
+    // Oben: Zurück, Hinweis ohne Netz und Suche stehen in der Werkzeugleiste des Fensters (musik.qml).
     // Mitte
     Item {
         id: mitte
         anchors {
-            top: oben.bottom
-            topMargin: 10
+            top: parent.top
             left: parent.left
             right: parent.right
             bottom: mini.visible ? mini.top : parent.bottom

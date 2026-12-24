@@ -14,6 +14,7 @@ Schritt {
     haupt: Sprache.t("Einschalten", "Turn on")
     hauptSymbol: "power_settings_new"
     onWeiter: Infra.schalte(true)
+    neben: Sprache.t("Nur Netzwerk ansehen", "Just look at the network")
 
     Karte {
         width: parent.width

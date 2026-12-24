@@ -21,9 +21,12 @@ Item {
         onZeile: o => wurzel.eintraege = o.protokoll
     }
     Schrift {
+        // Der Titel steht in der Werkzeugleiste des Fensters.
         id: kopf
-        x: 28
-        y: 22
+        x: 24
+        y: 0
+        height: 0
+        visible: false
         text: Sprache.t("Protokoll", "Activity log")
         groesse: Optik.gross + 9
         font.weight: Font.Bold
@@ -33,7 +36,7 @@ Item {
         anchors {
             left: kopf.left
             right: parent.right
-            rightMargin: 28
+            rightMargin: 24
             top: kopf.bottom
             topMargin: 4
         }
@@ -43,8 +46,8 @@ Item {
     Knopf {
         anchors {
             right: parent.right
-            rightMargin: 28
-            verticalCenter: kopf.verticalCenter
+            rightMargin: 24
+            top: parent.top
         }
         symbol: "refresh"
         Accessible.name: Sprache.t("Neu laden", "Reload")
@@ -58,8 +61,8 @@ Item {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
-            leftMargin: 28
-            rightMargin: 28
+            leftMargin: 24
+            rightMargin: 24
         }
         clip: true
         spacing: 4

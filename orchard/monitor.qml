@@ -24,8 +24,13 @@ ShellRoot {
             if (["leistung", "programme", "autostart"].indexOf(arg) >= 0)
                 seite = arg;
         }
+        // Programme: Suche oben rechts in der Werkzeugleiste, wie in allen Programmen.
+        suche: seite === "programme"
+        suchHinweis: Sprache.t("Programm suchen", "Search programs")
+        onSeiteChanged: suchText = ""
         Monitor {
             anchors.fill: parent
+            filter: fenster.suchText
             seite: fenster.seite
             sichtbar: fenster.backingWindowVisible
         }

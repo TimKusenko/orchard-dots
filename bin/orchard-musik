@@ -141,17 +141,25 @@ def sauber(name, ersatz="Unbenannt"):
     return t or ersatz
 
 
+def ordner_modul():
+    """bin/orchard-ordner aus demselben Ordner: dort steht, wo Musik, Bilder und Dokumente liegen."""
+    import importlib.machinery
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-ordner")
+    lader = importlib.machinery.SourceFileLoader("orchard_ordner", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_ordner", lader))
+    lader.exec_module(m)
+    return m
+
+
 def musikordner():
     w = einstellungen()["ordner"]
     if w:
         return os.path.expanduser(w)
     try:
-        p = subprocess.run(["xdg-user-dir", "MUSIC"], capture_output=True, text=True, timeout=3).stdout.strip()
-        if p and p != HEIM:
-            return p
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return HEIM + "/Music"
+        return ordner_modul().standardordner("MUSIC")
+    except (OSError, ImportError, SyntaxError):
+        return HEIM + "/Musik"
 
 
 def geheim(art, name, eingabe=None):

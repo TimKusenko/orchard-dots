@@ -5,9 +5,12 @@ import qs.bausteine
 import "Pfad.js" as Pfad
 
 // Seitenleiste: eigene Ordner, Lesezeichen, Geräte, Netzorte, Papierkorb.
-Karte {
+// Sieht aus wie die Seitenleiste aller Programme (LeistenGrund, LeistenZeile).
+Item {
     id: wurzel
 
+    property real schirmB: 1040 // Fenstergröße, für den Bildausschnitt des Glases
+    property real schirmH: 680
     property string pfad: ""
     property var abschnitte: ({})
     property string beschaeftigt: "" // Gerät, das gerade ein- oder ausgehängt wird
@@ -16,7 +19,13 @@ Karte {
     signal abgelegt(var daten, string ziel, real x, real y)
     signal meldung(string text, bool schlimm)
 
-    radius: Optik.kartenRundung + 2
+    LeistenGrund {
+        anchors.fill: parent
+        ortX: wurzel.x
+        ortY: wurzel.y
+        schirmB: wurzel.schirmB
+        schirmH: wurzel.schirmH
+    }
 
     readonly property var zeilen: {
         const l = [];
@@ -98,19 +107,21 @@ Karte {
     Schrift {
         id: kopf
         x: 20
-        y: 14
+        y: 16
+        height: 28
         text: Sprache.t("Dateien", "Files")
-        groesse: Optik.gross + 5
+        groesse: Optik.gross + 7
         font.weight: Font.Bold
     }
     ListView {
         anchors {
             fill: parent
-            topMargin: 48
-            leftMargin: 8
-            rightMargin: 8
-            bottomMargin: 8
+            topMargin: 58
+            leftMargin: 10
+            rightMargin: 10
+            bottomMargin: 10
         }
+        spacing: 2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         model: wurzel.zeilen
@@ -120,7 +131,7 @@ Karte {
             readonly property bool istKopf: modelData.kopf !== undefined
             readonly property bool eingehaengt: modelData.art === "geraet" && modelData.pfad !== ""
             width: ListView.view.width
-            height: istKopf ? 34 : 38
+            height: istKopf ? 34 : 36
             Schrift {
                 visible: zeile.istKopf
                 x: 12
@@ -130,7 +141,7 @@ Karte {
                 leise: true
                 groesse: Optik.klein
             }
-            Reiter {
+            LeistenZeile {
                 visible: !zeile.istKopf
                 anchors.fill: parent
                 symbol: zeile.modelData.symbol ?? ""
@@ -185,7 +196,7 @@ Karte {
                 anchors.fill: parent
                 anchors.margins: 2
                 visible: ablage.containsDrag
-                radius: 10
+                radius: 8
                 color: "transparent"
                 border.width: 2
                 border.color: Optik.akzent

@@ -17,15 +17,21 @@ ShellRoot {
             { id: "entdecken", symbol: "storefront", de: "Entdecken", en: "Discover" },
             { id: "installiert", symbol: "inventory_2", de: "Installiert", en: "Installed" }
         ]
-        Component.onCompleted: if (argument === "installiert")
-            seite = argument
+        Component.onCompleted: {
+            if (argument === "installiert")
+                seite = argument;
+            suchfeld.feld.forceActiveFocus();
+        }
         onGerufen: arg => {
             if (arg === "installiert" || arg === "entdecken")
                 seite = arg;
         }
+        suche: seite === "entdecken"
+        suchHinweis: Sprache.t("Programme suchen", "Search programs")
         Laden {
             anchors.fill: parent
             seite: fenster.seite
+            suchtext: fenster.suchText
         }
     }
 }

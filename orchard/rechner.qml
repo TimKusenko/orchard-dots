@@ -16,6 +16,7 @@ ShellRoot {
         implicitWidth: 820
         implicitHeight: 600
         minimumSize: Qt.size(380, 520)
+        werkzeugleiste: false // der Rechner hat oben seine eigene Umschaltleiste
         Rechner {
             anchors.fill: parent
         }

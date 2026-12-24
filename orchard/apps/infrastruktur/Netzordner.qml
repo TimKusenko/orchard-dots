@@ -81,7 +81,7 @@ Item {
     Kopf {
         id: kopf
         x: 24
-        y: 18
+        y: 0
         width: parent.width - 48
         titel: Sprache.t("Netzordner", "Network folders")
         zusatz: Sprache.t("Liegen unter ~/Netz wie normale Ordner. Ist der Netzspeicher aus, verschwinden sie so lange.", "Found in ~/Netz like normal folders. While the storage is off they disappear.")

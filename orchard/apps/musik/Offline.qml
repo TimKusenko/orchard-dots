@@ -35,8 +35,8 @@ Flickable {
 
     Column {
         id: spalte
-        x: 28
-        width: wurzel.width - 56
+        x: 24
+        width: wurzel.width - 48
         spacing: 16
 
         Kopf {

@@ -1370,14 +1370,24 @@ def lesezeichen(a):
     sag(abschnitt="lesezeichen", orte=liste_)
 
 
+def ordner_modul():
+    """bin/orchard-ordner aus demselben Ordner: dort steht, wo Musik, Bilder und Dokumente liegen."""
+    import importlib.machinery
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-ordner")
+    lader = importlib.machinery.SourceFileLoader("orchard_ordner", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_ordner", lader))
+    lader.exec_module(m)
+    return m
+
+
 def standardordner():
-    gefunden = {}
+    # Dieselbe Reihenfolge wie Musik, Fotos und Notizen: bin/orchard-ordner.
     try:
-        with open(os.path.join(os.path.dirname(konfig()), "user-dirs.dirs"), encoding="utf-8", errors="surrogateescape") as f:
-            for m in re.finditer(r'^\s*XDG_([A-Z]+)_DIR="((?:[^"\\]|\\.)*)"', f.read(), re.M):
-                gefunden[m[1]] = re.sub(r"\\(.)", r"\1", m[2]).replace("$HOME", heim(), 1)
-    except OSError:
-        pass
+        kandidaten = ordner_modul().kandidaten
+    except (OSError, ImportError, SyntaxError):
+        def kandidaten(art):
+            return [os.path.join(heim(), n) for n in vorgabe[art][3]]
     vorgabe = {
         "DESKTOP": ("desktop_windows", "Schreibtisch", "Desktop", ("Schreibtisch", "Desktop")),
         "DOCUMENTS": ("description", "Dokumente", "Documents", ("Dokumente", "Documents")),
@@ -1388,7 +1398,7 @@ def standardordner():
     }
     netz = netzpunkte()
     for k, (symbol, de, en, sonst) in vorgabe.items():
-        for p in [gefunden[k]] if k in gefunden else [os.path.join(heim(), n) for n in sonst]:
+        for p in kandidaten(k):
             p = p.rstrip("/")
             # Ein abgeschalteter Ordner steht in user-dirs als der persönliche Ordner selbst.
             if p.startswith("/") and p != heim() and (im_netz(p, netz) or os.path.isdir(p)):

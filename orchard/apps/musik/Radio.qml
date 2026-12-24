@@ -13,8 +13,8 @@ Item {
     }
     Kopf {
         id: kopf
-        x: 28
-        width: parent.width - 56
+        x: 24
+        width: parent.width - 48
         titel: Sprache.t("Radio", "Radio")
         Knopf {
             height: 30

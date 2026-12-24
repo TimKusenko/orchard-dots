@@ -39,20 +39,16 @@ ShellRoot {
         }
 
         titel: Sprache.t("Assistent", "Assistant")
-        onGerufen: arg => nimm(arg)
-        Component.onCompleted: nimm(argument)
-
-        // Andere Namen als die Eigenschaften der Seiten, sonst zeigt die Bindung im Loader auf sich selbst.
-        Leitung {
-            id: zentrale
-            onNichtGesendet: text => chat.entwurf(text)
-        }
-        Seitenleiste {
+        // Gemeinsamer Rahmen: Gespräche in der Seitenleiste; während der Einrichtung ohne Leiste.
+        eigeneLeiste: true
+        leisteAus: !an || bereich === "einrichten" || schmal && !offen
+        leisteUeber: schmal
+        // Der Chat hat seine eigene Kopfzeile (Modellwahl); die anderen Seiten zeigen den Titel oben.
+        werkzeugleiste: an && bereich !== "chat" && bereich !== "einrichten"
+        seitenTitel: ({ lage: Sprache.t("Lage", "Status"), protokoll: Sprache.t("Protokoll", "Activity log"), anbieter: Sprache.t("Anbieter und Rechte", "Providers and permissions") })[bereich] ?? ""
+        leiste: Seitenleiste {
             id: rand
-            visible: fenster.an && (!fenster.schmal || fenster.offen)
-            z: fenster.schmal ? 60 : 0
-            width: 208
-            height: parent.height
+            anchors.fill: parent
             leitung: zentrale
             rueckfrage: nachfrage
             bereich: fenster.bereich
@@ -66,6 +62,14 @@ ShellRoot {
                 chat.fokus();
             }
         }
+        onGerufen: arg => nimm(arg)
+        Component.onCompleted: nimm(argument)
+
+        // Andere Namen als die Eigenschaften der Seiten, sonst zeigt die Bindung im Loader auf sich selbst.
+        Leitung {
+            id: zentrale
+            onNichtGesendet: text => chat.entwurf(text)
+        }
         MouseArea {
             anchors.fill: parent
             z: 50
@@ -74,14 +78,6 @@ ShellRoot {
             Rectangle {
                 anchors.fill: parent
                 color: Qt.rgba(0, 0, 0, 0.4)
-            }
-            Rectangle {
-                x: 10
-                y: 10
-                width: rand.width - 10
-                height: parent.height - 20
-                radius: Optik.kartenRundung + 2
-                color: Optik.grund
             }
         }
         Knopf {
@@ -96,7 +92,7 @@ ShellRoot {
         Item {
             anchors {
                 left: parent.left
-                leftMargin: !fenster.an ? 0 : fenster.schmal ? 40 : rand.width
+                leftMargin: fenster.an && fenster.schmal ? 40 : 0
                 right: parent.right
                 top: parent.top
                 bottom: parent.bottom
@@ -118,6 +114,7 @@ ShellRoot {
                 sourceComponent: Einrichtung {
                     leitung: zentrale
                     breite: 540
+                    abbrechbar: true
                     onFertig: {
                         fenster.bereich = "chat";
                         chat.fokus();

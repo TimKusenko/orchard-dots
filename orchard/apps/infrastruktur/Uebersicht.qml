@@ -9,6 +9,8 @@ import qs.apps.gemeinsam
 Item {
     id: wurzel
 
+    property bool spaeter: false // Einrichtung aufgeschoben: Seitenleiste zeigen, Leerzustand statt Karte
+    readonly property bool richtetEin: Infra.bereit && Infra.eingerichtet.length === 0 && !spaeter
     readonly property int schlecht: Infra.geraete.filter(g => g.bereit === false || (g.warnungen ?? []).length > 0).length
     function zeige(id) {
         if (Infra.geraete.some(g => g.id === id))
@@ -18,7 +20,7 @@ Item {
     Kopf {
         id: kopf
         x: 24
-        y: 18
+        y: 0
         visible: !Infra.bereit || Infra.eingerichtet.length > 0
         width: parent.width - 48
         titel: Sprache.t("Geräte", "Devices")
@@ -67,8 +69,10 @@ Item {
     // Zweiter Schritt der Einrichtung: noch kein Gerät, also eine Art wählen. Das Formular ist der dritte.
     Schritt {
         anchors.fill: parent
-        visible: Infra.bereit && Infra.eingerichtet.length === 0
+        visible: wurzel.richtetEin
         breite: 660
+        neben: Sprache.t("Später", "Later")
+        onNebenGewaehlt: wurzel.spaeter = true
         nummer: 2
         von: 3
         symbol: "add_circle"
@@ -93,6 +97,16 @@ Item {
                 }
             }
         }
+    }
+    Leer {
+        anchors.centerIn: parent
+        visible: Infra.bereit && Infra.eingerichtet.length === 0 && wurzel.spaeter
+        symbol: "dns"
+        titel: Sprache.t("Noch keine Geräte", "No devices yet")
+        text: Sprache.t("Trag deinen Router, einen Server oder eine Steckdose ein. Geprüft wird nur, was du selbst einträgst.", "Add your router, a server or a smart plug. Only what you add yourself is checked.")
+        knopf: Sprache.t("Gerät hinzufügen", "Add a device")
+        knopfSymbol: "add"
+        onGedrueckt: wurzel.spaeter = false
     }
     Einzelheiten {
         id: einzelheiten

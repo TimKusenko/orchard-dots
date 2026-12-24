@@ -1,6 +1,7 @@
 import QtQuick
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 
 // Anbieter verwalten, Ordner freigeben, Assistent ausschalten.
 Item {
@@ -67,9 +68,12 @@ Item {
     }
 
     Schrift {
+        // Übersicht: der Titel steht in der Werkzeugleiste; beim Bearbeiten steht hier der Anbieter.
         id: kopf
-        x: 28
-        y: 22
+        x: 24
+        y: 0
+        height: wurzel.entwurf === null ? 0 : implicitHeight
+        visible: wurzel.entwurf !== null
         text: wurzel.entwurf === null ? Sprache.t("Anbieter und Rechte", "Providers and permissions") : wurzel.entwurf.id ? wurzel.entwurf.name : Sprache.t("Eigener Server", "Your own server")
         groesse: Optik.gross + 9
         font.weight: Font.Bold
@@ -77,8 +81,8 @@ Item {
     Knopf {
         anchors {
             right: parent.right
-            rightMargin: 28
-            verticalCenter: kopf.verticalCenter
+            rightMargin: 24
+            top: parent.top
         }
         visible: wurzel.entwurf === null
         aktiv: true
@@ -93,8 +97,8 @@ Item {
             topMargin: wurzel.meldung !== "" ? 14 : 0
             left: parent.left
             right: parent.right
-            leftMargin: 28
-            rightMargin: 28
+            leftMargin: 24
+            rightMargin: 24
         }
         visible: wurzel.meldung !== ""
         height: wurzel.meldung !== "" ? satz.implicitHeight + 20 : 0
@@ -119,8 +123,8 @@ Item {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
-            leftMargin: 28
-            rightMargin: 28
+            leftMargin: 24
+            rightMargin: 24
         }
         visible: wurzel.entwurf === null
         spacing: 8
@@ -249,20 +253,20 @@ Item {
                     }
                 }
             }
-            Suchfeld {
-                width: liste.width
-                symbol: "create_new_folder"
-                hinweis: Sprache.t("Ordner eintragen, z. B. ~/Dokumente, dann Enter", "Type a folder, e.g. ~/Documents, then Enter")
-                onAngenommen: {
-                    const t = text.trim();
-                    if (!/^[~\/]/.test(t) || t === "/") {
-                        wurzel.melde(Sprache.t("Bitte einen vollständigen Pfad eintragen, der mit / oder ~ beginnt.", "Please enter a full path that starts with / or ~."));
+            // Ordner freigeben: echter Ordner-Dialog; eingetippte Pfade, die es nicht gibt, werden abgelehnt.
+            Ordnerwahl {
+                width: Math.min(liste.width, 460)
+                titel: Sprache.t("Ordner freigeben", "Share a folder")
+                pfad: ""
+                leerText: Sprache.t("Weiteren Ordner freigeben …", "Share another folder …")
+                onGewaehlt: p => {
+                    if (p === "/" || p === "~") {
+                        wurzel.melde(Sprache.t("Bitte einen Unterordner wählen, nicht den ganzen persönlichen Ordner.", "Please choose a subfolder, not your whole home folder."));
                         return;
                     }
                     wurzel.melde("");
-                    if (!wurzel.ordner.includes(t))
-                        Einstellungen.setze("assistent.ordner", wurzel.ordner.concat([t]));
-                    text = "";
+                    if (!wurzel.ordner.includes(p))
+                        Einstellungen.setze("assistent.ordner", wurzel.ordner.concat([p]));
                     nachladen.restart();
                 }
             }
@@ -288,8 +292,8 @@ Item {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
-            leftMargin: 28
-            rightMargin: 28
+            leftMargin: 24
+            rightMargin: 24
         }
         active: wurzel.entwurf !== null
         sourceComponent: Flickable {

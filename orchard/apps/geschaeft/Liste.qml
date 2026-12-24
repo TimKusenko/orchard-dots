@@ -22,7 +22,7 @@ Item {
     Kopf {
         id: kopf
         x: 24
-        y: 18
+        y: 0
         width: parent.width - 48
     }
     Flow {

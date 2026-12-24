@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 import "../dateien" as D
 
 // Fotos: alle Bilder aus dem Bilderordner nach Monaten, groß ansehen, als Kopie bearbeiten.
@@ -12,12 +13,26 @@ Item {
 
     property string argument: ""
     readonly property string heim: Quickshell.env("HOME")
-    readonly property string einstellung: Einstellungen.wert("fotos.ordner", "~/Pictures")
+    property string seite: "mediathek" // mediathek | bildschirmfotos
+    property alias rasterGroesse: raster.groesse
+    readonly property bool betrachtet: ansicht.visible
+    // Leer oder die alte Vorgabe ~/Pictures: der Bilderordner des Systems (bin/orchard-ordner, deutsch zuerst).
+    readonly property string einstellung: {
+        const e = String(Einstellungen.wert("fotos.ordner", "")).trim();
+        return e === "" || e === "~/Pictures" ? bilder.pfad : e;
+    }
     readonly property string einzeln: /\.[A-Za-z0-9]{2,5}$/.test(argument) ? argument : ""
     readonly property string ordner: {
         const a = einzeln !== "" ? einzeln.slice(0, einzeln.lastIndexOf("/")) : argument;
-        const o = a !== "" ? a : einstellung;
-        return o.startsWith("~/") ? heim + o.slice(1) : o;
+        let o = a !== "" ? a : einstellung;
+        if (o === "")
+            return "";
+        o = o.startsWith("~/") ? heim + o.slice(1) : o;
+        return a === "" && seite === "bildschirmfotos" ? o + "/Screenshots" : o;
+    }
+    Standardordner {
+        id: bilder
+        art: "PICTURES"
     }
     property var alle: []
     property bool geladen: false
@@ -27,6 +42,8 @@ Item {
     property string _oeffnen: "" // nach dem Laden zeigen
 
     function lies() {
+        if (ordner === "")
+            return; // der Bilderordner wird noch erfragt
         liste.neu = [];
         liste.rufe(["orchard-fotos", "liste", "-"], JSON.stringify({ ordner: ordner, flach: einzeln !== "" || argument !== "" }));
     }
@@ -99,8 +116,6 @@ Item {
     }
     function ordnerWaehlen() {
         ordnerFrage.auf();
-        ordnerFeld.text = einstellung;
-        ordnerFeld.feld.forceActiveFocus();
     }
 
     Timer {
@@ -182,72 +197,16 @@ Item {
         onTriggered: wurzel.stand++
     }
 
-    // --- Raster ---
-    Item {
-        id: kopf
-        anchors {
-            left: parent.left
-            right: parent.right
-            top: parent.top
-        }
-        height: 70
-        Schrift {
-            x: 24
-            anchors.verticalCenter: parent.verticalCenter
-            text: wurzel.argument !== "" ? wurzel.ordner.slice(wurzel.ordner.lastIndexOf("/") + 1) : Sprache.t("Fotos", "Photos")
-            groesse: Optik.gross + 9
-            font.weight: Font.Bold
-            Schrift {
-                anchors.left: parent.right
-                anchors.leftMargin: 12
-                anchors.baseline: parent.baseline
-                visible: wurzel.alle.length > 0
-                text: Sprache.t("%1 Bilder", "%1 pictures").arg(Number(wurzel.alle.length).toLocaleString(Sprache.gebiet, "f", 0))
-                leise: true
-            }
-        }
-        Row {
-            anchors.right: parent.right
-            anchors.rightMargin: 20
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-            Knopf {
-                flach: true
-                symbol: "zoom_out"
-                Accessible.name: Sprache.t("Kleinere Vorschau", "Smaller previews")
-                enabled: raster.groesse > 100
-                onGedrueckt: raster.groesse -= 40
-            }
-            Knopf {
-                flach: true
-                symbol: "zoom_in"
-                Accessible.name: Sprache.t("Größere Vorschau", "Larger previews")
-                enabled: raster.groesse < 300
-                onGedrueckt: raster.groesse += 40
-            }
-            Knopf {
-                flach: true
-                symbol: "refresh"
-                Accessible.name: Sprache.t("Neu einlesen", "Reload")
-                onGedrueckt: wurzel.lies()
-            }
-            Knopf {
-                symbol: "folder_open"
-                text: Sprache.t("Ordner …", "Folder …")
-                visible: wurzel.argument === ""
-                onGedrueckt: wurzel.ordnerWaehlen()
-            }
-        }
-    }
+    // --- Raster --- (Titel und Knöpfe stehen in der Werkzeugleiste des Fensters)
     Raster {
         id: raster
         anchors {
-            top: kopf.bottom
+            top: parent.top
             left: parent.left
             right: parent.right
             bottom: parent.bottom
-            leftMargin: 14
-            rightMargin: 14
+            leftMargin: 16
+            rightMargin: 16
         }
         fotos: wurzel
         focus: true
@@ -269,39 +228,15 @@ Item {
     }
 
     // Leer
-    Column {
+    Leer {
         anchors.centerIn: parent
         visible: wurzel.geladen && wurzel.alle.length === 0
-        spacing: 12
-        width: Math.min(380, parent.width - 40)
-        Symbol {
-            anchors.horizontalCenter: parent.horizontalCenter
-            name: "photo_library"
-            groesse: 64
-            color: Optik.akzent
-        }
-        Schrift {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            text: Sprache.t("Noch keine Bilder", "No pictures yet")
-            groesse: Optik.gross + 5
-            font.weight: Font.DemiBold
-        }
-        Schrift {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            elide: Text.ElideNone
-            text: Sprache.t("Fotos zeigt alle Bilder in %1 und seinen Unterordnern.", "Photos shows every picture in %1 and its subfolders.").arg(wurzel.ordner.replace(wurzel.heim, "~"))
-            leise: true
-        }
-        Knopf {
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: wurzel.argument === ""
-            symbol: "folder_open"
-            text: Sprache.t("Anderen Ordner wählen …", "Choose another folder …")
-            onGedrueckt: wurzel.ordnerWaehlen()
-        }
+        symbol: wurzel.seite === "bildschirmfotos" && wurzel.argument === "" ? "screenshot_monitor" : "photo_library"
+        titel: wurzel.seite === "bildschirmfotos" && wurzel.argument === "" ? Sprache.t("Noch keine Bildschirmfotos", "No screenshots yet") : Sprache.t("Noch keine Bilder", "No pictures yet")
+        text: Sprache.t("Fotos zeigt alle Bilder in %1 und seinen Unterordnern.", "Photos shows every picture in %1 and its subfolders.").arg(wurzel.ordner.replace(wurzel.heim, "~"))
+        knopf: wurzel.argument === "" && wurzel.seite === "mediathek" ? Sprache.t("Anderen Ordner wählen …", "Choose another folder …") : ""
+        knopfSymbol: "folder_open"
+        onGedrueckt: wurzel.ordnerWaehlen()
     }
 
     Ansicht {
@@ -337,30 +272,19 @@ Item {
     D.Blatt {
         id: ordnerFrage
         titel: Sprache.t("Bilderordner", "Pictures folder")
-        Suchfeld {
-            id: ordnerFeld
+        Ordnerwahl {
             width: parent.width
-            symbol: "folder"
-            hinweis: "~/Pictures"
-            onAngenommen: ordnerJa.gedrueckt()
+            titel: Sprache.t("Bilderordner wählen", "Choose the pictures folder")
+            pfad: wurzel.einstellung
+            onGewaehlt: p => {
+                Einstellungen.setze("fotos.ordner", p);
+                ordnerFrage.zu();
+            }
         }
-        Row {
+        Knopf {
             anchors.right: parent.right
-            spacing: 8
-            Knopf {
-                text: Sprache.t("Abbrechen", "Cancel")
-                onGedrueckt: ordnerFrage.zu()
-            }
-            Knopf {
-                id: ordnerJa
-                aktiv: true
-                text: Sprache.t("Übernehmen", "Apply")
-                enabled: /^(~\/|\/)/.test(ordnerFeld.text.trim())
-                onGedrueckt: {
-                    Einstellungen.setze("fotos.ordner", ordnerFeld.text.trim());
-                    ordnerFrage.zu();
-                }
-            }
+            text: Sprache.t("Fertig", "Done")
+            onGedrueckt: ordnerFrage.zu()
         }
     }
 }
