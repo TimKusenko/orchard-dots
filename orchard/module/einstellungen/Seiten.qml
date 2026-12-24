@@ -10,7 +10,7 @@ Singleton {
     // mehr: steht zugeklappt unter „Mehr"; wenn: ["name", wert, …]: nur bei diesen Werten zeigen; gruppe: Zwischenüberschrift; bau: eigene Datei; reihe: Auswahl mit Reihenfolge
     readonly property var bereiche: ({ optik: ["Optik", "Look"], flaechen: ["Oberfläche", "Desktop"], apps: ["Programme", "Apps"], system: ["System", "System"] })
     readonly property var _zuordnung: ({
-            aussehen: ["optik", "#b05ce0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"],
+            aussehen: ["optik", "#b05ce0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"], symbole: ["optik", "#2f9e8f"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
             assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], musik: ["apps", "#f2545b"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"],
             aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
@@ -56,6 +56,11 @@ Singleton {
             { w: "raender.rechtsKarten", art: "karten", de: "Karten", en: "Cards" }] },
         { id: "bewegung", symbol: "animation", de: "Bewegung", en: "Motion", gruppe: "bewegung", punkte: [
             { w: "bewegung.tempo", art: "regler", de: "Tempo", en: "Speed", hde: "0 schaltet alle Animationen aus.", hen: "0 turns all animations off.", von: 0, bis: 3, schritt: 0.25, einheit: "×" }] },
+        { id: "symbole", symbol: "interests", de: "Symbole", en: "Icons", gruppe: "optik", punkte: [
+            { art: "bau", datei: "SymbolThema", de: "Symbol-Thema für Programme", en: "Icon theme for apps", hde: "Gilt für Dock, Programmliste und fremde Programme. Orchard-Programme behalten ihre eigenen Symbole.", hen: "Used by the dock, the app list and other apps. Orchard apps keep their own icons." },
+            { art: "gruppe", de: "Kleine Symbole der Oberfläche", en: "Small icons of the desktop" },
+            { w: "optik.symbolStil", art: "wahl", de: "Füllung", en: "Fill", hde: "Gefüllt heißt sonst: eingeschaltet oder wichtig.", hen: "Otherwise filled means: switched on or important.", werte: [["umriss", "Umriss, Aktives gefüllt", "Outline, active filled"], ["gefuellt", "Alle gefüllt", "All filled"], ["linie", "Nur Umriss", "Outline only"]] },
+            { w: "optik.symbolStaerke", art: "wahl", de: "Strichstärke", en: "Line weight", werte: [["duenn", "Dünn", "Thin"], ["normal", "Normal", "Regular"], ["kraeftig", "Kräftig", "Bold"]] }] },
         { id: "bild", symbol: "wallpaper", de: "Hintergrundbild", en: "Wallpaper", gruppe: "bild", punkte: [
             { art: "bilder", de: "Bild wählen", en: "Choose image" },
             { w: "bild.ansicht", art: "wahl", de: "Auswahl zeigen als", en: "Show picker as", werte: [["streifen", "Streifen", "Strip"], ["raster", "Raster", "Grid"]] },

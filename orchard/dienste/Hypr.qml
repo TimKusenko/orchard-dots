@@ -39,14 +39,18 @@ Singleton {
     // Andere Programme (GTK, Browser, Qt über das Portal) folgen hell und dunkel.
     readonly property bool dunkel: Optik.dunkel
     onDunkelChanged: programme.restart()
+    // Symbol-Thema (Einstellungen → Symbole): orchard-symbole setzt es für GTK, Qt und KDE.
+    readonly property string symbolThema: Einstellungen.wert("optik.symbolThema", "automatisch")
+    onSymbolThemaChanged: programme.restart()
     Timer {
         id: programme
         interval: 400
         running: true
         onTriggered: {
             const d = wurzel.dunkel;
-            for (const [k, w] of [["color-scheme", d ? "prefer-dark" : "prefer-light"], ["gtk-theme", d ? "adw-gtk3-dark" : "adw-gtk3"], ["icon-theme", d ? "Papirus-Dark" : "Papirus"]])
+            for (const [k, w] of [["color-scheme", d ? "prefer-dark" : "prefer-light"], ["gtk-theme", d ? "adw-gtk3-dark" : "adw-gtk3"]])
                 Quickshell.execDetached(["gsettings", "set", "org.gnome.desktop.interface", k, w]);
+            Quickshell.execDetached(["orchard-symbole", "setze", wurzel.symbolThema, d ? "dunkel" : "hell"]);
         }
     }
 

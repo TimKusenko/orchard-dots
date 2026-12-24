@@ -21,8 +21,17 @@ export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1
 kurz=0
 while :; do
   anfang=$SECONDS
+  # Symbol-Thema für Dock und Programmliste (Einstellungen → Symbole); gilt ab dem Start der Shell.
+  QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null 9>&-)" || QS_ICON_THEME=""
+  export QS_ICON_THEME="${QS_ICON_THEME:-Papirus-Dark}"
+  rm -f "$zustand/neustart"
   qs -c orchard >"$zustand/shell.log" 2>&1 9>&-
   rc=$?
+  # Gewollter Neustart (orchard-symbole neustart): kein Absturz, gleich wieder starten.
+  if [ -e "$zustand/neustart" ]; then
+    rm -f "$zustand/neustart"
+    continue
+  fi
   [ "$rc" -eq 0 ] && break # gewollt beendet
   [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && ! hyprctl version >/dev/null 2>&1 && break
   cp "$zustand/shell.log" "$zustand/shell-absturz.log"

@@ -74,5 +74,6 @@ ttf-material-symbols-variable
 ttf-jetbrains-mono-nerd
 noto-fonts
 noto-fonts-emoji
+# Symbol-Thema für fremde Programme, Standard bei „Automatisch“ (Einstellungen → Symbole): vollständig, hell und dunkel
 papirus-icon-theme
 adw-gtk-theme
