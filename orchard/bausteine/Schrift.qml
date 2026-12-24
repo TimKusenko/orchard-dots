@@ -6,7 +6,8 @@ Text {
     property bool leise: false
     property int groesse: Optik.gross
     color: leise ? Optik.leise : Optik.text
-    font.family: Optik.schrift
+    // Große Titel in der Überschriften-Schrift (Einstellungen → Schrift).
+    font.family: groesse >= Math.max(18, Optik.gross + 5) ? Optik.schriftKopf : Optik.schrift
     font.pixelSize: groesse
     elide: Text.ElideRight
     textFormat: Text.PlainText

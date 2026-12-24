@@ -2,13 +2,12 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Seite in der Einstellungsliste: farbiges Symbol und Name.
+// Seite in der Einstellungsliste: ruhiges Symbol und Name; die gewählte Seite in der Akzentfarbe.
 Item {
     id: wurzel
 
     property string symbol: ""
     property string text: ""
-    property color farbe: Optik.akzent
     property bool an: false
     property string kopf: "" // Überschrift eines neuen Bereichs darüber
     signal gewaehlt
@@ -46,25 +45,21 @@ Item {
             }
         }
     }
-    Rectangle {
-        x: 7
+    Symbol {
+        x: 9
         y: wurzel.oben + 6
-        width: 26
+        width: 24
         height: 26
-        radius: 9
-        color: wurzel.farbe
-        Symbol {
-            anchors.centerIn: parent
-            name: wurzel.symbol
-            groesse: 16
-            voll: true
-            color: "#ffffff"
-        }
+        name: wurzel.symbol
+        groesse: 20
+        voll: wurzel.an
+        color: wurzel.an ? Optik.akzent : Optik.text
+        opacity: wurzel.an ? 1 : 0.72
     }
     Schrift {
         anchors {
             left: parent.left
-            leftMargin: 43
+            leftMargin: 42
             right: parent.right
             rightMargin: 8
             verticalCenter: parent.verticalCenter

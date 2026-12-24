@@ -8,8 +8,9 @@ Baustein {
     symbolVoll: true
     warnt: Akku.knapp
     gefuellt: true
-    // Heller als WLAN und Ton, damit man ihn sofort findet.
-    fuellung: Akku.laedt ? Optik.gut : Qt.tint(leiste.akzent, leiste.dunkel ? Qt.rgba(1, 1, 1, 0.62) : Qt.rgba(0, 0, 0, 0.35))
+    // Grün nur beim Laden, rot (warnt) wenn er knapp wird, sonst ruhig wie alles andere.
+    hervor: Akku.laedt
+    fuellung: Optik.gut
     aufFuellung: leiste.dunkel ? "#101114" : "#ffffff"
     text: leiste.beschriftung ? Akku.prozent + " %" : ""
     name: Sprache.t("Akku ", "Battery ") + Akku.prozent + " %"
