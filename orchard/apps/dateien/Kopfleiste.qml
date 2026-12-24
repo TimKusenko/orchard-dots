@@ -17,9 +17,22 @@ Item {
 
     height: 52
 
+    function ansicht(a) {
+        const o = ordner;
+        if (Einstellungen.wert("dateien.ansichtJeOrdner", true) && !o.papierkorb && !o.archiv && !o.sucht) {
+            o.anpassung = Object.assign({}, o.anpassung, { ansicht: a });
+            merken.rufe(["orchard-dateien", "anpassen", "-"], Pfad.json({ pfad: o.pfad, ansicht: a }));
+        }
+        Einstellungen.setze("dateien.ansicht", a); // neue Ordner zeigen sich so, wie zuletzt gewählt
+        fertig();
+    }
+    Ruf {
+        id: merken
+        reihe: true
+    }
     function tippe() {
         tippt = true;
-        eingabe.text = ordner.papierkorb ? "" : ordner.pfad;
+        eingabe.text = ordner.papierkorb || ordner.archiv ? "" : ordner.pfad;
         eingabe.feld.forceActiveFocus();
         eingabe.feld.selectAll();
     }
@@ -81,9 +94,16 @@ Item {
             interactive: false
             width: parent.width
             model: {
-                const p = wurzel.ordner.pfad;
+                let p = wurzel.ordner.pfad;
                 if (p === "papierkorb:")
                     return [{ name: Sprache.t("Papierkorb", "Trash"), pfad: p }];
+                // Im Archiv: erst der Weg zum Archiv, dann das Archiv, dann der Weg darin.
+                let innen = [];
+                if (wurzel.ordner.archiv) {
+                    const d = wurzel.ordner.archivDatei;
+                    innen = p.slice(7 + d.length + 1).split("/").filter(t => t !== "");
+                    p = d;
+                }
                 const l = [];
                 let start = "/";
                 if (heim !== "" && Pfad.in_(p, heim)) {
@@ -95,6 +115,14 @@ Item {
                 for (const t of p.slice(start.length).split("/").filter(t => t !== "")) {
                     bis = Pfad.kind(bis, t);
                     l.push({ name: t, pfad: bis });
+                }
+                if (wurzel.ordner.archiv) {
+                    bis = "archiv:" + p + "!";
+                    l[l.length - 1].pfad = bis;
+                    for (const t of innen) {
+                        bis = bis + "/" + t;
+                        l.push({ name: t, pfad: bis });
+                    }
                 }
                 return l;
             }
@@ -144,7 +172,7 @@ Item {
                     DropArea {
                         id: ablage
                         anchors.fill: parent
-                        enabled: !wurzel.ordner.papierkorb
+                        enabled: !wurzel.ordner.papierkorb && !teil.modelData.pfad.startsWith("archiv:")
                         keys: ["text/uri-list"]
                         onDropped: d => wurzel.nimm(d, teil.modelData.pfad, ablage)
                     }
@@ -189,7 +217,7 @@ Item {
         }
         width: Math.max(120, Math.min(220, wurzel.width * 0.24))
         height: 32
-        visible: !wurzel.ordner.papierkorb
+        visible: !wurzel.ordner.papierkorb && !wurzel.ordner.archiv
         hinweis: Sprache.t("Suchen", "Search")
         onTextChanged: if (wurzel.ordner.filter !== text)
             wurzel.ordner.filter = text
@@ -215,12 +243,50 @@ Item {
             verticalCenter: parent.verticalCenter
         }
         spacing: 4
-        Knopf {
-            readonly property bool liste: Einstellungen.wert("dateien.ansicht", "symbole") === "liste"
-            flach: true
-            symbol: liste ? "grid_view" : "view_list"
-            Accessible.name: liste ? Sprache.t("Als Symbole", "As icons") : Sprache.t("Als Liste", "As list")
-            onGedrueckt: Einstellungen.setze("dateien.ansicht", liste ? "symbole" : "liste")
+        // Ansicht: Symbole, Liste, Spalten – je Ordner gemerkt (Einstellung), sonst für alle.
+        Rectangle {
+            id: wahl
+            anchors.verticalCenter: parent.verticalCenter
+            width: wahlReihe.width + 6
+            height: 34
+            radius: 10
+            color: Optik.erhoben
+            Row {
+                id: wahlReihe
+                x: 3
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+                Repeater {
+                    model: [["symbole", "grid_view", "Symbole", "Icons"], ["liste", "view_list", "Liste", "List"], ["spalten", "view_column", "Spalten", "Columns"]]
+                    Rectangle {
+                        id: knopf
+                        required property var modelData
+                        readonly property bool an: wurzel.ordner.ansicht === modelData[0]
+                        readonly property bool geht: modelData[0] !== "spalten" || !(wurzel.ordner.sucht || wurzel.ordner.papierkorb || wurzel.ordner.archiv)
+                        width: 34
+                        height: 28
+                        radius: 8
+                        opacity: geht ? 1 : 0.35
+                        color: an ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.95)) : wahlMaus.containsMouse ? Optik.beruehrt : "transparent"
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: Sprache.t(modelData[2], modelData[3])
+                        Accessible.checked: an
+                        Symbol {
+                            anchors.centerIn: parent
+                            name: knopf.modelData[1]
+                            groesse: 18
+                            color: knopf.an ? Optik.text : Optik.leise
+                        }
+                        MouseArea {
+                            id: wahlMaus
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: knopf.geht
+                            onClicked: wurzel.ansicht(knopf.modelData[0])
+                        }
+                    }
+                }
+            }
         }
         Knopf {
             id: mehr

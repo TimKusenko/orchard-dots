@@ -5,13 +5,16 @@ import qs.dienste
 import qs.bausteine
 import "Pfad.js" as Pfad
 
-// Programm für diese Datei aussuchen; passende stehen oben.
+// Programm für diese Datei aussuchen; passende stehen oben. „Immer damit öffnen" macht die Wahl zum
+// Standard für diese Dateiart (xdg-mime, nur für diesen Nutzer).
 Blatt {
     id: wurzel
 
     property var programme: []
     property bool laedt: false
     property var dann: null
+    property string typ: ""
+    property bool immer: false
     readonly property var treffer: programme.filter(p => p.name.toLowerCase().indexOf(feld.text.trim().toLowerCase()) >= 0)
 
     titel: Sprache.t("Öffnen mit", "Open with")
@@ -20,6 +23,8 @@ Blatt {
         dann = aktion;
         programme = [];
         feld.text = "";
+        typ = "";
+        immer = false;
         laedt = true;
         auf();
         feld.feld.forceActiveFocus();
@@ -27,13 +32,22 @@ Blatt {
     }
     function los(p) {
         const f = dann;
+        if (immer && typ !== "" && !p.standard)
+            merken.rufe(["orchard-dateien", "standard", "-"], Pfad.json({ typ: typ, id: p.id }));
         zu();
         f(p.id);
     }
     Ruf {
         id: ruf
-        onZeile: o => wurzel.programme = o.programme ?? []
+        onZeile: o => {
+            wurzel.programme = o.programme ?? [];
+            wurzel.typ = o.typ ?? "";
+        }
         onFertig: wurzel.laedt = false
+    }
+    Ruf {
+        id: merken
+        reihe: true
     }
 
     Suchfeld {
@@ -92,9 +106,38 @@ Blatt {
         }
         Schrift {
             anchors.centerIn: parent
-            visible: wurzel.treffer.length === 0
+            visible: wurzel.treffer.length === 0 && !wurzel.laedt || wurzel.laedt && wurzel.programme.length === 0
             leise: true
             text: wurzel.laedt ? Sprache.t("Wird gesucht …", "Searching …") : Sprache.t("Kein Programm gefunden.", "No app found.")
         }
+    }
+    Item {
+        width: parent.width
+        height: 36
+        visible: wurzel.typ !== "" && wurzel.typ !== "inode/directory"
+        Schrift {
+            anchors.left: parent.left
+            anchors.right: schalter.left
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            text: Sprache.t("Immer damit öffnen", "Always open with it")
+            wrapMode: Text.NoWrap
+        }
+        Schalter {
+            id: schalter
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            an: wurzel.immer
+            name: Sprache.t("Immer damit öffnen", "Always open with it")
+            onUmgeschaltet: neu => wurzel.immer = neu
+        }
+    }
+    Schrift {
+        width: parent.width
+        visible: wurzel.immer
+        leise: true
+        groesse: Optik.klein
+        wrapMode: Text.Wrap
+        text: Sprache.t("Alle Dateien der Art „%1“ öffnen sich dann mit dem gewählten Programm.", "All files of type “%1” then open with the chosen app.").arg(wurzel.typ)
     }
 }

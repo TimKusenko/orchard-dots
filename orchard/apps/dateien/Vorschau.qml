@@ -3,7 +3,8 @@ import qs.dienste
 import qs.bausteine
 import "Pfad.js" as Pfad
 
-// Vorschau mit der Leertaste: Bilder und der Anfang von Textdateien, immer als reiner Text.
+// Vorschau mit der Leertaste: Bilder, PDFs (Seite für Seite, über pdftoppm) und der Anfang von Textdateien
+// als reiner Text. Bilder aus einem Archiv werden dafür kurz herausgeholt.
 FocusScope {
     id: wurzel
 
@@ -12,7 +13,11 @@ FocusScope {
     property string inhalt: ""
     property string meldung: ""
     property bool gekuerzt: false
+    property string bildDatei: "" // fertiges Bild: Datei selbst, PDF-Seite oder aus dem Archiv geholt
+    property int seite: 1
+    property int seiten: 0
     readonly property bool bild: e !== null && e.art === "bild"
+    readonly property bool pdf: e !== null && e.art === "pdf"
     signal weiter(int um)
     signal oeffne
     signal geschlossen
@@ -27,12 +32,27 @@ FocusScope {
         inhalt = "";
         meldung = "";
         gekuerzt = false;
+        bildDatei = "";
+        seite = 1;
+        seiten = 0;
         visible = true;
         forceActiveFocus();
         if (["text", "datei", "programm", "dokument"].indexOf(e.art) >= 0)
             lesen.rufe(["orchard-dateien", "text", "-"], Pfad.json({ pfad: p }));
+        else if (bild && p.startsWith("archiv:"))
+            lesen.rufe(["orchard-dateien", "archiv-hole", "-"], Pfad.json({ pfade: [p] }));
+        else if (bild)
+            bildDatei = p;
+        else if (pdf && !p.startsWith("archiv:"))
+            zeigeSeite(1);
         else
             lesen.abbrechen();
+    }
+    function zeigeSeite(n) {
+        if (!pdf || n < 1 || (seiten > 0 && n > seiten))
+            return;
+        seite = n;
+        lesen.rufe(["orchard-dateien", "vorschaubild", "-"], Pfad.json({ pfad: pfad, seite: n, groesse: Math.round(Math.max(rahmen.width, rahmen.height) * 1.25) }));
     }
     function zu() {
         visible = false;
@@ -44,6 +64,8 @@ FocusScope {
         t.accepted = true;
         if (t.key === Qt.Key_Escape || t.key === Qt.Key_Space)
             zu();
+        else if (pdf && (t.key === Qt.Key_PageDown || t.key === Qt.Key_PageUp))
+            zeigeSeite(seite + (t.key === Qt.Key_PageDown ? 1 : -1));
         else if (t.key === Qt.Key_Right || t.key === Qt.Key_Down)
             weiter(1);
         else if (t.key === Qt.Key_Left || t.key === Qt.Key_Up)
@@ -56,8 +78,14 @@ FocusScope {
     Ruf {
         id: lesen
         onZeile: o => {
-            wurzel.inhalt = o.text ?? "";
-            wurzel.gekuerzt = o.gekuerzt === true;
+            if (o.text !== undefined) {
+                wurzel.inhalt = o.text;
+                wurzel.gekuerzt = o.gekuerzt === true;
+            } else if (o.bild) {
+                wurzel.bildDatei = o.bild;
+                wurzel.seiten = o.seiten ?? 0;
+            } else if (o.ergebnis?.ziel)
+                wurzel.bildDatei = o.ergebnis.ziel;
         }
         onFertig: (code, meldung) => {
             if (code !== 0 && wurzel.visible)
@@ -130,7 +158,8 @@ FocusScope {
             Image {
                 id: foto
                 anchors.fill: parent
-                source: wurzel.bild ? Pfad.url(wurzel.pfad) : ""
+                anchors.bottomMargin: wurzel.pdf ? 44 : 0
+                source: wurzel.bildDatei !== "" ? Pfad.url(wurzel.bildDatei) : ""
                 sourceSize: Qt.size(width, height)
                 fillMode: Image.PreserveAspectFit
                 horizontalAlignment: Image.AlignHCenter
@@ -158,6 +187,33 @@ FocusScope {
                     text: wurzel.inhalt + (wurzel.gekuerzt ? "\n\n" + Sprache.t("… nur der Anfang", "… beginning only") : "")
                 }
             }
+            // PDF: Seiten blättern
+            Row {
+                visible: wurzel.pdf && wurzel.seiten > 1
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                spacing: 10
+                Knopf {
+                    flach: true
+                    symbol: "chevron_left"
+                    enabled: wurzel.seite > 1
+                    Accessible.name: Sprache.t("Vorige Seite", "Previous page")
+                    onGedrueckt: wurzel.zeigeSeite(wurzel.seite - 1)
+                }
+                Schrift {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Sprache.t("Seite %1 von %2", "Page %1 of %2").arg(wurzel.seite).arg(wurzel.seiten)
+                    leise: true
+                    font.features: ({ tnum: 1 })
+                }
+                Knopf {
+                    flach: true
+                    symbol: "chevron_right"
+                    enabled: wurzel.seite < wurzel.seiten
+                    Accessible.name: Sprache.t("Nächste Seite", "Next page")
+                    onGedrueckt: wurzel.zeigeSeite(wurzel.seite + 1)
+                }
+            }
             Column {
                 anchors.centerIn: parent
                 spacing: 12
@@ -178,7 +234,7 @@ FocusScope {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: text !== ""
                     leise: true
-                    text: foto.status === Image.Error ? Sprache.t("Dieses Bild lässt sich nicht anzeigen.", "This image cannot be shown.") : wurzel.meldung
+                    text: foto.status === Image.Error ? Sprache.t("Dieses Bild lässt sich nicht anzeigen.", "This image cannot be shown.") : wurzel.meldung !== "" ? wurzel.meldung : lesen.laeuft ? Sprache.t("Wird vorbereitet …", "Preparing …") : ""
                 }
             }
         }

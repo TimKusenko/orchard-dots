@@ -12,6 +12,7 @@ Regeln, damit nie Daten verloren gehen:
   und verglichen ist, und dann nur genau die Dateien, die kopiert wurden.
 - Verknüpfungen werden nie verfolgt, weder beim Kopieren noch beim Löschen.
 """
+import contextlib
 import ctypes
 import errno
 import grp
@@ -1011,6 +1012,8 @@ def schicke(liste, groesse=500):
 
 
 def liste(a):
+    if str(a.get("pfad", "")).startswith("archiv:"):
+        return archiv_liste(a)
     if a.get("pfad") == "papierkorb:":
         sag(ordner="papierkorb:", schreibbar=False)
         alle = []
@@ -1037,15 +1040,19 @@ def liste(a):
     alle = []
     versteckt = 0
     zuletzt = time.monotonic()
+    anp = anpassungen()
     with os.scandir(p) as s:
         v = os.statvfs(p)
-        sag(ordner=p, markiere=markiere, schreibbar=os.access(p, os.W_OK | os.X_OK), frei=v.f_bavail * v.f_frsize, netz=im_netz(p, netz))
+        sag(ordner=p, markiere=markiere, schreibbar=os.access(p, os.W_OK | os.X_OK), frei=v.f_bavail * v.f_frsize, netz=im_netz(p, netz), anpassung=anp.get(p, {}))
         for e in s:
             if e.name.startswith("."):
                 versteckt += 1
                 if not a.get("versteckt") and e.name != markiere:
                     continue
-            alle.append(eintrag(e, netz))
+            o = eintrag(e, netz)
+            if o["art"] == "ordner" and e.path in anp:
+                o.update({k: v for k, v in anp[e.path].items() if k != "ansicht"})
+            alle.append(o)
             if time.monotonic() - zuletzt > 0.5:
                 zuletzt = time.monotonic()
                 sag(gelesen=len(alle))
@@ -1159,6 +1166,12 @@ def info(a):
 
 def text(a):
     """Anfang einer Datei als reiner Text, höchstens 64 KB."""
+    if str(a.get("pfad", "")).startswith("archiv:"):
+        b, mehr = archiv_text(a["pfad"])
+        if b"\0" in b:
+            raise Fehler("Keine Vorschau möglich.", "No preview available.")
+        sag(text=b.decode("utf-8", "replace"), gekuerzt=mehr)
+        return
     fd = os.open(pfad(a.get("pfad")), os.O_RDONLY | os.O_NONBLOCK)
     try:
         st = os.fstat(fd)
@@ -1326,6 +1339,325 @@ def entpacke(a):
     finally:
         if os.path.lexists(teil):
             raeume_teil(teil)
+
+
+# --- Öffnen mit: Standard, Ordner anpassen, PDF-Vorschau --------------------------------------------------
+
+
+def standard(a):
+    """Merkt ein Programm als Standard für eine Dateiart (xdg-mime, nur für diesen Nutzer)."""
+    typ, i = str(a.get("typ") or ""), str(a.get("id") or "")
+    if not re.fullmatch(r"[\w.+-]+/[\w.+-]+", typ):
+        raise Fehler("Unbekannte Dateiart.", "Unknown file type.")
+    if i not in desktopdateien():
+        raise Fehler("Das Programm gibt es nicht.", "The app does not exist.")
+    if not shutil.which("xdg-mime"):
+        raise Fehler("xdg-utils fehlt: sudo pacman -S xdg-utils", "xdg-utils is missing: sudo pacman -S xdg-utils")
+    r = subprocess.run(["xdg-mime", "default", i, typ], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, env=umgebung())
+    if r.returncode != 0:
+        raise Fehler("Der Standard ließ sich nicht setzen.", "The default could not be set.")
+    sag(ergebnis={"typ": typ, "id": i})
+
+
+FARBEN = ("akzent", "rot", "orange", "gelb", "gruen", "tuerkis", "blau", "lila", "rosa", "grau")
+ORDNERSYMBOLE = ("folder", "star", "favorite", "work", "school", "home", "code", "terminal", "photo_camera", "image", "movie", "music_note",
+                 "description", "receipt_long", "savings", "sports_esports", "cloud", "download", "backup", "lock", "inventory_2", "travel_explore",
+                 "palette", "science")
+ANSICHTEN = ("symbole", "liste", "spalten")
+
+
+def anpassungen():
+    """{pfad: {farbe, symbol, ansicht}} – Aussehen einzelner Ordner. Unlesbares zählt als leer."""
+    try:
+        with open(os.path.join(konfig(), "ordner.json"), encoding="utf-8", errors="surrogateescape") as f:
+            o = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(o, dict):
+        return {}
+    aus = {}
+    for k, v in o.items():
+        if isinstance(k, str) and k.startswith("/") and isinstance(v, dict):
+            w = {}
+            if v.get("farbe") in FARBEN:
+                w["farbe"] = v["farbe"]
+            if v.get("symbol") in ORDNERSYMBOLE:
+                w["symbol"] = v["symbol"]
+            if v.get("ansicht") in ANSICHTEN:
+                w["ansicht"] = v["ansicht"]
+            if w:
+                aus[k] = w
+    return aus
+
+
+def anpassen(a):
+    """{"pfad", "farbe"?, "symbol"?, "ansicht"?}; ein leerer Wert nimmt die Anpassung zurück."""
+    p = pfad(a.get("pfad"))
+    alle = anpassungen()
+    w = dict(alle.get(p, {}))
+    for feld, erlaubt in (("farbe", FARBEN), ("symbol", ORDNERSYMBOLE), ("ansicht", ANSICHTEN)):
+        if feld not in a:
+            continue
+        if a[feld] in ("", None):
+            w.pop(feld, None)
+        elif a[feld] in erlaubt:
+            w[feld] = a[feld]
+        else:
+            raise Fehler("Diesen Wert gibt es nicht.", "This value does not exist.")
+    alle.pop(p, None)
+    if w:
+        alle[p] = w  # zuletzt Geändertes steht hinten
+    while len(alle) > 5000:
+        alle.pop(next(iter(alle)))
+    schreibe_privat(os.path.join(konfig(), "ordner.json"), (json.dumps(alle, indent=1, ensure_ascii=False) + "\n").encode("utf-8", "surrogateescape"))
+    sag(anpassung={"pfad": p, **w})
+
+
+def puffer(name):
+    d = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(heim(), ".cache"), "orchard", name)
+    os.makedirs(d, 0o700, exist_ok=True)
+    return d
+
+
+def aufraeumen(ordner, behalten):
+    """Hält einen Zwischenspeicher klein: die ältesten Dateien gehen zuerst."""
+    try:
+        alle = sorted((e.stat().st_mtime, e.path) for e in os.scandir(ordner) if e.is_file(follow_symlinks=False))
+    except OSError:
+        return
+    for _, p in alle[:-behalten] if len(alle) > behalten else []:
+        with contextlib.suppress(OSError):
+            os.unlink(p)
+
+
+def vorschaubild(a):
+    """Eine Seite eines PDFs als Bild (pdftoppm), zwischengespeichert bis sich die Datei ändert."""
+    p = pfad(a.get("pfad"))
+    st = os.stat(p)
+    if not stat.S_ISREG(st.st_mode) or not p.lower().endswith(".pdf"):
+        raise Fehler("Keine Vorschau möglich.", "No preview available.")
+    if not shutil.which("pdftoppm"):
+        raise Fehler("Für die PDF-Vorschau fehlt poppler: sudo pacman -S poppler", "The PDF preview needs poppler: sudo pacman -S poppler")
+    seiten = 0
+    if shutil.which("pdfinfo"):
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            r = subprocess.run(["pdfinfo", p], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, env=umgebung())
+            m = re.search(rb"^Pages:\s+(\d+)", r.stdout, re.M)
+            seiten = int(m[1]) if m else 0
+    seite = max(1, min(int(a.get("seite") or 1) if str(a.get("seite") or "1").isdigit() else 1, seiten or 1))
+    groesse = max(200, min(2400, int(a.get("groesse") or 1400) if str(a.get("groesse") or "").isdigit() else 1400))
+    ordner = puffer("vorschau")
+    h = hashlib.sha1(f"{p}\0{st.st_size}\0{st.st_mtime_ns}\0{seite}\0{groesse}".encode("utf-8", "surrogateescape")).hexdigest()
+    ziel = os.path.join(ordner, h + ".png")
+    if not os.path.exists(ziel):
+        teil = os.path.join(ordner, TEIL + h)
+        try:
+            r = subprocess.run(["pdftoppm", "-png", "-f", str(seite), "-l", str(seite), "-singlefile", "-scale-to", str(groesse), p, teil],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=40, env=umgebung())
+            if r.returncode != 0 or not os.path.exists(teil + ".png"):
+                raise Fehler("Dieses PDF lässt sich nicht anzeigen.", "This PDF cannot be shown.")
+            os.replace(teil + ".png", ziel)
+        except subprocess.TimeoutExpired:
+            raise Fehler("Das PDF ist zu aufwendig für eine Vorschau.", "The PDF is too complex for a preview.") from None
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(teil + ".png")
+        aufraeumen(ordner, 200)
+    sag(bild=ziel, seite=seite, seiten=seiten)
+
+
+# --- Archive wie Ordner (nur lesen) --------------------------------------------------------------------
+
+ARCHIV_LESBAR = (".zip", ".jar", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
+
+
+def archiv_teile(p):
+    """„archiv:/a/b.zip!/x/y" → ("/a/b.zip", ["x", "y"]). Das Archiv ist die erste Stelle vor „!", die eine Datei ist."""
+    if not isinstance(p, str) or not p.startswith("archiv:"):
+        raise Fehler("Kein Archivpfad.", "Not an archive path.")
+    rest = p[7:]
+    for i, c in enumerate(rest):
+        if c == "!" and (i + 1 == len(rest) or rest[i + 1] == "/"):
+            datei = pfad(rest[:i])
+            if os.path.isfile(datei):
+                innen = [t for t in rest[i + 1 :].split("/") if t not in ("", ".")]
+                if ".." in innen:
+                    raise Fehler("Kein gültiger Pfad.", "Not a valid path.")
+                return datei, innen
+    raise Fehler("Das Archiv gibt es nicht.", "The archive does not exist.")
+
+
+def archiv_auf(datei):
+    import tarfile
+    import zipfile
+
+    n = datei.lower()
+    if not n.endswith(ARCHIV_LESBAR):
+        raise Fehler("Dieses Archiv lässt sich nur entpacken.", "This archive can only be extracted.")
+    try:
+        if n.endswith((".zip", ".jar")):
+            return zipfile.ZipFile(datei)
+        return tarfile.open(datei, "r:*")
+    except (OSError, EOFError) as e:
+        raise Fehler("Das Archiv ist beschädigt oder unvollständig.", "The archive is damaged or incomplete.") from e
+    except Exception:  # zipfile.BadZipFile, tarfile.TarError …
+        raise Fehler("Das Archiv ist beschädigt oder unvollständig.", "The archive is damaged or incomplete.") from None
+
+
+def archiv_inhalt(arc):
+    """[(teile, ordner, groesse, zeit, glied)] – nur Dateien und Ordner, nie Verknüpfungen, nie „..“."""
+    aus = []
+    if hasattr(arc, "infolist"):
+        for i in arc.infolist():
+            teile = [t for t in i.filename.replace("\\", "/").split("/") if t not in ("", ".")]
+            if not teile or ".." in teile:
+                continue
+            ordner = i.filename.endswith("/")
+            try:
+                zeit = int(datetime(*i.date_time).timestamp())
+            except ValueError:
+                zeit = 0
+            if not ordner and stat.S_ISLNK(i.external_attr >> 16):
+                continue
+            aus.append((teile, ordner, 0 if ordner else i.file_size, zeit, i))
+    else:
+        for m in arc.getmembers():
+            if not (m.isfile() or m.isdir()):
+                continue
+            teile = [t for t in m.name.split("/") if t not in ("", ".")]
+            if not teile or ".." in teile:
+                continue
+            aus.append((teile, m.isdir(), 0 if m.isdir() else m.size, int(m.mtime or 0), m))
+    return aus
+
+
+def archiv_liste(a):
+    p = a["pfad"]
+    datei, innen = archiv_teile(p)
+    with archiv_auf(datei) as arc:
+        inhalt = archiv_inhalt(arc)
+    n = len(innen)
+    kinder, ordner_da = {}, n == 0
+    for teile, ist_ordner, groesse, zeit, _ in inhalt:
+        if teile[:n] != innen:
+            continue
+        if len(teile) == n:
+            ordner_da = ordner_da or ist_ordner
+            continue
+        ordner_da = True
+        name = teile[n]
+        tiefer = len(teile) > n + 1 or ist_ordner
+        alt = kinder.get(name)
+        if tiefer:
+            kinder[name] = {"name": name, "art": "ordner", "groesse": 0, "zeit": max(zeit, alt["zeit"] if alt else 0)}
+        elif not alt:
+            kinder[name] = {"name": name, "art": art_von(name, 0o644), "groesse": groesse, "zeit": zeit}
+    if not ordner_da:
+        raise Fehler("Diesen Ordner gibt es im Archiv nicht.", "This folder does not exist in the archive.")
+    wurzel = "archiv:" + datei + "!" + "".join("/" + t for t in innen)
+    sag(ordner=wurzel, schreibbar=False, frei=0, archiv=True)
+    alle = sorted(kinder.values(), key=schluessel)
+    if not a.get("versteckt"):
+        alle = [e for e in alle if not e["name"].startswith(".")]
+    schicke(alle)
+    sag(fertig={"anzahl": len(alle)})
+
+
+def archiv_hole(a):
+    """Holt Einträge aus einem Archiv heraus: in den Zielordner oder (ohne Ziel) zum Ansehen in den Zwischenspeicher."""
+    quellen = [str(x) for x in a.get("pfade") or [] if isinstance(x, str)][:500]
+    if not quellen:
+        raise Fehler("Nichts ausgewählt.", "Nothing selected.")
+    ansehen = not a.get("ziel")
+    ziel = puffer("archiv") if ansehen else pfad(a.get("ziel"))
+    if not os.path.isdir(ziel):
+        raise Fehler("Den Zielordner gibt es nicht.", "The target folder does not exist.")
+    stand = Stand()
+    datei = archiv_teile(quellen[0])[0]
+    wahl = []
+    for q in quellen:
+        d, innen = archiv_teile(q)
+        if d != datei or not innen:
+            raise Fehler("Alles muss aus demselben Archiv kommen.", "Everything has to come from the same archive.")
+        wahl.append(innen)
+    with archiv_auf(datei) as arc:
+        inhalt = archiv_inhalt(arc)
+        for innen in wahl:
+            n = len(innen)
+            passend = [x for x in inhalt if x[0][:n] == innen]
+            if not passend:
+                stand.problem(innen[-1], Fehler("Gibt es im Archiv nicht.", "Not in the archive."))
+                continue
+            stand.gesamt += sum(x[2] for x in passend)
+            v = os.statvfs(ziel)
+            if v.f_blocks and stand.gesamt > v.f_bavail * v.f_frsize:
+                raise Fehler("Im Ziel ist nicht genug Platz.", "There is not enough space at the target.")
+            einzeln = len(passend) == 1 and passend[0][0] == innen and not passend[0][1]
+            teil = teil_in(ziel)
+            os.mkdir(teil, 0o700)
+            try:
+                for teile, ist_ordner, groesse, _zeit, glied in passend:
+                    pruefe_abbruch()
+                    rel = teile[n - 1 :]  # der gewählte Name selbst bleibt
+                    wo = os.path.join(teil, *rel)
+                    if ist_ordner:
+                        os.makedirs(wo, exist_ok=True)
+                        continue
+                    os.makedirs(os.path.dirname(wo), exist_ok=True)
+                    quelle = arc.open(glied) if hasattr(arc, "infolist") else arc.extractfile(glied)
+                    if quelle is None:
+                        continue
+                    with quelle, open(wo, "xb") as f:
+                        while True:
+                            b = quelle.read(BLOCK)
+                            if not b:
+                                break
+                            f.write(b)
+                            stand.bytes += len(b)
+                            stand.melde(teile[-1])
+                    stand.dateien += 1
+                innen_teil = os.path.join(teil, innen[-1])
+                if ansehen and einzeln:
+                    # zum Ansehen: immer frisch, alte Fassung desselben Namens wird ersetzt
+                    eigen = os.path.join(ziel, hashlib.sha1(("\0".join([datei, *innen])).encode("utf-8", "surrogateescape")).hexdigest()[:16])
+                    os.makedirs(eigen, 0o700, exist_ok=True)
+                    os.replace(innen_teil, os.path.join(eigen, innen[-1]))
+                    sag(ergebnis={"ziel": os.path.join(eigen, innen[-1]), "name": innen[-1]})
+                else:
+                    setze_frei_ein(innen_teil, ziel, innen[-1], os.path.isdir(innen_teil))
+                stand.erledigt += 1
+            finally:
+                raeume_teil(teil)
+    if ansehen:
+        aufraeumen(ziel, 100)
+    stand.ende()
+
+
+def archiv_text(p):
+    datei, innen = archiv_teile(p)
+    with archiv_auf(datei) as arc:
+        for teile, ist_ordner, _g, _z, glied in archiv_inhalt(arc):
+            if teile == innen and not ist_ordner:
+                q = arc.open(glied) if hasattr(arc, "infolist") else arc.extractfile(glied)
+                with q:
+                    b = q.read(65537)
+                return b[:65536], len(b) > 65536
+    raise Fehler("Gibt es im Archiv nicht.", "Not in the archive.")
+
+
+def aus_papierkorb(a):
+    """Rückgängig für „In den Papierkorb": holt die zuletzt weggeworfenen Einträge mit diesen Ursprüngen zurück."""
+    gesucht = {pfad(x) for x in a.get("pfade") or [] if isinstance(x, str)}
+    if not gesucht:
+        raise Fehler("Nichts ausgewählt.", "Nothing selected.")
+    bester = {}
+    for p, oben in tonneninhalt():
+        u, zeit = lies_info(p, oben)
+        if u in gesucht and (u not in bester or zeit >= bester[u][1]):
+            bester[u] = (p, zeit)
+    if not bester:
+        raise Fehler("Im Papierkorb ist davon nichts mehr.", "None of it is in the trash any more.")
+    wiederherstelle({"pfade": [p for p, _ in bester.values()]})
 
 
 # --- Orte, Geräte, Lesezeichen ------------------------------------------------------------------------
@@ -1727,6 +2059,11 @@ BEFEHLE = {
     "lesezeichen": (lesezeichen, ["dazu"], None),
     "einhaengen": (lambda a: udisks(a, "mount"), ["geraet"], None),
     "aushaengen": (lambda a: udisks(a, "unmount"), ["geraet"], None),
+    "standard": (standard, ["typ", "id"], 15),
+    "anpassen": (anpassen, ["pfad"], None),
+    "vorschaubild": (vorschaubild, ["pfad"], 60),
+    "archiv-hole": (archiv_hole, ["pfade…"], None),
+    "aus-papierkorb": (aus_papierkorb, ["pfade…"], None),
 }
 
 
@@ -1739,14 +2076,14 @@ def aus_argumenten(felder, args):
             rest = rest[len(rest) - danach :]
         elif rest:
             w = rest.pop(0)
-            a[f] = w if f in ("name", "text", "geraet") else absolut(w)
+            a[f] = w if f in ("name", "text", "geraet", "typ", "id") else absolut(w)
     if rest:
         raise Fehler("Zu viele Argumente.", "Too many arguments.")
     return a
 
 
 def absolut(p):
-    return p if p.startswith(("/", "~", "file://", "papierkorb:")) else os.path.join(os.getcwd(), p)
+    return p if p.startswith(("/", "~", "file://", "papierkorb:", "archiv:")) else os.path.join(os.getcwd(), p)
 
 
 def main():

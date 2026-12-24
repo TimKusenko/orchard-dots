@@ -1,23 +1,26 @@
 import QtQuick
 import QtQuick.Controls
+import Quickshell
 import qs.dienste
 import qs.bausteine
 import qs.apps.gemeinsam
 import "Pfad.js" as Pfad
+import "Farbe.js" as Farbe
 
-// Der Inhalt des Ordners als Symbole oder als Liste. Beide zeigen nur, was sichtbar ist;
+// Der Inhalt des Ordners als Symbole, als Liste oder in Spalten. Alle zeigen nur, was sichtbar ist;
 // 10.000 Einträge kosten deshalb nicht mehr als 50.
 FocusScope {
     id: wurzel
 
     required property var ordner
     property var geschnitten: ({})
-    readonly property bool symbole: Einstellungen.wert("dateien.ansicht", "symbole") === "symbole"
+    readonly property bool symbole: ordner.ansicht === "symbole"
+    readonly property bool inSpalten: ordner.ansicht === "spalten" && !ordner.sucht && !ordner.papierkorb && !ordner.archiv
     readonly property int groesse: Math.max(48, Math.min(192, Einstellungen.wert("dateien.symbolGroesse", 80)))
     readonly property bool bilder: Einstellungen.wert("dateien.vorschaubilder", true)
     readonly property var liste: ordner.liste
     readonly property int spalten: symbole ? Math.max(1, Math.floor((width - 24) / (groesse + 52))) : 1
-    readonly property var sicht: symbole ? gitter : zeilen
+    readonly property var sicht: symbole ? gitter : inSpalten ? spaltenAnsicht.aktuell : zeilen
     signal oeffne(var eintrag)
     signal menue(real x, real y, bool aufEintrag)
     signal abgelegt(var daten, string ziel, real x, real y)
@@ -35,6 +38,14 @@ FocusScope {
     function taste(e) {
         const o = ordner, n = liste.length, umschalt = !!(e.modifiers & Qt.ShiftModifier);
         const seite = Math.max(1, Math.floor(sicht.height / (symbole ? gitter.cellHeight : 34)) - 1) * spalten;
+        if (inSpalten && e.key === Qt.Key_Left && !(e.modifiers & Qt.AltModifier)) {
+            o.hoch();
+            return true;
+        }
+        if (inSpalten && e.key === Qt.Key_Right && o.gewaehlt.length === 1 && o.gewaehlt[0].art === "ordner") {
+            o.gehe(o.ganz(o.gewaehlt[0]));
+            return true;
+        }
         const um = {
             [Qt.Key_Down]: spalten,
             [Qt.Key_Up]: -spalten,
@@ -116,7 +127,7 @@ FocusScope {
         }
         DragHandler {
             target: null
-            enabled: !wurzel.ordner.papierkorb
+            enabled: !wurzel.ordner.papierkorb && !wurzel.ordner.archiv
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onActiveChanged: if (active) {
@@ -127,7 +138,7 @@ FocusScope {
         DropArea {
             id: ablage
             anchors.fill: parent
-            enabled: eintrag.e.art === "ordner" && !wurzel.ordner.papierkorb
+            enabled: eintrag.e.art === "ordner" && !wurzel.ordner.papierkorb && !wurzel.ordner.archiv
             keys: ["text/uri-list"]
             onDropped: d => wurzel.nimm(d, eintrag.ganz, eintrag)
         }
@@ -237,25 +248,12 @@ FocusScope {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: wurzel.groesse + 20
                 height: wurzel.groesse
-                // Ordner: Lasche und Körper, gezeichnet statt als Schriftzeichen (das hat groß feine Nähte).
-                Item {
+                Ordnerbild {
                     visible: kachel.e.art === "ordner"
                     anchors.centerIn: parent
-                    width: wurzel.groesse * 0.82
-                    height: width * 0.78
-                    Rectangle {
-                        width: parent.width * 0.46
-                        height: parent.height * 0.4
-                        radius: parent.width * 0.08
-                        color: Qt.darker(Optik.akzent, 1.22)
-                    }
-                    Rectangle {
-                        y: parent.height * 0.13
-                        width: parent.width
-                        height: parent.height * 0.87
-                        radius: parent.width * 0.09
-                        color: Optik.akzent
-                    }
+                    groesse: wurzel.groesse
+                    farbe: Farbe.farbe(kachel.e.farbe ?? "", Optik.akzent, Optik.dunkel)
+                    symbol: kachel.e.symbol ?? ""
                 }
                 Symbol {
                     anchors.centerIn: parent
@@ -363,7 +361,7 @@ FocusScope {
         })
     Row {
         id: koepfe
-        visible: !wurzel.symbole
+        visible: !wurzel.symbole && !wurzel.inSpalten
         x: 12 + 34 + 8
         spacing: 12
         Kopf {
@@ -391,7 +389,7 @@ FocusScope {
     }
     ListView {
         id: zeilen
-        visible: !wurzel.symbole
+        visible: !wurzel.symbole && !wurzel.inSpalten
         anchors {
             fill: parent
             leftMargin: 12
@@ -401,7 +399,7 @@ FocusScope {
         boundsBehavior: Flickable.StopAtBounds
         acceptedButtons: Qt.NoButton
         reuseItems: true
-        model: wurzel.symbole ? 0 : wurzel.liste.length
+        model: wurzel.symbole || wurzel.inSpalten ? 0 : wurzel.liste.length
         ScrollBar.vertical: Balken {}
         delegate: Eintrag {
             id: zeile
@@ -423,10 +421,10 @@ FocusScope {
                 Symbol {
                     anchors.centerIn: parent
                     visible: mini.status !== Image.Ready
-                    name: Pfad.symbol(zeile.e.art)
+                    name: zeile.e.art === "ordner" && zeile.e.symbol ? zeile.e.symbol : Pfad.symbol(zeile.e.art)
                     voll: zeile.e.art === "ordner"
                     groesse: 20
-                    color: zeile.e.art === "ordner" ? Optik.akzent : Optik.leise
+                    color: zeile.e.art === "ordner" ? Farbe.farbe(zeile.e.farbe ?? "", Optik.akzent, Optik.dunkel) : Optik.leise
                 }
                 Image {
                     id: mini
@@ -492,10 +490,249 @@ FocusScope {
         }
     }
 
+    // Spalten: links die übergeordneten Ordner, dann dieser Ordner, rechts eine Vorschau der Auswahl.
+    component SpaltenZeile: Rectangle {
+        id: sz
+        required property var e
+        property bool an: false
+        property bool dran: false
+        property bool ueber: false
+        signal geklickt
+        signal doppelt
+        height: 30
+        radius: 8
+        color: an ? Qt.alpha(Optik.akzent, dran ? 0.32 : 0.16) : szMaus.containsMouse || ueber ? Optik.erhoben : "transparent"
+        Symbol {
+            id: szBild
+            x: 8
+            anchors.verticalCenter: parent.verticalCenter
+            name: sz.e.art === "ordner" && sz.e.symbol ? sz.e.symbol : Pfad.symbol(sz.e.art)
+            voll: sz.e.art === "ordner"
+            groesse: 18
+            color: sz.e.art === "ordner" ? Farbe.farbe(sz.e.farbe ?? "", Optik.akzent, Optik.dunkel) : Optik.leise
+        }
+        Schrift {
+            anchors {
+                left: szBild.right
+                right: pfeil.left
+                leftMargin: 8
+                rightMargin: 4
+                verticalCenter: parent.verticalCenter
+            }
+            text: Pfad.zeige(sz.e.name)
+            elide: Text.ElideMiddle
+        }
+        Symbol {
+            id: pfeil
+            anchors.right: parent.right
+            anchors.rightMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            visible: sz.e.art === "ordner"
+            name: "chevron_right"
+            groesse: 16
+            color: Optik.leise
+        }
+        MouseArea {
+            id: szMaus
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: sz.geklickt()
+            onDoubleClicked: sz.doppelt()
+        }
+    }
+    // Eine fremde Spalte liest ihren Ordner selbst (nur lesen, ohne Auswahl).
+    component SpalteFremd: Item {
+        id: sf
+        property string pfad: ""
+        property string markiert: ""
+        property var eintraege: []
+        property var _neu: []
+        onPfadChanged: {
+            eintraege = [];
+            if (pfad !== "")
+                sfRuf.rufe(["orchard-dateien", "liste", "-"], Pfad.json({ pfad: pfad, versteckt: wurzel.ordner.zeigeVersteckte }));
+        }
+        Ruf {
+            id: sfRuf
+            onZeile: o => {
+                if (o.eintraege)
+                    sf._neu = sf._neu.concat(o.eintraege);
+            }
+            onFertig: {
+                sf.eintraege = sf._neu;
+                sf._neu = [];
+            }
+        }
+        ListView {
+            id: sfListe
+            anchors.fill: parent
+            anchors.margins: 6
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            spacing: 1
+            model: sf.eintraege
+            ScrollBar.vertical: Balken {}
+            delegate: SpaltenZeile {
+                required property var modelData
+                width: ListView.view.width - 4
+                e: modelData
+                an: modelData.name === sf.markiert
+                onGeklickt: wurzel.ordner.gehe(modelData.art === "ordner" ? Pfad.kind(sf.pfad, modelData.name) : sf.pfad, modelData.art === "ordner" ? "" : modelData.name)
+                onDoppelt: if (modelData.art !== "ordner")
+                    wurzel.oeffne(Object.assign({}, modelData, { pfad: Pfad.kind(sf.pfad, modelData.name) }))
+            }
+            onCountChanged: {
+                const i = sf.eintraege.findIndex(x => x.name === sf.markiert);
+                if (i >= 0)
+                    positionViewAtIndex(i, ListView.Contain);
+            }
+        }
+    }
+    Item {
+        id: spaltenAnsicht
+        property alias aktuell: aktuellListe
+        visible: wurzel.inSpalten
+        anchors.fill: parent
+        anchors.leftMargin: 12
+        readonly property int breite: 240
+        readonly property var kette: {
+            const p = wurzel.ordner.pfad, heim = wurzel.heim;
+            const basis = heim !== "" && Pfad.in_(p, heim) ? heim : "/";
+            const l = [];
+            let x = p;
+            while (x !== basis && x !== "/" && x.length > basis.length) {
+                x = Pfad.eltern(x);
+                l.unshift(x);
+            }
+            const platz = Math.max(0, Math.floor((width - 2 * breite) / breite) - 0);
+            return l.slice(Math.max(0, l.length - Math.min(platz, 3)));
+        }
+        Row {
+            anchors.fill: parent
+            Repeater {
+                model: wurzel.inSpalten ? spaltenAnsicht.kette : []
+                Row {
+                    id: vorfahr
+                    required property string modelData
+                    required property int index
+                    height: spaltenAnsicht.height
+                    SpalteFremd {
+                        width: spaltenAnsicht.breite
+                        height: parent.height
+                        pfad: vorfahr.modelData
+                        markiert: Pfad.name(vorfahr.index + 1 < spaltenAnsicht.kette.length ? spaltenAnsicht.kette[vorfahr.index + 1] : wurzel.ordner.pfad)
+                    }
+                    Rectangle {
+                        width: 1
+                        height: parent.height
+                        color: Optik.linie
+                    }
+                }
+            }
+            ListView {
+                id: aktuellListe
+                width: spaltenAnsicht.breite
+                height: parent.height
+                topMargin: 6
+                bottomMargin: 6
+                leftMargin: 6
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                acceptedButtons: Qt.NoButton
+                spacing: 1
+                model: wurzel.inSpalten ? wurzel.liste.length : 0
+                ScrollBar.vertical: Balken {}
+                delegate: Eintrag {
+                    id: spz
+                    width: ListView.view.width - 10
+                    height: 30
+                    SpaltenZeile {
+                        anchors.fill: parent
+                        e: spz.e
+                        an: spz.gewaehlt
+                        dran: true
+                        ueber: spz.beruehrt
+                        border.width: spz.ziel || spz.dran ? 2 : 0
+                        border.color: Optik.akzent
+                        opacity: 1
+                        enabled: false // Maus geht an den Eintrag (Auswahl, Ziehen, Menü)
+                    }
+                }
+            }
+            Rectangle {
+                width: 1
+                height: parent.height
+                color: Optik.linie
+            }
+            // Vorschau: Inhalt eines gewählten Ordners oder Angaben zur Datei
+            Item {
+                id: vorschauSpalte
+                readonly property var e: wurzel.ordner.gewaehlt.length === 1 ? wurzel.ordner.gewaehlt[0] : null
+                readonly property string ganz: e ? wurzel.ordner.ganz(e) : ""
+                width: Math.max(spaltenAnsicht.breite, spaltenAnsicht.width - x)
+                height: parent.height
+                SpalteFremd {
+                    anchors.fill: parent
+                    visible: vorschauSpalte.e?.art === "ordner"
+                    pfad: visible ? vorschauSpalte.ganz : ""
+                }
+                Column {
+                    visible: vorschauSpalte.e !== null && vorschauSpalte.e.art !== "ordner"
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 40, 320)
+                    spacing: 8
+                    Item {
+                        width: parent.width
+                        height: 150
+                        Symbol {
+                            anchors.centerIn: parent
+                            visible: vorschauBild.status !== Image.Ready
+                            name: Pfad.symbol(vorschauSpalte.e?.art ?? "")
+                            groesse: 96
+                            color: Optik.leise
+                        }
+                        Image {
+                            id: vorschauBild
+                            anchors.fill: parent
+                            source: vorschauSpalte.e?.art === "bild" && !wurzel.ordner.netz && (vorschauSpalte.e?.groesse ?? 0) < 40e6 ? Pfad.url(vorschauSpalte.ganz) : ""
+                            sourceSize: Qt.size(480, 300)
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            cache: false
+                            autoTransform: true
+                        }
+                    }
+                    Schrift {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: Pfad.zeige(vorschauSpalte.e?.name ?? "")
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                        maximumLineCount: 3
+                    }
+                    Schrift {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        leise: true
+                        groesse: Optik.klein
+                        text: vorschauSpalte.e ? [wurzel.arten[vorschauSpalte.e.art] ?? "", Pfad.groesse(vorschauSpalte.e.groesse, Sprache.gebiet), vorschauSpalte.e.zeit ? new Date(vorschauSpalte.e.zeit * 1000).toLocaleString(Sprache.gebiet, Locale.ShortFormat) : ""].filter(t => t !== "").join("  ·  ") : ""
+                    }
+                    Knopf {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        symbol: "open_in_new"
+                        text: Sprache.t("Öffnen", "Open")
+                        onGedrueckt: wurzel.oeffne(vorschauSpalte.e)
+                    }
+                }
+            }
+        }
+    }
+    readonly property string heim: Quickshell.env("HOME") || ""
+
     // Leerzustand wie in allen Programmen: Symbol, Titel, ein Satz, bei Fehlern ein Knopf.
     Leer {
         anchors.centerIn: parent
-        visible: wurzel.liste.length === 0 && (!wurzel.ordner.laedt || warte.lang)
+        visible: wurzel.liste.length === 0 && !wurzel.inSpalten && (!wurzel.ordner.laedt || warte.lang)
         readonly property var o: wurzel.ordner
         warnt: o.fehler !== ""
         symbol: o.laedt ? "hourglass_empty" : o.fehler !== "" ? "folder_off" : o.papierkorb ? "delete" : o.filter !== "" ? "search_off" : "folder_open"

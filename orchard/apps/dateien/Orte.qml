@@ -37,15 +37,15 @@ Item {
             for (const o of orte)
                 l.push(o);
         };
-        dazu("", (abschnitte.persoenlich ?? []).map(o => ({ art: "ordner", symbol: o.symbol, name: Sprache.t(o.de, o.en), pfad: o.pfad })));
-        dazu("", [{ art: "papierkorb", symbol: "delete", name: Sprache.t("Papierkorb", "Trash"), pfad: "papierkorb:" }]);
-        dazu(Sprache.t("Lesezeichen", "Bookmarks"), (abschnitte.lesezeichen ?? []).map(o => ({ art: "lesezeichen", symbol: "bookmark", name: Pfad.zeige(o.name), pfad: o.pfad })));
-        dazu(Sprache.t("Geräte", "Devices"), (abschnitte.geraete ?? []).map(o => ({ art: "geraet", symbol: o.wechsel ? "usb" : "hard_drive", name: Pfad.zeige(o.name) || Pfad.groesse(o.groesse, Sprache.gebiet), pfad: o.pfad, geraet: o.geraet })));
+        // Wie gewohnt: Favoriten (eigene Ordner und selbst gemerkte), Laufwerke, Netzwerk, zuletzt der Papierkorb.
+        dazu(Sprache.t("Favoriten", "Favourites"), (abschnitte.persoenlich ?? []).map(o => ({ art: "ordner", symbol: o.symbol, name: Sprache.t(o.de, o.en), pfad: o.pfad })).concat((abschnitte.lesezeichen ?? []).map(o => ({ art: "lesezeichen", symbol: "folder_special", name: Pfad.zeige(o.name), pfad: o.pfad }))));
+        dazu(Sprache.t("Laufwerke", "Drives"), [{ art: "ordner", symbol: "computer", name: Sprache.t("Dieser Computer", "This computer"), pfad: "/" }].concat((abschnitte.geraete ?? []).map(o => ({ art: "geraet", symbol: o.wechsel ? "usb" : "hard_drive", name: Pfad.zeige(o.name) || Pfad.groesse(o.groesse, Sprache.gebiet), pfad: o.pfad, geraet: o.geraet }))));
         dazu(Sprache.t("Netzwerk", "Network"), (abschnitte.netz ?? []).map(o => ({ art: "netz", symbol: "lan", name: Pfad.zeige(o.name), pfad: o.pfad })));
+        dazu(" ", [{ art: "papierkorb", symbol: "delete", name: Sprache.t("Papierkorb", "Trash"), pfad: "papierkorb:" }]);
         return l;
     }
     // Die tiefste passende Zeile leuchtet; der persönliche Ordner nur, wenn er selbst offen ist.
-    readonly property string hier: zeilen.reduce((b, z) => z.pfad && (z.pfad === pfad || z.symbol !== "home" && Pfad.in_(pfad, z.pfad)) && z.pfad.length > b.length ? z.pfad : b, "")
+    readonly property string hier: zeilen.reduce((b, z) => z.pfad && (z.pfad === pfad || z.symbol !== "home" && z.pfad !== "/" && Pfad.in_(pfad, z.pfad)) && z.pfad.length > b.length ? z.pfad : b, "")
 
     property double _gelesen: 0
     function lies() {
@@ -131,7 +131,7 @@ Item {
             readonly property bool istKopf: modelData.kopf !== undefined
             readonly property bool eingehaengt: modelData.art === "geraet" && modelData.pfad !== ""
             width: ListView.view.width
-            height: istKopf ? 34 : 36
+            height: istKopf ? (modelData.kopf.trim() === "" ? 12 : 34) : 36
             Schrift {
                 visible: zeile.istKopf
                 x: 12
