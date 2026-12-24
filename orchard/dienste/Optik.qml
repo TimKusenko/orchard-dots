@@ -2,6 +2,8 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
+import "tageszeit.js" as Tageszeit
 
 // Farben, Schrift und Optik-Stufe.
 Singleton {
@@ -13,7 +15,35 @@ Singleton {
         return stufen.indexOf(s) >= 0 ? s : "weich";
     }
     readonly property bool glas: stufe === "glas" || stufe === "glasplus"
-    readonly property bool dunkel: Einstellungen.wert("optik.modus", "dunkel") !== "hell"
+    // optik.modus: hell, dunkel oder automatisch (nach Sonnenauf-/untergang am Wetter-Ort, sonst 7–19 Uhr).
+    readonly property string modus: Einstellungen.wert("optik.modus", "dunkel")
+    readonly property bool automatisch: modus === "automatisch"
+    readonly property bool dunkel: automatisch ? Tageszeit.dunkel(_jetzt, Tageszeit.sonne(_wetter, _jetzt.getTime())) : modus !== "hell"
+    property date _jetzt: new Date()
+    property var _wetter: null
+    // Jede Minute nachsehen, nur im Modus automatisch.
+    Timer {
+        interval: 60000
+        running: wurzel.automatisch
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: wurzel._jetzt = new Date()
+    }
+    // Die Sonnenzeiten schreibt der Wetterdienst der Shell; hier nur lesen, damit Programme ihn nicht mitladen.
+    FileView {
+        path: wurzel.automatisch ? Einstellungen.zustandOrdner + "/wetter.json" : ""
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                wurzel._wetter = JSON.parse(text());
+            } catch (e) {
+                wurzel._wetter = null;
+            }
+        }
+        onLoadFailed: wurzel._wetter = null
+    }
 
     // Deckkraft der Flächen: ohne Weichzeichnen muss mehr Farbe decken, damit Text lesbar bleibt.
     // Dunkle Flächen auf hellem Bild (und umgekehrt) brauchen mehr. „Durchsichtigkeit" verschiebt das.

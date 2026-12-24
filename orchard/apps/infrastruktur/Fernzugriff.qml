@@ -151,7 +151,7 @@ Item {
                         Schrift {
                             Layout.fillWidth: true
                             text: zeile.verdeckt ? "••••-••••-••••-••••" : zeile.modelData[1]
-                            font.family: "JetBrainsMono Nerd Font"
+                            font.family: Optik.schriftFest
                             groesse: Optik.gross + 2
                         }
                         Knopf {
@@ -173,7 +173,7 @@ Item {
                 Schrift {
                     Layout.fillWidth: true
                     text: (wurzel.stand.fingerabdruck ?? "").toUpperCase().replace(/(..)(?=.)/g, "$1:")
-                    font.family: "JetBrainsMono Nerd Font"
+                    font.family: Optik.schriftFest
                     groesse: Optik.klein
                     wrapMode: Text.WrapAnywhere
                     elide: Text.ElideNone

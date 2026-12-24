@@ -62,6 +62,8 @@ assert_file orchard/module/einstellungen/SymbolThema.qml
 # Das Thema kommt beim Start aus orchard-symbole (QS_ICON_THEME); ein fest eingetragenes Pragma würde es übergehen.
 assert_eq "shell.qml ohne festes Symbol-Thema" "0" "$(grep -c 'pragma IconTheme' orchard/shell.qml)"
 assert_eq "orchard-start setzt QS_ICON_THEME" "1" "$(grep -c 'orchard-symbole aktuell' bin/orchard-start)"
+assert_eq "Programme ohne festes Symbol-Thema" "" "$(grep -l 'pragma IconTheme' orchard/*.qml || true)"
+assert_eq "orchard-app setzt QS_ICON_THEME" "1" "$(grep -c 'orchard-symbole aktuell' bin/orchard-app)"
 assert_eq "kein festes Papirus mehr in gsettings" "0" "$(grep -c '"icon-theme"' orchard/dienste/Hypr.qml)"
 
 # --- orchard-symbole mit erfundenen Themen ---

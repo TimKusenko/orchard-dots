@@ -114,7 +114,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 8
         Repeater {
-            model: [["hell", "light_mode", Sprache.t("Hell", "Light")], ["dunkel", "dark_mode", Sprache.t("Dunkel", "Dark")]]
+            model: [["hell", "light_mode", Sprache.t("Hell", "Light")], ["dunkel", "dark_mode", Sprache.t("Dunkel", "Dark")], ["automatisch", "brightness_6", Sprache.t("Auto", "Auto")]]
             Knopf {
                 required property var modelData
                 Layout.fillWidth: true
@@ -123,7 +123,7 @@ ColumnLayout {
                 radius: 21
                 symbol: modelData[1]
                 text: modelData[2]
-                aktiv: Optik.dunkel === (modelData[0] === "dunkel")
+                aktiv: Optik.automatisch ? modelData[0] === "automatisch" : Optik.dunkel === (modelData[0] === "dunkel")
                 onGedrueckt: Einstellungen.setze("optik.modus", modelData[0])
             }
         }

@@ -29,7 +29,7 @@ Item {
 
     readonly property var stil: ({
             akzent: String(Optik.akzent),
-            mono: "JetBrainsMono Nerd Font",
+            mono: Optik.schriftFest,
             grund: Optik.dunkel ? "#2b2d33" : "#e3e4e9"
         })
     readonly property var bloecke: rolle === "assistent" ? Markdown.bloecke(text, stil) : []

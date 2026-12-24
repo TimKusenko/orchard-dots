@@ -20,6 +20,7 @@ Singleton {
             ["blur_groesse", 3 + Math.round(Math.max(0, Math.min(100, Einstellungen.wert("optik.unschaerfe", 55))) / 12)],
             ["animationen", Bewegung.an],
             ["tempo", Math.max(0.25, Bewegung.tempo)],
+            ["stil", JSON.stringify(Bewegung.stil)],
             ["skalierung", JSON.stringify(/^(auto|[0-9.]+)$/.test(f("skalierung", "auto")) ? f("skalierung", "auto") : "auto")],
             ["abstand_aussen", Math.round(f("abstand", 10))],
             ["abstand_innen", Math.round(f("abstand", 10) / 2)],

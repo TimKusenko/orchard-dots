@@ -68,7 +68,7 @@ Item {
                 textFormat: TextEdit.PlainText
                 wrapMode: wurzel.mehrzeilig ? TextEdit.Wrap : TextEdit.NoWrap
                 horizontalAlignment: wurzel.rechts ? TextEdit.AlignRight : TextEdit.AlignLeft
-                font.family: wurzel.befehl ? "JetBrainsMono Nerd Font" : Optik.schrift
+                font.family: wurzel.befehl ? Optik.schriftFest : Optik.schrift
                 font.pixelSize: wurzel.befehl ? Optik.gross - 1 : Optik.gross
                 Accessible.name: wurzel.titel || wurzel.hinweis
                 onCursorRectangleChanged: if (!wurzel.mehrzeilig) {

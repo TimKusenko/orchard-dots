@@ -7,7 +7,8 @@ import qs.module.karten
 import "einrasten.js" as Einrasten
 
 // Karten auf dem Schreibtisch, unter den Fenstern. Unter der Maus erscheint ein Griff zum Verschieben;
-// ziehen geht auch an der Karte selbst. Rechtsklick oder das Kreuz entfernt sie.
+// ziehen geht auch an der Karte selbst. Das Kreuz entfernt sie; Rechtsklick hält den Griff und zeigt die Größe.
+// Größe je Karte (klein, mittel, groß) gilt nur hier, die Bildschirmränder bleiben gleich.
 PanelWindow {
     id: fenster
 
@@ -49,8 +50,12 @@ PanelWindow {
         }
     }
 
+    readonly property var faktoren: ({ klein: 0.8, mittel: 1, gross: 1.25 })
     function lege(id, x, y) {
-        Einstellungen.setze("widgets.liste", liste.map(w => w.id === id ? { id: id, x: x, y: y } : w));
+        Einstellungen.setze("widgets.liste", liste.map(w => w.id === id ? Object.assign({}, w, { x: x, y: y }) : w));
+    }
+    function groesse(id, g) {
+        Einstellungen.setze("widgets.liste", liste.map(w => w.id === id ? Object.assign({}, w, { groesse: g }) : w));
     }
 
     Repeater {
@@ -66,8 +71,11 @@ PanelWindow {
             readonly property real frei: Math.max(1, fenster.width - width - 20)
             readonly property real freiH: Math.max(1, fenster.height - height - fenster.oben - 10)
             readonly property bool eigeneUhr: modelData.id === "uhr" && fenster.uhrStil !== "karte"
-            width: eigeneUhr ? (fenster.uhrStil === "gross" ? 400 : 210) : Karten.breite
-            height: eigeneUhr ? (fenster.uhrStil === "gross" ? 176 : 210) : Karten.hoehe(modelData.id)
+            readonly property real faktor: fenster.faktoren[modelData.groesse] ?? 1
+            readonly property real grundB: eigeneUhr ? (fenster.uhrStil === "gross" ? 400 : 210) : Karten.breite
+            readonly property real grundH: eigeneUhr ? (fenster.uhrStil === "gross" ? 176 : 210) : Karten.hoehe(modelData.id)
+            width: Math.round(grundB * faktor)
+            height: Math.round(grundH * faktor)
             z: ziehen.active || griffZug.active ? 1 : 0
             x: 10 + Math.max(0, Math.min(1, modelData.x)) * frei
             y: fenster.oben + Math.max(0, Math.min(1, modelData.y)) * freiH
@@ -85,8 +93,12 @@ PanelWindow {
                 schirmB: fenster.width
                 schirmH: fenster.height
             }
+            // Die Karte selbst bleibt in ihrer Grundgröße und wird nur vergrößert oder verkleinert gezeichnet.
             Loader {
-                anchors.fill: parent
+                width: teil.grundB
+                height: teil.grundH
+                scale: teil.faktor
+                transformOrigin: Item.TopLeft
                 source: !teil.eigeneUhr ? Karten.quelle(teil.modelData.id) : Qt.resolvedUrl(fenster.uhrStil === "gross" ? "UhrGross.qml" : "UhrAnalog.qml")
             }
             function legeAb() {
@@ -179,6 +191,62 @@ PanelWindow {
                         Accessible.role: Accessible.Button
                         Accessible.name: Sprache.t("Entfernen", "Remove")
                         onClicked: Einstellungen.setze("widgets.liste", fenster.liste.filter(w => w.id !== teil.modelData.id))
+                    }
+                }
+            }
+            // Rechtsklick: Größe wählen, ohne in die Einstellungen zu gehen.
+            Rectangle {
+                id: wahl
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 19
+                width: knoepfe.width + 6
+                height: 28
+                radius: 14
+                color: leiste.color
+                border.width: 1
+                border.color: Optik.linie
+                opacity: leiste.fest ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Bewegung.effekt
+                    }
+                }
+                Row {
+                    id: knoepfe
+                    x: 3
+                    y: 3
+                    spacing: 2
+                    Repeater {
+                        model: [["klein", "Klein", "Small"], ["mittel", "Mittel", "Medium"], ["gross", "Groß", "Large"]]
+                        Rectangle {
+                            id: gKnopf
+                            required property var modelData
+                            readonly property bool an: (teil.modelData.groesse ?? "mittel") === modelData[0]
+                            width: 52
+                            height: 22
+                            radius: 11
+                            color: an ? Optik.akzent : gMaus.containsMouse ? Optik.beruehrt : "transparent"
+                            Schrift {
+                                anchors.centerIn: parent
+                                groesse: Optik.klein
+                                text: Sprache.t(gKnopf.modelData[1], gKnopf.modelData[2])
+                                color: gKnopf.an ? Optik.aufAkzent : Optik.text
+                                font.weight: gKnopf.an ? Font.DemiBold : Font.Normal
+                            }
+                            MouseArea {
+                                id: gMaus
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.name: Sprache.t(gKnopf.modelData[1], gKnopf.modelData[2])
+                                onClicked: {
+                                    fenster.groesse(teil.modelData.id, gKnopf.modelData[0]);
+                                    leiste.fest = false;
+                                }
+                            }
+                        }
                     }
                 }
             }

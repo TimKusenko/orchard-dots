@@ -20,6 +20,12 @@ for w in uhr wetter kalender musik system; do
   assert_eq "Karte $w im Katalog" "ja" "$(grep -q "id: \"$w\"" "$K/Karten.qml" && echo ja || echo nein)"
 done
 assert_eq "Einrasten in den Einstellungen" "ja" "$(grep -q '"widgets.einrasten"' "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
+# Größe je Widget: klein/mittel/groß, Verschieben behält sie, Wahl in Einstellungen und per Rechtsklick.
+W="$O/module/widgets/Widgets.qml"
+assert_eq "Größen-Faktoren" "ja" "$(grep -q 'faktoren: ({ klein: 0.8, mittel: 1, gross: 1.25 })' "$W" && echo ja || echo nein)"
+assert_eq "Verschieben behält die Größe" "ja" "$(grep -q 'Object.assign({}, w, { x: x, y: y })' "$W" && echo ja || echo nein)"
+assert_eq "Größenwahl per Rechtsklick" "ja" "$(grep -q 'fenster.groesse(teil.modelData.id' "$W" && echo ja || echo nein)"
+assert_eq "Größe in den Einstellungen" "ja" "$(grep -q 'datei: "WidgetGroessen"' "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
 # Alle Reiter gleich hoch, Reiter heißt Übersicht.
 assert_eq "feste Höhe der Übersicht" "ja" "$(grep -q 'readonly property int inhaltHoehe: 500' "$U/Uebersicht.qml" && echo ja || echo nein)"
 assert_eq "kein Reiter mit dem Namen Dashboard" "" "$(grep -n 'Sprache.t("Dashboard"' "$U"/*.qml || true)"

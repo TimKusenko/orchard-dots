@@ -29,5 +29,12 @@ hl = {
     exec_cmd = function(c) print("exec " .. c) end,
     dsp = kette("dsp"),
 }
-for _, n in ipairs({ "env", "monitor", "curve", "animation", "gesture", "layer_rule", "window_rule" }) do hl[n] = function() end end
+for _, n in ipairs({ "env", "monitor", "gesture", "layer_rule", "window_rule" }) do hl[n] = function() end end
+hl.curve = function(name, t)
+    local p = t.points
+    print("curve " .. name .. " " .. p[1][1] .. "," .. p[1][2] .. "," .. p[2][1] .. "," .. p[2][2])
+end
+hl.animation = function(t)
+    print("anim " .. t.leaf .. " " .. tostring(t.bezier) .. " " .. tostring(t.style) .. " " .. string.format("%.2f", t.speed or 0))
+end
 dofile(datei)
