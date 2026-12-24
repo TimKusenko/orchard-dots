@@ -268,7 +268,7 @@ class Abgleich(unittest.TestCase):
         self.assertEqual(f, [])
 
     def test_nur_titel_unscharf_und_nummern(self):
-        g, f = self.m.abgleichen(["1. morgenlicht", "/home/x/Musik/04 - Ueber den Wolken.mp3", "# Kommentar", "", "Gibt es nicht – Niemand"], self.titel)
+        g, f = self.m.abgleichen(["1. morgenlicht", "/srv/musik/04 - Ueber den Wolken.mp3", "# Kommentar", "", "Gibt es nicht – Niemand"], self.titel)
         self.assertEqual([i for _, i in g], ["1", "4"])
         self.assertEqual(f, ["Gibt es nicht – Niemand"])
 
