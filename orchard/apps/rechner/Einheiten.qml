@@ -10,7 +10,13 @@ Item {
     id: wurzel
 
     property bool aktiv: false
-    readonly property var namen: [["Länge", "Length", "straighten"], ["Gewicht", "Weight", "scale"], ["Volumen", "Volume", "water_drop"], ["Fläche", "Area", "crop_square"], ["Tempo", "Speed", "speed"], ["Daten", "Data", "database"], ["Zeit", "Time", "schedule"], ["Energie", "Energy", "bolt"], ["Leistung", "Power", "electric_bolt"], ["Druck", "Pressure", "compress"], ["Winkel", "Angle", "architecture"], ["Temperatur", "Temperature", "thermostat"]]
+    property int kopiert: -1
+    Timer {
+        id: kopiertWeg
+        interval: 1400
+        onTriggered: wurzel.kopiert = -1
+    }
+    readonly property var namen: [["Länge", "Length", "straighten"], ["Gewicht", "Weight", "scale"], ["Volumen", "Volume", "water_drop"], ["Fläche", "Area", "crop_square"], ["Tempo", "Speed", "speed"], ["Daten", "Data", "database"], ["Zeit", "Time", "schedule"], ["Energie", "Energy", "bolt"], ["Leistung", "Power", "electric_meter"], ["Druck", "Pressure", "compress"], ["Winkel", "Angle", "architecture"], ["Temperatur", "Temperature", "thermostat"]]
     // Je Art die Einheiten als [Anzeige, Faktor]; Temperatur rechnet anders.
     readonly property var arten: Masse.ARTEN.map(a => a.map(e => [e[0], e[1]])).concat([[["°C", 0], ["°F", 0], ["K", 0]]])
     property int art: Math.max(0, Math.min(arten.length - 1, Einstellungen.wert("rechner.einheitArt", 0)))
@@ -36,31 +42,60 @@ Item {
         return n * einheiten[a][1] / einheiten[b][1];
     }
 
-    // Arten
-    Flow {
+    // Arten: eine Zeile, waagrecht verschiebbar (Rad oder Ziehen) – keine verwaiste zweite Reihe.
+    ListView {
         id: leiste
         width: parent.width
+        height: 36
+        orientation: ListView.Horizontal
         spacing: 6
-            Repeater {
-                model: wurzel.namen
-                Knopf {
-                    required property var modelData
-                    required property int index
-                    height: 36
-                    symbol: modelData[2]
-                    text: Sprache.t(modelData[0], modelData[1])
-                    aktiv: wurzel.art === index
-                    onGedrueckt: {
-                        Einstellungen.setze("rechner.einheitArt", index);
-                        eingabe.feld.forceActiveFocus();
-                    }
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        model: wurzel.namen
+        currentIndex: wurzel.art
+        highlightFollowsCurrentItem: false
+        onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+        delegate: Knopf {
+            required property var modelData
+            required property int index
+            height: 36
+            symbol: modelData[2]
+            text: Sprache.t(modelData[0], modelData[1])
+            aktiv: wurzel.art === index
+            flach: wurzel.art !== index
+            onGedrueckt: {
+                Einstellungen.setze("rechner.einheitArt", index);
+                eingabe.feld.forceActiveFocus();
+            }
+        }
+        // Weicher Rand rechts, solange es weitergeht
+        Rectangle {
+            visible: leiste.contentX + leiste.width < leiste.contentWidth - 2
+            x: leiste.contentX + leiste.width - width
+            z: 2
+            width: 48
+            height: leiste.height
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop {
+                    position: 0
+                    color: Qt.alpha(Rahmen.inhalt, 0)
+                }
+                GradientStop {
+                    position: 1
+                    color: Rahmen.inhalt
                 }
             }
+        }
+        WheelHandler {
+            orientation: Qt.Vertical
+            onWheel: w => leiste.contentX = Math.max(0, Math.min(leiste.contentWidth - leiste.width, leiste.contentX - w.angleDelta.y))
+        }
     }
 
     Karte {
         id: oben
-        y: leiste.height + 12
+        y: leiste.height + 10
         width: parent.width
         height: Math.max(104, wahl.height + 32)
         radius: Optik.kartenRundung + 4
@@ -129,7 +164,8 @@ Item {
                 id: feld
                 required property int modelData
                 readonly property real wert: wurzel.umrechnen(wurzel.zahl, wurzel.von, modelData)
-                readonly property string text: Rechnen.zeige(wert, Sprache.gebiet)
+                readonly property string text: Rechnen.kurz(wert, Sprache.gebiet)
+                readonly property string genau: Rechnen.zeige(wert, Sprache.gebiet)
                 width: gitter.cellWidth
                 height: gitter.cellHeight
                 Rectangle {
@@ -151,14 +187,20 @@ Item {
                     x: 14
                     y: 44
                     width: parent.width - 28
-                    text: Masse.name(wurzel.einheiten[feld.modelData][0], Sprache.deutsch)
-                    leise: true
+                    // Beim Überfahren der genaue Wert, ein Klick kopiert ihn.
+                    text: wurzel.kopiert === feld.modelData ? Sprache.t("Kopiert", "Copied") : maus.containsMouse && feld.genau !== feld.text ? "= " + feld.genau : Masse.name(wurzel.einheiten[feld.modelData][0], Sprache.deutsch)
+                    color: wurzel.kopiert === feld.modelData ? Optik.gut : Optik.leise
                 }
                 MouseArea {
                     id: maus
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: Quickshell.clipboardText = Rechnen.roh(feld.wert, Sprache.deutsch)
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        Quickshell.clipboardText = Rechnen.roh(feld.wert, Sprache.deutsch);
+                        wurzel.kopiert = feld.modelData;
+                        kopiertWeg.restart();
+                    }
                 }
             }
         }

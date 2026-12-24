@@ -13,9 +13,11 @@ ShellRoot {
     AppFenster {
         id: fenster
         titel: Sprache.t("Rechner", "Calculator")
-        implicitWidth: 820
-        implicitHeight: 600
-        minimumSize: Qt.size(380, 520)
+        // Klein und schwebend wie ein Taschenrechner; Wissenschaft und Einheiten brauchen mehr Breite.
+        readonly property string modus: Einstellungen.wert("rechner.modus", "standard")
+        implicitWidth: modus === "wissenschaft" ? 660 : modus === "einheiten" ? 760 : 360
+        implicitHeight: modus === "einheiten" ? 600 : 560
+        minimumSize: Qt.size(320, 480)
         werkzeugleiste: false // der Rechner hat oben seine eigene Umschaltleiste
         Rechner {
             anchors.fill: parent

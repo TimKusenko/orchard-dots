@@ -1,5 +1,6 @@
 .pragma library
 .import "../../module/suche/Treffer.js" as Treffer
+.import "Runden.js" as Runden
 // Wissenschaftlich rechnen auf dem Leser der Suche: Funktionen, Fakultät und Konstanten werden
 // von innen nach außen zu Zahlen, den Rest rechnet Treffer.rechne. Kein eval.
 
@@ -115,6 +116,20 @@ function zeige(v, gebiet) {
         return Number(parseFloat(m)).toLocaleString(gebiet, "f", (String(parseFloat(m)).split(".")[1] || "").length) + " × 10" + hoch;
     }
     return Number(r).toLocaleString(gebiet, "f", Treffer.stellen(r));
+}
+// Für Einheiten: höchstens 4 Nachkommastellen (39,3701), sehr groß oder klein wie zeige().
+function kurz(v, gebiet) {
+    const k = Runden.knapp(v);
+    if (k === null)
+        return "";
+    const a = Math.abs(v);
+    if (a !== 0 && (a >= 1e15 || a < 1e-6)) {
+        const [m, e] = v.toExponential(3).split("e");
+        const k2 = Runden.knapp(Number(m));
+        const hoch = String(Number(e)).replace(/./g, z => "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(z)]);
+        return Number(k2.wert).toLocaleString(gebiet, "f", k2.stellen) + " × 10" + hoch;
+    }
+    return Number(k.wert).toLocaleString(gebiet, "f", k.stellen);
 }
 // Zum Weiterrechnen im Eingabefeld: ohne Tausenderpunkte, mit dem Komma der Sprache.
 function roh(v, deutsch) {
