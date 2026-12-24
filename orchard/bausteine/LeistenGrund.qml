@@ -20,8 +20,7 @@ Item {
         ortY: wurzel.ortY
         schirmB: wurzel.schirmB
         schirmH: wurzel.schirmH
-        bildMass: Optik.bildMass.width > 56 ? Qt.size(56, 32) : Optik.bildMass
-        deckung: Math.max(0.68, Math.min(0.92, Optik.deckung + 0.2)) // leicht durchscheinend
+        deckung: Optik.decke("leiste")
     }
     Rectangle {
         anchors.fill: parent

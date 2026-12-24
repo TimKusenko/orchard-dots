@@ -94,6 +94,7 @@ Column {
             width: 190
             height: 70
             radius: height / 2
+            deckung: Optik.decke("leiste")
             ortX: x
             ortY: y + (probe.bildH - buehne.height) / 2
             schirmB: buehne.width

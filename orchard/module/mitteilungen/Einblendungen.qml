@@ -144,7 +144,7 @@ PanelWindow {
             Flaeche {
                 anchors.fill: parent
                 radius: height / 2
-                deckung: Math.min(0.97, Optik.deckung + 0.1)
+                deckung: Optik.decke("banner")
                 ortX: stapel.x + mehr.x
                 ortY: stapel.y + mehr.y
             }

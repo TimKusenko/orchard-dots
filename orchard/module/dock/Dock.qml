@@ -286,7 +286,7 @@ PanelWindow {
         Flaeche {
             anchors.fill: parent
             radius: height / 2
-            deckung: Math.max(0.55, Optik.deckung)
+            deckung: Optik.decke("dock")
             ortX: schild.x + (fenster.lage === "rechts" ? fenster.modelData.width - fenster.width : 0)
             ortY: schild.y + (fenster.hoch ? Flaechen.obenBelegt : fenster.modelData.height - Flaechen.untenBelegt - fenster.height)
             schirmB: fenster.modelData.width

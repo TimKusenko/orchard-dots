@@ -390,7 +390,7 @@ Item {
         property real rund: height / 2
         anchors.fill: parent
         radius: rund
-        deckung: Math.max(0.35, Optik.deckung)
+        deckung: Optik.decke("sperre")
         ortX: (ort?.x ?? 0) + dx
         ortY: (ort?.y ?? 0) + dy
         schirmB: wurzel.width

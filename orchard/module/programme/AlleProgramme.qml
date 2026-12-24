@@ -168,7 +168,7 @@ Klappe {
             anchors.fill: parent
             radius: Math.min(Optik.rundung, 22)
             // Glas auf Glas: etwas dichter, damit die Kacheln darunter nicht stören.
-            deckung: Math.max(0.82, Optik.deckung)
+            deckung: Optik.decke("liste")
             ortX: (fenster.width - fenster.breite) / 2 + menue.x
             ortY: (fenster.height - fenster.hoehe) / 2 + menue.y
             schirmB: fenster.width

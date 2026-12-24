@@ -58,7 +58,7 @@ PopupWindow {
         Flaeche {
             anchors.fill: parent
             radius: Math.min(Optik.rundung, 24)
-            deckung: Math.max(0.5, Optik.deckung)
+            deckung: Optik.decke("menue")
             ortX: menue.anchor.rect.x + (menue.dock.lage === "rechts" ? menue.dock.modelData.width - menue.dock.width : 0)
             ortY: menue.anchor.rect.y + (menue.dock.hoch ? Flaechen.obenBelegt : menue.dock.modelData.height - Flaechen.untenBelegt - menue.dock.height)
             schirmB: menue.dock.modelData.width

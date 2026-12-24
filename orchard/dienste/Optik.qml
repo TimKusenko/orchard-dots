@@ -24,6 +24,13 @@ Singleton {
     }
     readonly property real klarheit: _teil("durchsichtig", 65)
     readonly property real deckung: stufe === "schlicht" ? 0.97 : Math.max(0.08, Math.min(0.97, 0.96 - 0.86 * klarheit + (stufe === "weich" ? 0.14 : 0) + 0.4 * (gegensatz - 0.4)))
+    // Deckkraft je Flächenart: [Untergrenze, Zuschlag]. Der Regler wirkt überall gleich stark,
+    // die Untergrenze hält nur Text lesbar. Vorschau und System rechnen beide hiermit.
+    readonly property var _arten: ({ panel: [0.08, 0], leiste: [0.4, 0.12], fenster: [0.45, 0.18], dock: [0.3, 0], menue: [0.5, 0.06], liste: [0.6, 0], sperre: [0.3, 0], banner: [0.35, 0.08] })
+    function decke(art) {
+        const a = _arten[art] || _arten.panel;
+        return Math.max(a[0], Math.min(0.97, deckung + a[1]));
+    }
 
     // Glas: alles einzeln einstellbar (Einstellungen → Glas).
     readonly property real brechung: _teil("brechung", 45)
