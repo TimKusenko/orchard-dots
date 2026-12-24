@@ -43,6 +43,7 @@ def lies(pfad):
 
 # ── Attrappen-Server ─────────────────────────────────────────────────────────
 anfragen = []
+abbrueche = []  # Abbruch-Anfragen an den Mac-Server
 fremde = []  # Anfragen, die nur eine Weiterleitung auslösen könnte
 drehbuch = []  # Werkzeugaufrufe, die der Reihe nach verlangt werden
 WARTEN = threading.Event()
@@ -83,6 +84,15 @@ class Server(BaseHTTPRequestHandler):
         if self.path == "/v1/models" and self.headers.get("Authorization") is None and SCHLUESSEL_PFLICHT:
             self.kopf(401, "application/json")
             return self.wfile.write(b"{}")
+        if self.path == "/mac/status":
+            self.kopf(art="application/json")
+            return self.wfile.write(json.dumps({"loaded": ["a-modell"], "state": "bereit", "queue": 2}).encode())
+        if self.path in ("/macalt/status", "/macalt/v1/status"):
+            self.kopf(404, "application/json")
+            return self.wfile.write(b"{}")
+        if self.path == "/macalt/v1/queue":
+            self.kopf(art="application/json")
+            return self.wfile.write(json.dumps({"pending": [1, 2, 3]}).encode())
         if self.path == "/leer/models":
             self.kopf(404, "application/json")
             return self.wfile.write(b"{}")
@@ -91,6 +101,10 @@ class Server(BaseHTTPRequestHandler):
 
     def do_POST(self):
         k = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path.endswith("/chat/completions/cancel"):
+            abbrueche.append((self.path, dict(self.headers), k))
+            self.kopf(art="application/json")
+            return self.wfile.write(b"{}")
         anfragen.append((self.path, dict(self.headers), k))
         m = k["model"]
         if self.path == "/api/pull":
@@ -210,6 +224,15 @@ while True:
 """, 0o755)
 for n in ("systemd-run", "kitty", "gio"):
     datei(BIN + "/" + n, PY + "import json, os, sys\nopen(os.environ['HOME'] + '/%s.log', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n" % n, 0o755)
+datei(BIN + "/qs", PY + "import json, os, sys\nopen(os.environ['HOME'] + '/qs.log', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\nprint('ok')\n", 0o755)
+datei(BIN + "/systemctl", PY + """
+import json, os, sys
+a = sys.argv[1:]; h = os.environ["HOME"]
+open(h + "/systemctl.log", "a").write(json.dumps(a) + "\\n")
+if "is-active" in a: sys.exit(0 if os.path.exists(h + "/tunnel-an") else 3)
+if "enable" in a: open(h + "/tunnel-an", "w").close()
+if "disable" in a and os.path.exists(h + "/tunnel-an"): os.unlink(h + "/tunnel-an")
+""", 0o755)
 datei(BIN + "/journalctl", PY + "import sys\nprint('Zeile', *sys.argv[1:]); print('password=streng123 fertig')\n", 0o755)
 
 UMGEBUNG = {"HOME": HEIM, "PATH": BIN + ":" + os.environ["PATH"], "LANG": "de_DE.UTF-8", "ORCHARD_LANG": "de", "PYTHONDONTWRITEBYTECODE": "1", "XDG_RUNTIME_DIR": TMP + "/run", "SSH_AUTH_SOCK": "/nichts", "XDG_DATA_DIRS": TMP + "/share",
@@ -541,7 +564,7 @@ for art in ("claude", "codex"):
 c = chat(anbieter="claude", modell="", frage="--gefährlich")
 o = json.loads(lies(HEIM + "/claude.log"))
 pruefe("Claude Code streamt", c.text() == "Hallo von Claude" and c.letzte("werkzeug")["name"] == "Read", c.alle)
-pruefe("Claude Code nur lesend", o["argv"][o["argv"].index("--permission-mode") + 1] == "plan" and o["argv"][o["argv"].index("--tools") + 1] == "Read,Grep,Glob" and o["ein"] == "--gefährlich" and "--gefährlich" not in o["argv"], o)
+pruefe("Claude Code nur lesend", o["argv"][o["argv"].index("--permission-mode") + 1] == "plan" and o["argv"][o["argv"].index("--tools") + 1] == "Read,Grep,Glob,WebSearch" and o["ein"] == "--gefährlich" and "--gefährlich" not in o["argv"], o)
 pruefe("Claude Code im Projekt, ohne SSH-Agent", o["cwd"] == FREI and o["agent"] is None, o)
 b = json.loads(lies(HEIM + "/bwrap.log").splitlines()[-1])
 pruefe("abgeschirmt: Home leer, Projekt nur lesbar, .env verdeckt", "--tmpfs %s --" % HEIM in " ".join(b) and "--ro-bind %s %s" % (FREI, FREI) in " ".join(b) and "--ro-bind /dev/null %s/.env" % FREI in " ".join(b), b)
@@ -636,6 +659,112 @@ os.unlink(PROTO)
 os.mkdir(PROTO)
 c = agent(("befehl_ausfuehren", {"befehl": ["touch", beweis + "5"]}), antwort=True) if not drehbuch else None
 pruefe("ohne Protokoll keine Ausführung", not os.path.exists(beweis + "5") and c.code == 1)
+
+os.rmdir(PROTO)  # oben absichtlich unbrauchbar gemacht
+einstellungen(websuche=False)
+chat(anbieter="claude", modell="")
+o = json.loads(lies(HEIM + "/claude.log"))
+pruefe("Websuche abschaltbar", o["argv"][o["argv"].index("--tools") + 1] == "Read,Grep,Glob", o["argv"])
+einstellungen()
+
+# ── Mac (MLX) ────────────────────────────────────────────────────────────────
+mac = {"id": "mac", "name": "Mac", "art": "mac", "adresse": "http://127.0.0.1:%d/mac/v1" % PORT, "lokal": True}
+code, o, _ = ruf("anbieter-setze", ein=dict(mac, angeboten=["b-modell", "a-modell", "a-modell"], modell="a-modell"))
+gespeichert = next(a for a in ruf("anbieter")[1][0]["anbieter"] if a["id"] == "mac")
+pruefe("Mac gespeichert, angebotene Modelle sortiert", code == 0 and gespeichert["angeboten"] == ["a-modell", "b-modell"] and gespeichert["lokal"] is True, gespeichert)
+for name, falsch in {"Modell mit Strich": {"angeboten": ["--x"]}, "keine Liste": {"angeboten": "a"}, "Port zu klein": {"dienst": "mini", "dienstPort": 22}, "Port als Text": {"dienst": "mini", "fernPort": "8080"}, "Alias mit Strich": {"dienst": "-oProxyCommand=x"}}.items():
+    pruefe("Mac abgelehnt: " + name, ruf("anbieter-setze", ein=dict(mac, **falsch))[0] == 1)
+ruf("schluessel", "mac", ein=SCHLUESSEL)
+code, o, _ = ruf("mac", "mac")
+pruefe("Mac-Zustand mit geladenem Modell und Warteschlange", code == 0 and o[0]["mac"]["modelle"] == ["a-modell", "b-modell"] and o[0]["mac"]["geladen"] == ["a-modell"] and o[0]["mac"]["warteschlange"] == 2 and o[0]["mac"]["status"] is True and o[0]["mac"]["zustand"] == "bereit", o)
+pruefe("Status kommt vom Stamm des Servers", anfragen[-1][0] == "/mac/status" and anfragen[-1][1].get("Authorization") == "Bearer " + SCHLUESSEL, anfragen[-1][:2])
+ruf("anbieter-setze", ein=dict(mac, id="macalt", name="Mac alt", adresse="http://127.0.0.1:%d/macalt/v1" % PORT))
+code, o, _ = ruf("mac", "macalt")
+pruefe("Mac ohne Status: Warteschlange aus /v1/queue", code == 0 and o[0]["mac"]["status"] is False and o[0]["mac"]["geladen"] == [] and o[0]["mac"]["warteschlange"] == 3, o)
+pruefe("Zustand nur für den Mac", ruf("mac", "test")[0] == 1)
+c = Chat({"anbieter": "mac", "modell": "langsam"})
+c.bis("text")
+c.sende({"stopp": True})
+c.ende()
+pruefe("Stopp sagt dem Mac Bescheid", c.letzte("fertig") == {"abgebrochen": True} and abbrueche and abbrueche[-1][0] == "/mac/v1/chat/completions/cancel" and abbrueche[-1][2] == {"model": "langsam"} and abbrueche[-1][1].get("Authorization") == "Bearer " + SCHLUESSEL, (c.alle, abbrueche))
+vorher = len(abbrueche)
+c = Chat({"anbieter": "test", "modell": "langsam"})
+c.bis("text")
+c.sende({"stopp": True})
+c.ende()
+pruefe("andere Server bekommen keinen Abbruch", len(abbrueche) == vorher)
+# Tunnel als Dienst: Der Port zeigt hier auf die Attrappe, als stünde der Tunnel.
+tun = dict(mac, id="mactun", name="Mac Tunnel", dienst="mein-mac", dienstPort=PORT, fernPort=8080)
+code, o, _ = ruf("anbieter-setze", ein=tun)
+gespeichert = next(a for a in ruf("anbieter")[1][0]["anbieter"] if a["id"] == "mactun")
+pruefe("Tunnel-Adresse ist das eigene Gerät", gespeichert["adresse"] == "http://127.0.0.1:%d/v1" % PORT and gespeichert["dienst"] == "mein-mac" and gespeichert["tunnelAktiv"] is False, gespeichert)
+code, o, _ = ruf("mac", "mactun")
+pruefe("Tunnel aus: verständlich statt Zeitüberschreitung", code == 1 and "Tunnel" in o[-1]["fehler"], o)
+code, o, _ = ruf("mac-tunnel", "mactun", "an")
+umg = lies(KONFIG + "/ki-tunnel.env")
+pruefe("Tunnel-Dienst eingeschaltet", code == 0 and o[-1] == {"tunnel": True} and umg == "ZIEL=mein-mac\nLOKAL=%d\nFERN=8080\n" % PORT and stat.S_IMODE(os.stat(KONFIG + "/ki-tunnel.env").st_mode) == 0o600 and ["--user", "enable", "orchard-ki-tunnel.service"] in [json.loads(z) for z in lies(HEIM + "/systemctl.log").splitlines()], (o, umg))
+pruefe("Tunnel mit unbekanntem Befehl", ruf("mac-tunnel", "mactun", "rm")[0] == 1)
+pruefe("Tunnel aus", ruf("mac-tunnel", "mactun", "aus")[1][-1] == {"tunnel": False})
+ruf("anbieter-setze", ein=dict(test, id="tail", name="Tail", adresse="http://100.100.1.1:%d/v1" % PORT))
+ruf("schluessel", "tail", ein=SCHLUESSEL)
+t0 = time.time()
+code, o, _ = ruf("modelle", "tail", ORCHARD_TAILSCALE_IF=TMP + "/gibt-es-nicht")
+pruefe("Schlüssel ohne Tailscale nicht an 100.x", code == 1 and "unverschlüsselt" in o[0]["fehler"] and time.time() - t0 < 5, o)
+ruf("anbieter-loesche", "tail")
+ruf("anbieter-loesche", "macalt")
+
+# ── neue Werkzeuge ───────────────────────────────────────────────────────────
+c = agent(("system_zustand", {}))
+pruefe("Systemzustand mit Netz", '"netz"' in c.ergebnis[0], c.ergebnis)
+datei(FREI + "/berichte/bericht.md", "Einleitung\nDer Umsatz stieg deutlich.\npassword=streng123 Umsatz\n")
+c = agent(("dateien_suchen", {"name": "notiz"}), ("dateien_suchen", {"inhalt": "umsatz"}), ("dateien_suchen", {"name": "*.pem"}), ("dateien_suchen", {"name": ".env"}), ("dateien_suchen", {}), ("dateien_suchen", {"name": "x", "ordner": HEIM + "/.ssh"}))
+pruefe("Dateien nach Namen", FREI + "/notiz.txt\t" in c.ergebnis[0] and not c.fragen, c.ergebnis[0])
+pruefe("Dateien nach Inhalt mit Zeile", "bericht.md" in c.ergebnis[1] and "Der Umsatz stieg" in c.ergebnis[1] and "streng123" not in c.ergebnis[1], c.ergebnis[1])
+pruefe("Suche findet nichts Gesperrtes", "Nichts gefunden" in c.ergebnis[2] and "Nichts gefunden" in c.ergebnis[3], c.ergebnis[2:4])
+pruefe("Suche ohne Angabe und in gesperrtem Ordner abgelehnt", "name" in c.ergebnis[4] and "gesperrt" in c.ergebnis[5], c.ergebnis[4:])
+c = agent(("dateien_suchen", {"name": "notiz"}), antwort=False, anbieter="cloud")
+pruefe("Suche an die Cloud nur mit Ja", c.fragen and c.fragen[0]["grund"] == "cloud" and "notiz.txt" not in json.dumps(anfragen[-1][2]), c.fragen)
+STD = {"ORCHARD_STANDARD": os.path.join(ROOT, "orchard/standard.json")}
+
+
+def agent_std(*runden, antwort=None):
+    drehbuch[:] = [list(r) if isinstance(r, list) else [r] for r in runden]
+    c = Chat({"agent": True, "modell": "werkzeug"}, **STD)
+    c.fragen = []
+    while True:
+        r = c.bis("rueckfrage") if antwort is not None else None
+        if r is None:
+            break
+        c.fragen.append(r)
+        c.sende({"antwort": {"id": r["id"], "ja": antwort(r) if callable(antwort) else antwort}})
+    c.ende()
+    c.ergebnis = [m["content"] for m in anfragen[-1][2]["messages"] if m["role"] == "tool"]
+    return c
+
+
+c = agent_std(("einstellungen_suchen", {"suche": "leiste"}), ("einstellungen_suchen", {"suche": "assistent"}))
+pruefe("Einstellungen finden", '"leiste.hoehe"' in c.ergebnis[0] and '"vorgabe": 38' in c.ergebnis[0], c.ergebnis[0][:300])
+pruefe("Rechte des Assistenten tauchen nicht auf", "assistent.ordner" not in "".join(c.ergebnis), c.ergebnis[1][:300])
+c = agent_std(("einstellung_aendern", {"name": "leiste.hoehe", "wert": 40}), ("einstellung_aendern", {"name": "leiste.sekunden", "wert": "true"}), antwort=True)
+qs = [json.loads(z) for z in lies(HEIM + "/qs.log").splitlines()]
+pruefe("Einstellung nach Ja über IPC", [f["werkzeug"] for f in c.fragen] == ["einstellung_aendern"] * 2 and c.fragen[0]["alt"] == "38" and c.fragen[0]["neu"] == "40" and qs[-2:] == [["-c", "orchard", "ipc", "call", "einstellung", "setze", "leiste.hoehe", "40"], ["-c", "orchard", "ipc", "call", "einstellung", "setze", "leiste.sekunden", "true"]], (c.fragen, qs))
+vorher = len(qs)
+c = agent_std([("einstellung_aendern", a) for a in ({"name": "assistent.ordner", "wert": ["/"]}, {"name": "sperre.nachMinuten", "wert": 0}, {"name": "leiste.an", "wert": "ja"}, {"name": "gibt.esnicht", "wert": 1}, {"name": "leiste.an", "wert": True}, {"name": "leiste.lage", "wert": "a\u202eb"})], antwort=True)
+pruefe("gesperrte oder falsche Einstellungen fragen gar nicht erst", c.fragen == [] and len(lies(HEIM + "/qs.log").splitlines()) == vorher and "nur der Nutzer" in c.ergebnis[0], c.ergebnis)
+c = agent_std(("einstellung_aendern", {"name": "leiste.hoehe", "wert": 44}), antwort=False)
+pruefe("Einstellung bei Nein nicht geändert", len(lies(HEIM + "/qs.log").splitlines()) == vorher, c.ergebnis)
+c = agent(("timer", {"minuten": 5}), ("timer", {"minuten": 0}), antwort=True)
+pruefe("Timer nach Ja", len(c.fragen) == 1 and json.loads(lies(HEIM + "/qs.log").splitlines()[-1]) == ["-c", "orchard", "ipc", "call", "assistent", "timer", "5"] and "1440" in c.ergebnis[1], (c.fragen, c.ergebnis))
+c = agent(("befehl_vorschlagen", {"befehl": "sudo pacman -Syu"}), antwort=True)
+k = json.loads(lies(HEIM + "/kitty.log").splitlines()[-1])
+pruefe("Vorschlag im Terminal, als Administrator gekennzeichnet", c.fragen[0]["root"] is True and c.fragen[0]["befehlszeile"] == "sudo pacman -Syu" and "sudo pacman -Syu" in k and "read -r _ || exit 0" in " ".join(k), (c.fragen, k))
+vorher = len(lies(HEIM + "/kitty.log").splitlines())
+c = agent([("befehl_vorschlagen", {"befehl": b}) for b in ("sudo yay -S x", "sudo pacman -Rns x --noconfirm", "sudo pacman -Sy x", "ls\nrm -rf ~", "", "x" * 1001)], antwort=True)
+pruefe("gefährliche Vorschläge fragen gar nicht erst", c.fragen == [] and len(lies(HEIM + "/kitty.log").splitlines()) == vorher and len(c.ergebnis) == 6, c.ergebnis)
+c = agent(("befehl_vorschlagen", {"befehl": "df -h"}), antwort=False)
+pruefe("Vorschlag bei Nein nicht gezeigt", c.fragen[0]["root"] is False and len(lies(HEIM + "/kitty.log").splitlines()) == vorher)
+p = ruf("protokoll")[1][0]["protokoll"]
+pruefe("neue Werkzeuge im Protokoll", {"dateien_suchen", "einstellung_aendern", "timer", "befehl_vorschlagen"} <= {x.get("werkzeug") for x in p}, {x.get("werkzeug") for x in p})
 
 # ── Schlüssel nirgends ───────────────────────────────────────────────────────
 pruefe("Schlüssel in keiner Ausgabe", not any(SCHLUESSEL in x for x in alle_ausgaben))

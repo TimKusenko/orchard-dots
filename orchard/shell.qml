@@ -31,6 +31,7 @@ ShellRoot {
     readonly property var akku: Akku // warnt auch ohne Leiste
     readonly property bool klangregler: Klangregler.an // lädt den Dienst; ist er an, startet er den Filter
     readonly property var aktualisierung: Aktualisierung // sucht auch ohne Leiste
+    readonly property var ki: Ki // schaltet den Wächter, nimmt Timer des Assistenten an; der Helfer startet erst beim Öffnen
 
     Variants {
         model: Quickshell.screens

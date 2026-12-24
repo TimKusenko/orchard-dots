@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Leichter Wächter des Assistenten: prüft Speicher, Platten, Akku, Wärme, Updates und Dienste
+und meldet nur Auffälliges als Mitteilung. Kein Modell, kein Netz, nur Python-stdlib, nie als root.
+
+  orchard-ki-waechter                 vom Timer: prüft, wenn eingeschaltet und der Abstand um ist
+  orchard-ki-waechter --jetzt         sofort prüfen und melden
+  orchard-ki-waechter --zeige         nur prüfen und als JSON ausgeben, nichts melden, nichts merken
+  orchard-ki-waechter --schalte an|aus   den Timer ein- oder ausschalten
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HEIM = os.path.expanduser("~")
+KONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "orchard")
+ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or HEIM + "/.local/state", "orchard")
+MERKER = os.path.join(ZUSTAND, "ki-waechter.json")
+TIMER = "orchard-ki-waechter.timer"
+SYS = os.environ.get("ORCHARD_SYS") or ""  # nur für Tests: anderer Wurzelordner für /proc und /sys
+TAG = 86400
+ECHTE_DATEISYSTEME = {"ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "vfat", "exfat", "ntfs3", "ntfs", "zfs", "jfs", "reiserfs", "bcachefs"}
+
+
+def lies_json(pfad, ersatz):
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            o = json.load(f)
+        return o if isinstance(o, type(ersatz)) else ersatz
+    except (OSError, ValueError):
+        return ersatz
+
+
+def einstellung(name, ersatz):
+    o = lies_json(os.path.join(KONFIG, "einstellungen.json"), {})
+    for teil in name.split("."):
+        if not isinstance(o, dict) or teil not in o:
+            return ersatz
+        o = o[teil]
+    if isinstance(ersatz, bool) or isinstance(o, bool):
+        return o if isinstance(o, bool) and isinstance(ersatz, bool) else ersatz
+    return o if isinstance(o, type(ersatz)) else ersatz
+
+
+def deutsch():
+    wahl = einstellung("sprache", "auto")
+    if wahl in ("de", "en"):
+        return wahl == "de"
+    return (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "de").startswith("de")
+
+
+def lies(pfad):
+    try:
+        with open(SYS + pfad, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def zahl(pfad):
+    try:
+        return int((lies(pfad) or "").strip())
+    except ValueError:
+        return None
+
+
+def lauf(argv, zeit=10):
+    try:
+        return subprocess.run(argv, capture_output=True, timeout=zeit, stdin=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def menge(b):
+    return "%.1f GB" % (b / 1e9) if b >= 1e9 else "%d MB" % round(b / 1e6)
+
+
+# ── Prüfungen: jede liefert Funde {schluessel, symbol, de, en, text_de, text_en, wieder} ──
+def fund(schluessel, symbol, de, en, text_de, text_en, wieder=TAG):
+    return {"schluessel": schluessel, "symbol": symbol, "de": de, "en": en, "text_de": text_de, "text_en": text_en, "wieder": wieder}
+
+
+def pruefe_speicher():
+    roh = lies("/proc/meminfo")
+    if not roh:
+        return []
+    try:
+        m = {z.split(":")[0]: int(z.split()[1]) * 1024 for z in roh.splitlines() if ":" in z}
+        ganz, frei = m["MemTotal"], m["MemAvailable"]
+    except (KeyError, ValueError, IndexError):
+        return []
+    aus = []
+    swap_ganz, swap_frei = m.get("SwapTotal", 0), m.get("SwapFree", 0)
+    if ganz and frei / ganz < 0.08:
+        gross = ""
+        for z in lauf(["ps", "-eo", "rss=,comm=", "--sort=-rss"]).splitlines()[:1]:
+            teile = z.split(None, 1)
+            if len(teile) == 2 and teile[0].isdigit():
+                gross = "%s (%s)" % (teile[1].strip()[:40], menge(int(teile[0]) * 1024))
+        aus.append(fund("speicher", "memory-symbolic", "Arbeitsspeicher fast voll", "Memory almost full",
+                        "Nur noch %s frei." % menge(frei) + (" Am meisten braucht %s." % gross if gross else ""),
+                        "Only %s left." % menge(frei) + (" The largest is %s." % gross if gross else ""), 6 * 3600))
+    if swap_ganz and (swap_ganz - swap_frei) / swap_ganz > 0.8:
+        aus.append(fund("auslagerung", "memory-symbolic", "Viel ausgelagert", "Lots of swap in use",
+                        "%s sind auf die Platte ausgelagert, das bremst. Ein paar Programme schließen hilft." % menge(swap_ganz - swap_frei),
+                        "%s are swapped to disk, which slows things down. Closing a few apps helps." % menge(swap_ganz - swap_frei), 6 * 3600))
+    return aus
+
+
+def pruefe_platten():
+    aus, gesehen = [], set()
+    for z in (lies("/proc/mounts") or "").splitlines():
+        teile = z.split()
+        if len(teile) < 3 or teile[2] not in ECHTE_DATEISYSTEME or not teile[0].startswith("/dev/") or teile[0] in gesehen:
+            continue
+        gesehen.add(teile[0])
+        ort = teile[1].replace("\\040", " ")
+        try:
+            d = shutil.disk_usage(SYS + ort if SYS else ort)
+        except OSError:
+            continue
+        if d.total < 200e6:
+            continue
+        if d.free < 1e9 or (d.free / d.total < 0.07 and d.free < 15e9):
+            aus.append(fund("platte:" + ort, "drive-harddisk-symbolic", "Platte fast voll", "Disk almost full",
+                            "%s: nur noch %s frei." % (ort, menge(d.free)), "%s: only %s left." % (ort, menge(d.free))))
+    return aus
+
+
+def pruefe_akku():
+    grund = "/sys/class/power_supply"
+    try:
+        namen = sorted(os.listdir(SYS + grund))
+    except OSError:
+        return []
+    for n in namen:
+        if not n.startswith("BAT"):
+            continue
+        voll = zahl("%s/%s/energy_full" % (grund, n)) or zahl("%s/%s/charge_full" % (grund, n))
+        neu = zahl("%s/%s/energy_full_design" % (grund, n)) or zahl("%s/%s/charge_full_design" % (grund, n))
+        if voll and neu and voll / neu < 0.6:
+            p = round(100 * voll / neu)
+            return [fund("akku-gesundheit", "battery-caution-symbolic", "Akku hat nachgelassen", "Battery has worn",
+                         "Er fasst nur noch %d %% der ursprünglichen Ladung." % p, "It only holds %d %% of its original charge." % p, 30 * TAG)]
+    return []
+
+
+def pruefe_waerme():
+    grund = "/sys/class/thermal"
+    try:
+        werte = [zahl("%s/%s/temp" % (grund, n)) for n in os.listdir(SYS + grund) if n.startswith("thermal_zone")]
+    except OSError:
+        return []
+    werte = [w / 1000 for w in werte if w and 0 < w < 150000]
+    if werte and max(werte) >= 90:
+        return [fund("waerme", "temperature-symbolic", "Computer wird sehr warm", "Computer is running hot",
+                     "%d °C. Lüftungsschlitze frei halten und schwere Programme schließen." % max(werte),
+                     "%d °C. Keep the vents free and close heavy apps." % max(werte), 3 * 3600)]
+    return []
+
+
+def pruefe_updates():
+    stand = lies_json(os.path.join(ZUSTAND, "aktualisierung.json"), {}).get("stand")
+    if not isinstance(stand, dict):
+        return []
+    aus = []
+    zeit = stand.get("zeit")
+    if isinstance(zeit, (int, float)) and time.time() - zeit > 10 * TAG:
+        tage = int((time.time() - zeit) / TAG)
+        aus.append(fund("updates-alt", "system-software-update", "Lange nicht nach Updates gesucht", "No update check for a long time",
+                        "Seit %d Tagen. In den Einstellungen unter Aktualisierung nachsehen." % tage, "For %d days. Have a look in Settings under Updates." % tage, 3 * TAG))
+    anzahl = sum(len(stand[k]["pakete"]) for k in ("arch", "aur", "flatpak") if isinstance(stand.get(k), dict) and isinstance(stand[k].get("pakete"), list))
+    if anzahl >= 80:
+        aus.append(fund("updates-viele", "system-software-update", "Viele Updates warten", "Many updates waiting",
+                        "%d Pakete. Je länger es dauert, desto größer wird der Schritt." % anzahl, "%d packages. The longer it waits, the bigger the step." % anzahl, 3 * TAG))
+    if stand.get("neustart"):
+        aus.append(fund("neustart", "system-reboot", "Neustart empfohlen", "Restart recommended",
+                        "Nach dem letzten Update läuft noch der alte Kern.", "The old kernel is still running after the last update."))
+    return aus
+
+
+def pruefe_dienste():
+    aus = []
+    if not shutil.which("systemctl"):
+        return aus
+    for art, wo_de, wo_en in (([], "Systemdienst", "System service"), (["--user"], "Dein Dienst", "Your service")):
+        for z in lauf(["systemctl"] + art + ["--failed", "--plain", "--no-legend", "--no-pager"]).splitlines()[:10]:
+            if not z.split():
+                continue
+            name = z.split()[0][:80]
+            aus.append(fund("dienst:" + name, "dialog-warning-symbolic", "%s ausgefallen" % wo_de, "%s failed" % wo_en,
+                            "%s läuft nicht mehr. Der Assistent kann im Protokoll nachsehen." % name, "%s stopped. The assistant can look at the journal." % name))
+    return aus
+
+
+PRUEFUNGEN = (pruefe_speicher, pruefe_platten, pruefe_akku, pruefe_waerme, pruefe_updates, pruefe_dienste)
+
+
+def pruefe_alles():
+    funde = []
+    for p in PRUEFUNGEN:
+        try:
+            funde += p()
+        except Exception:  # eine kaputte Prüfung hält die anderen nicht auf
+            continue
+    return funde
+
+
+# ── Merken und melden ─────────────────────────────────────────────────────────
+def speichere(o):
+    os.makedirs(ZUSTAND, mode=0o700, exist_ok=True)
+    fd, neu = tempfile.mkstemp(prefix=".neu-", dir=ZUSTAND)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(o, f)
+    os.replace(neu, MERKER)
+
+
+def melde(f, de):
+    try:
+        subprocess.run(["notify-send", "-a", "Orchard", "-i", f["symbol"], "--", f["de"] if de else f["en"], f["text_de"] if de else f["text_en"]],
+                       capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def runde(sofort):
+    if not sofort and einstellung("assistent.waechter", True) is False:
+        return 0
+    merker = lies_json(MERKER, {})
+    jetzt = time.time()
+    abstand = max(15, min(1440, einstellung("assistent.waechterMinuten", 15))) * 60
+    if not sofort and jetzt - (merker.get("zuletzt") or 0) < abstand - 90:
+        return 0
+    gemeldet = merker.get("gemeldet") if isinstance(merker.get("gemeldet"), dict) else {}
+    funde = pruefe_alles()
+    de = deutsch()
+    neu = {}
+    for f in funde:
+        alt = gemeldet.get(f["schluessel"])
+        if isinstance(alt, (int, float)) and jetzt - alt < f["wieder"]:
+            neu[f["schluessel"]] = alt
+            continue
+        melde(f, de)
+        neu[f["schluessel"]] = jetzt
+    # Was nicht mehr auffällt, wird vergessen: Kommt es wieder, wird es wieder gemeldet.
+    speichere({"zuletzt": jetzt, "gemeldet": neu})
+    return 0
+
+
+def schalte(was):
+    if was not in ("an", "aus") or not shutil.which("systemctl"):
+        return 64
+    an = subprocess.run(["systemctl", "--user", "is-enabled", "--quiet", TIMER], capture_output=True, timeout=10).returncode == 0
+    if (was == "an") != an:
+        subprocess.run(["systemctl", "--user", "enable" if was == "an" else "disable", "--now", TIMER], capture_output=True, timeout=20)
+    return 0
+
+
+def main():
+    a = sys.argv[1:]
+    if os.geteuid() == 0:
+        print("orchard-ki-waechter läuft nie als root.", file=sys.stderr)
+        return 1
+    if not a:
+        return runde(False)
+    if a == ["--jetzt"]:
+        return runde(True)
+    if a == ["--zeige"]:
+        print(json.dumps(pruefe_alles(), ensure_ascii=False))
+        return 0
+    if len(a) == 2 and a[0] == "--schalte":
+        try:
+            return schalte(a[1])
+        except (OSError, subprocess.TimeoutExpired):
+            return 1
+    print((__doc__ or "").strip(), file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main())

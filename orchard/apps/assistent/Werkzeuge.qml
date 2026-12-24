@@ -15,7 +15,12 @@ Singleton {
             befehl_ausfuehren: Sprache.t("Befehl ausführen", "Run command"),
             datei_schreiben: Sprache.t("Datei schreiben", "Write file"),
             programm_oeffnen: Sprache.t("Programm öffnen", "Open app"),
-            erinnerung: Sprache.t("Erinnerung", "Reminder")
+            erinnerung: Sprache.t("Erinnerung", "Reminder"),
+            dateien_suchen: Sprache.t("Dateien suchen", "Search files"),
+            einstellungen_suchen: Sprache.t("Einstellungen ansehen", "Look up settings"),
+            einstellung_aendern: Sprache.t("Einstellung ändern", "Change setting"),
+            timer: Sprache.t("Timer stellen", "Set timer"),
+            befehl_vorschlagen: Sprache.t("Befehl im Terminal vorschlagen", "Suggest command in terminal")
         })
     function name(n) {
         return namen[n] ?? n;

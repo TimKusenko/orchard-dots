@@ -10,7 +10,8 @@ FocusScope {
     property string gezeigt: ""
     readonly property var anbieter: leitung.anbieter.find(a => a.id === gezeigt) ?? null
     readonly property bool programm: anbieter !== null && (anbieter.art === "claude" || anbieter.art === "codex")
-    readonly property var modelle: (leitung.modelle[gezeigt] ?? []).filter(m => m.toLowerCase().includes(filter.text.trim().toLowerCase()))
+    // Beim Mac legt der Nutzer fest, welche Modelle hier stehen; leer heißt alle.
+    readonly property var modelle: (leitung.modelle[gezeigt] ?? []).filter(m => !(anbieter?.angeboten?.length > 0) || anbieter.angeboten.includes(m)).filter(m => m.toLowerCase().includes(filter.text.trim().toLowerCase()))
     signal fertig
 
     anchors.fill: parent
@@ -71,7 +72,7 @@ FocusScope {
                 height: 40
                 Reiter {
                     anchors.fill: parent
-                    symbol: eintrag.modelData.lokal ? "home" : "cloud"
+                    symbol: eintrag.modelData.art === "mac" ? "laptop" : eintrag.modelData.lokal ? "home" : "cloud"
                     text: eintrag.modelData.name
                     zusatz: eintrag.modelData.lokal ? Sprache.t("Lokal", "Local") : "Cloud"
                     an: wurzel.gezeigt === eintrag.modelData.id

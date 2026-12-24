@@ -98,6 +98,11 @@ FocusScope {
                             ordner_liste: Sprache.t("Diese Dateinamen an die Cloud senden?", "Send these file names to the cloud?"),
                             protokoll_lesen: Sprache.t("Das System-Protokoll an die Cloud senden?", "Send the system journal to the cloud?"),
                             infrastruktur_zustand: Sprache.t("Den Zustand deiner Geräte an die Cloud senden?", "Send the state of your devices to the cloud?"),
+                            dateien_suchen: Sprache.t("Suchergebnisse an die Cloud senden?", "Send search results to the cloud?"),
+                            einstellungen_suchen: Sprache.t("Deine Einstellungen an die Cloud senden?", "Send your settings to the cloud?"),
+                            einstellung_aendern: Sprache.t("Diese Einstellung ändern?", "Change this setting?"),
+                            timer: Sprache.t("Diesen Timer stellen?", "Set this timer?"),
+                            befehl_vorschlagen: Sprache.t("Im Terminal vorschlagen?", "Suggest in the terminal?"),
                             verlauf_senden: Sprache.t("Dieses Gespräch an die Cloud senden?", "Send this conversation to the cloud?")
                         })[wurzel.art] ?? wurzel.art
                 }
@@ -115,7 +120,7 @@ FocusScope {
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
                 color: Optik.warnung
-                text: wurzel.f?.versteckt === true ? Sprache.t("Versteckte Datei: Sie kann beeinflussen, was beim Anmelden oder in Programmen passiert.", "Hidden file: it can affect what happens at login or inside apps.") : wurzel.f?.schirm === false ? Sprache.t("Ohne bubblewrap kann dieser Befehl auch private Ordner lesen: sudo pacman -S bubblewrap", "Without bubblewrap this command can also read private folders: sudo pacman -S bubblewrap") : wurzel.f?.ausserhalb === true ? Sprache.t("Der Befehl reicht über deine freigegebenen Ordner hinaus. Seine Ausgabe geht an ", "The command reaches beyond your shared folders. Its output goes to ") + (wurzel.leitung.wahl?.name ?? "") + "." : ""
+                text: wurzel.f?.root === true ? Sprache.t("Dieser Befehl läuft mit Administratorrechten. Im Terminal fragt er nach deinem Passwort.", "This command runs with administrator rights. It asks for your password in the terminal.") : wurzel.art === "befehl_vorschlagen" ? Sprache.t("Ausgeführt wird erst, wenn du im Terminal Enter drückst.", "It only runs when you press Enter in the terminal.") : wurzel.f?.versteckt === true ? Sprache.t("Versteckte Datei: Sie kann beeinflussen, was beim Anmelden oder in Programmen passiert.", "Hidden file: it can affect what happens at login or inside apps.") : wurzel.f?.schirm === false ? Sprache.t("Ohne bubblewrap kann dieser Befehl auch private Ordner lesen: sudo pacman -S bubblewrap", "Without bubblewrap this command can also read private folders: sudo pacman -S bubblewrap") : wurzel.f?.ausserhalb === true ? Sprache.t("Der Befehl reicht über deine freigegebenen Ordner hinaus. Seine Ausgabe geht an ", "The command reaches beyond your shared folders. Its output goes to ") + (wurzel.leitung.wahl?.name ?? "") + "." : ""
             }
         }
         Flickable {
@@ -165,6 +170,36 @@ FocusScope {
                             text: zeile.modelData === "" ? Sprache.t("(leer)", "(empty)") : zeile.modelData
                         }
                     }
+                }
+                Feld {
+                    de: "Befehl"
+                    en: "Command"
+                    wert: wurzel.f?.befehlszeile ?? ""
+                }
+                Feld {
+                    de: "Einstellung"
+                    en: "Setting"
+                    wert: wurzel.f?.einstellung ?? ""
+                }
+                Feld {
+                    de: "Bisher"
+                    en: "Before"
+                    wert: wurzel.f?.alt ?? ""
+                }
+                Feld {
+                    de: "Neu"
+                    en: "New"
+                    wert: wurzel.f?.neu !== undefined && typeof wurzel.f.neu === "string" ? wurzel.f.neu : ""
+                }
+                Feld {
+                    de: "Suche"
+                    en: "Search"
+                    wert: wurzel.f?.suche ?? ""
+                }
+                Feld {
+                    de: "Dauer"
+                    en: "Duration"
+                    wert: wurzel.f?.minuten ? Sprache.t("%1 Minuten", "%1 minutes").arg(wurzel.f.minuten) : ""
                 }
                 Feld {
                     de: "Programm"
