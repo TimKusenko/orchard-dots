@@ -78,18 +78,6 @@ Item {
         groesse: Optik.gross + 9
         font.weight: Font.Bold
     }
-    Knopf {
-        anchors {
-            right: parent.right
-            rightMargin: 24
-            top: parent.top
-        }
-        visible: wurzel.entwurf === null
-        aktiv: true
-        symbol: "auto_awesome"
-        text: Sprache.t("Neu einrichten", "Set up again")
-        onGedrueckt: wurzel.einrichten()
-    }
     Rectangle {
         id: hinweis
         anchors {
@@ -195,10 +183,19 @@ Item {
             width: liste.width
             topPadding: 12
             spacing: 10
-            Knopf {
-                symbol: "add"
-                text: Sprache.t("Eigenen Server hinzufügen", "Add your own server")
-                onGedrueckt: wurzel.bearbeite({ name: "", art: "eigen", adresse: "http://127.0.0.1:8080/v1", lokal: true })
+            Row {
+                spacing: 8
+                Knopf {
+                    symbol: "add"
+                    text: Sprache.t("Eigenen Server hinzufügen", "Add your own server")
+                    onGedrueckt: wurzel.bearbeite({ name: "", art: "eigen", adresse: "http://127.0.0.1:8080/v1", lokal: true })
+                }
+                Knopf {
+                    flach: true
+                    symbol: "auto_awesome"
+                    text: Sprache.t("Neu einrichten", "Set up again")
+                    onGedrueckt: wurzel.einrichten()
+                }
             }
             Item {
                 width: 1

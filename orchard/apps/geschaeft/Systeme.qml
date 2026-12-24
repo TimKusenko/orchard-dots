@@ -90,6 +90,7 @@ Item {
         visible: wurzel.modus === "liste"
         titel: Sprache.t("Systeme", "Systems")
         geladen: wurzel.geladen
+        leerSymbol: "dns"
         leer: Sprache.t("Trage eigene Server und Kundenseiten ein, dann kannst du sie hier prüfen und warten.", "Add your servers and customer sites to check and maintain them here.")
         aktionen: Knopf {
             symbol: "add"

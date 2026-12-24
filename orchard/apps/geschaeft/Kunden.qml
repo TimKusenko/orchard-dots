@@ -42,6 +42,7 @@ Item {
         visible: wurzel.modus === "liste"
         titel: Sprache.t("Kunden", "Customers")
         geladen: wurzel.geladen
+        leerSymbol: "group"
         leer: Sprache.t("Noch keine Kunden.", "No customers yet.")
         aktionen: Knopf {
             symbol: "add"

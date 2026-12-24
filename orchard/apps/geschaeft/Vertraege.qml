@@ -41,6 +41,7 @@ Item {
         visible: !wurzel.form
         titel: Sprache.t("Wiederkehrend", "Recurring")
         geladen: wurzel.geladen
+        leerSymbol: "event_repeat"
         leer: Sprache.t("Für Wartungsverträge und andere feste Beträge: Ist eine Rechnung fällig, legt Orchard beim Öffnen einen Entwurf an. Ausstellen musst du ihn selbst.", "For maintenance contracts and other fixed amounts: when an invoice is due, Orchard creates a draft on opening. You issue it yourself.")
         aktionen: Knopf {
             symbol: "add"

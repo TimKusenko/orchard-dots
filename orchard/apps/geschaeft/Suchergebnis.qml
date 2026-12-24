@@ -28,6 +28,7 @@ Liste {
     }
     geladen: false
     titel: Sprache.t("Suche", "Search")
+    leerSymbol: "search"
     leer: Sprache.t("Nichts gefunden.", "Nothing found.")
     model: treffer
     delegate: Zeile {

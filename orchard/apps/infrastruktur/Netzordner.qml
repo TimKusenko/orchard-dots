@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Quickshell
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam as Gemeinsam
 
 // Netzspeicher als Ordner, dazu Offline-Kopien.
 Item {
@@ -259,14 +260,15 @@ Item {
             }
         }
     }
-    Schrift {
+    Gemeinsam.Leer {
         anchors.centerIn: parent
-        width: Math.min(440, parent.width - 48)
         visible: wurzel.geladen && wurzel.ordner.length === 0
-        text: Sprache.t("Noch kein Netzordner. Trag deinen Netzspeicher (NAS) oder einen Server ein, dann erscheint er im Dateimanager.", "No network folder yet. Add your storage (NAS) or a server and it appears in the file manager.")
-        wrapMode: Text.Wrap
-        horizontalAlignment: Text.AlignHCenter
-        leise: true
+        symbol: "folder_shared"
+        titel: Sprache.t("Noch kein Netzordner", "No network folder yet")
+        text: Sprache.t("Trag deinen Netzspeicher (NAS) oder einen Server ein, dann erscheint er im Dateimanager.", "Add your storage (NAS) or a server and it appears in the file manager.")
+        knopf: Sprache.t("Netzordner hinzufügen", "Add network folder")
+        knopfSymbol: "add"
+        onGedrueckt: form.oeffne(null)
     }
     OrdnerForm {
         id: form
