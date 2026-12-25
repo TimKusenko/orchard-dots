@@ -10,6 +10,7 @@
   "ecken": { "an": true, "untenLinks": "fenster", "untenRechts": "schreibtisch", "obenLinks": "nichts", "verzoegerung": 250, "groesse": 4, "leuchten": true },
   "aktualisierung": { "stunden": 12, "melden": true, "nachrichten": true },
   "musik": { "ansicht": "equalizer", "liedtextNetz": false, "liedtextVersatz": 0, "ordner": "", "qualitaet": "original", "qualitaetGetaktet": "128", "ladenQualitaet": "original", "normalisieren": "album", "ueberblenden": 0, "lueckenlos": true, "platz": 20, "favoritenOffline": false, "nurOffline": false, "scrobbeln": true, "weiterhoeren": true, "jamendoKennung": "", "netzSuche": true },
+  "spotify": { "clientId": "", "port": 8898, "suche": true, "geraetName": "Orchard", "bitrate": 320, "sichtbar": false, "normalisieren": false },
   "klangregler": { "an": false, "baender": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "balance": 0, "mono": false, "eigene": [] },
   "rechner": { "modus": "standard", "grad": true, "einheitArt": 0 },
   "notizen": { "ordner": "~/Documents/Notizen", "angeheftet": [], "gliederung": false, "breite": "mittel", "anhang": "", "exportOrdner": "" },
