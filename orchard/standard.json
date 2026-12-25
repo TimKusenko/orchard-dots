@@ -30,5 +30,10 @@
   "geschaeft": { "an": false, "dashboardMinuten": 5, "dashboardBrowser": "auto" },
   "anmeldung": { "hintergrund": "bild", "bild": "", "unschaerfe": 0, "abdunkeln": 35, "uhrSchrift": "", "uhrGewicht": "halbfett", "datum": true, "gruss": "aus", "grussText": "", "avatar": "buchstabe", "avatarBild": "", "lage": "unten", "akku": true, "netz": false },
   "sperre": { "an": true, "nachMinuten": 10, "beimZuklappen": true, "musik": true, "uhrStil": "gross", "wetter": true },
+  "einstellungen": { "symbolStil": "farbig" },
+  "bildschirm": { "modi": {} },
+  "tastatur": { "belegungen": [], "verzoegerung": 280, "rate": 32 },
+  "maus": { "tempo": 0, "beschleunigung": true, "natuerlichScrollen": false, "linkshaender": false },
+  "touchpad": { "tippen": true, "tippSperre": true, "scrollTempo": 100 },
   "energie": { "bildschirmAusMinuten": 12, "schlafMinuten": 30, "schlafNurAkku": true, "nachtWaerme": 4200 }
 }
