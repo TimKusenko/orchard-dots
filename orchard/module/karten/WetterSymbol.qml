@@ -6,12 +6,19 @@ import "wetterart.js" as WetterArt
 // Selbst gezeichnete Wettersymbole: Sonne, Mond, Wolke, Regen, Schnee, Gewitter, Nebel.
 // Gezeichnet auf einer Fläche von 100 × 100 und dann vergrößert – bleibt in jeder Größe scharf.
 // code: WMO-Wettercode, tag: false = Nacht.
+// phase (Sekunden, z. B. WetterHimmel.zeit): solange sie läuft, drehen Strahlen, treibt die Wolke, fallen Tropfen.
+// Nur Lage und Deckkraft ändern sich – die Formen werden nicht neu berechnet.
 Item {
     id: wurzel
 
     property int code: 0
     property bool tag: true
     property real groesse: 32
+    property real phase: -1 // -1 = steht still
+    readonly property bool bewegt: phase >= 0
+    function _lauf(tempo, versatz) {
+        return ((phase * tempo + versatz) % 1 + 1) % 1;
+    }
     // klar, teils, wolke, nebel, niesel, regen, schnee, gewitter
     readonly property string art: WetterArt.art(code)
     readonly property bool faellt: art === "niesel" || art === "regen" || art === "schnee" || art === "gewitter"
@@ -52,19 +59,25 @@ Item {
             x: klein ? 18 : 0
             y: klein ? -13 : 0
             preferredRendererType: Shape.CurveRenderer
-            ShapePath {
-                strokeColor: wurzel.sonneB
-                strokeWidth: 6.5
-                capStyle: ShapePath.RoundCap
-                fillColor: "transparent"
-                PathMultiline {
-                    paths: {
-                        const l = [];
-                        for (let i = 0; i < 8; i++) {
-                            const w = i * Math.PI / 4, s = Math.cos(w), c = Math.sin(w);
-                            l.push([Qt.point(50 + 32 * s, 50 + 32 * c), Qt.point(50 + 42 * s, 50 + 42 * c)]);
+            Shape {
+                width: 100
+                height: 100
+                rotation: wurzel.bewegt ? wurzel.phase * 9 % 45 : 0
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: wurzel.sonneB
+                    strokeWidth: 6.5
+                    capStyle: ShapePath.RoundCap
+                    fillColor: "transparent"
+                    PathMultiline {
+                        paths: {
+                            const l = [];
+                            for (let i = 0; i < 8; i++) {
+                                const w = i * Math.PI / 4, s = Math.cos(w), c = Math.sin(w);
+                                l.push([Qt.point(50 + 32 * s, 50 + 32 * c), Qt.point(50 + 42 * s, 50 + 42 * c)]);
+                            }
+                            return l;
                         }
-                        return l;
                     }
                 }
             }
@@ -136,7 +149,7 @@ Item {
             readonly property bool vorn: wurzel.art === "teils"
             width: 100
             height: 60
-            x: vorn ? -4 : 0
+            x: (vorn ? -4 : 0) + (wurzel.bewegt ? Math.sin(wurzel.phase * 0.7) * 3 : 0)
             y: vorn ? 32 : wurzel.faellt || wurzel.art === "nebel" ? 12 : 22
             scale: vorn ? 0.84 : 1
             transformOrigin: Item.BottomLeft
@@ -189,8 +202,13 @@ Item {
 
         // Regen (schräge Striche) und Niesel (kurze Tupfen)
         Shape {
+            readonly property real lauf: wurzel.bewegt ? wurzel._lauf(1.3, 0) : 0
             visible: wurzel.art === "regen" || wurzel.art === "niesel" || wurzel.art === "gewitter"
-            anchors.fill: parent
+            width: 100
+            height: 100
+            x: -lauf * 3
+            y: lauf * 8
+            opacity: wurzel.bewegt ? 1 - lauf * 0.8 : 1
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeColor: wurzel.tropfen
@@ -210,8 +228,11 @@ Item {
             model: wurzel.art === "schnee" ? [[33, 80], [53, 86], [73, 80], [43, 96], [63, 96]] : []
             Rectangle {
                 required property var modelData
-                x: modelData[0] - 4.5
-                y: modelData[1] - 6
+                required property int index
+                readonly property real lauf: wurzel.bewegt ? wurzel._lauf(0.5, index * 0.37) : 0
+                x: modelData[0] - 4.5 + (wurzel.bewegt ? Math.sin(wurzel.phase * 1.4 + index) * 2 : 0)
+                y: modelData[1] - 6 + lauf * 7
+                opacity: wurzel.bewegt ? Math.min(1, (1 - lauf) * 2) : 1
                 width: 9
                 height: 9
                 radius: 4.5
@@ -223,6 +244,7 @@ Item {
         Shape {
             visible: wurzel.art === "gewitter"
             anchors.fill: parent
+            opacity: wurzel.bewegt && wurzel._lauf(0.3, 0) > 0.93 ? 0.25 : 1
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeColor: wurzel.blitz
@@ -244,7 +266,9 @@ Item {
         // Nebel: zwei Streifen unter der Wolke
         Shape {
             visible: wurzel.art === "nebel"
-            anchors.fill: parent
+            width: 100
+            height: 100
+            x: wurzel.bewegt ? Math.sin(wurzel.phase * 0.5) * 5 : 0
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeColor: wurzel.nebel

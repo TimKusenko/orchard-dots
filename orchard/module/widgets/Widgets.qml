@@ -78,6 +78,9 @@ PanelWindow {
                 scale: teil.mass.faktor
                 transformOrigin: Item.TopLeft
                 source: !teil.mass.eigen ? Karten.quelle(teil.modelData.id) : Qt.resolvedUrl(fenster.uhrStil === "gross" ? "UhrGross.qml" : "UhrAnalog.qml")
+                // Karten mit Bewegung (Wetter) dürfen wissen, dass sie auf dem Schreibtisch liegen.
+                onLoaded: if (item.aufSchreibtisch !== undefined)
+                    item.aufSchreibtisch = true
             }
         }
     }

@@ -59,7 +59,11 @@ Item {
     component Kachel: Karte {
         id: kachel
         property string ziel: ""
+        property int nummer: 0
         beruehrt: ziel !== "" && zeiger.hovered
+        Auftritt {
+            nummer: kachel.nummer
+        }
         HoverHandler {
             id: zeiger
             cursorShape: kachel.ziel !== "" ? Qt.PointingHandCursor : undefined
@@ -85,6 +89,7 @@ Item {
     }
     Kachel {
         visible: wurzel.hat("person")
+        nummer: 1
         x: wurzel.linksB - width
         width: wurzel.hat("wetter") ? (wurzel.linksB - wurzel.luecke) * 0.58 : wurzel.linksB
         height: wurzel.obenH
@@ -99,7 +104,9 @@ Item {
         Kachel {
             id: untere
             required property string modelData
+            required property int index
             ziel: modelData === "auslastung" ? "auslastung" : ""
+            nummer: 2 + index
             x: wurzel.links_(modelData)
             y: wurzel.festH - height
             width: wurzel.breite(modelData)

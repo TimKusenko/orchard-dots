@@ -1,14 +1,42 @@
 import QtQuick
+import Quickshell.Hyprland
 import qs.dienste
 import qs.bausteine
 
 // Wetter klein. „knapp": nur Symbol, Zahl und Wort (Kachel im Dashboard).
+// Dahinter der lebendige Himmel. Auf dem Schreibtisch (Widgets.qml setzt aufSchreibtisch) bewegt er sich nur
+// kurz, wenn die Arbeitsfläche frei wird, und solange die Maus darüber ist – sonst steht er als Bild,
+// damit im Leerlauf nichts dauernd neu gezeichnet wird.
 Item {
     id: wurzel
     property bool knapp: false
+    property bool aufSchreibtisch: false
     readonly property var d: Wetter.daten
+    readonly property bool schreibtischFrei: (Hyprland.focusedWorkspace?.toplevels.values.length ?? 1) === 0
+    onSchreibtischFreiChanged: if (schreibtischFrei)
+        kurz.restart()
     Component.onCompleted: Wetter.gebraucht++
     Component.onDestruction: Wetter.gebraucht--
+
+    WetterHimmel {
+        id: himmel
+        anchors.fill: parent
+        visible: Wetter.da
+        daten: wurzel.d
+        // Auf dem Schreibtisch liegt die Karte vergrößert auf einer Fläche mit größerer Rundung.
+        rund: wurzel.aufSchreibtisch ? Optik.rundung / Math.max(0.1, wurzel.parent?.scale ?? 1) : Optik.kartenRundung
+        sonnePos: wurzel.knapp ? Qt.point(0.2, 0.42) : Qt.point(0.12, 0.2)
+        bewegt: !wurzel.aufSchreibtisch || kurz.running || zeiger.hovered
+    }
+    Timer {
+        id: kurz
+        interval: 20000
+        running: wurzel.aufSchreibtisch && wurzel.schreibtischFrei
+    }
+    HoverHandler {
+        id: zeiger
+        enabled: wurzel.aufSchreibtisch
+    }
 
     Row {
         visible: !Wetter.da
@@ -46,6 +74,7 @@ Item {
             code: Wetter.da ? wurzel.d.code : 0
             tag: Wetter.da ? wurzel.d.tag : true
             groesse: 62
+            phase: himmel.laeuft ? himmel.zeit : -1
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
@@ -80,6 +109,7 @@ Item {
             code: Wetter.da ? wurzel.d.code : 0
             tag: Wetter.da ? wurzel.d.tag : true
             groesse: 38
+            phase: himmel.laeuft ? himmel.zeit : -1
         }
         Schrift {
             id: jetzt

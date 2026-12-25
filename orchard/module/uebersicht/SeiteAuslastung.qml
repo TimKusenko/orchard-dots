@@ -27,6 +27,9 @@ Item {
         id: oben
         width: parent.width
         height: 186
+        Auftritt {
+            nummer: 0
+        }
         component Anzeige: Item {
             id: anzeige
             property real wert
@@ -122,6 +125,10 @@ Item {
         property alias reihen: bild.reihen
         property alias hoechstens: bild.hoechstens
         property alias mindestens: bild.mindestens
+        property int nummer: 1
+        Auftritt {
+            nummer: kurve.nummer
+        }
         default property alias rechts: ecke.data
         width: 340
         height: wurzel.kurveH
@@ -162,6 +169,7 @@ Item {
     }
     Kurve {
         y: 196 + wurzel.kurveH + 10
+        nummer: 2
         titel: Sprache.t("Netz", "Network")
         mindestens: 20000
         reihen: [{ werte: System.netzVerlauf.map(w => w[0]), farbe: Optik.akzent }, { werte: System.netzVerlauf.map(w => w[1]), farbe: wurzel.zweite }]
@@ -178,6 +186,9 @@ Item {
     // Hungrigste Programme
     Karte {
         id: liste
+        Auftritt {
+            nummer: 3
+        }
         property string sicher: "" // wartet auf den zweiten Klick; solange hält die Liste still
         property real seit: 0
         property var programme: []

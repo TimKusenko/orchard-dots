@@ -22,7 +22,7 @@ Singleton {
     readonly property bool fahrenheit: Einstellungen.wert("wetter.einheit", "c") === "f"
     property var _roh: null // immer in °C und km/h; umgerechnet wird erst für die Anzeige
     readonly property bool da: an && ort !== "" && _roh !== null && _roh.frage === frage
-    // { ort, land, zeit, grad, gefuehlt, feuchte, wind, windEinheit, code, tag, regen, uv, auf, unter,
+    // { ort, land, zeit, grad, gefuehlt, feuchte, wind, windEinheit, richtung (Grad, woher), versatz (s zu UTC), code, tag, regen, uv, auf, unter,
     //   stunden: [{ uhr, grad, genau, code, tag, regen }], tage: [{ datum, code, hoch, tief, regen }] }
     readonly property var daten: {
         const r = _roh;
@@ -116,7 +116,7 @@ Singleton {
     }
     function _vorhersage(p, lauf) {
         const f = frage;
-        _lade("https://api.open-meteo.com/v1/forecast?latitude=" + p.latitude.toFixed(2) + "&longitude=" + p.longitude.toFixed(2) + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max&forecast_days=7&timezone=auto", lauf, w => {
+        _lade("https://api.open-meteo.com/v1/forecast?latitude=" + p.latitude.toFixed(2) + "&longitude=" + p.longitude.toFixed(2) + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max&forecast_days=7&timezone=auto", lauf, w => {
             const j = w.current, h = w.hourly, d = w.daily;
             _roh = {
                 stand: 2,
@@ -127,6 +127,8 @@ Singleton {
                 gefuehlt: j.apparent_temperature,
                 feuchte: j.relative_humidity_2m,
                 wind: j.wind_speed_10m,
+                richtung: j.wind_direction_10m,
+                versatz: w.utc_offset_seconds,
                 code: j.weather_code,
                 tag: j.is_day === 1,
                 regen: d.precipitation_probability_max[0] ?? 0,
