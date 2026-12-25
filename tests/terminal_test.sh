@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/tests/lib.sh"
 T="$ROOT/orchard/terminal"
 
-for f in gemeinsam.sh begruessung.sh hilfe.sh bash/bashrc; do
+for f in gemeinsam.sh begruessung.sh hilfe.sh palette.sh bearbeite.sh fertig.sh bash/bashrc; do
   assert_eq "bash -n $f" "" "$(bash -n "$T/$f" 2>&1)"
 done
 if command -v zsh >/dev/null 2>&1; then
@@ -66,4 +66,36 @@ assert_eq "Begrüßung ohne Pixelbaum" "0" "$(sh "$T/begruessung.sh" klein de 10
 assert_eq "ll ohne englische Zeitangaben" "" "$(grep -n 'time-style=relative' "$T/gemeinsam.sh" || true)"
 assert_eq "Zeitformat folgt der Sprache" "2" "$(grep -c "export TIME_STYLE=" "$T/gemeinsam.sh")"
 assert_eq "Ordnerfarbe ist der Akzent" "1" "$(grep -c "LS_COLORS='di=1;38;5;17" "$T/gemeinsam.sh")"
+
+# Befehlspalette: jede Zeile vollständig, nur bekannte Arten, Aktionen mit Wert.
+assert_eq "palette.tsv vollständig" "" "$(awk -F '\t' '!/^#/ && NF { if (NF < 6 || NF > 7) print NR ": Spalten"; else if ($6 !~ /^(aktion|titel|hilfe|schnell|bearbeiten)$/) print NR ": Art " $6; else if ($6 == "aktion" && $7 == "") print NR ": ohne Aktion" }' "$T/palette.tsv")"
+assert_eq "schnellbefehle.tsv vollständig" "" "$(awk -F '\t' '!/^#/ && NF && (NF != 3 || $3 == "") { print NR }' "$T/schnellbefehle.tsv")"
+H="$(mktemp -d)"
+mkdir -p "$H/orchard/terminal"
+eintraege=$(($(grep -cv '^#' "$T/palette.tsv") + $(grep -cv '^#' "$T/schnellbefehle.tsv")))
+assert_eq "Palette zeigt alles" "$eintraege" "$(XDG_CONFIG_HOME="$H" sh "$T/palette.sh" 1 liste | wc -l | tr -d ' ')"
+printf 'sprache=en\n' >"$H/orchard/terminal/werte"
+assert_eq "Palette auf Englisch" "1" "$(XDG_CONFIG_HOME="$H" sh "$T/palette.sh" 1 liste | grep -c 'New tab.*Ctrl+Shift+T')"
+printf '# Kommentar\nProbe: echo "a: b" | wc -c\nohne Trenner\n' >"$H/orchard/terminal/schnellbefehle"
+assert_eq "eigene Schnellbefehle ersetzen die Vorgaben" "text	echo \"a: b\" | wc -c" "$(XDG_CONFIG_HOME="$H" sh "$T/palette.sh" 1 liste | grep '^text' | cut -f 1,2)"
+assert_eq "Palette nur mit Fensternummer" "64" "$(sh "$T/palette.sh" 'x;y' liste >/dev/null 2>&1; echo $?)"
+# Nur die Überlagerung der Palette darf kitty steuern, nie das ganze Terminal.
+assert_eq "keine Fernsteuerung für alle" "" "$(grep -n 'allow_remote_control\|listen_on' "$ROOT/orchard/module/terminal/Vorgaben.qml" || true)"
+assert_eq "Fernsteuerung nur für die Palette" "1" "$(grep -c 'allow-remote-control' "$ROOT/orchard/module/terminal/Vorgaben.qml")"
+
+# Mitteilung bei langen Befehlen: eigene Worte, Steuerzeichen fallen weg.
+mkdir -p "$H/bin"
+printf '#!/bin/sh\nprintf "%%s|" "$@" >"%s/meldung"\n' "$H" >"$H/bin/notify-send"
+chmod +x "$H/bin/notify-send"
+printf 'sprache=de\n' >"$H/orchard/terminal/werte"
+XDG_CONFIG_HOME="$H" PATH="$H/bin:$PATH" sh "$T/fertig.sh" 2 make "$(printf 'x\033]0;y')"
+assert_eq "Meldung nennt den Fehler" "1" "$(grep -c 'Befehl fehlgeschlagen (Code 2)|make x\]0;y|$' "$H/meldung")"
+XDG_CONFIG_HOME="$H" PATH="$H/bin:$PATH" sh "$T/fertig.sh" 0 sleep 30
+assert_eq "Meldung bei Erfolg" "1" "$(grep -c '|Befehl fertig|sleep 30|$' "$H/meldung")"
+assert_eq "ohne notify-send still" "0" "$(XDG_CONFIG_HOME="$H" PATH=/nonexistent /bin/sh "$T/fertig.sh" 0 ls 2>/dev/null; echo $?)"
+rm -rf "$H"
+
+assert_eq "bash -n orchard-terminal" "" "$(bash -n "$ROOT/bin/orchard-terminal" 2>&1)"
+assert_eq "Links nur am Bildschirm" "1" "$(grep -c '^\[ .* && _orchard_link=--hyperlink=auto$' "$T/gemeinsam.sh")"
+assert_eq "Hinweis beim Einfügen" "1" "$(grep -c 'zle -N bracketed-paste _orchard_einfuegen' "$T/zsh/.zshrc")"
 finish
