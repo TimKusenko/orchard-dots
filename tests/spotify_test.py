@@ -24,11 +24,27 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENT = "0123456789abcdef0123456789abcdef"
 GERAET_NAME = "Orchard"
+BILD_BASIS = ""  # --server: Cover vom eigenen Rechner statt i.scdn.co
 
 
 def bild(n):
+    if BILD_BASIS:
+        return [{"url": f"{BILD_BASIS}{n}.png", "width": 300, "height": 300}]
     return [{"url": f"https://i.scdn.co/image/ab67{n}640", "width": 640, "height": 640},
             {"url": f"https://i.scdn.co/image/ab67{n}300", "width": 300, "height": 300}]
+
+
+def png(name, g=96):
+    """Kleiner Farbverlauf als PNG (für Bilder in der VM)."""
+    import struct
+    import zlib
+    h = int(hashlib.sha1(name.encode()).hexdigest()[:6], 16)
+    a, b = ((h >> 16) & 255, (h >> 8) & 255, h & 255), ((h * 7 >> 16) & 255, 60, 140)
+    zeilen = b"".join(b"\0" + bytes(int(a[c] + (b[c] - a[c]) * (x + y) / (2 * g)) for x in range(g) for c in range(3)) for y in range(g))
+
+    def stueck(art, d):
+        return struct.pack(">I", len(d)) + art + d + struct.pack(">I", zlib.crc32(art + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + stueck(b"IHDR", struct.pack(">IIBBBBB", g, g, 8, 2, 0, 0, 0)) + stueck(b"IDAT", zlib.compress(zeilen)) + stueck(b"IEND", b"")
 
 
 def lied(i, name, kuenstler="Mira Sand", kid="mira1", album="Stille Wasser", aid="alb1"):
@@ -82,6 +98,14 @@ class Attrappe(http.server.BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         k = self.koerper()
         Attrappe.aufrufe.append((m, u.path, q, k, self.headers.get("Authorization", "")))
+        if u.path.startswith("/img/"):
+            daten = png(u.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(daten)))
+            self.end_headers()
+            self.wfile.write(daten)
+            return
         if u.path == "/authorize":
             Attrappe.herausforderung[q["state"]] = q["code_challenge"]
             ziel = q["redirect_uri"] + "?" + urlencode({"code": "kode-" + q["state"], "state": q["state"]})
@@ -156,10 +180,19 @@ class Attrappe(http.server.BaseHTTPRequestHandler):
             alle = [{"item": lied(f"pt{i}", f"Lied {i}")} for i in range(60)]
             return self.antworte({"items": alle[von:von + 50], "next": "weiter" if von + 50 < 60 else None, "total": 60})
         if p == "/me/playlists":
-            return self.antworte({"items": [{"id": "pl1", "name": "Für unterwegs", "owner": {"display_name": "Probe"}, "items": {"total": 60}}],
-                                  "next": None, "total": 1})
+            namen = ["Für unterwegs", "Sonntagmorgen", "Laufen", "Konzentration", "Neu entdeckt", "Sommerabend"]
+            return self.antworte({"items": [{"id": f"pl{i + 1}", "name": n, "owner": {"display_name": "Probe"}, "images": bild(f"pl{i + 1}"),
+                                             "items": {"total": 20 + i}} for i, n in enumerate(namen)], "next": None, "total": len(namen)})
+        if p == "/me/albums":
+            namen = [("Stille Wasser", "Mira Sand"), ("Nordlicht", "Ole Brand"), ("Glasstadt", "Tessa Vogt"), ("Kreise", "Juna Pohl"), ("Echo", "Ben Falk")]
+            return self.antworte({"items": [{"album": {"id": f"alb{i + 1}", "name": n, "album_type": "album", "release_date": "2020", "images": bild(f"alb{i + 1}"),
+                                                       "artists": [{"id": f"k{i}", "name": k}]}} for i, (n, k) in enumerate(namen)], "next": None, "total": 5})
+        if p == "/me/player/recently-played":
+            return self.antworte({"items": [{"track": lied("trk1", "Morgenlicht")}, {"track": lied("trk3", "Weite", "Ole Brand", "k1", "Nordlicht", "alb2")}]})
         if p == "/me/tracks":
-            return self.antworte({"items": [{"track": lied("trk1", "Morgenlicht")}], "next": None, "total": 1})
+            lieder = [lied("trk1", "Morgenlicht"), lied("trk2", "Abendrot"), lied("trk3", "Weite", "Ole Brand", "k1", "Nordlicht", "alb2"),
+                      lied("trk4", "Spiegel", "Tessa Vogt", "k2", "Glasstadt", "alb3")]
+            return self.antworte({"items": [{"track": t} for t in lieder], "next": None, "total": len(lieder)})
         if p == "/me/library" and m in ("PUT", "DELETE"):
             return self.antworte(None, 200)
         if p == "/me/library/contains":
@@ -450,6 +483,7 @@ while True:
 
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--server":
+        BILD_BASIS = f"http://127.0.0.1:{int(sys.argv[2])}/img/"
         starte_attrappe(int(sys.argv[2]))
         Attrappe.tokens = {"access": "zugang-vm", "refresh": "erneuern-vm"}
         Attrappe.flagge = sys.argv[3] if len(sys.argv) > 3 else ""

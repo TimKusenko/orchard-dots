@@ -11,7 +11,7 @@ FocusScope {
     // Aus der Suche geöffnete Alben und Künstler liegen über der Suche; Zurück führt wieder zu ihr.
     readonly property string seite: Ansicht.oben ? "detail" : Ansicht.suche !== "" ? "suche" : Ansicht.seite
     // Suche und Seiten aus dem Netz gehen auch ohne eigene Quellen.
-    readonly property bool ohneQuellenOk: seite === "einrichten" || seite === "suche" || seite === "detail"
+    readonly property bool ohneQuellenOk: seite === "einrichten" || seite === "suche" || seite === "detail" || seite === "spotify"
 
     Component.onCompleted: {
         Ansicht.menue = menue;
@@ -84,6 +84,11 @@ FocusScope {
                     titel: Sprache.t("Zuletzt hinzugefügt", "Recently added")
                     sort: "neu"
                 }
+            }
+            Loader {
+                anchors.fill: parent
+                active: wurzel.seite === "spotify"
+                sourceComponent: Spotify {}
             }
             Loader {
                 anchors.fill: parent

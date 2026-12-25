@@ -421,9 +421,10 @@ class Spotify:
                "listen": ohne_leere(liste_zeile(p) for p in (o.get("playlists") or {}).get("items") or []), "oben": None}
         for b in ((o.get("best_match") or {}).get("items") or [])[:1]:
             art = (b or {}).get("type")
-            z = {"track": titel_zeile, "album": album_zeile, "artist": kuenstler_zeile}.get(art, lambda x: None)(b)
+            # Bester Treffer zeigt die App für Titel und Künstler (wie bei der Suche im Netz).
+            z = {"track": titel_zeile, "artist": kuenstler_zeile}.get(art, lambda x: None)(b)
             if z:
-                aus["oben"] = dict(z, art={"track": "titel", "album": "album", "artist": "kuenstler"}[art])
+                aus["oben"] = dict(z, art={"track": "titel", "artist": "kuenstler"}[art])
         return aus
 
     def seiten(self, pfad, param, feld="items", hoechstens=200):

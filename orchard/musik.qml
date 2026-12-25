@@ -76,6 +76,7 @@ ShellRoot {
             { id: "titel", symbol: "music_note", de: "Titel", en: "Songs" },
             { id: "listen", symbol: "queue_music", de: "Playlists", en: "Playlists" },
             { id: "radio", symbol: "radio", de: "Radio", en: "Radio" },
+            { id: "spotify", symbol: "graphic_eq", de: "Spotify", en: "Spotify", zusatz: Bibliothek.spotifyDa && Bibliothek.spotify.geraet === false ? "!" : "" },
             { id: "frei", symbol: "public", de: "Freie Musik", en: "Free music" },
             { id: "offline", symbol: "download_for_offline", de: "Offline", en: "Offline", zusatz: (Bibliothek.laden.wartet ?? 0) > 0 ? "↓ " + Bibliothek.laden.wartet : "" },
             { id: "einrichten", symbol: "tune", de: "Quellen", en: "Sources", zusatz: Bibliothek.quellen.some(q => !q.online) ? "!" : "" }
