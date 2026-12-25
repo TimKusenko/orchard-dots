@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Prüft die Video-App: Einbindung, Einstellungen, zeit.js und bin/orchard-video (nur Dateien, kein Netz).
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+. "$ROOT/tests/lib.sh"
+cd "$ROOT" || exit 1
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+ja() { "$@" >/dev/null 2>&1 && echo ja || echo nein; }
+
+# --- Einbindung ---
+for f in orchard/video.qml orchard/apps/video/Video.qml orchard/apps/video/Spieler.qml orchard/apps/video/BildImBild.qml \
+  orchard/apps/video/zeit.js bin/orchard-video menue/orchard-video.desktop menue/symbole/orchard-video.svg \
+  orchard/bilder/einstellungen/video.svg; do
+  assert_file "$f"
+done
+assert_eq "orchard-video ausführbar" "ja" "$(ja test -x bin/orchard-video)"
+assert_eq "orchard-app kennt video" "ja" "$(ja grep -q '| video |' bin/orchard-app)"
+assert_eq "Menüleiste kennt video" "ja" "$(ja grep -q '"video"' orchard/module/leiste/teile/TeilAppmenue.qml)"
+assert_eq "AppId orchard-video" "ja" "$(ja grep -q 'pragma AppId orchard-video' orchard/video.qml)"
+assert_eq "Standard-App für Videos (MimeType)" "ja" "$(ja grep -q '^MimeType=video/mp4;' menue/orchard-video.desktop)"
+assert_eq "Installer setzt Video als Standard" "ja" "$(ja grep -q 'xdg-mime default orchard-video.desktop' install.sh)"
+assert_eq "qt6-multimedia im Paketliste" "ja" "$(ja grep -q '^qt6-multimedia ' packages/pacman.txt)"
+assert_eq "qt6-multimedia-ffmpeg in der Paketliste" "ja" "$(ja grep -q '^qt6-multimedia-ffmpeg ' packages/pacman.txt)"
+assert_eq "Bild im Bild heißt wie die Hyprland-Regel" "ja" "$(ja grep -q '"Bild im Bild", "Picture in picture"' orchard/apps/video/BildImBild.qml)"
+assert_eq "Hyprland-Regel für Bild im Bild" "ja" "$(ja grep -q 'Bild.im.Bild' hypr/hyprland.lua)"
+assert_eq "keine Klartext-Pfade" "" "$(grep -rn '/Users/\|/home/' orchard/apps/video orchard/video.qml bin/orchard-video || true)"
+
+# --- Einstellungen: Vorgabe und Zeile ---
+std() { python3 -c 'import json,sys; d=json.load(open("orchard/standard.json")); print(d["video"][sys.argv[1]])' "$1"; }
+for w in ordner fortsetzen weiter lautstaerke sprung untertitel untertitelSprache untertitelGroesse untertitelStil untertitelVersatz tonSprache streamHoehe; do
+  assert_eq "Vorgabe video.$w" "ja" "$(ja std "$w")"
+done
+for w in ordner fortsetzen weiter sprung untertitel untertitelSprache untertitelGroesse untertitelStil untertitelVersatz tonSprache streamHoehe; do
+  assert_eq "Zeile video.$w" "1" "$(grep -c "w: \"video.$w\"" orchard/module/einstellungen/Seiten.qml)"
+done
+assert_eq "Seite video in Programme" "ja" "$(ja grep -q 'video: \["apps"' orchard/module/einstellungen/Seiten.qml)"
+
+# --- zeit.js ---
+if command -v node >/dev/null 2>&1; then
+  sed 's/^\.pragma library//' orchard/apps/video/zeit.js >"$T/zeit.js"
+  cat >>"$T/zeit.js" <<'JS'
+const c = [[1000, 3000, "a"], [2000, 4000, "b"], [5000, 6000, "c"]];
+const f = [
+  [dauer(75000), "1:15"], [dauer(3725000), "1:02:05"], [dauer(0), "0:00"],
+  [lang(2820000, true), "47 Min."], [lang(5520000, false), "1 h 32 min"],
+  [fortsetzen(20000, 600000), 0], [fortsetzen(120000, 600000), 120000], [fortsetzen(590000, 600000), 0],
+  [untertitelBei(c, 500), ""], [untertitelBei(c, 2500), "a<br>b"], [untertitelBei(c, 3500), "b"], [untertitelBei(c, 5500), "c"], [untertitelBei([], 1), ""],
+  [naechstes([{ p: "a", o: "S" }, { p: "b", o: "S" }, { p: "c", o: "X" }], "a").p, "b"],
+  [naechstes([{ p: "a", o: "S" }, { p: "b", o: "S" }, { p: "c", o: "X" }], "b"), null],
+  [["Folge 10", "Folge 2"].sort(vergleiche).join(), "Folge 2,Folge 10"]
+];
+const i = f.findIndex(([ist, soll]) => ist !== soll);
+console.log(i < 0 ? "gut" : "Fall " + i + ": " + JSON.stringify(f[i][0]));
+JS
+  assert_eq "zeit.js rechnet richtig" "gut" "$(node "$T/zeit.js" 2>&1)"
+else
+  echo "Hinweis: node fehlt – zeit.js übersprungen"
+fi
+
+# --- orchard-video ---
+H="$T/heim"
+mkdir -p "$H/Videos/Serie/Subs" "$H/Videos/.versteckt"
+: >"$H/Videos/Serie/Meine.Serie.S01E10.mkv"
+: >"$H/Videos/Serie/Meine.Serie.S01E02.mkv"
+: >"$H/Videos/Film.mp4"
+: >"$H/Videos/notiz.txt"
+: >"$H/Videos/.versteckt/geheim.mp4"
+printf '\xef\xbb\xbf1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Hallo</i> & <script>x</script>\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nZwei\r\nZeilen\r\n' >"$H/Videos/Serie/Meine.Serie.S01E02.de.srt"
+printf 'WEBVTT\n\n00:01.000 --> 00:02.000\nKurz\n' >"$H/Videos/Serie/Subs/Englisch.vtt"
+printf '1\n00:00:01,000 --> 00:00:02,000\nGr\xfc\xdfe\n' >"$H/Videos/Film.srt"
+ov() { env HOME="$H" XDG_CACHE_HOME="$H/.cache" XDG_CONFIG_HOME="$H/.config" ORCHARD_LANG=de python3 bin/orchard-video "$@"; }
+py() { python3 -c "import json,sys; z=[json.loads(l) for l in sys.stdin if l.strip()]; $1"; }
+
+aus="$(echo "{\"ordner\": \"$H/Videos\"}" | ov liste -)"
+assert_eq "liste: nur Videos, ohne Verstecktes" "Film|Meine Serie S01E02|Meine Serie S01E10" \
+  "$(printf '%s\n' "$aus" | py 'print("|".join(e["n"] for x in z for e in x.get("teil", [])))')"
+assert_eq "liste: Unterordner als o" ",Serie,Serie" "$(printf '%s\n' "$aus" | py 'print(",".join(e["o"] for x in z for e in x.get("teil", [])))')"
+assert_eq "liste: endet mit fertig" "True" "$(printf '%s\n' "$aus" | py 'print(z[-1].get("fertig"))')"
+aus="$(echo "{\"ordner\": \"$H/Videos\", \"flach\": true}" | ov liste -)"
+assert_eq "liste flach: ohne Unterordner" "Film" "$(printf '%s\n' "$aus" | py 'print("|".join(e["n"] for x in z for e in x.get("teil", [])))')"
+aus="$(echo "{\"ordner\": \"$H/gibtsnicht\"}" | ov liste -)"
+assert_eq "liste: fehlender Ordner" "True" "$(printf '%s\n' "$aus" | py 'print(z[-1].get("fehlt"))')"
+
+aus="$(echo "{\"pfad\": \"$H/Videos/Serie/Meine.Serie.S01E02.mkv\"}" | ov info -)"
+assert_eq "info: Untertitel daneben und im Ordner Subs" "Deutsch|Englisch" \
+  "$(printf '%s\n' "$aus" | py 'print("|".join(e["sprache"] or e["titel"] for e in z[0]["extern"]))')"
+aus="$(echo "{\"datei\": \"$H/Videos/Serie/Meine.Serie.S01E02.de.srt\"}" | ov untertitel -)"
+assert_eq "untertitel: SRT mit BOM, CRLF, nur sichere Tags" \
+  '[[1000, 2500, "<i>Hallo</i> &amp; &lt;script&gt;x&lt;/script&gt;"], [3000, 4000, "Zwei<br>Zeilen"]]' \
+  "$(printf '%s\n' "$aus" | py 'print(json.dumps(z[0]["cues"], ensure_ascii=False))')"
+aus="$(echo "{\"datei\": \"$H/Videos/Serie/Subs/Englisch.vtt\"}" | ov untertitel -)"
+assert_eq "untertitel: WebVTT ohne Stunden" '[[1000, 2000, "Kurz"]]' "$(printf '%s\n' "$aus" | py 'print(json.dumps(z[0]["cues"]))')"
+aus="$(echo "{\"datei\": \"$H/Videos/Film.srt\"}" | ov untertitel -)"
+assert_eq "untertitel: Windows-1252" "Grüße" "$(printf '%s\n' "$aus" | py 'print(z[0]["cues"][0][2])')"
+
+aus="$(echo '{"url": "https://example.org/pfad/Ein.Film.mp4?x=1"}' | ov stream -)"
+assert_eq "stream: direkte Datei ohne yt-dlp" "Ein Film|https://example.org/pfad/Ein.Film.mp4?x=1" \
+  "$(printf '%s\n' "$aus" | py 'print(z[0]["titel"] + "|" + z[0]["url"])')"
+aus="$(echo '{"url": "file:///etc/passwd"}' | ov stream -)"
+assert_eq "stream: nur Netzadressen" "1" "$(printf '%s\n' "$aus" | py 'print(int("fehler" in z[0]))')"
+echo '{"url": "kein"}' | ov stream - >/dev/null
+assert_eq "stream: Fehler mit Exit 1" "1" "$?"
+echo 'kaputt' | ov liste - >/dev/null
+assert_eq "kein JSON: Exit 2" "2" "$?"
+
+# Mit ffmpeg: Länge, Bildmaße und Vorschaubild eines echten (winzigen) Videos
+if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+  ffmpeg -nostdin -v error -y -f lavfi -i "testsrc=size=160x90:rate=10" -t 3 -pix_fmt yuv420p "$H/Videos/Echt.mp4"
+  aus="$(echo "[\"$H/Videos/Echt.mp4\"]" | ov vorschau -)"
+  assert_eq "vorschau: Länge und Maße" "3000 160x90" "$(printf '%s\n' "$aus" | py 'print(z[0]["d"], "%dx%d" % (z[0]["b"], z[0]["h"]))')"
+  assert_eq "vorschau: Bild im Zwischenspeicher" "ja" "$(ja test -s "$(printf '%s\n' "$aus" | py 'print(z[0]["v"])')")"
+  aus="$(echo "{\"ordner\": \"$H/Videos\"}" | ov liste -)"
+  assert_eq "liste: kennt danach die Länge" "3000" "$(printf '%s\n' "$aus" | py 'print([e for x in z for e in x.get("teil", []) if e["n"] == "Echt"][0]["d"])')"
+else
+  echo "Hinweis: ffmpeg fehlt – Vorschaubilder übersprungen"
+fi
+finish

@@ -269,6 +269,24 @@ def z_terminal(b):
     return [("", schirm), (zeichen + zeiger, "")]
 
 
+def z_video(b):
+    # Bildschirm mit Filmlöchern links und rechts, darauf ein runder Abspielknopf
+    w = b.weiss("#ffd9e0")
+    rahmen = kasten(24, 32, 80, 64, 13, w)
+    loecher = "".join(kasten(x, y, 7, 7, 2.4, "#c0283f", .38) for x in (30, 91) for y in (40, 54, 68, 82))
+    bild = kasten(42, 38, 44, 52, 6, b.lin((0, "#2a1730"), (1, "#5a1f3a")))
+    knopf = punkt(64, 64, 15, b.lin((0, "#ff8a6b"), (1, "#ef2f55"))) + pfad("M59.5 56.5v15l12.5-7.5z", W)
+    return [(rahmen, loecher + bild), ("", knopf)]
+
+
+def z_kamera(b):
+    w = b.weiss("#d6dbe3")
+    gehaeuse = pfad("M24 50a12 12 0 0 1 12-12h10l6-9h24l6 9h10a12 12 0 0 1 12 12v32a12 12 0 0 1-12 12H36a12 12 0 0 1-12-12z", w)
+    linse = (punkt(64, 65, 20, b.lin((0, "#3b4250"), (1, "#141821"))) + punkt(64, 65, 13, b.lin((0, "#4f8fff"), (1, "#1c3d8f")))
+             + punkt(58.5, 59.5, 4.2, W, .75) + punkt(91, 49, 3.6, "#ffb21f"))
+    return [(gehaeuse, ""), ("", linse)]
+
+
 # name: (Verlauf oben, Verlauf unten, Schattenfarbe, Zeichen)
 SYMBOLE = {
     "orchard": ("#3b3f48", "#141519", "#000000", z_orchard),
@@ -285,6 +303,8 @@ SYMBOLE = {
     "orchard-rechner": ("#5c6370", "#1b1e25", "#000000", z_rechner),
     "orchard-monitor": ("#323d4c", "#0f1318", "#000000", z_monitor),
     "orchard-laden": ("#66b0ff", "#4a39e0", "#1f1680", z_laden),
+    "orchard-video": ("#ff6b6b", "#b3123f", "#5c0620", z_video),
+    "orchard-kamera": ("#8a93a3", "#2c313b", "#0d0f13", z_kamera),
 }
 
 
