@@ -24,6 +24,12 @@ ShellRoot {
         function nimm(text) {
             if (text.trim() === "")
                 return;
+            // Vom Weckwort-Dienst: zuhören. Der Text kommt aus der eigenen Stimme, nicht von außen.
+            if (text === "zuhoeren") {
+                bereich = "chat";
+                chat.zuhoeren(true);
+                return;
+            }
             // Aus der Fläche der Oberfläche: dasselbe Gespräch hier weiterführen.
             const kennung = /^gespraech:([0-9a-f]{16})$/.exec(text);
             if (kennung) {

@@ -45,17 +45,33 @@ Singleton {
         if (Einstellungen.bereit)
             Quickshell.execDetached(["orchard-ki-waechter", "--schalte", waechter ? "an" : "aus"]);
     }
+    // Weckwort: ein Benutzerdienst, nur wenn eingeschaltet (Vorgabe aus: Mikrofon und Privatsphäre).
+    readonly property bool weckwort: an && Einstellungen.wert("assistent.weckwort", false)
+    onWeckwortChanged: _schalteWeckwort()
+    function _schalteWeckwort() {
+        if (Einstellungen.bereit)
+            Quickshell.execDetached(["orchard-weckwort", "--schalte", weckwort ? "an" : "aus"]);
+    }
     Connections {
         target: Einstellungen
         function onBereitChanged() {
             wurzel._schalteWaechter();
+            wurzel._schalteWeckwort();
         }
     }
-    Component.onCompleted: _schalteWaechter()
+    Component.onCompleted: {
+        _schalteWaechter();
+        _schalteWeckwort();
+    }
 
     // Für Werkzeuge des Helfers, immer erst nach dem Ja des Nutzers aufgerufen.
     IpcHandler {
         target: "assistent"
+        // Vom Weckwort-Dienst: Assistent öffnen, der dann mitliest, was der Dienst hört.
+        // Hier gestartet, damit er nicht im abgeschotteten Dienst (ohne Netz) läuft.
+        function zuhoeren(): void {
+            Quickshell.execDetached(["orchard-app", "assistent", "zuhoeren"]);
+        }
         function timer(minuten: int): string {
             if (minuten < 1 || minuten > 1440)
                 return "ungültig";

@@ -21,6 +21,19 @@ Item {
     function fokus() {
         eingabe.forceActiveFocus();
     }
+    // Zuhören: per Mikrofon-Knopf oder nach dem Weckwort (vomDienst). Gesprochenes ist eigene Eingabe:
+    // je nach Einstellung geht es gleich los oder landet nur im Feld.
+    function zuhoeren(vomDienst) {
+        ohr.starte(vomDienst);
+    }
+    Zuhoeren {
+        id: ohr
+        onFertig: text => {
+            wurzel.entwurf(text);
+            if (ohr.sofort && wurzel.leitung.bereit && !wurzel.leitung.laeuft)
+                wurzel.sende();
+        }
+    }
     function sende() {
         const ok = bearbeitet ? leitung.bearbeite(eingabe.text) : leitung.sende(eingabe.text);
         if (ok) {
@@ -363,10 +376,12 @@ Item {
                         }
                     }
                     Schrift {
+                        width: parent.width
                         visible: eingabe.text === ""
-                        text: Sprache.t("Nachricht schreiben", "Write a message")
+                        wrapMode: Text.Wrap
+                        text: ohr.aktiv ? (ohr.text !== "" ? ohr.text + " …" : Sprache.t("Ich höre zu …", "Listening …")) : ohr.meldung !== "" ? ohr.meldung : Sprache.t("Nachricht schreiben", "Write a message")
                         groesse: Optik.gross + 1
-                        leise: true
+                        leise: !ohr.aktiv || ohr.text === ""
                     }
                 }
             }
@@ -420,7 +435,57 @@ Item {
                         }
                     }
                 }
+                // Mikrofon: erst da, wenn die Spracherkennung geladen ist. Pulsiert, solange es zuhört.
+                Item {
+                    id: mikro
+                    visible: ohr.bereit || ohr.aktiv
+                    anchors {
+                        right: senden.left
+                        rightMargin: 6
+                        verticalCenter: parent.verticalCenter
+                    }
+                    width: 34
+                    height: 34
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 34
+                        height: 34
+                        radius: 17
+                        color: Optik.akzent
+                        opacity: 0
+                        visible: ohr.aktiv && Bewegung.an
+                        SequentialAnimation on scale {
+                            running: ohr.aktiv && Bewegung.an
+                            loops: Animation.Infinite
+                            NumberAnimation {
+                                from: 1
+                                to: 1.45
+                                duration: 900
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+                        SequentialAnimation on opacity {
+                            running: ohr.aktiv && Bewegung.an
+                            loops: Animation.Infinite
+                            NumberAnimation {
+                                from: 0.45
+                                to: 0
+                                duration: 900
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+                    }
+                    Knopf {
+                        anchors.fill: parent
+                        symbol: ohr.aktiv ? "stop" : "mic"
+                        aktiv: ohr.aktiv
+                        flach: !ohr.aktiv
+                        Accessible.name: ohr.aktiv ? Sprache.t("Zuhören beenden", "Stop listening") : Sprache.t("Sprechen", "Speak")
+                        onGedrueckt: ohr.starte(false)
+                    }
+                }
                 Knopf {
+                    id: senden
                     anchors {
                         right: parent.right
                         rightMargin: 8
