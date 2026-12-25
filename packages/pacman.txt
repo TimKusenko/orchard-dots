@@ -42,6 +42,8 @@ wl-clipboard
 grim
 slurp
 wf-recorder
+poppler                    # Vorschau: PDF-Seiten zeigen, Text suchen (pdftoppm, pdftotext)
+python-pypdf               # Vorschau: PDF ändern – Seiten, Anmerkungen, Formulare, Unterschrift
 hyprpicker
 libnotify
 curl

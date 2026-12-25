@@ -39,31 +39,39 @@ Singleton {
         onTriggered: Quickshell.execDetached(wurzel._befehl)
     }
 
-    // Bildschirm aufnehmen
-    readonly property bool nimmtAuf: rekorder.running
-    property string _ziel: ""
-    function aufnahmeUm() {
-        if (rekorder.running) {
-            rekorder.signal(2); // wie Strg+C: schreibt die Datei sauber zu Ende
-            return;
+    // Bildschirm aufnehmen: orchard-aufnahme (wf-recorder) nimmt auf und zeigt die Steuerleiste;
+    // ob gerade aufgenommen wird, steht in $XDG_RUNTIME_DIR/orchard-aufnahme.json.
+    readonly property bool nimmtAuf: {
+        try {
+            return JSON.parse(aufnahmeZustand.text() || "{}").laeuft === true;
+        } catch (e) {
+            return false;
         }
-        rekorder.schirm = Flaechen.bildschirm;
-        Flaechen.schliesse();
-        los.restart();
+    }
+    function aufnahmeUm() {
+        if (nimmtAuf)
+            Quickshell.execDetached(["orchard-aufnahme", "stopp"]);
+        else
+            danach(["orchard-aufnahme", "video", "ganz"]);
+        nachStart.restart();
+    }
+    // Die Datei entsteht erst mit der ersten Aufnahme: kurz nachsehen, solange es zählt (nicht im Leerlauf).
+    Timer {
+        id: nachStart
+        interval: 15000
     }
     Timer {
-        id: los
-        interval: Bewegung.schliessen + 120
-        onTriggered: rekorder.running = true
+        interval: 2000
+        repeat: true
+        running: wurzel.nimmtAuf || nachStart.running
+        onTriggered: aufnahmeZustand.reload()
     }
-    Process {
-        id: rekorder
-        property string schirm: ""
-        command: ["sh", "-c", 'd="$(xdg-user-dir VIDEOS 2>/dev/null || echo "$HOME/Videos")"; mkdir -p "$d"; z="$d/$(date +%Y-%m-%d_%H-%M-%S).mp4"; echo "$z"; exec wf-recorder ${1:+-o "$1"} -f "$z" >/dev/null 2>&1', "sh", schirm]
-        stdout: SplitParser {
-            onRead: z => wurzel._ziel = z
-        }
-        onExited: rc => Quickshell.execDetached(["notify-send", "-a", "Orchard", "-i", "video-x-generic", rc === 0 || rc === 130 ? Sprache.t("Aufnahme gespeichert", "Recording saved") : Sprache.t("Aufnahme fehlgeschlagen", "Recording failed"), wurzel._ziel])
+    FileView {
+        id: aufnahmeZustand
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/orchard-aufnahme.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
     }
 
     // Nächstes Hintergrundbild aus dem Ordner

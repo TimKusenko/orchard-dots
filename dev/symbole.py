@@ -269,6 +269,25 @@ def z_terminal(b):
     return [("", schirm), (zeichen + zeiger, "")]
 
 
+def z_vorschau(b):
+    hinten = kasten(36, 24, 52, 68, 7, W, .45, "rotate(-8 62 58)")
+    blatt = pfad("M34 30a8 8 0 0 1 8-8h30l18 18v54a8 8 0 0 1-8 8H42a8 8 0 0 1-8-8z", b.weiss("#e2ecff"))
+    ecke = pfad("M72 22v12a6 6 0 0 0 6 6h12z", "#9fbdf2")
+    zeilen = "".join(kasten(44, y, w, 4.5, 2.25, "#3d7be0", o) for y, w, o in ((48, 34, .55), (59, 26, .4), (70, 30, .4)))
+    lupe = '<circle cx="78" cy="80" r="15" fill="none" stroke="%s" stroke-width="7"/>' % b.lin((0, "#ffffff"), (1, "#d9e4f5")) + strich("M89 91l12 12", b.lin((0, "#ffffff"), (1, "#c9d6ec")), 9)
+    glas = punkt(78, 80, 11.5, "#7fb0ff", .35) + oval(74, 75.5, 4.5, 2.6, W, "rotate(-35 74 75.5)", .8)
+    return [(hinten, ""), (blatt, ecke + zeilen), (lupe, glas)]
+
+
+def z_aufnahme(b):
+    w = b.weiss("#d9dde6")
+    rahmen = "".join(strich(d, w, 7) for d in ("M27 44V35a8 8 0 0 1 8-8h9", "M84 27h9a8 8 0 0 1 8 8v9", "M101 84v9a8 8 0 0 1-8 8h-9", "M44 101h-9a8 8 0 0 1-8-8v-9"))
+    punkte = "".join(kasten(x, y, bb, hh, 2, W, .45) for x, y, bb, hh in ((56, 25, 16, 4), (56, 99, 16, 4), (25, 56, 4, 16), (99, 56, 4, 16)))
+    knopf = punkt(64, 64, 19, b.lin((0, "#ff8a80"), (1, "#e5303a")))
+    glanz = oval(58.5, 56.5, 7, 3.6, W, "rotate(-30 58.5 56.5)", .55)
+    return [(rahmen, punkte), (knopf, glanz)]
+
+
 # name: (Verlauf oben, Verlauf unten, Schattenfarbe, Zeichen)
 SYMBOLE = {
     "orchard": ("#3b3f48", "#141519", "#000000", z_orchard),
@@ -285,6 +304,8 @@ SYMBOLE = {
     "orchard-rechner": ("#5c6370", "#1b1e25", "#000000", z_rechner),
     "orchard-monitor": ("#323d4c", "#0f1318", "#000000", z_monitor),
     "orchard-laden": ("#66b0ff", "#4a39e0", "#1f1680", z_laden),
+    "orchard-vorschau": ("#7cc4ff", "#2f62d6", "#0f2f80", z_vorschau),
+    "orchard-aufnahme": ("#5a606d", "#1b1e25", "#000000", z_aufnahme),
 }
 
 

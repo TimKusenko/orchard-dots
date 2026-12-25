@@ -16,7 +16,7 @@ assert_eq "Symbole entsprechen dev/symbole.py" "" "$(diff -r menue/symbole "$T/k
 assert_eq "Logo unverändert" "" "$(diff -r docs/logo "$T/kopie/docs/logo")"
 
 # Jedes Orchard-Programm hat ein eigenes Symbol, jede .desktop-Datei zeigt auf eines.
-for n in dateien musik notizen fotos rechner monitor laden programme geschaeft infrastruktur assistent einstellungen terminal; do
+for n in dateien musik notizen fotos rechner monitor laden programme geschaeft infrastruktur assistent einstellungen terminal vorschau aufnahme; do
   assert_file "menue/symbole/orchard-$n.svg"
 done
 for d in menue/*.desktop menue/ersatz/kitty.desktop; do
@@ -48,7 +48,7 @@ for f in sys.argv[1:]:
 EOF
 }
 assert_eq "SVG sauber" "" "$(pruefe_svg menue/symbole/*.svg)"
-assert_eq "Symbole haben Verlauf und Tiefe" "14" "$(grep -l 'radialGradient' menue/symbole/*.svg | wc -l | tr -d ' ')"
+assert_eq "Symbole haben Verlauf und Tiefe" "$(ls menue/symbole/*.svg | wc -l | tr -d ' ')" "$(grep -l 'radialGradient' menue/symbole/*.svg | wc -l | tr -d ' ')"
 
 # --- Symbolsatz: ein Baustein, eine Strichstärke, Stil aus den Einstellungen ---
 assert_eq "nur Symbol.qml benutzt die Symbolschrift" "orchard/bausteine/Symbol.qml" "$(grep -rl 'Material Symbols' orchard --include='*.qml')"

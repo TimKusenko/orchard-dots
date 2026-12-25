@@ -1,0 +1,751 @@
+#!/usr/bin/env python3
+"""orchard-vorschau <befehl> -
+
+Rechnet für die Vorschau-App (PDF und Bilder). Auftrag als JSON auf stdin, Antwort als JSON-Zeilen.
+Motoren: poppler (pdfinfo, pdftoppm, pdftotext) zum Zeigen und Suchen, pypdf zum Ändern,
+gdk-pixbuf (aus orchard-fotos) für Bilder. Ein Original wird nur ersetzt, wenn der Auftrag es ausdrücklich will
+(ueberschreiben: true); sonst entsteht eine neue Datei daneben.
+
+  info       {pfad}                        Seiten, Maße (pt, wie gezeigt), Drehung, Formularfelder ja/nein
+  arbeiter   (Zeilen: {pfad, seite, breite}) Seitenbilder in den Zwischenspeicher, neueste Bitte zuerst
+  woerter    {pfad, seite}                 Wörter einer Seite mit Lage (0…1, wie gezeigt) für Auswahl und Markieren
+  suche      {pfad, text}                  Fundstellen: [{seite, r: [[x, y, b, h], …]}]
+  felder     {pfad}                        Formularfelder mit Lage und Wert
+  sichern    {pfad, seiten: [{q, s, drehen}], anmerkungen: […], felder: {name: wert}, ziel?, ueberschreiben?}
+  bild       {pfad, drehen, spiegeln, schnitt, breite, hoehe, format, qualitaet, ueberschreiben?}
+  text       {pfad, seite}                 der Text einer Seite (zum Kopieren)
+
+Lagen in Aufträgen sind Anteile (0…1) der Seite, wie sie gezeigt wird (links oben 0,0, mit der Drehung der Datei).
+"""
+import hashlib
+import io
+import json
+import os
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from html import unescape
+
+DE = os.environ.get("ORCHARD_LANG", "de") == "de"
+BILDFORMATE = {"png": ("png", ".png"), "jpeg": ("jpeg", ".jpg"), "webp": ("webp", ".webp"), "tiff": ("tiff", ".tif"), "bmp": ("bmp", ".bmp")}
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def sag(**o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def zwischen():
+    return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "orchard", "vorschau")
+
+
+def datei(a):
+    p = os.path.abspath(os.path.expanduser(str(a.get("pfad") or "")))
+    if not os.path.isfile(p):
+        raise Fehler("Die Datei gibt es nicht (mehr).", "The file does not exist (any more).")
+    return p
+
+
+def kennung(p):
+    st = os.stat(p)
+    return hashlib.md5(f"{p}:{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest()
+
+
+def werkzeug(name):
+    w = shutil.which(name)
+    if not w:
+        raise Fehler(f"{name} fehlt (Paket poppler).", f"{name} is missing (package poppler).")
+    return w
+
+
+def lauf(befehl, zeit=60):
+    try:
+        r = subprocess.run(befehl, stdin=subprocess.DEVNULL, capture_output=True, timeout=zeit)
+    except subprocess.TimeoutExpired:
+        raise Fehler("Das dauerte zu lange.", "That took too long.")
+    return r
+
+
+def zahl(w, vorgabe=0.0):
+    try:
+        f = float(w)
+    except (TypeError, ValueError):
+        return vorgabe
+    return f if f == f and abs(f) != float("inf") else vorgabe
+
+
+def anteil(w):
+    return max(0.0, min(1.0, zahl(w)))
+
+
+# --- Seiten zeigen ---------------------------------------------------------------------------------
+def info(a):
+    p = datei(a)
+    if not p.lower().endswith(".pdf"):
+        with open(p, "rb") as f:
+            if f.read(5) != b"%PDF-":
+                raise Fehler("Das ist keine PDF-Datei.", "This is not a PDF file.")
+    r = lauf([werkzeug("pdfinfo"), "-f", "1", "-l", "100000", p])
+    text = r.stdout.decode("utf-8", "replace")
+    if r.returncode != 0:
+        fehler = r.stderr.decode("utf-8", "replace")
+        if "password" in fehler.lower() or "Incorrect" in fehler:
+            raise Fehler("Diese PDF ist mit einem Passwort geschützt.", "This PDF is protected by a password.")
+        raise Fehler("Diese PDF lässt sich nicht lesen.", "This PDF cannot be read.")
+    seiten = {}
+    for m in re.finditer(r"^Page\s+(\d+)\s+size:\s+([\d.]+) x ([\d.]+)", text, re.M):
+        seiten.setdefault(int(m.group(1)), {})["m"] = [float(m.group(2)), float(m.group(3))]
+    for m in re.finditer(r"^Page\s+(\d+)\s+rot:\s+(-?\d+)", text, re.M):
+        seiten.setdefault(int(m.group(1)), {})["d"] = int(m.group(2)) % 360
+    liste = []
+    for n in sorted(seiten):
+        b, h = seiten[n].get("m", [612, 792])
+        d = seiten[n].get("d", 0)
+        liste.append([h, b] if d in (90, 270) else [b, h])
+    if not liste:
+        m = re.search(r"^Pages:\s+(\d+)", text, re.M)
+        liste = [[612, 792]] * int(m.group(1) if m else 0)
+    titel = (re.search(r"^Title:\s+(.*)$", text, re.M) or [None, ""])[1].strip()
+    sag(seiten=liste, titel=titel, formular=bool(re.search(r"^Form:\s+(AcroForm|XFA)", text, re.M)),
+        geschuetzt=bool(re.search(r"^Encrypted:\s+yes", text, re.M)))
+
+
+def seitenbild(p, seite, breite):
+    """Rendert eine Seite in der gewünschten Breite (Pixel) in den Zwischenspeicher."""
+    breite = max(40, min(4000, int(breite)))
+    ordner = os.path.join(zwischen(), kennung(p))
+    ziel = os.path.join(ordner, f"{breite}-{seite}.png")
+    if os.path.exists(ziel):
+        return ziel
+    os.makedirs(ordner, mode=0o700, exist_ok=True)
+    teil = os.path.join(ordner, f".teil-{os.getpid()}-{breite}-{seite}")
+    r = lauf([werkzeug("pdftoppm"), "-f", str(seite), "-l", str(seite), "-singlefile", "-scale-to-x", str(breite), "-scale-to-y", "-1",
+              "-png", "-aa", "yes", "-aaVector", "yes", p, teil], zeit=120)
+    if r.returncode != 0 or not os.path.exists(teil + ".png"):
+        raise Fehler("Diese Seite lässt sich nicht zeigen.", "This page cannot be shown.")
+    os.replace(teil + ".png", ziel)
+    return ziel
+
+
+def aufraeumen():
+    """Alte Seitenbilder (älter als 7 Tage) weg, damit der Zwischenspeicher nicht wächst."""
+    wurzel = zwischen()
+    grenze = time.time() - 7 * 86400
+    try:
+        for n in os.listdir(wurzel):
+            o = os.path.join(wurzel, n)
+            if os.path.isdir(o) and os.stat(o).st_mtime < grenze:
+                shutil.rmtree(o, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def arbeiter(_):
+    """Läuft, solange die App offen ist. Wer zuletzt fragt (sichtbare Seite), kommt zuerst dran."""
+    aufraeumen()
+    warte, rest, ende = [], b"", False
+    fd = sys.stdin.fileno()
+    while not ende or warte:
+        bereit = [] if ende else select.select([fd], [], [], 0 if warte else None)[0]
+        if bereit:
+            stueck = os.read(fd, 65536)
+            if not stueck:
+                ende = True
+                rest += b"\n"
+            rest += stueck
+            *zeilen, rest = rest.split(b"\n")
+            for z in zeilen:
+                try:
+                    o = json.loads(z)
+                    k = (str(o["pfad"]), int(o["seite"]), int(o["breite"]))
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if k in warte:
+                    warte.remove(k)
+                warte.append(k)
+            continue
+        p, s, b = warte.pop()
+        try:
+            sag(pfad=p, seite=s, breite=b, bild=seitenbild(p, s, b))
+        except (Fehler, OSError):
+            sag(pfad=p, seite=s, breite=b, bild="", kaputt=True)
+
+
+# --- Text: Wörter, Suche ---------------------------------------------------------------------------
+def alle_woerter(p):
+    """Alle Wörter aller Seiten (pdftotext -bbox), einmal je Datei im Zwischenspeicher."""
+    ordner = os.path.join(zwischen(), kennung(p))
+    speicher = os.path.join(ordner, "woerter.json")
+    try:
+        with open(speicher, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        pass
+    r = lauf([werkzeug("pdftotext"), "-bbox", "-enc", "UTF-8", p, "-"], zeit=120)
+    if r.returncode != 0:
+        raise Fehler("Der Text dieser PDF lässt sich nicht lesen.", "The text of this PDF cannot be read.")
+    seiten = []
+    for teil in re.split(r"<page ", r.stdout.decode("utf-8", "replace"))[1:]:
+        m = re.match(r'width="([\d.]+)" height="([\d.]+)"', teil)
+        b, h = (float(m.group(1)), float(m.group(2))) if m else (612.0, 792.0)
+        w = []
+        for x0, y0, x1, y1, t in re.findall(r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">(.*?)</word>', teil):
+            x0, y0, x1, y1 = float(x0) / b, float(y0) / h, float(x1) / b, float(y1) / h
+            w.append([unescape(t), round(x0, 5), round(y0, 5), round(x1 - x0, 5), round(y1 - y0, 5)])
+        seiten.append(w)
+    try:
+        os.makedirs(ordner, mode=0o700, exist_ok=True)
+        with open(speicher + ".neu", "w", encoding="utf-8") as f:
+            json.dump(seiten, f, ensure_ascii=False)
+        os.replace(speicher + ".neu", speicher)
+    except OSError:
+        pass
+    return seiten
+
+
+def woerter(a):
+    p = datei(a)
+    s = int(zahl(a.get("seite"), 1))
+    seiten = alle_woerter(p)
+    sag(seite=s, woerter=seiten[s - 1] if 1 <= s <= len(seiten) else [])
+
+
+def falte(t):
+    return t.casefold().replace("ß", "ss")
+
+
+def zeilen_rechtecke(ws):
+    """Wörter einer Fundstelle zu Rechtecken je Zeile zusammenfassen."""
+    r = []
+    for _, x, y, b, h in ws:
+        if r and abs(r[-1][1] - y) < h * 0.5 and x >= r[-1][0] - 0.001:
+            l = r[-1]
+            rechts = max(l[0] + l[2], x + b)
+            unten = max(l[1] + l[3], y + h)
+            l[1] = min(l[1], y)
+            l[2], l[3] = rechts - l[0], unten - l[1]
+        else:
+            r.append([x, y, b, h])
+    return [[round(v, 5) for v in x] for x in r]
+
+
+def suche(a):
+    p = datei(a)
+    frage = falte(" ".join(str(a.get("text") or "").split()))
+    if not frage:
+        sag(treffer=[])
+        return
+    treffer = []
+    for n, ws in enumerate(alle_woerter(p), 1):
+        # Text der Seite mit Wortgrenzen; jedes Zeichen weiß, zu welchem Wort es gehört.
+        teile, gehoert = [], []
+        for i, w in enumerate(ws):
+            t = falte(w[0])
+            teile.append(t)
+            gehoert += [i] * len(t) + [i]
+        text = " ".join(teile)
+        start = text.find(frage)
+        while start >= 0 and len(treffer) < 1000:
+            ende = start + len(frage) - 1
+            von, bis = gehoert[start], gehoert[min(ende, len(gehoert) - 1)]
+            treffer.append({"seite": n, "r": zeilen_rechtecke(ws[von : bis + 1])})
+            start = text.find(frage, start + 1)
+    sag(treffer=treffer)
+
+
+def seitentext(a):
+    p = datei(a)
+    s = int(zahl(a.get("seite"), 1))
+    r = lauf([werkzeug("pdftotext"), "-layout", "-enc", "UTF-8", "-f", str(s), "-l", str(s), p, "-"])
+    sag(text=r.stdout.decode("utf-8", "replace").rstrip())
+
+
+# --- Umrechnen: gezeigte Seite (0…1, oben links) ↔ PDF-Koordinaten --------------------------------
+class Lage:
+    def __init__(self, seite):
+        box = seite.cropbox
+        self.x0, self.y0, self.x1, self.y1 = float(box.left), float(box.bottom), float(box.right), float(box.top)
+        self.b, self.h = self.x1 - self.x0, self.y1 - self.y0
+        self.dreh = int(seite.get("/Rotate", 0) or 0) % 360
+        # Breite der gezeigten Seite in pt (für Strichstärken und Schriftgrößen)
+        self.zeigeB = self.h if self.dreh in (90, 270) else self.b
+
+    def pdf(self, u, v):
+        u, v = anteil(u), anteil(v)
+        p, q = {0: (u, v), 90: (v, 1 - u), 180: (1 - u, 1 - v), 270: (1 - v, u)}.get(self.dreh, (u, v))
+        return self.x0 + p * self.b, self.y1 - q * self.h
+
+    def zeige(self, x, y):
+        p, q = (x - self.x0) / self.b, (self.y1 - y) / self.h
+        return {0: (p, q), 90: (1 - q, p), 180: (1 - p, 1 - q), 270: (q, 1 - p)}.get(self.dreh, (p, q))
+
+    def rechteck(self, x, y, b, h):
+        """Rechteck (gezeigt) → [links, unten, rechts, oben] in PDF-Koordinaten."""
+        a, c = self.pdf(x, y), self.pdf(x + b, y + h)
+        return [min(a[0], c[0]), min(a[1], c[1]), max(a[0], c[0]), max(a[1], c[1])]
+
+
+def farbe(w, vorgabe=(1.0, 0.83, 0.0)):
+    m = re.fullmatch(r"#?([0-9a-fA-F]{6})", str(w or ""))
+    if not m:
+        return list(vorgabe)
+    h = m.group(1)
+    return [round(int(h[i : i + 2], 16) / 255, 4) for i in (0, 2, 4)]
+
+
+def pypdf():
+    try:
+        import pypdf as modul
+    except ImportError:
+        raise Fehler("pypdf fehlt (Paket python-pypdf).", "pypdf is missing (package python-pypdf).")
+    return modul
+
+
+def lies_pdf(p):
+    P = pypdf()
+    try:
+        r = P.PdfReader(p)
+        if r.is_encrypted and not r.decrypt(""):
+            raise Fehler("Diese PDF ist geschützt und lässt sich nicht ändern.", "This PDF is protected and cannot be changed.")
+        r.pages[0] if len(r.pages) else None
+    except Fehler:
+        raise
+    except Exception:
+        raise Fehler("Diese PDF lässt sich nicht öffnen.", "This PDF cannot be opened.")
+    return r
+
+
+# --- Formularfelder ----------------------------------------------------------------------------------
+def feldname(w):
+    teile = []
+    while w is not None:
+        t = w.get("/T")
+        if t is not None:
+            teile.append(str(t))
+        w = w.get("/Parent")
+        w = w.get_object() if w is not None else None
+    return ".".join(reversed(teile))
+
+
+def erbt(w, schluessel):
+    while w is not None:
+        if schluessel in w:
+            return w[schluessel]
+        w = w.get("/Parent")
+        w = w.get_object() if w is not None else None
+    return None
+
+
+def felder(a):
+    p = datei(a)
+    r = lies_pdf(p)
+    liste = []
+    for n, seite in enumerate(r.pages, 1):
+        l = Lage(seite)
+        for ref in seite.get("/Annots") or []:
+            w = ref.get_object()
+            if w.get("/Subtype") != "/Widget":
+                continue
+            ft = erbt(w, "/FT")
+            if ft not in ("/Tx", "/Btn", "/Ch"):
+                continue
+            ff = int(erbt(w, "/Ff") or 0)
+            rect = [float(x) for x in w.get("/Rect", [0, 0, 0, 0])]
+            ecken = [l.zeige(rect[0], rect[1]), l.zeige(rect[2], rect[3])]
+            x, y = min(e[0] for e in ecken), min(e[1] for e in ecken)
+            b, h = abs(ecken[0][0] - ecken[1][0]), abs(ecken[0][1] - ecken[1][1])
+            if b <= 0 or h <= 0:
+                continue
+            e = {"name": feldname(w), "seite": n, "r": [round(x, 5), round(y, 5), round(b, 5), round(h, 5)], "nur": bool(ff & 1)}
+            wert = erbt(w, "/V")
+            if ft == "/Tx":
+                e.update(art="text", wert=str(wert or ""), mehrzeilig=bool(ff & 4096))
+            elif ft == "/Ch":
+                opt = [str(o[1] if isinstance(o, list) else o) for o in (erbt(w, "/Opt") or [])]
+                e.update(art="wahl", wert=str(wert or ""), optionen=opt)
+            else:
+                if ff & 65536:  # Druckknopf
+                    continue
+                an = [str(k) for k in ((w.get("/AP") or {}).get("/N") or {}).keys() if str(k) != "/Off"]
+                e.update(art="rund" if ff & 32768 else "haken", an=an[0] if an else "/Yes", wert=str(w.get("/AS") or wert or "/Off"))
+            liste.append(e)
+    sag(felder=liste)
+
+
+def fuelle(w, werte):
+    """Werte ins Formular (auf einem Writer, der die Datei geklont hat)."""
+    from pypdf.generic import NameObject, TextStringObject
+    if not werte:
+        return
+    texte = {}
+    for n, seite in enumerate(w.pages):
+        for ref in seite.get("/Annots") or []:
+            o = ref.get_object()
+            if o.get("/Subtype") != "/Widget":
+                continue
+            name = feldname(o)
+            if name not in werte:
+                continue
+            ft, wert = erbt(o, "/FT"), werte[name]
+            ziel = o if "/T" in o else o["/Parent"].get_object()
+            if ft == "/Btn":
+                an = str(wert) if str(wert).startswith("/") else ("/" + str(wert) if wert else "/Off")
+                knoepfe = [str(k) for k in ((o.get("/AP") or {}).get("/N") or {}).keys()]
+                o[NameObject("/AS")] = NameObject(an if an in knoepfe else "/Off")
+                if an in knoepfe or an == "/Off":
+                    ziel[NameObject("/V")] = NameObject(an)
+            elif ft in ("/Tx", "/Ch"):
+                texte.setdefault(n, {})[name] = str(wert)
+                ziel[NameObject("/V")] = TextStringObject(str(wert))
+    for n, t in texte.items():
+        try:
+            w.update_page_form_field_values(w.pages[n], t, auto_regenerate=False)
+        except Exception:
+            pass  # Werte stehen schon in /V; das Aussehen erzeugt dann der Leser (NeedAppearances)
+    try:
+        w.set_need_appearances_writer(True)
+    except Exception:
+        pass
+
+
+# --- Anmerkungen -----------------------------------------------------------------------------------
+def anmerken(w, seite_nr, an):
+    from pypdf.generic import (ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject,
+                               TextStringObject)
+    seite = w.pages[seite_nr]
+    l = Lage(seite)
+    art = str(an.get("art") or "")
+    c = farbe(an.get("farbe"))
+    strich = max(0.3, min(40.0, zahl(an.get("breite"), 2.0)))
+
+    def zahlen(liste):
+        return ArrayObject([FloatObject(round(v, 3)) for v in liste])
+
+    def grund(subtype, rect):
+        d = DictionaryObject()
+        d.update({NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject(subtype), NameObject("/Rect"): zahlen(rect),
+                  NameObject("/C"): zahlen(c), NameObject("/F"): NumberObject(4), NameObject("/T"): TextStringObject("Orchard"),
+                  NameObject("/M"): TextStringObject(time.strftime("D:%Y%m%d%H%M%S")),
+                  NameObject("/BS"): DictionaryObject({NameObject("/W"): FloatObject(strich)})})
+        if an.get("text"):
+            d[NameObject("/Contents")] = TextStringObject(str(an["text"]))
+        return d
+
+    def huelle(punkte, rand):
+        xs, ys = [q[0] for q in punkte], [q[1] for q in punkte]
+        return [min(xs) - rand, min(ys) - rand, max(xs) + rand, max(ys) + rand]
+
+    if art == "markierung":
+        quads, alle = [], []
+        for x, y, b, h in an.get("rechtecke") or []:
+            lu = l.pdf(x, y + h)
+            ro = l.pdf(x + b, y)
+            lo, ru = l.pdf(x, y), l.pdf(x + b, y + h)
+            # Reihenfolge wie in den Lesern üblich: oben links, oben rechts, unten links, unten rechts
+            quads += [lo[0], lo[1], ro[0], ro[1], lu[0], lu[1], ru[0], ru[1]]
+            alle += [lo, ro, lu, ru]
+        if not alle:
+            return
+        d = grund("/Highlight", huelle(alle, 1))
+        d[NameObject("/QuadPoints")] = zahlen(quads)
+        d[NameObject("/CA")] = FloatObject(0.45)
+        w.add_annotation(seite_nr, d)
+    elif art == "notiz":
+        x, y = l.pdf(an.get("x"), an.get("y"))
+        d = grund("/Text", [x, y - 20, x + 20, y])
+        d[NameObject("/Name")] = NameObject("/Comment")
+        d[NameObject("/Open")] = __import__("pypdf").generic.BooleanObject(False)
+        w.add_annotation(seite_nr, d)
+    elif art == "text":
+        rect = l.rechteck(anteil(an.get("x")), anteil(an.get("y")), zahl(an.get("b"), 0.3), zahl(an.get("h"), 0.05))
+        groesse = max(4.0, min(144.0, zahl(an.get("schrift"), 14)))
+        d = grund("/FreeText", rect)
+        d[NameObject("/DA")] = TextStringObject(f"/Helv {groesse:g} Tf {c[0]:g} {c[1]:g} {c[2]:g} rg")
+        d[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0)})
+        d[NameObject("/C")] = ArrayObject()
+        d[NameObject("/Contents")] = TextStringObject(str(an.get("text") or ""))
+        w.add_annotation(seite_nr, d)
+    elif art in ("rechteck", "ellipse"):
+        rect = l.rechteck(anteil(an.get("x")), anteil(an.get("y")), zahl(an.get("b")), zahl(an.get("h")))
+        d = grund("/Square" if art == "rechteck" else "/Circle", rect)
+        w.add_annotation(seite_nr, d)
+    elif art in ("linie", "pfeil"):
+        a_, b_ = l.pdf(an.get("x1"), an.get("y1")), l.pdf(an.get("x2"), an.get("y2"))
+        d = grund("/Line", huelle([a_, b_], strich * 4))
+        d[NameObject("/L")] = zahlen([a_[0], a_[1], b_[0], b_[1]])
+        d[NameObject("/LE")] = ArrayObject([NameObject("/None"), NameObject("/OpenArrow" if art == "pfeil" else "/None")])
+        w.add_annotation(seite_nr, d)
+    elif art == "stift":
+        zuege = [[l.pdf(q[0], q[1]) for q in zug] for zug in an.get("zuege") or [] if len(zug) >= 2]
+        if not zuege:
+            return
+        d = grund("/Ink", huelle([q for z in zuege for q in z], strich))
+        d[NameObject("/InkList")] = ArrayObject([zahlen([v for q in z for v in q]) for z in zuege])
+        w.add_annotation(seite_nr, d)
+    elif art == "unterschrift":
+        # In den Seiteninhalt geschrieben (nicht als lösbare Anmerkung), wie eine Unterschrift auf Papier.
+        x, y, b, h = anteil(an.get("x")), anteil(an.get("y")), zahl(an.get("b")), zahl(an.get("h"))
+        teile = [f"q {c[0]:g} {c[1]:g} {c[2]:g} RG {strich:g} w 1 J 1 j"]
+        for zug in an.get("zuege") or []:
+            punkte = [l.pdf(x + anteil(q[0]) * b, y + anteil(q[1]) * h) for q in zug]
+            if len(punkte) < 2:
+                continue
+            teile.append(f"{punkte[0][0]:.2f} {punkte[0][1]:.2f} m " + " ".join(f"{q[0]:.2f} {q[1]:.2f} l" for q in punkte[1:]) + " S")
+        teile.append("Q")
+        davor, danach = DecodedStreamObject(), DecodedStreamObject()
+        davor.set_data(b"q\n")
+        danach.set_data(("Q\n" + "\n".join(teile) + "\n").encode())
+        alt = seite.get("/Contents")
+        alt = alt.get_object() if alt is not None else None
+        liste = list(alt) if isinstance(alt, ArrayObject) else ([seite["/Contents"]] if alt is not None else [])
+        seite[NameObject("/Contents")] = ArrayObject([w._add_object(davor)] + liste + [w._add_object(danach)])
+
+
+# --- Sichern ---------------------------------------------------------------------------------------
+def freier_name(p, zusatz, endung):
+    stamm = os.path.splitext(os.path.basename(p))[0]
+    for i in range(1, 1000):
+        z = os.path.join(os.path.dirname(p), f"{stamm} ({zusatz}{' ' + str(i) if i > 1 else ''}){endung}")
+        if not os.path.lexists(z):
+            return z
+    raise Fehler("Kein freier Name gefunden.", "No free name found.")
+
+
+def ablegen(daten, ziel, ersetzen):
+    """Erst vollständig daneben schreiben, dann an den Platz: nie eine halbe Datei."""
+    ordner = os.path.dirname(ziel)
+    fd, teil = tempfile.mkstemp(prefix=".orchard-teil-", dir=ordner)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(daten)
+        if ersetzen:
+            try:
+                os.chmod(teil, os.stat(ziel).st_mode & 0o777)
+            except OSError:
+                pass
+            os.replace(teil, ziel)
+        else:
+            os.link(teil, ziel)  # scheitert, statt etwas zu ersetzen
+            os.unlink(teil)
+    except BaseException:
+        try:
+            os.unlink(teil)
+        except OSError:
+            pass
+        raise
+
+
+def sichern(a):
+    P = pypdf()
+    haupt = datei(a)
+    seiten = a.get("seiten")
+    if not isinstance(seiten, list) or not seiten:
+        raise Fehler("Eine PDF braucht mindestens eine Seite.", "A PDF needs at least one page.")
+    quellen = []
+    for s in seiten:
+        q = os.path.abspath(os.path.expanduser(str(s.get("q") or haupt)))
+        s["q"] = q
+        if q not in quellen:
+            if not os.path.isfile(q):
+                raise Fehler("Eine eingefügte PDF gibt es nicht mehr.", "An inserted PDF no longer exists.")
+            quellen.append(q)
+        d = int(zahl(s.get("drehen")))
+        if d % 90:
+            raise Fehler("Drehen geht nur in Vierteln (90°).", "Rotation only works in quarter turns (90°).")
+        s["drehen"] = d % 360
+    anmerkungen = [x for x in a.get("anmerkungen") or [] if isinstance(x, dict)]
+    werte = a.get("felder") if isinstance(a.get("felder"), dict) else {}
+
+    fertig = {}
+    for q in quellen:
+        w = P.PdfWriter(clone_from=lies_pdf(q))
+        if q == haupt:
+            fuelle(w, werte)
+        for an in anmerkungen:
+            if os.path.abspath(os.path.expanduser(str(an.get("q") or haupt))) == q:
+                s = int(zahl(an.get("s"), -1))
+                if 0 <= s < len(w.pages):
+                    anmerken(w, s, an)
+        fertig[q] = w
+
+    folge = [(s["q"], int(zahl(s.get("s"), -1))) for s in seiten]
+    for q, i in folge:
+        if not 0 <= i < len(fertig[q].pages):
+            raise Fehler("Eine Seite gibt es nicht.", "A page does not exist.")
+    if folge == [(haupt, i) for i in range(len(fertig[haupt].pages))]:
+        out = fertig[haupt]  # nichts umgestellt: Lesezeichen, Formular und Angaben bleiben ganz erhalten
+    else:
+        out = P.PdfWriter()
+        gelesen = {}
+        for q in quellen:
+            puffer = io.BytesIO()
+            fertig[q].write(puffer)
+            gelesen[q] = P.PdfReader(puffer)
+        lauf_q, lauf_s = None, []
+        for q, i in folge + [(None, None)]:
+            if q != lauf_q and lauf_s:
+                out.append(gelesen[lauf_q], pages=lauf_s, import_outline=False)
+                lauf_s = []
+            lauf_q = q
+            if q is not None:
+                lauf_s.append(i)
+        try:
+            out.add_metadata({k: v for k, v in (gelesen[haupt].metadata or {}).items() if isinstance(v, str)})
+        except Exception:
+            pass
+    for n, s in enumerate(seiten):
+        if s["drehen"]:
+            out.pages[n].rotate(s["drehen"])
+    puffer = io.BytesIO()
+    out.write(puffer)
+
+    if a.get("ueberschreiben"):
+        ziel = haupt
+    elif a.get("ziel"):
+        ziel = os.path.abspath(os.path.expanduser(str(a["ziel"])))
+        if not ziel.lower().endswith(".pdf"):
+            ziel += ".pdf"
+        if os.path.lexists(ziel):
+            raise Fehler("Eine Datei mit diesem Namen gibt es schon.", "A file with this name already exists.")
+    else:
+        ziel = freier_name(haupt, "bearbeitet" if DE else "edited", ".pdf")
+    ablegen(puffer.getvalue(), ziel, ziel == haupt)
+    sag(pfad=ziel, seiten=len(out.pages))
+
+
+# --- Bilder ----------------------------------------------------------------------------------------
+def fotos_modul():
+    """bin/orchard-fotos aus demselben Ordner: dort lädt und speichert gdk-pixbuf."""
+    import importlib.machinery
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-fotos")
+    lader = importlib.machinery.SourceFileLoader("orchard_fotos", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_fotos", lader))
+    lader.exec_module(m)
+    return m
+
+
+def bild(a):
+    import ctypes as c
+    p = datei(a)
+    F = fotos_modul()
+    try:
+        drehen = int(zahl(a.get("drehen")))
+    except (TypeError, ValueError):
+        drehen = -1
+    if drehen % 90 or not -360 <= drehen <= 360:
+        raise Fehler("Drehen geht nur in Vierteln (90°).", "Rotation only works in quarter turns (90°).")
+    drehen %= 360
+    endung = os.path.splitext(p)[1].lower().lstrip(".")
+    format_ = str(a.get("format") or {"jpg": "jpeg", "jpeg": "jpeg", "tif": "tiff", "tiff": "tiff", "webp": "webp", "bmp": "bmp"}.get(endung, "png"))
+    if format_ not in BILDFORMATE:
+        raise Fehler("Dieses Format kennt die Vorschau nicht.", "Preview does not know this format.")
+    try:
+        L, G = F.pb()
+        bild_ = F.lade(p)
+    except F.Fehler as e:
+        raise Fehler(e.de, e.en)
+    L.gdk_pixbuf_flip.restype, L.gdk_pixbuf_flip.argtypes = c.c_void_p, [c.c_void_p, c.c_int]
+    weg = [bild_]
+    try:
+        if drehen:
+            bild_ = L.gdk_pixbuf_rotate_simple(bild_, {90: 270, 180: 180, 270: 90}[drehen])
+            weg.append(bild_)
+        sp = str(a.get("spiegeln") or "")
+        if sp in ("h", "v"):
+            bild_ = L.gdk_pixbuf_flip(bild_, 1 if sp == "h" else 0)
+            weg.append(bild_)
+        s = a.get("schnitt")
+        if isinstance(s, list) and len(s) == 4:
+            b, h = L.gdk_pixbuf_get_width(bild_), L.gdk_pixbuf_get_height(bild_)
+            x0, y0 = max(0, min(b - 1, round(anteil(s[0]) * b))), max(0, min(h - 1, round(anteil(s[1]) * h)))
+            bb, hh = max(1, min(b - x0, round(anteil(s[2]) * b))), max(1, min(h - y0, round(anteil(s[3]) * h)))
+            if (bb, hh) != (b, h):
+                teil = L.gdk_pixbuf_new_subpixbuf(bild_, x0, y0, bb, hh)
+                weg.append(teil)
+                bild_ = L.gdk_pixbuf_copy(teil)
+                weg.append(bild_)
+        nb, nh = int(zahl(a.get("breite"))), int(zahl(a.get("hoehe")))
+        if nb or nh:
+            b, h = L.gdk_pixbuf_get_width(bild_), L.gdk_pixbuf_get_height(bild_)
+            nb = nb or round(b * nh / h)
+            nh = nh or round(h * nb / b)
+            if not (1 <= nb <= 30000 and 1 <= nh <= 30000):
+                raise Fehler("Diese Größe geht nicht.", "This size is not possible.")
+            if (nb, nh) != (b, h):
+                bild_ = L.gdk_pixbuf_scale_simple(bild_, nb, nh, 3)  # GDK_INTERP_HYPER
+                weg.append(bild_)
+        art, neueEndung = BILDFORMATE[format_]
+        optionen = []
+        if art in ("jpeg", "webp"):
+            optionen = [("quality", str(int(max(10, min(100, zahl(a.get("qualitaet"), 92))))))]
+            if L.gdk_pixbuf_get_has_alpha(bild_) and art == "jpeg":
+                # JPEG kennt keine Durchsichtigkeit: auf Weiß legen
+                bb, hh = L.gdk_pixbuf_get_width(bild_), L.gdk_pixbuf_get_height(bild_)
+                L.gdk_pixbuf_composite_color_simple.restype = c.c_void_p
+                L.gdk_pixbuf_composite_color_simple.argtypes = [c.c_void_p, c.c_int, c.c_int, c.c_int, c.c_int, c.c_int, c.c_uint32, c.c_uint32]
+                bild_ = L.gdk_pixbuf_composite_color_simple(bild_, bb, hh, 2, 255, 8, 0xFFFFFFFF, 0xFFFFFFFF)
+                weg.append(bild_)
+        gleich = {"jpeg": "jpg", "tiff": "tif"}.get(endung, endung) == neueEndung.lstrip(".")
+        # Ersetzt wird nur bei gleichem Format; ein anderes Format ist immer eine neue Datei.
+        ziel = p if a.get("ueberschreiben") and gleich else freier_name(p, "bearbeitet" if DE else "edited", neueEndung)
+        try:
+            teil = F.speichere(bild_, ziel, art, optionen)
+        except F.Fehler:
+            if art == "webp":
+                raise Fehler("WebP lässt sich nicht schreiben (Paket webp-pixbuf-loader fehlt).", "WebP cannot be written (package webp-pixbuf-loader is missing).")
+            raise Fehler("Das Bild ließ sich nicht speichern.", "The image could not be saved.")
+        if ziel == p:
+            os.replace(teil, ziel)
+        else:
+            try:
+                os.link(teil, ziel)
+            finally:
+                os.unlink(teil)
+        sag(pfad=ziel, breite=L.gdk_pixbuf_get_width(bild_), hoehe=L.gdk_pixbuf_get_height(bild_))
+    finally:
+        for x in reversed(weg):
+            G.g_object_unref(x)
+
+
+BEFEHLE = {"info": info, "arbeiter": arbeiter, "woerter": woerter, "suche": suche, "felder": felder, "sichern": sichern, "bild": bild, "text": seitentext}
+
+
+def main():
+    if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
+        print(("Aufruf: " if DE else "Usage: ") + "orchard-vorschau " + "|".join(BEFEHLE) + " -")
+        return 0
+    if len(sys.argv) != 3 or sys.argv[1] not in BEFEHLE or sys.argv[2] != "-":
+        print("orchard-vorschau " + "|".join(BEFEHLE) + " -", file=sys.stderr)
+        return 64
+    try:
+        if sys.argv[1] == "arbeiter":
+            arbeiter({})
+            return 0
+        a = json.loads(sys.stdin.buffer.read() or b"{}")
+        if not isinstance(a, dict):
+            raise ValueError
+        BEFEHLE[sys.argv[1]](a)
+        return 0
+    except Fehler as e:
+        sag(fehler=e.de, error=e.en)
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+    except OSError as e:
+        sag(fehler=f"Das ging nicht: {e.strerror or e}", error=f"That did not work: {e.strerror or e}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    sys.exit(main())
