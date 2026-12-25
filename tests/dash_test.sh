@@ -10,7 +10,7 @@ U="$O/module/uebersicht"
 K="$O/module/karten"
 if command -v node >/dev/null 2>&1; then
   { sed '/^\.pragma/d' "$K/wetterart.js"; sed '/^\.pragma/d' "$O/module/widgets/einrasten.js"; cat "$ROOT/tests/dash_test.js"; } >"$TMP/t.js"
-  assert_eq "Wetterarten und Einrasten rechnen richtig" "gut" "$(node "$TMP/t.js" 2>&1)"
+  assert_eq "Wetterarten, Einrasten und Lage rechnen richtig" "gut" "$(node "$TMP/t.js" 2>&1)"
 else
   echo "Hinweis: node fehlt – Rechnungen übersprungen"
 fi
@@ -20,12 +20,19 @@ for w in uhr wetter kalender musik system; do
   assert_eq "Karte $w im Katalog" "ja" "$(grep -q "id: \"$w\"" "$K/Karten.qml" && echo ja || echo nein)"
 done
 assert_eq "Einrasten in den Einstellungen" "ja" "$(grep -q '"widgets.einrasten"' "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
-# Größe je Widget: klein/mittel/groß, Verschieben behält sie, Wahl in Einstellungen und per Rechtsklick.
+# Widgets liegen auf dem Schreibtisch fest (Welle 4, wid): kein Ziehen, kein Rechtsklick, kein Kreuz.
 W="$O/module/widgets/Widgets.qml"
-assert_eq "Größen-Faktoren" "ja" "$(grep -q 'faktoren: ({ klein: 0.8, mittel: 1, gross: 1.25 })' "$W" && echo ja || echo nein)"
-assert_eq "Verschieben behält die Größe" "ja" "$(grep -q 'Object.assign({}, w, { x: x, y: y })' "$W" && echo ja || echo nein)"
-assert_eq "Größenwahl per Rechtsklick" "ja" "$(grep -q 'fenster.groesse(teil.modelData.id' "$W" && echo ja || echo nein)"
-assert_eq "Größe in den Einstellungen" "ja" "$(grep -q 'datei: "WidgetGroessen"' "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
+A="$O/module/einstellungen/WidgetAnordnen.qml"
+assert_eq "Schreibtisch ohne Ziehen und Menü" "" "$(grep -nE 'DragHandler|RightButton|TapHandler|MouseArea' "$W" || true)"
+assert_eq "Schreibtisch speichert nichts" "" "$(grep -n 'Einstellungen.setze' "$W" || true)"
+assert_eq "Schreibtisch und Vorschau rechnen gleich" "2" "$(grep -l 'Masse.masse(' "$W" "$A" | wc -l | tr -d ' ')"
+# Anordnen nur in Einstellungen → Widgets: Vorschau mit Raster, Ziehen, Größe, Entfernen, Hinzufügen, Zurücksetzen.
+assert_file "$A"
+assert_eq "Anordnen-Seite eingetragen" "ja" "$(grep -q 'datei: "WidgetAnordnen"' "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
+assert_eq "alte Größenwahl weg" "" "$(grep -rn 'WidgetGroessen' "$O" || true)"
+for teil in 'DragHandler' 'Canvas' 'Masse.ablegen(' 'Segment' 'wurzel.entferne(' 'Karten.platz(' 'zuruecksetzen("widgets.liste")' 'sourceSize.width'; do
+  assert_eq "Vorschau hat $teil" "ja" "$(grep -qF "$teil" "$A" && echo ja || echo nein)"
+done
 # Alle Reiter gleich hoch, Reiter heißt Übersicht.
 assert_eq "feste Höhe der Übersicht" "ja" "$(grep -q 'readonly property int inhaltHoehe: 500' "$U/Uebersicht.qml" && echo ja || echo nein)"
 assert_eq "kein Reiter mit dem Namen Dashboard" "" "$(grep -n 'Sprache.t("Dashboard"' "$U"/*.qml || true)"

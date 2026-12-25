@@ -158,9 +158,8 @@ Singleton {
         { id: "widgets", symbol: "widgets", de: "Widgets", en: "Widgets", gruppe: "widgets", punkte: [
             { w: "widgets.an", art: "schalter", de: "Widgets auf dem Schreibtisch", en: "Widgets on the desktop" },
             { w: "widgets.uhrStil", art: "wahl", de: "Uhr", en: "Clock", werte: [["karte", "Karte", "Card"], ["gross", "Groß", "Large"], ["analog", "Zeiger", "Analogue"]] },
-            { w: "widgets.liste", art: "widgets", de: "Karten", en: "Cards", hde: "Auf dem Schreibtisch mit der Maus am Griff verschieben; das Kreuz entfernt sie.", hen: "Drag them by the handle on the desktop; the cross removes them." },
-            { art: "bau", datei: "WidgetGroessen", de: "Größe der Karten", en: "Card size", hde: "Gilt nur auf dem Schreibtisch, die Bildschirmränder bleiben gleich. Geht auch per Rechtsklick auf eine Karte.", hen: "Only on the desktop; the screen edges stay the same. Also via right-click on a card." },
-            { w: "widgets.einrasten", art: "schalter", de: "Beim Verschieben einrasten", en: "Snap while moving", hde: "Karten richten sich an den Kanten der anderen aus.", hen: "Cards line up with the edges of the others." }] },
+            { art: "bau", datei: "WidgetAnordnen", de: "Anordnen", en: "Arrange", hde: "Widgets hinzufügen, verschieben, Größe wählen und entfernen – nur hier; auf dem Schreibtisch liegen sie fest.", hen: "Add, move, resize and remove widgets – only here; on the desktop they stay put." },
+            { w: "widgets.einrasten", art: "schalter", de: "Beim Verschieben einrasten", en: "Snap while moving", hde: "In der Vorschau richten sich Widgets an den Kanten der anderen aus.", hen: "In the preview, widgets line up with the edges of the others." }] },
         { id: "programme", symbol: "apps", de: "Programme", en: "Apps", gruppe: "programme", punkte: [
             { w: "programme.an", art: "schalter", de: "Ansicht aller Programme", en: "View of all apps" },
             { w: "programme.groesse", mehr: true, art: "regler", de: "Größe der Felder", en: "Tile size", von: 84, bis: 160, schritt: 4, einheit: "px" },
