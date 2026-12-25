@@ -40,8 +40,9 @@ for s in aus dezent normal verspielt; do
   assert_eq "Stil $s in Seiten.qml" "ja" "$(grep -q "\[\"$s\", " "$E/Seiten.qml" && echo ja || echo nein)"
 done
 assert_eq "Vorgabe Animation" "normal" "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["optik"]["animation"])' "$ROOT/orchard/standard.json")"
-# Die Seitenleiste der Einstellungen ist ruhig: keine farbigen Kästchen, keine festen Farben.
-assert_eq "keine Seitenfarben im Fenster" "" "$(grep -nE '\.farbe\b|"#[0-9a-fA-F]{6}"' "$E/SeitenReiter.qml" "$E/Einstellungsfenster.qml" || true)"
+# Seitenfarben nur über SeitenSymbol (folgt einstellungen.symbolStil farbig/einfarbig), nie fest im Fenster.
+assert_eq "keine festen Farben im Fenster" "" "$(grep -nE '"#[0-9a-fA-F]{6}"' "$E/SeitenReiter.qml" "$E/Einstellungsfenster.qml" || true)"
+assert_eq "Symbolstil schaltet einfarbig" "1" "$(grep -c 'einstellungen.symbolStil' "$E/SeitenSymbol.qml")"
 # Schriften nur über Optik, nicht fest eingetragen.
 assert_eq "keine feste Schrift in den Einstellungen" "" "$(grep -n 'font.family: "' "$E"/*.qml || true)"
 # Festbreit-Schrift in Programmen kommt aus Optik.schriftFest (Einstellung terminal.schrift).
