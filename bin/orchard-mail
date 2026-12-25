@@ -1,0 +1,2024 @@
+#!/usr/bin/env python3
+"""orchard-mail – Helfer der Mail-App (IMAP/SMTP, Zwischenspeicher in sqlite, nur Standardbibliothek).
+
+  orchard-mail <befehl> -     Auftrag als JSON auf stdin, Antwort als JSON-Zeilen auf stdout
+  orchard-mail dienst         läuft, solange die App offen ist: Aufträge zeilenweise auf stdin
+                              ({"n": 1, "befehl": "...", ...}), Antworten mit derselben n; dazu IMAP IDLE
+  orchard-mail abruf          für den Zeitgeber (systemd): neue Mails holen und melden, wenn fällig
+  orchard-mail zeitgeber      Zeitgeber passend zu Einstellung und Konten ein- oder ausschalten
+
+Befehle: konten, vorlagen, konto_pruefen, konto_neu, konto_aendern, konto_loeschen, ordner_abgleich,
+abgleich, aeltere, liste, nachricht, faden, markiere, verschiebe, senden, vorbereiten, entwuerfe,
+entwurf_sichern, entwurf_loeschen, anhang, adressen, suche_server, zahlen.
+
+Passwörter liegen nur in orchard-geheim (Name mail-<konto>), nie in Dateien, Argumenten oder Ausgaben.
+Inhalte fremder Mails sind fremder Text: HTML wird auf eine kleine, sichere Auswahl gekürzt (kein Skript,
+keine Formulare, keine fremden Bilder ohne ausdrückliche Erlaubnis).
+"""
+import base64
+import email
+import email.header
+import email.policy
+import email.utils
+import hashlib
+import html
+import html.parser
+import imaplib
+import json
+import mimetypes
+import os
+import queue
+import re
+import secrets
+import select
+import shutil
+import smtplib
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+from email.message import EmailMessage
+
+HEIM = os.path.expanduser("~")
+KONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "orchard")
+DATEN = os.path.join(os.environ.get("XDG_DATA_HOME") or HEIM + "/.local/share", "orchard", "mail")
+ZWISCHEN = os.path.join(os.environ.get("XDG_CACHE_HOME") or HEIM + "/.cache", "orchard", "mail")
+ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or HEIM + "/.local/state", "orchard")
+LAUF = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+GEHEIMNIS = os.environ.get("ORCHARD_GEHEIM", "orchard-geheim")
+KONTEN = os.path.join(KONF, "mail", "konten.json")
+DB = os.path.join(DATEN, "mail.sqlite")
+SPERRE = os.path.join(LAUF, "orchard-mail.sperre")
+FRIST = float(os.environ.get("ORCHARD_MAIL_FRIST", "25"))  # Sekunden je Netzschritt
+ROH_GRENZE = 10 * 1024 * 1024  # größere Mails werden nicht zwischengespeichert, sondern bei Bedarf neu geholt
+GLEICH_HOLEN = 160 * 1024  # bis zu dieser Größe kommt die ganze Mail schon beim Abgleich (Vorschau, Suche)
+LOKAL = ("127.0.0.1", "localhost", "::1")
+# Im SMTP-Gruß kein Rechnername (verrät ihn und ist auf manchen Systemen langsam nachzuschlagen).
+EHLO = "[127.0.0.1]"
+VORGABEN = {"abruf": 10, "mitteilungen": True, "bilder": False, "unterhaltungen": True, "vorschau": 2,
+            "signatur": "", "vorhalten": 500, "gelesen": True, "fragen": True}
+
+
+class Fehler(Exception):
+    def __init__(self, de, en, art=""):
+        super().__init__(de)
+        self.de, self.en, self.art = de, en, art
+
+
+def deutsch():
+    w = einstellungen_roh().get("sprache")
+    if w in ("de", "en"):
+        return w == "de"
+    u = os.environ
+    return (u.get("ORCHARD_LANG") or u.get("LC_ALL") or u.get("LC_MESSAGES") or u.get("LANG") or "de").startswith("de")
+
+
+def t(de, en):
+    return de if deutsch() else en
+
+
+def einstellungen_roh():
+    try:
+        with open(os.path.join(KONF, "einstellungen.json"), encoding="utf-8") as f:
+            o = json.load(f)
+        return o if isinstance(o, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def einstellungen():
+    eig = einstellungen_roh().get("mail")
+    eig = eig if isinstance(eig, dict) else {}
+    aus = {}
+    for k, v in VORGABEN.items():
+        w = eig.get(k, v)
+        gleich = type(w) is type(v) or (type(v) is int and type(w) is float)
+        aus[k] = w if gleich else v
+    return aus
+
+
+def schreibe_json(pfad, inhalt):
+    ordner = os.path.dirname(pfad)
+    os.makedirs(ordner, mode=0o700, exist_ok=True)
+    fd, neu = tempfile.mkstemp(prefix=".neu.", dir=ordner)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(inhalt, ensure_ascii=False, indent=1) + "\n")
+        os.replace(neu, pfad)
+    except BaseException:
+        try:
+            os.unlink(neu)
+        except OSError:
+            pass
+        raise
+
+
+def lies_json(pfad, ersatz):
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return ersatz
+
+
+# ── Modifiziertes UTF-7 (RFC 3501, Ordnernamen) ──
+
+def utf7_lesen(s):
+    aus, i = [], 0
+    while i < len(s):
+        if s[i] == "&":
+            j = s.find("-", i)
+            if j < 0:
+                aus.append(s[i:])
+                break
+            if j == i + 1:
+                aus.append("&")
+            else:
+                b = s[i + 1:j].replace(",", "/")
+                b += "=" * (-len(b) % 4)
+                try:
+                    aus.append(base64.b64decode(b).decode("utf-16-be"))
+                except (ValueError, UnicodeDecodeError):
+                    aus.append(s[i:j + 1])
+            i = j + 1
+        else:
+            aus.append(s[i])
+            i += 1
+    return "".join(aus)
+
+
+def utf7_schreiben(s):
+    aus, puffer = [], []
+
+    def leeren():
+        if puffer:
+            b = base64.b64encode("".join(puffer).encode("utf-16-be")).decode().rstrip("=").replace("/", ",")
+            aus.append("&" + b + "-")
+            puffer.clear()
+
+    for z in s:
+        if 0x20 <= ord(z) <= 0x7e:
+            leeren()
+            aus.append("&-" if z == "&" else z)
+        else:
+            puffer.append(z)
+    leeren()
+    return "".join(aus)
+
+
+def quote(name):
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+# ── Anbieter ──
+
+VORLAGEN = [
+    {"id": "gmail", "name": "Gmail", "domains": ["gmail.com", "googlemail.com"],
+     "imap": {"host": "imap.gmail.com", "port": 993, "sicherheit": "ssl"},
+     "smtp": {"host": "smtp.gmail.com", "port": 465, "sicherheit": "ssl"},
+     "gesendet_selbst": True, "archiv": "[Gmail]/Alle Nachrichten",
+     "link": "https://myaccount.google.com/apppasswords",
+     "schritte_de": ["Bestätigung in zwei Schritten im Google-Konto einschalten (Sicherheit).",
+                     "Unter „App-Passwörter“ ein neues Passwort für „Orchard Mail“ erstellen.",
+                     "Die 16 Zeichen hier eintragen – ohne Leerzeichen geht es auch."],
+     "schritte_en": ["Turn on 2-Step Verification in your Google Account (Security).",
+                     "Create a new app password named “Orchard Mail” under “App passwords”.",
+                     "Enter the 16 characters here – spaces don’t matter."]},
+    {"id": "outlook", "name": "Outlook", "domains": ["outlook.com", "outlook.de", "hotmail.com", "hotmail.de", "live.com", "live.de", "msn.com"],
+     "imap": {"host": "outlook.office365.com", "port": 993, "sicherheit": "ssl"},
+     "smtp": {"host": "smtp-mail.outlook.com", "port": 587, "sicherheit": "starttls"},
+     "link": "https://account.live.com/proofs/AppPassword",
+     "schritte_de": ["Zweistufige Überprüfung im Microsoft-Konto einschalten.",
+                     "Unter „Sicherheit → Erweiterte Optionen → App-Kennwörter“ ein neues Kennwort erstellen.",
+                     "Hinweis: Microsoft lässt App-Kennwörter für private Konten nicht mehr überall zu. "
+                     "Klappt die Anmeldung nicht, geht dieses Konto nur mit einem Programm, das Microsoft eigens zugelassen hat."],
+     "schritte_en": ["Turn on two-step verification in your Microsoft account.",
+                     "Create a new one under “Security → Advanced options → App passwords”.",
+                     "Note: Microsoft no longer allows app passwords for every personal account. "
+                     "If signing in fails, this account only works with an app Microsoft has registered itself."]},
+    {"id": "gmx", "name": "GMX", "domains": ["gmx.de", "gmx.net", "gmx.at", "gmx.ch"],
+     "imap": {"host": "imap.gmx.net", "port": 993, "sicherheit": "ssl"},
+     "smtp": {"host": "mail.gmx.net", "port": 465, "sicherheit": "ssl"},
+     "link": "https://www.gmx.net/",
+     "schritte_de": ["Im GMX-Postfach unter „Einstellungen → POP3/IMAP Abruf“ den Zugriff per IMAP erlauben.",
+                     "Ist die Zwei-Faktor-Anmeldung an, ein anwendungsspezifisches Passwort anlegen, sonst das normale Passwort."],
+     "schritte_en": ["In GMX webmail, allow IMAP access under “Settings → POP3/IMAP”.",
+                     "With two-factor sign-in on, create an app-specific password; otherwise use your normal password."]},
+    {"id": "webde", "name": "WEB.DE", "domains": ["web.de"],
+     "imap": {"host": "imap.web.de", "port": 993, "sicherheit": "ssl"},
+     "smtp": {"host": "smtp.web.de", "port": 587, "sicherheit": "starttls"},
+     "link": "https://web.de/",
+     "schritte_de": ["Im WEB.DE-Postfach unter „Einstellungen → POP3/IMAP Abruf“ den Zugriff per IMAP erlauben.",
+                     "Ist die Zwei-Faktor-Anmeldung an, ein anwendungsspezifisches Passwort anlegen, sonst das normale Passwort."],
+     "schritte_en": ["In WEB.DE webmail, allow IMAP access under “Settings → POP3/IMAP”.",
+                     "With two-factor sign-in on, create an app-specific password; otherwise use your normal password."]},
+    {"id": "icloud", "name": "iCloud Mail", "domains": ["icloud.com", "me.com", "mac.com"],
+     "imap": {"host": "imap.mail.me.com", "port": 993, "sicherheit": "ssl"},
+     "smtp": {"host": "smtp.mail.me.com", "port": 587, "sicherheit": "starttls"},
+     "gesendet_selbst": True, "link": "",
+     "schritte_de": ["In der Kontoverwaltung deiner iCloud-Adresse unter „Anmelden und Sicherheit“ ein app-spezifisches Passwort erstellen.",
+                     "Als Benutzername die ganze Adresse nehmen."],
+     "schritte_en": ["Create an app-specific password under “Sign-In and Security” in the account settings of your iCloud address.",
+                     "Use the full address as user name."]},
+    {"id": "andere", "name": "", "domains": [], "imap": {"host": "", "port": 993, "sicherheit": "ssl"},
+     "smtp": {"host": "", "port": 587, "sicherheit": "starttls"}, "link": "",
+     "schritte_de": ["Die Serverangaben stehen meist in der Hilfe deines Anbieters unter „IMAP“ und „SMTP“."],
+     "schritte_en": ["The server details are usually in your provider’s help under “IMAP” and “SMTP”."]},
+]
+
+
+def vorlage(vid):
+    return next((v for v in VORLAGEN if v["id"] == vid), VORLAGEN[-1])
+
+
+def vorlage_fuer(adresse):
+    dom = adresse.rsplit("@", 1)[-1].lower() if "@" in adresse else ""
+    for v in VORLAGEN:
+        if dom in v["domains"]:
+            return v
+    return None
+
+
+# ── Konten ──
+
+def konten():
+    k = lies_json(KONTEN, [])
+    return [x for x in k if isinstance(x, dict) and re.fullmatch(r"[a-z0-9]{6,16}", str(x.get("id", "")))] if isinstance(k, list) else []
+
+
+def konto(kid):
+    for k in konten():
+        if k["id"] == kid:
+            return k
+    raise Fehler("Dieses Konto gibt es nicht mehr.", "This account no longer exists.", "konto")
+
+
+def geheim(tat, name, wert=None):
+    try:
+        e = subprocess.run([GEHEIMNIS, tat, name], input=wert, capture_output=True, text=True, timeout=20,
+                           stdin=None if wert is not None else subprocess.DEVNULL)
+    except FileNotFoundError:
+        raise Fehler("orchard-geheim fehlt. Bitte install.sh erneut ausführen.", "orchard-geheim is missing. Please run install.sh again.", "geheim") from None
+    except subprocess.TimeoutExpired:
+        raise Fehler("Der Schlüsselbund antwortet nicht.", "The keyring does not respond.", "geheim") from None
+    return e.returncode, e.stdout
+
+
+def passwort(kid):
+    code, wert = geheim("lies", "mail-" + kid)
+    if code != 0 or not wert:
+        raise Fehler("Für dieses Konto ist kein Passwort abgelegt. Bitte in den Kontoangaben neu eintragen.",
+                     "No password is stored for this account. Please enter it again in the account details.", "passwort")
+    return wert.rstrip("\n")
+
+
+def pruefe_angaben(d):
+    def server(s, art):
+        s = s if isinstance(s, dict) else {}
+        host = str(s.get("host", "")).strip()
+        try:
+            port = int(s.get("port", 0))
+        except (TypeError, ValueError):
+            port = 0
+        sich = s.get("sicherheit") if s.get("sicherheit") in ("ssl", "starttls", "keine") else "ssl"
+        if not re.fullmatch(r"[A-Za-z0-9.:\[\]-]{1,253}", host):
+            raise Fehler("Bitte den %s-Server angeben." % art, "Please enter the %s server." % art, "angaben")
+        if not 0 < port < 65536:
+            raise Fehler("Der Anschluss (Port) für %s stimmt nicht." % art, "The %s port is not valid." % art, "angaben")
+        if sich == "keine" and host not in LOKAL:
+            raise Fehler("Ohne Verschlüsselung geht nur ein Server auf diesem Rechner.", "Unencrypted connections are only allowed to this computer.", "angaben")
+        return {"host": host, "port": port, "sicherheit": sich}
+
+    adresse = str(d.get("adresse", "")).strip()
+    if not re.fullmatch(r"[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[^@\s<>,;\"]+|[^@\s<>,;\"]+@(localhost|127\.0\.0\.1)", adresse):
+        raise Fehler("Bitte eine gültige E-Mail-Adresse angeben.", "Please enter a valid email address.", "angaben")
+    v = vorlage(d.get("vorlage", "")) if d.get("vorlage") else (vorlage_fuer(adresse) or vorlage("andere"))
+    imap = d.get("imap") or v["imap"]
+    smtp = d.get("smtp") or v["smtp"]
+    if not imap.get("host") and v["id"] == "andere":
+        dom = adresse.rsplit("@", 1)[1]
+        imap = dict(imap, host="imap." + dom)
+        smtp = dict(smtp, host=smtp.get("host") or "smtp." + dom)
+    farben = ["#2f8fef", "#e5484d", "#22a06b", "#e8793a", "#8b5cf6", "#0f9d8a", "#e0557b"]
+    return {
+        "name": str(d.get("name", "")).strip()[:80] or adresse.split("@")[0],
+        "absender": str(d.get("absender", "")).strip()[:120],
+        "adresse": adresse,
+        "nutzer": str(d.get("nutzer", "")).strip()[:200] or adresse,
+        "vorlage": v["id"],
+        "imap": server(imap, "IMAP"),
+        "smtp": server(smtp, "SMTP"),
+        "farbe": d.get("farbe") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(d.get("farbe", ""))) else farben[len(konten()) % len(farben)],
+        "signatur": str(d.get("signatur", ""))[:2000],
+    }
+
+
+# ── Verbindungen ──
+
+def freundlich(e):
+    """Netz- und Serverfehler in einen Satz, den man versteht."""
+    if isinstance(e, Fehler):
+        return e
+    s = str(e)
+    if isinstance(e, socket.gaierror):
+        return Fehler("Server nicht gefunden. Stimmt die Adresse, und ist das Netz da?", "Server not found. Is the address right and the network up?", "netz")
+    if isinstance(e, (ConnectionRefusedError,)):
+        return Fehler("Der Server nimmt keine Verbindung an (Anschluss prüfen).", "The server refuses the connection (check the port).", "netz")
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return Fehler("Der Server antwortet nicht rechtzeitig.", "The server does not answer in time.", "netz")
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return Fehler("Das Zertifikat des Servers ist nicht vertrauenswürdig.", "The server’s certificate is not trusted.", "netz")
+    if isinstance(e, ssl.SSLError):
+        return Fehler("Die verschlüsselte Verbindung klappt nicht (Verschlüsselung oder Anschluss prüfen).", "The encrypted connection failed (check encryption or port).", "netz")
+    if isinstance(e, smtplib.SMTPAuthenticationError) or re.search(r"AUTHENTICATIONFAILED|Invalid credentials|authentication failed|LOGIN failed|auth.*fail|\b535\b", s, re.I):
+        return Fehler("Anmeldung abgelehnt. Stimmen Benutzername und App-Passwort?", "Sign-in refused. Are the user name and app password right?", "anmeldung")
+    if isinstance(e, smtplib.SMTPRecipientsRefused):
+        return Fehler("Der Server lehnt mindestens einen Empfänger ab.", "The server refuses at least one recipient.", "empfaenger")
+    if isinstance(e, (OSError, imaplib.IMAP4.error, smtplib.SMTPException, EOFError)):
+        kurz = re.sub(r"\s+", " ", s)[:160]
+        return Fehler("Verbindung zum Server gestört: " + kurz, "Connection to the server failed: " + kurz, "netz")
+    return Fehler("Unerwarteter Fehler: " + s[:160], "Unexpected error: " + s[:160], "intern")
+
+
+def imap_verbinden(k, pw=None):
+    s = k["imap"]
+    pw = passwort(k["id"]) if pw is None else pw
+    try:
+        if s["sicherheit"] == "ssl":
+            m = imaplib.IMAP4_SSL(s["host"], s["port"], ssl_context=ssl.create_default_context(), timeout=FRIST)
+        else:
+            m = imaplib.IMAP4(s["host"], s["port"], timeout=FRIST)
+            if s["sicherheit"] == "starttls":
+                m.starttls(ssl.create_default_context())
+        if pw.isascii():
+            m.login(k["nutzer"], pw)
+        else:
+            m.authenticate("PLAIN", lambda _: ("\0%s\0%s" % (k["nutzer"], pw)).encode())
+        try:
+            m._get_capabilities()  # nach der Anmeldung nennen viele Server mehr (MOVE, UIDPLUS …)
+        except (imaplib.IMAP4.error, OSError):
+            pass
+        return m
+    except Exception as e:  # noqa: BLE001 – jede Art Fehler wird zu einer klaren Meldung
+        raise freundlich(e) from None
+
+
+def smtp_verbinden(k, pw=None):
+    s = k["smtp"]
+    pw = passwort(k["id"]) if pw is None else pw
+    try:
+        if s["sicherheit"] == "ssl":
+            m = smtplib.SMTP_SSL(s["host"], s["port"], local_hostname=EHLO, timeout=FRIST, context=ssl.create_default_context())
+        else:
+            m = smtplib.SMTP(s["host"], s["port"], local_hostname=EHLO, timeout=FRIST)
+            m.ehlo()
+            if s["sicherheit"] == "starttls":
+                m.starttls(context=ssl.create_default_context())
+                m.ehlo()
+        if m.has_extn("auth"):
+            m.login(k["nutzer"], pw)
+        return m
+    except Exception as e:  # noqa: BLE001
+        raise freundlich(e) from None
+
+
+def schliesse(m):
+    try:
+        m.logout()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def ok(antwort, was):
+    typ, daten = antwort
+    if typ != "OK":
+        text = b" ".join(x for x in daten if isinstance(x, bytes)).decode("utf-8", "replace")[:160]
+        raise Fehler("Der Server lehnt „%s“ ab: %s" % (was, text), "The server refused “%s”: %s" % (was, text), "server")
+    return daten
+
+
+def faehig(m, was):
+    return was.upper() in m.capabilities
+
+
+# ── FETCH lesen ──
+
+KOPF = re.compile(rb"^\d+ \(")
+
+
+def fetch_lesen(daten):
+    """imaplib-Antwort auf UID FETCH → {uid: {flags, datum, groesse, kopf, roh}}."""
+    aus, akt, text = {}, None, b""
+
+    def fertig():
+        if akt is None:
+            return
+        m = re.search(rb"UID (\d+)", text)
+        if not m:
+            return
+        f = re.search(rb"FLAGS \(([^)]*)\)", text)
+        akt["flags"] = f.group(1).decode("utf-8", "replace").split() if f else akt.get("flags", [])
+        g = re.search(rb"RFC822\.SIZE (\d+)", text)
+        if g:
+            akt["groesse"] = int(g.group(1))
+        d = re.search(rb'INTERNALDATE "([^"]+)"', text)
+        if d:
+            try:
+                akt["datum"] = int(time.mktime(imaplib.Internaldate2tuple(b'INTERNALDATE "' + d.group(1) + b'"')))
+            except (TypeError, ValueError, OverflowError):
+                pass
+        aus[int(m.group(1))] = akt
+
+    for teil in daten or []:
+        if teil is None:
+            continue
+        vorne = teil[0] if isinstance(teil, tuple) else teil
+        if not isinstance(vorne, bytes):
+            continue
+        if KOPF.match(vorne):
+            fertig()
+            akt, text = {}, b""
+        if akt is None:
+            continue
+        if isinstance(teil, tuple):
+            n = re.search(rb"(BODY\[[^\]]*\](?:<\d+>)?|RFC822(?:\.HEADER|\.TEXT)?) \{\d+\}$", vorne)
+            text += re.sub(rb"\{\d+\}$", b"", vorne)
+            if n:
+                name = n.group(1)
+                akt["kopf" if b"HEADER" in name else "roh"] = teil[1]
+        else:
+            text += vorne
+    fertig()
+    return aus
+
+
+# ── Datenbank ──
+
+_lokal = threading.local()
+
+
+def db():
+    c = getattr(_lokal, "db", None)
+    if c is None:
+        os.makedirs(DATEN, mode=0o700, exist_ok=True)
+        c = sqlite3.connect(DB, timeout=15)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")
+        c.executescript("""
+CREATE TABLE IF NOT EXISTS ordner(konto TEXT, name TEXT, anzeige TEXT, rolle TEXT, trenner TEXT, waehlbar INT DEFAULT 1,
+  uidvalidity INT DEFAULT 0, hoechste INT DEFAULT 0, gemeldet INT DEFAULT -1, ungelesen INT DEFAULT 0, gesamt INT DEFAULT 0,
+  alles INT DEFAULT 0, PRIMARY KEY(konto, name));
+CREATE TABLE IF NOT EXISTS nachricht(konto TEXT, ordner TEXT, uid INT, msgid TEXT, faden TEXT, betreff TEXT,
+  von_name TEXT, von_adresse TEXT, an TEXT, cc TEXT, antwort_an TEXT, datum INT, groesse INT, gelesen INT, markiert INT,
+  beantwortet INT, entwurf INT DEFAULT 0, anhang INT, vorschau TEXT, text TEXT, roh BLOB, PRIMARY KEY(konto, ordner, uid));
+CREATE INDEX IF NOT EXISTS nachricht_datum ON nachricht(konto, ordner, datum);
+CREATE INDEX IF NOT EXISTS nachricht_faden ON nachricht(konto, faden);
+CREATE TABLE IF NOT EXISTS entwurf(id INTEGER PRIMARY KEY, konto TEXT, an TEXT, cc TEXT, bcc TEXT, betreff TEXT, text TEXT,
+  anhaenge TEXT, bezug TEXT, geaendert INT);
+""")
+        try:
+            os.chmod(DB, 0o600)
+        except OSError:
+            pass
+        _lokal.db = c
+    return c
+
+
+# ── Mails zerlegen ──
+
+def kopf_text(wert):
+    if wert is None:
+        return ""
+    try:
+        return str(wert)
+    except Exception:  # noqa: BLE001
+        teile = email.header.decode_header(str(wert))
+        return "".join(x.decode(c or "utf-8", "replace") if isinstance(x, bytes) else x for x, c in teile)
+
+
+def zerlege_kopf(roh):
+    try:
+        return email.message_from_bytes(roh, policy=email.policy.default)
+    except Exception:  # noqa: BLE001
+        return email.message_from_bytes(roh, policy=email.policy.compat32)
+
+
+def adressen_von(m, feld):
+    try:
+        werte = m.get_all(feld) or []
+        return [{"name": kopf_text(n).strip().strip('"'), "adresse": a.strip()} for n, a in email.utils.getaddresses([kopf_text(w) for w in werte]) if a]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def msgids(wert):
+    return re.findall(r"<[^<>\s]+>", kopf_text(wert))
+
+
+def faden_von(m, konto_id, ordner, uid):
+    refs = msgids(m.get("References"))
+    if refs:
+        return refs[0]
+    irt = msgids(m.get("In-Reply-To"))
+    if irt:
+        return irt[0]
+    mid = msgids(m.get("Message-ID"))
+    return mid[0] if mid else "u:%s:%s:%s" % (konto_id, ordner, uid)
+
+
+def datum_von(m, ersatz):
+    try:
+        d = email.utils.parsedate_to_datetime(kopf_text(m.get("Date")))
+        return int(d.timestamp())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return ersatz or int(time.time())
+
+
+def inhalt(teil):
+    try:
+        c = teil.get_content()
+        return c if isinstance(c, str) else c.decode("utf-8", "replace")
+    except (LookupError, UnicodeError, AttributeError, KeyError, ValueError, AssertionError):
+        roh = teil.get_payload(decode=True) or b""
+        return roh.decode("utf-8", "replace") if isinstance(roh, bytes) else str(roh)
+
+
+def ist_anhang(teil):
+    if teil.is_multipart():
+        return False
+    disp = (teil.get_content_disposition() or "").lower()
+    name = teil.get_filename()
+    if disp == "attachment":
+        return True
+    if teil.get_content_maintype() == "text" and not name:
+        return False
+    if disp == "inline" and teil.get("Content-ID") and teil.get_content_maintype() == "image":
+        return False
+    return bool(name) or teil.get_content_maintype() not in ("text", "multipart")
+
+
+def teile(m):
+    """(text, html, anhaenge, inline) aus einer ganzen Mail."""
+    text, htm, anh, inline = None, None, [], {}
+    for i, teil in enumerate(m.walk()):
+        if teil.is_multipart():
+            continue
+        typ = teil.get_content_type()
+        cid = (teil.get("Content-ID") or "").strip().strip("<>")
+        if cid and teil.get_content_maintype() == "image":
+            inline[cid] = i
+        if ist_anhang(teil):
+            roh = teil.get_payload(decode=True) or b""
+            name = kopf_text(teil.get_filename()) or t("Anhang", "Attachment") + (mimetypes.guess_extension(typ, False) or "")
+            anh.append({"teil": i, "name": name,
+                        "typ": typ, "groesse": len(roh), "inline": bool(cid) and typ.startswith("image/")})
+        elif typ == "text/plain" and text is None:
+            text = inhalt(teil)
+        elif typ == "text/html" and htm is None:
+            htm = inhalt(teil)
+    return text, htm, anh, inline
+
+
+class NurText(html.parser.HTMLParser):
+    BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table", "hr", "pre"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.teile, self.weg = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("style", "script", "head", "title"):
+            self.weg += 1
+        elif tag in self.BLOCK:
+            self.teile.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script", "head", "title"):
+            self.weg = max(0, self.weg - 1)
+        elif tag in self.BLOCK:
+            self.teile.append("\n")
+
+    def handle_data(self, d):
+        if not self.weg:
+            self.teile.append(d)
+
+
+def html_zu_text(h):
+    p = NurText()
+    try:
+        p.feed(h)
+        p.close()
+    except Exception:  # noqa: BLE001
+        pass
+    s = "".join(p.teile).replace("\xa0", " ")
+    s = re.sub(r"[ \t]+", " ", s)
+    return re.sub(r"\n\s*\n+", "\n\n", s).strip()
+
+
+def vorschau_von(text):
+    zeilen = [z for z in (text or "").splitlines() if not z.lstrip().startswith(">")]
+    s = " ".join(" ".join(zeilen).split())
+    return s[:220]
+
+
+# ── Sicheres HTML für die Anzeige ──
+
+LEER_TAGS = {"br", "hr", "img"}
+ERLAUBT = {"a", "b", "strong", "i", "em", "u", "s", "strike", "del", "p", "div", "span", "br", "hr", "ul", "ol", "li",
+           "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "code", "tt", "table", "thead", "tbody", "tfoot", "tr",
+           "td", "th", "img", "font", "center", "small", "big", "sub", "sup", "dl", "dt", "dd", "cite"}
+WEG_MIT_INHALT = {"script", "style", "head", "title", "iframe", "object", "embed", "noscript", "template", "svg", "math",
+                  "select", "textarea", "button", "applet", "frameset", "frame", "audio", "video", "canvas", "map"}
+STIL_ERLAUBT = {"color", "background-color", "font-weight", "font-style", "text-decoration", "text-align", "font-size",
+                "white-space", "vertical-align"}
+VERSTECKT = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|max-height\s*:\s*0|font-size\s*:\s*[01](px|pt)?\s*(;|$)|opacity\s*:\s*0(\.0*)?\s*(;|$)", re.I)
+
+
+class Saeuberer(html.parser.HTMLParser):
+    def __init__(self, bild):
+        super().__init__(convert_charrefs=True)
+        self.aus, self.offen, self.weg, self.bild = [], [], 0, bild
+        self.fremd = 0
+
+    def stil(self, s):
+        gut = []
+        for teil in (s or "").split(";"):
+            if ":" not in teil:
+                continue
+            k, v = teil.split(":", 1)
+            k, v = k.strip().lower(), v.strip()
+            if k in STIL_ERLAUBT and re.fullmatch(r"[#\w\s.,%()\-!]{1,60}", v) and "url" not in v.lower() and "expression" not in v.lower():
+                gut.append("%s:%s" % (k, v.replace("!important", "").strip()))
+        return ";".join(gut)
+
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if self.weg:
+            if tag in WEG_MIT_INHALT or (tag not in LEER_TAGS and tag in ERLAUBT):
+                self.weg += 1
+            return
+        if tag in WEG_MIT_INHALT or (tag not in LEER_TAGS and VERSTECKT.search(a.get("style", ""))) or "hidden" in a:
+            if tag not in LEER_TAGS:
+                self.weg = 1
+            return
+        if tag not in ERLAUBT:
+            return
+        gut = []
+        if tag == "a":
+            href = a.get("href", "").strip()
+            if re.match(r"(?i)(https?:|mailto:)", href):
+                gut.append(("href", href))
+        elif tag == "img":
+            quelle = self.bild(a.get("src", "").strip())
+            if not quelle:
+                return
+            gut.append(("src", quelle))
+            for k in ("width", "height"):
+                if re.fullmatch(r"\d{1,4}", a.get(k, "")):
+                    gut.append((k, str(min(int(a[k]), 640 if k == "width" else 2000))))
+            if a.get("alt"):
+                gut.append(("alt", a["alt"][:200]))
+        for k in ("align", "valign"):
+            if re.fullmatch(r"(?i)left|right|center|justify|top|middle|bottom", a.get(k, "")):
+                gut.append((k, a[k].lower()))
+        if tag in ("table", "td", "th", "tr"):
+            for k in ("width", "cellpadding", "cellspacing", "border", "colspan", "rowspan"):
+                if re.fullmatch(r"\d{1,4}%?", a.get(k, "")):
+                    gut.append((k, a[k]))
+            if re.fullmatch(r"#[0-9a-fA-F]{3,6}|[a-zA-Z]{3,20}", a.get("bgcolor", "")):
+                gut.append(("bgcolor", a["bgcolor"]))
+        if tag == "font":
+            if re.fullmatch(r"#[0-9a-fA-F]{3,6}|[a-zA-Z]{3,20}", a.get("color", "")):
+                gut.append(("color", a["color"]))
+            if re.fullmatch(r"[+-]?[1-7]", a.get("size", "")):
+                gut.append(("size", a["size"]))
+        s = self.stil(a.get("style", ""))
+        if s:
+            gut.append(("style", s))
+        self.aus.append("<%s%s>" % (tag, "".join(' %s="%s"' % (k, html.escape(v, quote=True)) for k, v in gut)))
+        if tag not in LEER_TAGS:
+            self.offen.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in LEER_TAGS and not self.weg and self.offen and self.offen[-1] == tag:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if self.weg:
+            if tag in WEG_MIT_INHALT or (tag not in LEER_TAGS and tag in ERLAUBT):
+                self.weg -= 1
+            return
+        if tag in self.offen:
+            while self.offen:
+                o = self.offen.pop()
+                self.aus.append("</%s>" % o)
+                if o == tag:
+                    break
+
+    def handle_data(self, d):
+        if not self.weg:
+            self.aus.append(html.escape(d, quote=False))
+
+    def ergebnis(self):
+        return "".join(self.aus) + "".join("</%s>" % o for o in reversed(self.offen))
+
+
+def bilder_holen(urls):
+    """Fremde Bilder nur auf ausdrücklichen Wunsch: höchstens 30, je 2 MB, nur Bilder, über https/http."""
+    ordner = os.path.join(ZWISCHEN, "bilder")
+    os.makedirs(ordner, mode=0o700, exist_ok=True)
+    aus, gesamt = {}, 0
+    for u in list(dict.fromkeys(urls))[:30]:
+        ziel = os.path.join(ordner, hashlib.sha256(u.encode()).hexdigest()[:32])
+        if os.path.exists(ziel):
+            aus[u] = "file://" + ziel
+            continue
+        try:
+            anf = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0", "Accept": "image/*"})
+            with urllib.request.urlopen(anf, timeout=8) as r:
+                if not (r.headers.get_content_type() or "").startswith("image/"):
+                    continue
+                daten = r.read(2 * 1024 * 1024 + 1)
+            if len(daten) > 2 * 1024 * 1024 or gesamt + len(daten) > 12 * 1024 * 1024:
+                continue
+            gesamt += len(daten)
+            with open(ziel, "wb") as f:
+                f.write(daten)
+            aus[u] = "file://" + ziel
+        except (OSError, ValueError):
+            continue
+    return aus
+
+
+def sicheres_html(h, m, inline, erlaubt, uid_schluessel):
+    """HTML einer Mail in die Auswahl, die die Anzeige sicher zeichnet. Gibt (html, anzahl fremder Bilder) zurück."""
+    fremde = []
+
+    def sammle(src):
+        if re.match(r"(?i)https?://", src):
+            fremde.append(src)
+        return ""
+
+    vor = Saeuberer(sammle)
+    vor.feed(h)
+    vor.close()
+    geladen = bilder_holen(fremde) if erlaubt and fremde else {}
+    ordner = os.path.join(ZWISCHEN, "inline", uid_schluessel)
+    teil_liste = list(m.walk())
+
+    def bild(src):
+        if src.lower().startswith("cid:"):
+            cid = urllib.parse.unquote(src[4:]).strip("<>")
+            i = inline.get(cid)
+            if i is None:
+                return ""
+            os.makedirs(ordner, mode=0o700, exist_ok=True)
+            ext = mimetypes.guess_extension(teil_liste[i].get_content_type(), False) or ".bin"
+            ziel = os.path.join(ordner, "%d%s" % (i, ext))
+            if not os.path.exists(ziel):
+                with open(ziel, "wb") as f:
+                    f.write(teil_liste[i].get_payload(decode=True) or b"")
+            return "file://" + ziel
+        if re.match(r"(?i)https?://", src):
+            return geladen.get(src, "")
+        return ""
+
+    s = Saeuberer(bild)
+    s.feed(h)
+    s.close()
+    return s.ergebnis(), 0 if erlaubt else len(set(fremde))
+
+
+LINK = re.compile(r"(https?://[^\s<>\"']+[^\s<>\"'.,;:!?)\]])|([\w.+-]+@[\w-]+(?:\.[\w-]+)+)")
+
+
+def text_zu_html(text):
+    zeilen = []
+    for z in (text or "").splitlines():
+        tiefe = len(re.match(r"^(>\s?)*", z).group(0).replace(" ", ""))
+        e = html.escape(z, quote=False)
+        e = LINK.sub(lambda m: '<a href="%s">%s</a>' % (html.escape(m.group(1), True) if m.group(1) else "mailto:" + m.group(2), m.group(0)), e)
+        zeilen.append('<font color="#8a8f98">%s</font>' % e if tiefe else e)
+    return '<div style="white-space:pre-wrap">' + "<br>".join(zeilen) + "</div>"
+
+
+# ── Ordner und Abgleich ──
+
+ROLLEN_NAMEN = {
+    "eingang": [r"inbox"],
+    "gesendet": [r"sent( items| messages| mail)?", r"gesendet(e objekte| elemente)?", r"\[gmail\]/(sent mail|gesendet)"],
+    "entwuerfe": [r"drafts?", r"entw(ü|ue)rfe", r"\[gmail\]/(drafts|entw(ü|ue)rfe)"],
+    "papierkorb": [r"trash", r"deleted( items| messages)?", r"papierkorb", r"gel(ö|oe)scht(e elemente| objekte)?", r"\[gmail\]/(trash|papierkorb|bin)"],
+    "spam": [r"spam", r"junk( e-?mail)?", r"\[gmail\]/spam", r"unerw(ü|ue)nscht"],
+    "archiv": [r"archiv(e)?", r"all mail", r"\[gmail\]/(all mail|alle nachrichten)"],
+}
+ROLLEN_FLAG = {"\\sent": "gesendet", "\\drafts": "entwuerfe", "\\trash": "papierkorb", "\\junk": "spam",
+               "\\archive": "archiv", "\\all": "archiv"}
+REIHE = ["eingang", "entwuerfe", "gesendet", "archiv", "spam", "papierkorb", ""]
+
+
+def list_lesen(daten):
+    aus = []
+    i = 0
+    daten = list(daten or [])
+    while i < len(daten):
+        z = daten[i]
+        if isinstance(z, tuple):
+            z = z[0] + b'"' + z[1].replace(b"\\", b"\\\\").replace(b'"', b'\\"') + b'"'
+        i += 1
+        if not isinstance(z, bytes):
+            continue
+        s = z.decode("utf-8", "replace")
+        m = re.match(r'^\((?P<f>[^)]*)\) (?P<t>"(?:[^"\\]|\\.)*"|NIL) (?P<n>.+)$', s)
+        if not m:
+            continue
+        name = m.group("n").strip()
+        if name.startswith('"'):
+            name = re.sub(r'\\(.)', r"\1", name[1:-1])
+        trenner = "" if m.group("t") == "NIL" else re.sub(r'\\(.)', r"\1", m.group("t")[1:-1])
+        aus.append({"name": name, "trenner": trenner, "flags": [x.lower() for x in m.group("f").split()]})
+    return aus
+
+
+def rolle_von(eintrag):
+    if eintrag["name"].upper() == "INBOX":
+        return "eingang"
+    for f in eintrag["flags"]:
+        if f in ROLLEN_FLAG:
+            return ROLLEN_FLAG[f]
+    anz = utf7_lesen(eintrag["name"]).lower()
+    letzte = anz.split(eintrag["trenner"])[-1] if eintrag["trenner"] else anz
+    for r, muster in ROLLEN_NAMEN.items():
+        for mu in muster:
+            if re.fullmatch(mu, anz) or re.fullmatch(mu, letzte):
+                return r
+    return ""
+
+
+def ordner_abgleich(k, m):
+    typ, daten = m.list()
+    if typ != "OK":
+        daten = []
+    eintraege = list_lesen(daten)
+    if not any(e["name"].upper() == "INBOX" for e in eintraege):
+        eintraege.insert(0, {"name": "INBOX", "trenner": "/", "flags": []})
+    c = db()
+    alt = {r["name"]: r for r in c.execute("SELECT * FROM ordner WHERE konto=?", (k["id"],))}
+    gesehen, vergeben = set(), set()
+    # Je Rolle nur ein Ordner: Kennzeichen des Servers vor Namensähnlichkeit.
+    eintraege.sort(key=lambda e: (0 if any(f in ROLLEN_FLAG for f in e["flags"]) else 1, e["name"]))
+    for e in eintraege:
+        r = rolle_von(e)
+        if r and r in vergeben:
+            r = ""
+        if r:
+            vergeben.add(r)
+        waehlbar = 0 if "\\noselect" in e["flags"] or "\\nonexistent" in e["flags"] else 1
+        anzeige = utf7_lesen(e["name"])
+        if e["name"].upper() == "INBOX":
+            anzeige = t("Eingang", "Inbox")
+        gesehen.add(e["name"])
+        if e["name"] in alt:
+            c.execute("UPDATE ordner SET anzeige=?, rolle=?, trenner=?, waehlbar=? WHERE konto=? AND name=?", (anzeige, r, e["trenner"], waehlbar, k["id"], e["name"]))
+        else:
+            c.execute("INSERT INTO ordner(konto, name, anzeige, rolle, trenner, waehlbar) VALUES(?,?,?,?,?,?)", (k["id"], e["name"], anzeige, r, e["trenner"], waehlbar))
+    for name in set(alt) - gesehen:
+        c.execute("DELETE FROM ordner WHERE konto=? AND name=?", (k["id"], name))
+        c.execute("DELETE FROM nachricht WHERE konto=? AND ordner=?", (k["id"], name))
+    c.commit()
+
+
+def ordner_mit_rolle(kid, rolle):
+    r = db().execute("SELECT name FROM ordner WHERE konto=? AND rolle=?", (kid, rolle)).fetchone()
+    return r["name"] if r else None
+
+
+def waehle(m, name, nur_lesen=False):
+    typ, daten = m.select(quote(name), readonly=nur_lesen)
+    if typ != "OK":
+        raise Fehler("Ordner „%s“ lässt sich nicht öffnen." % utf7_lesen(name), "Folder “%s” cannot be opened." % utf7_lesen(name), "ordner")
+    v = m.response("UIDVALIDITY")[1]
+    try:
+        return int(v[0]) if v and v[0] else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def uids_suchen(m, kriterium="ALL"):
+    typ, daten = m.uid("SEARCH", None, kriterium)
+    if typ != "OK" or not daten or not daten[0]:
+        return []
+    return sorted(int(x) for x in daten[0].split() if x.isdigit())
+
+
+def bereiche(uids, groesse=200):
+    for i in range(0, len(uids), groesse):
+        yield ",".join(str(u) for u in uids[i:i + groesse])
+
+
+def speichere_kopf(k, ordner, uid, info, roh_ganz=None):
+    roh = roh_ganz or info.get("kopf") or b""
+    msg = zerlege_kopf(roh)
+    von = adressen_von(msg, "From")
+    flags = [f.lower() for f in info.get("flags", [])]
+    text, vorsch, anhang = None, "", 1 if msg.get_content_type() == "multipart/mixed" else 0
+    if roh_ganz:
+        tx, htm, anh, _ = teile(msg)
+        text = tx if tx and tx.strip() else html_zu_text(htm or "")
+        vorsch = vorschau_von(text)
+        anhang = 1 if any(not a["inline"] for a in anh) else 0
+        text = text[:30000]
+    db().execute("""INSERT OR REPLACE INTO nachricht(konto, ordner, uid, msgid, faden, betreff, von_name, von_adresse, an, cc,
+        antwort_an, datum, groesse, gelesen, markiert, beantwortet, entwurf, anhang, vorschau, text, roh) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+        k["id"], ordner, uid, (msgids(msg.get("Message-ID")) or [""])[0], faden_von(msg, k["id"], ordner, uid),
+        kopf_text(msg.get("Subject")).replace("\n", " ").strip(),
+        von[0]["name"] if von else "", von[0]["adresse"] if von else "",
+        json.dumps(adressen_von(msg, "To"), ensure_ascii=False), json.dumps(adressen_von(msg, "Cc"), ensure_ascii=False),
+        json.dumps(adressen_von(msg, "Reply-To"), ensure_ascii=False),
+        datum_von(msg, info.get("datum")), info.get("groesse", len(roh)), int("\\seen" in flags), int("\\flagged" in flags),
+        int("\\answered" in flags), int("\\draft" in flags), anhang, vorsch, text,
+        roh_ganz if roh_ganz and len(roh_ganz) <= ROH_GRENZE else None))
+
+
+def abgleich_ordner(k, m, ordner, aus=None, aelter=0):
+    """Neue Köpfe holen, Kennzeichen auffrischen, Gelöschtes entfernen. aelter: so viele ältere nachladen."""
+    c = db()
+    zeile = c.execute("SELECT * FROM ordner WHERE konto=? AND name=?", (k["id"], ordner)).fetchone()
+    if zeile is None or not zeile["waehlbar"]:
+        return 0
+    gueltig = waehle(m, ordner, nur_lesen=True)
+    if gueltig and zeile["uidvalidity"] and gueltig != zeile["uidvalidity"]:
+        c.execute("DELETE FROM nachricht WHERE konto=? AND ordner=?", (k["id"], ordner))
+        c.execute("UPDATE ordner SET hoechste=0 WHERE konto=? AND name=?", (k["id"], ordner))
+    alle = uids_suchen(m)
+    da = {r["uid"]: r for r in c.execute("SELECT uid, gelesen, markiert, beantwortet FROM nachricht WHERE konto=? AND ordner=?", (k["id"], ordner))}
+    vorhalten = max(50, min(20000, int(einstellungen()["vorhalten"])))
+    if aelter and da:
+        unten = min(da)
+        neu = [u for u in alle if u < unten][-aelter:]
+    else:
+        neu = [u for u in alle[-vorhalten:] if u not in da]
+    weg = set(da) - set(alle)
+    for u in weg:
+        c.execute("DELETE FROM nachricht WHERE konto=? AND ordner=? AND uid=?", (k["id"], ordner, u))
+    # Kennzeichen der bekannten auffrischen (gelesen woanders, markiert am Telefon …)
+    bekannt = sorted(set(da) - weg)
+    for teil in bereiche(bekannt, 400):
+        for uid, info in fetch_lesen(ok(m.uid("FETCH", teil, "(UID FLAGS)"), "FETCH")).items():
+            f = [x.lower() for x in info.get("flags", [])]
+            r = da.get(uid)
+            neu_f = (int("\\seen" in f), int("\\flagged" in f), int("\\answered" in f))
+            if r and neu_f != (r["gelesen"], r["markiert"], r["beantwortet"]):
+                c.execute("UPDATE nachricht SET gelesen=?, markiert=?, beantwortet=? WHERE konto=? AND ordner=? AND uid=?", neu_f + (k["id"], ordner, uid))
+    # Neue: Größe zuerst, dann kleine ganz und große nur mit Kopf
+    neu.sort(reverse=True)
+    geholt = 0
+    for teil in bereiche(neu, 100):
+        infos = fetch_lesen(ok(m.uid("FETCH", teil, "(UID FLAGS INTERNALDATE RFC822.SIZE)"), "FETCH"))
+        klein = [u for u, i in infos.items() if i.get("groesse", 0) <= GLEICH_HOLEN]
+        gross = [u for u in infos if u not in klein]
+        if klein:
+            for uid, i in fetch_lesen(ok(m.uid("FETCH", ",".join(map(str, klein)), "(UID BODY.PEEK[])"), "FETCH")).items():
+                if "roh" in i:
+                    speichere_kopf(k, ordner, uid, dict(infos.get(uid, {}), **{x: y for x, y in i.items() if x != "flags" or y}), i["roh"])
+                    geholt += 1
+        if gross:
+            for uid, i in fetch_lesen(ok(m.uid("FETCH", ",".join(map(str, gross)), "(UID BODY.PEEK[HEADER])"), "FETCH")).items():
+                if "kopf" in i:
+                    speichere_kopf(k, ordner, uid, dict(infos.get(uid, {}), kopf=i["kopf"]))
+                    geholt += 1
+        c.commit()
+        if aus and geholt:
+            aus({"ereignis": "geaendert", "konto": k["id"], "ordner": ordner})
+    hoechste = max(alle) if alle else 0
+    st = c.execute("SELECT COUNT(*) AS g, SUM(gelesen=0) AS u FROM nachricht WHERE konto=? AND ordner=?", (k["id"], ordner)).fetchone()
+    try:
+        ungelesen = len(uids_suchen(m, "UNSEEN"))
+    except (imaplib.IMAP4.error, OSError):
+        ungelesen = st["u"] or 0
+    c.execute("UPDATE ordner SET uidvalidity=?, hoechste=?, ungelesen=?, gesamt=?, alles=? WHERE konto=? AND name=?",
+              (gueltig, hoechste, ungelesen, len(alle), int(len(alle) <= (st["g"] or 0)), k["id"], ordner))
+    c.commit()
+    if aus and (weg or geholt or bekannt):
+        aus({"ereignis": "geaendert", "konto": k["id"], "ordner": ordner})
+    return geholt
+
+
+def neue_melden(k, ordner="INBOX"):
+    """Neue ungelesene Mails im Eingang seit der letzten Meldung. Beim ersten Mal wird nur der Stand gemerkt."""
+    c = db()
+    z = c.execute("SELECT gemeldet, hoechste FROM ordner WHERE konto=? AND name=?", (k["id"], ordner)).fetchone()
+    if not z:
+        return []
+    if z["gemeldet"] < 0:
+        c.execute("UPDATE ordner SET gemeldet=? WHERE konto=? AND name=?", (z["hoechste"], k["id"], ordner))
+        c.commit()
+        return []
+    neu = [dict(r) for r in c.execute("SELECT uid, betreff, von_name, von_adresse, vorschau FROM nachricht WHERE konto=? AND ordner=? AND uid>? AND gelesen=0 ORDER BY uid DESC",
+                                      (k["id"], ordner, z["gemeldet"]))]
+    c.execute("UPDATE ordner SET gemeldet=? WHERE konto=? AND name=?", (max(z["hoechste"], z["gemeldet"]), k["id"], ordner))
+    c.commit()
+    return neu
+
+
+def melden(k, neu):
+    if not neu or not einstellungen()["mitteilungen"] or not shutil.which("notify-send"):
+        return
+    try:
+        if len(neu) > 3:
+            titel = t("%d neue E-Mails" % len(neu), "%d new emails" % len(neu))
+            text = k["name"] + " – " + ", ".join(dict.fromkeys(x["von_name"] or x["von_adresse"] for x in neu[:4]))
+            subprocess.run(["notify-send", "-a", t("Mail", "Mail"), "-i", "orchard-mail", "--", titel, html.escape(text, False)], timeout=5,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        for x in neu:
+            titel = x["von_name"] or x["von_adresse"]
+            text = (x["betreff"] or t("(Kein Betreff)", "(No subject)")) + ("\n" + x["vorschau"][:120] if x["vorschau"] else "")
+            subprocess.run(["notify-send", "-a", t("Mail", "Mail"), "-i", "orchard-mail", "--", titel, html.escape(text, False)], timeout=5,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+# ── Befehle ──
+
+def konto_aus(k):
+    c = db()
+    ordner = [dict(r) for r in c.execute("SELECT name, anzeige, rolle, trenner, waehlbar, ungelesen, gesamt FROM ordner WHERE konto=?", (k["id"],))]
+    ordner.sort(key=lambda o: (REIHE.index(o["rolle"]) if o["rolle"] in REIHE else 9, o["anzeige"].lower()))
+    for o in ordner:
+        o["tiefe"] = o["name"].count(o["trenner"]) if o["trenner"] and o["rolle"] == "" else 0
+        o["kurz"] = o["anzeige"].split(o["trenner"])[-1] if o["trenner"] and o["rolle"] == "" else o["anzeige"]
+    return {"id": k["id"], "name": k["name"], "adresse": k["adresse"], "absender": k.get("absender", ""), "farbe": k.get("farbe", "#2f8fef"),
+            "vorlage": k.get("vorlage", "andere"), "imap": k["imap"], "smtp": k["smtp"], "nutzer": k["nutzer"],
+            "signatur": k.get("signatur", ""), "ordner": ordner}
+
+
+def b_konten(d, aus):
+    aus({"konten": [konto_aus(k) for k in konten()]})
+
+
+def b_vorlagen(d, aus):
+    aus({"vorlagen": [{"id": v["id"], "name": v["name"] or t("Anderer Anbieter", "Other provider"), "imap": v["imap"], "smtp": v["smtp"],
+                       "link": v["link"], "schritte": v["schritte_de"] if deutsch() else v["schritte_en"], "domains": v["domains"]} for v in VORLAGEN]})
+
+
+def b_konto_pruefen(d, aus, speichern=False, kid=None):
+    k = pruefe_angaben(d)
+    pw = str(d.get("passwort", ""))
+    if kid and not pw:
+        pw = passwort(kid)
+    if not pw:
+        raise Fehler("Bitte das (App-)Passwort eintragen.", "Please enter the (app) password.", "angaben")
+    k["id"] = kid or secrets.token_hex(4)
+    aus({"schritt": "imap"})
+    m = imap_verbinden(k, pw)
+    try:
+        aus({"schritt": "smtp"})
+        s = smtp_verbinden(k, pw)
+        try:
+            s.quit()
+        except (smtplib.SMTPException, OSError):
+            pass
+        if not speichern:
+            aus({"ok": True})
+            return
+        code, _ = geheim("setze", "mail-" + k["id"], pw)
+        if code != 0:
+            raise Fehler("Das Passwort ließ sich nicht sicher ablegen (orchard-geheim).", "The password could not be stored safely (orchard-geheim).", "geheim")
+        liste = [x for x in konten() if x["id"] != k["id"]]
+        alt = next((x for x in konten() if x["id"] == k["id"]), None)
+        if alt:
+            liste.insert(next(i for i, x in enumerate(konten()) if x["id"] == k["id"]), k)
+        else:
+            liste.append(k)
+        schreibe_json(KONTEN, liste)
+        aus({"schritt": "ordner"})
+        ordner_abgleich(k, m)
+        aus({"ok": True, "konto": konto_aus(k)})
+    finally:
+        schliesse(m)
+
+
+def b_konto_neu(d, aus):
+    b_konto_pruefen(d, aus, speichern=True)
+    b_zeitgeber({}, lambda o: None)
+
+
+def b_konto_aendern(d, aus):
+    alt = konto(str(d.get("id", "")))
+    neu = dict(alt, **{x: y for x, y in d.items() if x in ("name", "absender", "signatur", "farbe")})
+    if any(x in d for x in ("adresse", "nutzer", "imap", "smtp", "passwort", "vorlage")):
+        b_konto_pruefen(dict(neu, **d), aus, speichern=True, kid=alt["id"])
+        return
+    k = pruefe_angaben(neu)
+    k["id"] = alt["id"]
+    schreibe_json(KONTEN, [k if x["id"] == k["id"] else x for x in konten()])
+    aus({"ok": True, "konto": konto_aus(k)})
+
+
+def b_konto_loeschen(d, aus):
+    kid = str(d.get("id", ""))
+    konto(kid)
+    schreibe_json(KONTEN, [x for x in konten() if x["id"] != kid])
+    geheim("loesche", "mail-" + kid)
+    c = db()
+    for tab in ("ordner", "nachricht", "entwurf"):
+        c.execute("DELETE FROM %s WHERE konto=?" % tab, (kid,))
+    c.commit()
+    shutil.rmtree(os.path.join(ZWISCHEN, "inline", kid), ignore_errors=True)
+    b_zeitgeber({}, lambda o: None)
+    aus({"ok": True})
+
+
+class Verbindungen:
+    """Eine IMAP-Verbindung je Konto, wiederverwendet, bis sie stirbt (nur im Dienst; sonst je Aufruf neu)."""
+
+    def __init__(self, halten):
+        self.halten, self.offen, self.sperren, self.schloss = halten, {}, {}, threading.Lock()
+
+    def sperre(self, kid):
+        with self.schloss:
+            return self.sperren.setdefault(kid, threading.RLock())
+
+    def hole(self, k):
+        m = self.offen.get(k["id"])
+        if m is not None:
+            try:
+                if m.noop()[0] == "OK":
+                    return m
+            except (imaplib.IMAP4.error, OSError, EOFError):
+                pass
+            self.offen.pop(k["id"], None)
+        m = imap_verbinden(k)
+        if self.halten:
+            self.offen[k["id"]] = m
+        return m
+
+    def fertig(self, k, m, kaputt=False):
+        if not self.halten or kaputt:
+            self.offen.pop(k["id"], None)
+            schliesse(m)
+
+    def alle_zu(self):
+        for m in list(self.offen.values()):
+            schliesse(m)
+        self.offen.clear()
+
+
+VERB = Verbindungen(False)
+
+
+def mit_imap(k, tat):
+    with VERB.sperre(k["id"]):
+        return _mit_imap(k, tat)
+
+
+def _mit_imap(k, tat):
+    m = VERB.hole(k)
+    try:
+        e = tat(m)
+        VERB.fertig(k, m)
+        return e
+    except Fehler:
+        VERB.fertig(k, m)
+        raise
+    except Exception as e:  # noqa: BLE001
+        VERB.fertig(k, m, kaputt=True)
+        raise freundlich(e) from None
+
+
+def b_ordner_abgleich(d, aus):
+    for k in [konto(d["konto"])] if d.get("konto") else konten():
+        mit_imap(k, lambda m, k=k: ordner_abgleich(k, m))
+    aus({"ok": True})
+    aus({"ereignis": "konten"})
+
+
+def b_abgleich(d, aus):
+    """Abgleich: ein Ordner oder alle Eingänge (dazu Ordnerliste, falls noch leer)."""
+    ziele = [konto(d["konto"])] if d.get("konto") else konten()
+    fehler = []
+    for k in ziele:
+        aus({"ereignis": "status", "konto": k["id"], "laeuft": True})
+        try:
+            def tat(m, k=k):
+                if not db().execute("SELECT 1 FROM ordner WHERE konto=?", (k["id"],)).fetchone() or d.get("ordnerliste"):
+                    ordner_abgleich(k, m)
+                    aus({"ereignis": "konten"})
+                namen = [d["ordner"]] if d.get("ordner") else [n for n in (ordner_mit_rolle(k["id"], "eingang") or "INBOX",) if n]
+                for n in namen:
+                    abgleich_ordner(k, m, n, aus, aelter=int(d.get("aelter", 0) or 0))
+                eingang = ordner_mit_rolle(k["id"], "eingang") or "INBOX"
+                if eingang in namen:
+                    neu = neue_melden(k, eingang)
+                    if neu and not d.get("still"):
+                        melden(k, neu)
+            mit_imap(k, tat)
+        except Fehler as e:
+            fehler.append(k["name"] + ": " + (e.de if deutsch() else e.en))
+            aus({"ereignis": "status", "konto": k["id"], "laeuft": False, "fehler": e.de, "error": e.en})
+            continue
+        aus({"ereignis": "status", "konto": k["id"], "laeuft": False, "zeit": int(time.time())})
+    aus({"ereignis": "zahlen", "zahlen": zahlen()})
+    aus({"ok": not fehler, "fehlerliste": fehler})
+
+
+def b_aeltere(d, aus):
+    b_abgleich(dict(d, aelter=200), aus)
+
+
+def zahlen():
+    c = db()
+    aus = {"eingang": 0, "markiert": 0, "entwuerfe": c.execute("SELECT COUNT(*) FROM entwurf").fetchone()[0]}
+    for r in c.execute("SELECT o.konto, o.name, o.ungelesen, o.rolle FROM ordner o"):
+        aus[r["konto"] + "\n" + r["name"]] = r["ungelesen"]
+        if r["rolle"] == "eingang":
+            aus["eingang"] += r["ungelesen"]
+    aus["markiert"] = c.execute("SELECT COUNT(*) FROM nachricht n JOIN ordner o ON o.konto=n.konto AND o.name=n.ordner WHERE n.markiert=1 AND o.rolle NOT IN ('papierkorb','spam')").fetchone()[0]
+    return aus
+
+
+def b_zahlen(d, aus):
+    aus({"zahlen": zahlen()})
+
+
+def zeile_aus(r, farben):
+    an = json.loads(r["an"] or "[]")
+    return {"k": r["konto"], "o": r["ordner"], "u": r["uid"], "betreff": r["betreff"], "von": r["von_name"] or r["von_adresse"],
+            "adresse": r["von_adresse"], "an": ", ".join(a["name"] or a["adresse"] for a in an[:3]), "datum": r["datum"],
+            "gelesen": bool(r["gelesen"]), "markiert": bool(r["markiert"]), "beantwortet": bool(r["beantwortet"]),
+            "anhang": bool(r["anhang"]), "vorschau": r["vorschau"] or "", "faden": r["faden"], "farbe": farben.get(r["konto"], "#2f8fef"),
+            "rolle": r["rolle"] or ""}
+
+
+def b_liste(d, aus):
+    """Zeilen einer Ansicht: {ansicht: eingang|markiert|ordner|gesendet, konto?, ordner?, text?, nurUngelesen?, grenze?}"""
+    c = db()
+    farben = {k["id"]: k.get("farbe", "#2f8fef") for k in konten()}
+    kids = list(farben)
+    text = str(d.get("text", "")).strip()
+    ueberall = bool(text and d.get("ueberall"))
+    bed = [("n.konto IN (%s)" % ",".join("?" * len(kids)), kids)]
+    ansicht = d.get("ansicht", "eingang")
+    if d.get("konto"):
+        bed.append(("n.konto=?", [d["konto"]]))
+    if ueberall:
+        # Suche über alle Ordner (ohne Papierkorb und Spam), egal welche Ansicht gerade offen ist.
+        bed.append(("o.rolle NOT IN ('papierkorb','spam')", []))
+    elif ansicht == "ordner" and d.get("ordner"):
+        bed.append(("n.ordner=?", [d["ordner"]]))
+    elif ansicht == "markiert":
+        bed.append(("n.markiert=1 AND o.rolle NOT IN ('papierkorb','spam')", []))
+    elif ansicht in ("eingang", "gesendet", "archiv", "papierkorb", "spam", "entwuerfe"):
+        bed.append(("o.rolle=?", [ansicht]))
+    if d.get("nurUngelesen"):
+        bed.append(("n.gelesen=0", []))
+    for wort in text.split()[:6]:
+        muster = "%" + wort.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        bed.append(("(" + " OR ".join("%s LIKE ? ESCAPE '\\'" % f for f in ("n.betreff", "n.von_name", "n.von_adresse", "n.an", "n.text")) + ")", [muster] * 5))
+    werte = [w for _, ws in bed for w in ws]
+    bed = [b for b, _ in bed]
+    grenze = max(20, min(5000, int(d.get("grenze", 400) or 400)))
+    zeilen = c.execute("SELECT n.konto, n.ordner, n.uid, n.betreff, n.von_name, n.von_adresse, n.an, n.datum, n.gelesen, n.markiert, n.beantwortet, n.anhang, n.vorschau, n.faden, o.rolle "
+                       "FROM nachricht n JOIN ordner o ON o.konto=n.konto AND o.name=n.ordner WHERE " + " AND ".join(bed) +
+                       " ORDER BY n.datum DESC LIMIT ?", werte + [grenze * 3]).fetchall()
+    aus_liste = []
+    if einstellungen()["unterhaltungen"] and not d.get("flach"):
+        gruppen = {}
+        for r in zeilen:
+            schl = (r["konto"], r["faden"])
+            g = gruppen.get(schl)
+            if g is None:
+                g = gruppen[schl] = zeile_aus(r, farben)
+                g["anzahl"] = 1
+                aus_liste.append(g)
+            else:
+                g["anzahl"] += 1
+                if not r["gelesen"]:
+                    g["gelesen"] = False
+                g["markiert"] = g["markiert"] or bool(r["markiert"])
+                g["anhang"] = g["anhang"] or bool(r["anhang"])
+    else:
+        aus_liste = [dict(zeile_aus(r, farben), anzahl=1) for r in zeilen]
+    mehr = False
+    if ansicht == "ordner" and d.get("ordner") and d.get("konto"):
+        z = c.execute("SELECT alles FROM ordner WHERE konto=? AND name=?", (d["konto"], d["ordner"])).fetchone()
+        mehr = bool(z) and not z["alles"]
+    elif ansicht == "eingang" and not text:
+        mehr = any(not r["alles"] for r in c.execute("SELECT alles FROM ordner WHERE rolle='eingang'" + (" AND konto=?" if d.get("konto") else ""), ([d["konto"]] if d.get("konto") else [])))
+    aus({"liste": aus_liste[:grenze], "mehr": mehr, "zahlen": zahlen()})
+
+
+def roh_holen(k, ordner, uid):
+    r = db().execute("SELECT roh FROM nachricht WHERE konto=? AND ordner=? AND uid=?", (k["id"], ordner, uid)).fetchone()
+    if r is None:
+        raise Fehler("Diese E-Mail gibt es nicht mehr.", "This email no longer exists.", "weg")
+    if r["roh"]:
+        return bytes(r["roh"])
+
+    def tat(m):
+        waehle(m, ordner, nur_lesen=True)
+        i = fetch_lesen(ok(m.uid("FETCH", str(uid), "(UID FLAGS RFC822.SIZE BODY.PEEK[])"), "FETCH")).get(uid)
+        if not i or "roh" not in i:
+            raise Fehler("Diese E-Mail ist auf dem Server nicht mehr da.", "This email is no longer on the server.", "weg")
+        return i
+
+    i = mit_imap(k, tat)
+    speichere_kopf(k, ordner, uid, i, i["roh"])
+    db().commit()
+    return i["roh"]
+
+
+def nachricht_aus(k, ordner, uid, bilder):
+    roh = roh_holen(k, ordner, uid)
+    m = zerlege_kopf(roh)
+    tx, htm, anh, inline = teile(m)
+    r = db().execute("SELECT * FROM nachricht WHERE konto=? AND ordner=? AND uid=?", (k["id"], ordner, uid)).fetchone()
+    erlaubt = bilder or einstellungen()["bilder"]
+    if htm and htm.strip():
+        anzeige, fremde = sicheres_html(htm, m, inline, erlaubt, "%s/%s" % (k["id"], hashlib.sha1((ordner + str(uid)).encode()).hexdigest()[:12]))
+        art = "html"
+        text = tx if tx and tx.strip() else html_zu_text(htm)
+    else:
+        anzeige, fremde, art, text = text_zu_html(tx or ""), 0, "text", tx or ""
+    unsub = re.findall(r"<(https?://[^>]+|mailto:[^>]+)>", kopf_text(m.get("List-Unsubscribe")))
+    return {"k": k["id"], "o": ordner, "u": uid, "betreff": r["betreff"], "von": adressen_von(m, "From"), "an": adressen_von(m, "To"),
+            "cc": adressen_von(m, "Cc"), "antwortAn": adressen_von(m, "Reply-To"), "datum": r["datum"], "gelesen": bool(r["gelesen"]),
+            "markiert": bool(r["markiert"]), "art": art, "html": anzeige, "text": text[:200000], "fremdeBilder": fremde,
+            "anhaenge": [a for a in anh if not a["inline"] or art == "text"], "abmelden": unsub[0] if unsub else "",
+            "farbe": k.get("farbe", "#2f8fef"), "konto": k["name"], "rolle": (db().execute("SELECT rolle FROM ordner WHERE konto=? AND name=?", (k["id"], ordner)).fetchone() or {"rolle": ""})["rolle"]}
+
+
+def b_nachricht(d, aus):
+    k = konto(d["konto"])
+    aus({"nachricht": nachricht_aus(k, d["ordner"], int(d["uid"]), bool(d.get("bilder")))})
+
+
+def b_faden(d, aus):
+    """Alle Mails einer Unterhaltung (über alle Ordner des Kontos, ohne Papierkorb), älteste zuerst."""
+    c = db()
+    k = konto(d["konto"])
+    zeilen = c.execute("SELECT n.*, o.rolle FROM nachricht n JOIN ordner o ON o.konto=n.konto AND o.name=n.ordner WHERE n.konto=? AND n.faden=? "
+                       "AND (o.rolle NOT IN ('papierkorb','spam') OR n.ordner=?) ORDER BY n.datum", (k["id"], d["faden"], d.get("ordner", ""))).fetchall()
+    gesehen, liste = set(), []
+    for r in zeilen:
+        schl = r["msgid"] or (r["ordner"], r["uid"])
+        if schl in gesehen:
+            continue
+        # Dieselbe Mail im Eingang und im Archiv (Gmail): die aus dem gewählten Ordner zuerst.
+        gesehen.add(schl)
+        liste.append({"k": r["konto"], "o": r["ordner"], "u": r["uid"], "von": r["von_name"] or r["von_adresse"], "adresse": r["von_adresse"],
+                      "datum": r["datum"], "gelesen": bool(r["gelesen"]), "vorschau": r["vorschau"] or "", "rolle": r["rolle"]})
+    aus({"faden": liste[-50:]})
+
+
+def nach_konto(eintraege):
+    g = {}
+    for e in eintraege or []:
+        g.setdefault(str(e.get("k")), {}).setdefault(str(e.get("o")), []).append(int(e.get("u")))
+    return g
+
+
+def b_markiere(d, aus):
+    flag = {"gelesen": "\\Seen", "markiert": "\\Flagged", "beantwortet": "\\Answered"}.get(d.get("flag"))
+    if not flag:
+        raise Fehler("Unbekanntes Kennzeichen.", "Unknown flag.", "angaben")
+    an = bool(d.get("an"))
+    spalte = d["flag"]
+    c = db()
+    for kid, ordner in nach_konto(d.get("eintraege")).items():
+        k = konto(kid)
+        # Erst hier, damit die Liste sofort stimmt; geht es auf dem Server schief, kommt der alte Stand zurück.
+        for o, uids in ordner.items():
+            c.executemany("UPDATE nachricht SET %s=? WHERE konto=? AND ordner=? AND uid=?" % spalte, [(int(an), kid, o, u) for u in uids])
+        c.commit()
+        aus({"ereignis": "geaendert", "konto": kid})
+
+        def tat(m, ordner=ordner):
+            for o, uids in ordner.items():
+                waehle(m, o)
+                ok(m.uid("STORE", ",".join(map(str, uids)), "+FLAGS.SILENT" if an else "-FLAGS.SILENT", "(%s)" % flag), "STORE")
+                if spalte == "gelesen":
+                    c.execute("UPDATE ordner SET ungelesen=MAX(0, ungelesen + ?) WHERE konto=? AND name=?", (-len(uids) if an else len(uids), kid, o))
+            c.commit()
+        try:
+            mit_imap(k, tat)
+        except Fehler:
+            for o, uids in ordner.items():
+                c.executemany("UPDATE nachricht SET %s=? WHERE konto=? AND ordner=? AND uid=?" % spalte, [(int(not an), kid, o, u) for u in uids])
+            c.commit()
+            aus({"ereignis": "geaendert", "konto": kid})
+            raise
+    aus({"ok": True})
+    aus({"ereignis": "zahlen", "zahlen": zahlen()})
+
+
+def verschieben(m, quelle, uids, ziel):
+    waehle(m, quelle)
+    menge = ",".join(map(str, uids))
+    if faehig(m, "MOVE"):
+        ok(m.uid("MOVE", menge, quote(ziel)), "MOVE")
+        return
+    ok(m.uid("COPY", menge, quote(ziel)), "COPY")
+    ok(m.uid("STORE", menge, "+FLAGS.SILENT", "(\\Deleted)"), "STORE")
+    if faehig(m, "UIDPLUS"):
+        m.uid("EXPUNGE", menge)
+    else:
+        m.expunge()
+
+
+def b_verschiebe(d, aus):
+    """ziel: archiv | papierkorb | spam | eingang | Ordnername. Im Papierkorb heißt papierkorb: endgültig löschen."""
+    ziel_art = str(d.get("ziel", ""))
+    c = db()
+    for kid, ordner in nach_konto(d.get("eintraege")).items():
+        k = konto(kid)
+        if ziel_art in ("archiv", "papierkorb", "spam", "eingang"):
+            ziel = ordner_mit_rolle(kid, ziel_art)
+            if ziel is None and ziel_art == "archiv":
+                ziel = vorlage(k.get("vorlage", "")).get("archiv")
+                if ziel and not c.execute("SELECT 1 FROM ordner WHERE konto=? AND name=?", (kid, ziel)).fetchone():
+                    ziel = None
+            if ziel is None and ziel_art != "papierkorb":
+                raise Fehler("Dieses Konto hat keinen Ordner dafür. Leg auf dem Server einen Ordner „Archiv“ an.",
+                             "This account has no folder for that. Create an “Archive” folder on the server.", "ordner")
+        else:
+            ziel = ziel_art
+            if not c.execute("SELECT 1 FROM ordner WHERE konto=? AND name=?", (kid, ziel)).fetchone():
+                raise Fehler("Diesen Ordner gibt es nicht.", "This folder does not exist.", "ordner")
+
+        def tat(m, ordner=ordner, ziel=ziel):
+            for o, uids in ordner.items():
+                endgueltig = ziel is None or (ziel_art == "papierkorb" and o == ziel)
+                if ziel == o and not endgueltig:
+                    continue
+                if endgueltig:
+                    waehle(m, o)
+                    menge = ",".join(map(str, uids))
+                    ok(m.uid("STORE", menge, "+FLAGS.SILENT", "(\\Deleted)"), "STORE")
+                    if faehig(m, "UIDPLUS"):
+                        m.uid("EXPUNGE", menge)
+                    else:
+                        m.expunge()
+                else:
+                    verschieben(m, o, uids, ziel)
+                c.executemany("DELETE FROM nachricht WHERE konto=? AND ordner=? AND uid=?", [(kid, o, u) for u in uids])
+                c.commit()
+            if ziel:
+                abgleich_ordner(k, m, ziel)
+            for o in ordner:
+                abgleich_ordner(k, m, o)
+        mit_imap(k, tat)
+        aus({"ereignis": "geaendert", "konto": kid})
+    aus({"ok": True})
+    aus({"ereignis": "zahlen", "zahlen": zahlen()})
+
+
+def adressliste(s):
+    if isinstance(s, list):
+        s = ", ".join(str(x) for x in s)
+    aus = []
+    for name, adr in email.utils.getaddresses([str(s or "").replace(";", ",")]):
+        adr = adr.strip()
+        if not adr:
+            continue
+        if not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+", adr):
+            raise Fehler("Diese Adresse stimmt nicht: %s" % adr, "This address is not valid: %s" % adr, "empfaenger")
+        aus.append((name.strip(), adr))
+    return aus
+
+
+def b_vorbereiten(d, aus):
+    """Vorausgefüllte Felder für Antworten, Allen antworten, Weiterleiten."""
+    k = konto(d["konto"])
+    art = d.get("art", "antwort")
+    n = nachricht_aus(k, d["ordner"], int(d["uid"]), False)
+    betreff = n["betreff"] or ""
+    eigene = {x["adresse"].lower() for x in konten()} | {k["adresse"].lower()}
+    fmt = lambda lst: ", ".join(email.utils.formataddr((x["name"], x["adresse"])) if x["name"] else x["adresse"] for x in lst)  # noqa: E731
+    datum = time.strftime("%d.%m.%Y %H:%M" if deutsch() else "%Y-%m-%d %H:%M", time.localtime(n["datum"]))
+    absender = n["von"][0] if n["von"] else {"name": "", "adresse": ""}
+    an, cc, anh = [], [], []
+    if art in ("antwort", "alle"):
+        betreff = betreff if re.match(r"(?i)^(re|aw|antw)\s*:", betreff) else "Re: " + betreff
+        an = n["antwortAn"] or n["von"]
+        if art == "alle":
+            gesehen = {x["adresse"].lower() for x in an}
+            for x in n["an"] + n["cc"]:
+                if x["adresse"].lower() not in eigene and x["adresse"].lower() not in gesehen:
+                    cc.append(x)
+                    gesehen.add(x["adresse"].lower())
+        an = [x for x in an if x["adresse"].lower() not in eigene] or an
+        kopf = t("Am %s schrieb %s:" % (datum, absender["name"] or absender["adresse"]), "On %s, %s wrote:" % (datum, absender["name"] or absender["adresse"]))
+        zitat = "\n".join("> " + z if z else ">" for z in n["text"].strip().splitlines())
+        text = "\n\n" + kopf + "\n" + zitat
+    else:
+        betreff = betreff if re.match(r"(?i)^(fwd?|wg)\s*:", betreff) else "Fwd: " + betreff
+        text = "\n\n" + t("---------- Weitergeleitete Nachricht ----------\nVon: %s\nDatum: %s\nBetreff: %s\nAn: %s\n\n",
+                          "---------- Forwarded message ----------\nFrom: %s\nDate: %s\nSubject: %s\nTo: %s\n\n") % (
+            fmt(n["von"]), datum, n["betreff"], fmt(n["an"])) + n["text"].strip()
+        ordner = os.path.join(ZWISCHEN, "weiter", secrets.token_hex(6))
+        roh = roh_holen(k, d["ordner"], int(d["uid"]))
+        m = zerlege_kopf(roh)
+        liste = list(m.walk())
+        for a in n["anhaenge"]:
+            os.makedirs(ordner, mode=0o700, exist_ok=True)
+            ziel = os.path.join(ordner, re.sub(r"[/\\\0]", "_", a["name"])[:180] or "anhang")
+            with open(ziel, "wb") as f:
+                f.write(liste[a["teil"]].get_payload(decode=True) or b"")
+            anh.append(ziel)
+    aus({"vorlage": {"konto": k["id"], "an": fmt(an), "cc": fmt(cc), "betreff": betreff, "text": text, "anhaenge": anh,
+                     "bezug": {"k": k["id"], "o": d["ordner"], "u": int(d["uid"]), "art": art}}})
+
+
+def baue(k, d):
+    msg = EmailMessage()
+    an, cc, bcc = adressliste(d.get("an")), adressliste(d.get("cc")), adressliste(d.get("bcc"))
+    if not an and not cc and not bcc:
+        raise Fehler("Bitte mindestens einen Empfänger angeben.", "Please add at least one recipient.", "empfaenger")
+    absender = k.get("absender", "")
+    msg["From"] = email.utils.formataddr((absender, k["adresse"])) if absender else k["adresse"]
+    if an:
+        msg["To"] = ", ".join(email.utils.formataddr(x) for x in an)
+    if cc:
+        msg["Cc"] = ", ".join(email.utils.formataddr(x) for x in cc)
+    msg["Subject"] = str(d.get("betreff", "")).replace("\n", " ")[:500]
+    msg["Date"] = email.utils.formatdate(localtime=True)
+    msg["Message-ID"] = email.utils.make_msgid(domain=k["adresse"].rsplit("@", 1)[-1])
+    bezug = d.get("bezug") or {}
+    if bezug.get("k") and bezug.get("art") in ("antwort", "alle"):
+        r = db().execute("SELECT roh, msgid FROM nachricht WHERE konto=? AND ordner=? AND uid=?", (bezug["k"], bezug.get("o"), int(bezug.get("u", 0)))).fetchone()
+        if r and r["msgid"]:
+            alt = zerlege_kopf(bytes(r["roh"])) if r["roh"] else None
+            refs = msgids(alt.get("References")) if alt is not None else []
+            msg["In-Reply-To"] = r["msgid"]
+            msg["References"] = " ".join((refs + [r["msgid"]])[-20:])
+    msg.set_content(str(d.get("text", "")))
+    gesamt = 0
+    for p in d.get("anhaenge") or []:
+        p = os.path.expanduser(str(p))
+        if not os.path.isfile(p):
+            raise Fehler("Anhang nicht gefunden: %s" % os.path.basename(p), "Attachment not found: %s" % os.path.basename(p), "anhang")
+        gesamt += os.path.getsize(p)
+        if gesamt > 25 * 1024 * 1024:
+            raise Fehler("Anhänge sind zusammen größer als 25 MB – das nehmen die meisten Server nicht an.",
+                         "Attachments exceed 25 MB together – most servers refuse that.", "anhang")
+        typ = mimetypes.guess_type(p)[0] or "application/octet-stream"
+        haupt, neben = typ.split("/", 1)
+        with open(p, "rb") as f:
+            msg.add_attachment(f.read(), maintype=haupt, subtype=neben, filename=os.path.basename(p))
+    return msg, [x[1] for x in an + cc + bcc]
+
+
+def b_senden(d, aus):
+    k = konto(d["konto"])
+    msg, empfaenger = baue(k, d)
+    aus({"schritt": "senden"})
+    s = smtp_verbinden(k)
+    try:
+        s.send_message(msg, from_addr=k["adresse"], to_addrs=empfaenger)
+    except Exception as e:  # noqa: BLE001
+        raise freundlich(e) from None
+    finally:
+        try:
+            s.quit()
+        except (smtplib.SMTPException, OSError):
+            pass
+    gesendet_selbst = vorlage(k.get("vorlage", "")).get("gesendet_selbst", False)
+    bezug = d.get("bezug") or {}
+
+    def nachher(m):
+        ziel = ordner_mit_rolle(k["id"], "gesendet")
+        if ziel and not gesendet_selbst:
+            m.append(quote(ziel), "(\\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        if bezug.get("k") == k["id"] and bezug.get("art") in ("antwort", "alle") and bezug.get("o"):
+            waehle(m, bezug["o"])
+            m.uid("STORE", str(int(bezug["u"])), "+FLAGS.SILENT", "(\\Answered)")
+            db().execute("UPDATE nachricht SET beantwortet=1 WHERE konto=? AND ordner=? AND uid=?", (k["id"], bezug["o"], int(bezug["u"])))
+            db().commit()
+        if ziel:
+            abgleich_ordner(k, m, ziel)
+    warnung = None
+    try:
+        mit_imap(k, nachher)
+    except Fehler as e:
+        warnung = e
+    if d.get("entwurf"):
+        db().execute("DELETE FROM entwurf WHERE id=?", (int(d["entwurf"]),))
+        db().commit()
+    if warnung:
+        aus({"ok": True, "hinweis": t("Gesendet, aber nicht in „Gesendet“ abgelegt: ", "Sent, but not filed in “Sent”: ") + (warnung.de if deutsch() else warnung.en)})
+    else:
+        aus({"ok": True})
+    aus({"ereignis": "geaendert", "konto": k["id"]})
+    aus({"ereignis": "zahlen", "zahlen": zahlen()})
+
+
+def b_entwuerfe(d, aus):
+    farben = {k["id"]: k.get("farbe", "#2f8fef") for k in konten()}
+    aus({"entwuerfe": [{"id": r["id"], "konto": r["konto"], "an": r["an"], "cc": r["cc"], "bcc": r["bcc"], "betreff": r["betreff"], "text": r["text"],
+                        "anhaenge": json.loads(r["anhaenge"] or "[]"), "bezug": json.loads(r["bezug"] or "{}"), "datum": r["geaendert"],
+                        "farbe": farben.get(r["konto"], "#2f8fef")}
+                       for r in db().execute("SELECT * FROM entwurf ORDER BY geaendert DESC")]})
+
+
+def b_entwurf_sichern(d, aus):
+    c = db()
+    werte = (str(d.get("konto", "")), str(d.get("an", "")), str(d.get("cc", "")), str(d.get("bcc", "")), str(d.get("betreff", ""))[:500],
+             str(d.get("text", ""))[:500000], json.dumps([str(x) for x in d.get("anhaenge") or []]), json.dumps(d.get("bezug") or {}), int(time.time()))
+    if d.get("id") and c.execute("SELECT 1 FROM entwurf WHERE id=?", (int(d["id"]),)).fetchone():
+        c.execute("UPDATE entwurf SET konto=?, an=?, cc=?, bcc=?, betreff=?, text=?, anhaenge=?, bezug=?, geaendert=? WHERE id=?", werte + (int(d["id"]),))
+        nid = int(d["id"])
+    else:
+        nid = c.execute("INSERT INTO entwurf(konto, an, cc, bcc, betreff, text, anhaenge, bezug, geaendert) VALUES(?,?,?,?,?,?,?,?,?)", werte).lastrowid
+    c.commit()
+    aus({"ok": True, "id": nid})
+    aus({"ereignis": "zahlen", "zahlen": zahlen()})
+
+
+def b_entwurf_loeschen(d, aus):
+    db().execute("DELETE FROM entwurf WHERE id=?", (int(d.get("id", 0)),))
+    db().commit()
+    aus({"ok": True})
+    aus({"ereignis": "zahlen", "zahlen": zahlen()})
+
+
+def ordner_modul():
+    import importlib.machinery
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-ordner")
+    lader = importlib.machinery.SourceFileLoader("orchard_ordner", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_ordner", lader))
+    lader.exec_module(m)
+    return m
+
+
+def frei(ordner, name):
+    name = re.sub(r"[/\\\0]", "_", name).strip(". ")[:180] or "anhang"
+    stamm, ext = os.path.splitext(name)
+    ziel, i = os.path.join(ordner, name), 2
+    while os.path.exists(ziel):
+        ziel = os.path.join(ordner, "%s %d%s" % (stamm, i, ext))
+        i += 1
+    return ziel
+
+
+def b_anhang(d, aus):
+    """Anhang sichern: ziel = Ordner (Vorgabe Downloads) oder „zeigen“ (in den Zwischenspeicher, um ihn zu öffnen)."""
+    k = konto(d["konto"])
+    m = zerlege_kopf(roh_holen(k, d["ordner"], int(d["uid"])))
+    liste = list(m.walk())
+    i = int(d.get("teil", -1))
+    if not 0 <= i < len(liste) or liste[i].is_multipart():
+        raise Fehler("Diesen Anhang gibt es nicht.", "This attachment does not exist.", "anhang")
+    teil = liste[i]
+    name = kopf_text(teil.get_filename()) or "anhang" + (mimetypes.guess_extension(teil.get_content_type(), False) or "")
+    if d.get("ziel") == "zeigen":
+        ordner = os.path.join(ZWISCHEN, "offen", secrets.token_hex(4))
+    else:
+        ordner = os.path.expanduser(str(d.get("ziel") or ""))
+        if not ordner:
+            try:
+                ordner = ordner_modul().standardordner("DOWNLOAD", anlegen=True)
+            except (OSError, ImportError, SyntaxError, KeyError):
+                ordner = os.path.join(HEIM, "Downloads")
+    os.makedirs(ordner, mode=0o700, exist_ok=True)
+    ziel = frei(ordner, name)
+    fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(teil.get_payload(decode=True) or b"")
+    aus({"ok": True, "pfad": ziel})
+
+
+def b_adressen(d, aus):
+    """Vorschläge beim Schreiben: bekannte Adressen, häufige zuerst."""
+    text = str(d.get("text", "")).strip().lower()
+    if len(text) < 1:
+        aus({"adressen": []})
+        return
+    zaehler = {}
+    for r in db().execute("SELECT von_name, von_adresse, an, cc FROM nachricht ORDER BY datum DESC LIMIT 4000"):
+        for name, adr, gewicht in [(r["von_name"], r["von_adresse"], 1)] + [(x["name"], x["adresse"], 2) for x in json.loads(r["an"] or "[]") + json.loads(r["cc"] or "[]")]:
+            if not adr:
+                continue
+            schl = adr.lower()
+            e = zaehler.setdefault(schl, {"name": name or "", "adresse": adr, "n": 0})
+            e["n"] += gewicht
+            if name and not e["name"]:
+                e["name"] = name
+    eigene = {k["adresse"].lower() for k in konten()}
+    treffer = [e for s, e in zaehler.items() if s not in eigene and (text in s or text in e["name"].lower())]
+    treffer.sort(key=lambda e: (not (e["adresse"].lower().startswith(text) or e["name"].lower().startswith(text)), -e["n"]))
+    aus({"adressen": [{"name": e["name"], "adresse": e["adresse"]} for e in treffer[:8]]})
+
+
+def b_suche_server(d, aus):
+    """Suche auch auf dem Server (ältere Mails, die nicht zwischengespeichert sind): Treffer kommen in den Speicher."""
+    text = str(d.get("text", "")).strip()
+    if len(text) < 2:
+        aus({"ok": True})
+        return
+    for k in [konto(d["konto"])] if d.get("konto") else konten():
+        def tat(m, k=k):
+            ziele = [d["ordner"]] if d.get("ordner") else [o for o in (ordner_mit_rolle(k["id"], "eingang"), ordner_mit_rolle(k["id"], "archiv"), ordner_mit_rolle(k["id"], "gesendet")) if o]
+            for o in ziele:
+                waehle(m, o, nur_lesen=True)
+                wort = text.replace("\\", "").replace('"', "")
+                try:
+                    m.literal = None
+                    typ, daten = m.uid("SEARCH", "CHARSET", "UTF-8", "TEXT", '"%s"' % wort) if not wort.isascii() else m.uid("SEARCH", None, "TEXT", '"%s"' % wort)
+                except imaplib.IMAP4.error:
+                    continue
+                if typ != "OK" or not daten or not daten[0]:
+                    continue
+                uids = sorted((int(x) for x in daten[0].split() if x.isdigit()), reverse=True)[:100]
+                da = {r[0] for r in db().execute("SELECT uid FROM nachricht WHERE konto=? AND ordner=?", (k["id"], o))}
+                fehlt = [u for u in uids if u not in da]
+                if not fehlt:
+                    continue
+                for teil in bereiche(fehlt, 100):
+                    for uid, i in fetch_lesen(ok(m.uid("FETCH", teil, "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER])"), "FETCH")).items():
+                        if "kopf" in i:
+                            speichere_kopf(k, o, uid, i)
+                db().commit()
+                aus({"ereignis": "geaendert", "konto": k["id"], "ordner": o})
+        try:
+            mit_imap(k, tat)
+        except Fehler:
+            continue
+    aus({"ok": True})
+
+
+def b_zeitgeber(d, aus):
+    """Zeitgeber an, wenn es Konten gibt und der Abruf eingeschaltet ist; sonst aus."""
+    an = bool(konten()) and int(einstellungen()["abruf"]) > 0
+    if os.environ.get("ORCHARD_MAIL_KEIN_SYSTEMD") or not shutil.which("systemctl"):
+        aus({"ok": True, "an": an, "probe": True})
+        return
+    try:
+        subprocess.run(["systemctl", "--user", "enable" if an else "disable", "--now", "orchard-mail.timer"], timeout=15,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    aus({"ok": True, "an": an})
+
+
+def sperre_nehmen(warten=False):
+    import fcntl
+    os.makedirs(os.path.dirname(SPERRE), exist_ok=True)
+    f = open(SPERRE, "a")  # noqa: SIM115 – bleibt offen, solange die Sperre gilt
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if warten else fcntl.LOCK_NB))
+        return f
+    except OSError:
+        f.close()
+        return None
+
+
+def b_abruf(d, aus):
+    """Für den Zeitgeber: nur wenn fällig, die App nicht offen ist (die hält selbst Verbindung) und Konten da sind."""
+    e = einstellungen()
+    minuten = int(e["abruf"])
+    zustand = os.path.join(ZUSTAND, "mail-abruf.json")
+    z = lies_json(zustand, {})
+    if minuten <= 0 or not konten():
+        aus({"ok": True, "uebersprungen": "aus"})
+        return
+    if time.time() - float(z.get("zeit", 0) if isinstance(z, dict) else 0) < minuten * 60 - 45 and not d.get("jetzt"):
+        aus({"ok": True, "uebersprungen": "nicht_faellig"})
+        return
+    sp = sperre_nehmen()
+    if sp is None:
+        aus({"ok": True, "uebersprungen": "app_offen"})
+        return
+    try:
+        os.makedirs(ZUSTAND, exist_ok=True)
+        schreibe_json(zustand, {"zeit": int(time.time())})
+        b_abgleich({}, lambda o: aus(o) if "ereignis" not in o else None)
+    finally:
+        sp.close()
+
+
+BEFEHLE = {
+    "konten": (b_konten, False), "vorlagen": (b_vorlagen, False), "konto_pruefen": (b_konto_pruefen, True),
+    "konto_neu": (b_konto_neu, True), "konto_aendern": (b_konto_aendern, True), "konto_loeschen": (b_konto_loeschen, False),
+    "ordner_abgleich": (b_ordner_abgleich, True), "abgleich": (b_abgleich, True), "aeltere": (b_aeltere, True),
+    "liste": (b_liste, False), "nachricht": (b_nachricht, True), "faden": (b_faden, False), "markiere": (b_markiere, True),
+    "verschiebe": (b_verschiebe, True), "senden": (b_senden, True), "vorbereiten": (b_vorbereiten, True),
+    "entwuerfe": (b_entwuerfe, False), "entwurf_sichern": (b_entwurf_sichern, False), "entwurf_loeschen": (b_entwurf_loeschen, False),
+    "anhang": (b_anhang, True), "adressen": (b_adressen, False), "suche_server": (b_suche_server, True), "zahlen": (b_zahlen, False),
+    "zeitgeber": (b_zeitgeber, False), "abruf": (b_abruf, True),
+}
+
+
+# ── Dienst (solange die App offen ist) ──
+
+class Dienst:
+    def __init__(self):
+        self.schloss = threading.Lock()
+        self.reihen = {}  # konto → Queue (Netzaufträge eines Kontos nacheinander, über eine gehaltene Verbindung)
+        self.allgemein = queue.Queue()
+        self.fokus = False
+        self.ende = threading.Event()
+        self.wach = {}
+
+    def sag(self, o):
+        with self.schloss:
+            sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+            sys.stdout.flush()
+
+    def fuehre(self, n, befehl, daten):
+        def aus(o):
+            self.sag(o if "ereignis" in o else dict(o, n=n))
+        try:
+            fn, _ = BEFEHLE[befehl]
+            if befehl == "abgleich" and self.fokus:
+                daten = dict(daten, still=True)
+            fn(daten, aus)
+        except Fehler as e:
+            self.sag({"n": n, "fehler": e.de, "error": e.en, "art": e.art})
+        except Exception as e:  # noqa: BLE001
+            f = freundlich(e)
+            self.sag({"n": n, "fehler": f.de, "error": f.en, "art": f.art})
+        if n is not None:
+            self.sag({"n": n, "fertig": True})
+
+    def arbeiter(self, q):
+        while not self.ende.is_set():
+            try:
+                auftrag = q.get(timeout=1)
+            except queue.Empty:
+                continue
+            if auftrag is None:
+                break
+            self.fuehre(*auftrag)
+
+    def reihe_fuer(self, kid):
+        q = self.reihen.get(kid)
+        if q is None:
+            q = self.reihen[kid] = queue.Queue()
+            threading.Thread(target=self.arbeiter, args=(q,), daemon=True).start()
+        return q
+
+    def wachen(self, kid):
+        """IMAP IDLE auf dem Eingang; meldet der Server etwas, gleicht der Arbeiter des Kontos ab."""
+        pause = 5
+        while not self.ende.is_set():
+            try:
+                k = konto(kid)
+            except Fehler:
+                return
+            m = None
+            try:
+                m = imap_verbinden(k)
+                eingang = ordner_mit_rolle(kid, "eingang") or "INBOX"
+                waehle(m, eingang, nur_lesen=True)
+                if not faehig(m, "IDLE"):
+                    schliesse(m)
+                    m = None
+                    if self.ende.wait(120):
+                        return
+                    self.reihe_fuer(kid).put((None, "abgleich", {"konto": kid}))
+                    continue
+                pause = 5
+                while not self.ende.is_set():
+                    tag = m._new_tag()
+                    m.send(tag + b" IDLE\r\n")
+                    z = m.readline()
+                    if not z.startswith(b"+"):
+                        raise OSError("IDLE abgelehnt")
+                    beginn, neu = time.time(), False
+                    while not self.ende.is_set() and time.time() - beginn < 24 * 60:
+                        wartet = getattr(m.sock, "pending", lambda: 0)()
+                        if not wartet and not select.select([m.sock], [], [], 1.0)[0]:
+                            continue
+                        z = m.readline()
+                        if not z:
+                            raise EOFError("Verbindung beendet")
+                        if re.match(rb"\* \d+ (EXISTS|EXPUNGE|FETCH)", z) or z.startswith(b"* BYE"):
+                            neu = True
+                            break
+                    m.send(b"DONE\r\n")
+                    while True:
+                        z = m.readline()
+                        if not z:
+                            raise EOFError("Verbindung beendet")
+                        if z.startswith(tag):
+                            break
+                    if neu:
+                        self.reihe_fuer(kid).put((None, "abgleich", {"konto": kid}))
+            except (Fehler, OSError, EOFError, imaplib.IMAP4.error, ValueError) as e:
+                if isinstance(e, Fehler):
+                    self.sag({"ereignis": "status", "konto": kid, "laeuft": False, "fehler": e.de, "error": e.en})
+                if m is not None:
+                    try:
+                        m.shutdown()
+                    except (OSError, imaplib.IMAP4.error):
+                        pass
+                if self.ende.wait(pause):
+                    return
+                pause = min(300, pause * 2)
+
+    def wache_konten(self):
+        for k in konten():
+            if k["id"] not in self.wach:
+                th = threading.Thread(target=self.wachen, args=(k["id"],), daemon=True)
+                self.wach[k["id"]] = th
+                th.start()
+
+    def lauf(self):
+        global VERB
+        VERB = Verbindungen(True)
+        sp = sperre_nehmen(warten=False)
+        threading.Thread(target=self.arbeiter, args=(self.allgemein,), daemon=True).start()
+        self.sag({"ereignis": "bereit"})
+        if os.environ.get("ORCHARD_MAIL_KEIN_WACHEN") is None:
+            self.wache_konten()
+        for zeile in sys.stdin:
+            zeile = zeile.strip()
+            if not zeile:
+                continue
+            try:
+                o = json.loads(zeile)
+                n, befehl = o.get("n"), o.get("befehl")
+            except (ValueError, AttributeError):
+                continue
+            if befehl == "fokus":
+                self.fokus = bool(o.get("an"))
+                continue
+            if befehl == "wachen":
+                self.wache_konten()
+                continue
+            if befehl not in BEFEHLE:
+                self.sag({"n": n, "fehler": "Unbekannter Befehl.", "error": "Unknown command."})
+                self.sag({"n": n, "fertig": True})
+                continue
+            daten = {x: y for x, y in o.items() if x not in ("n", "befehl")}
+            netz = BEFEHLE[befehl][1]
+            kid = daten.get("konto") or (daten.get("eintraege") or [{}])[0].get("k")
+            if netz and kid:
+                self.reihe_fuer(str(kid)).put((n, befehl, daten))
+            elif netz:
+                threading.Thread(target=self.fuehre, args=(n, befehl, daten), daemon=True).start()
+            else:
+                self.allgemein.put((n, befehl, daten))
+        self.ende.set()
+        if sp:
+            sp.close()
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if a[0] == "dienst":
+        signal_ende()
+        Dienst().lauf()
+        return 0
+    befehl = a[0]
+    if befehl not in BEFEHLE:
+        sys.stderr.write("orchard-mail: unbekannter Befehl %s\n" % befehl)
+        return 64
+    daten = {}
+    if len(a) > 1 and a[1] == "-":
+        try:
+            daten = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            daten = {}
+    if not isinstance(daten, dict):
+        daten = {}
+
+    def aus(o):
+        sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+    try:
+        BEFEHLE[befehl][0](daten, aus)
+    except Fehler as e:
+        aus({"fehler": e.de, "error": e.en, "art": e.art})
+        return 1
+    except Exception as e:  # noqa: BLE001
+        f = freundlich(e)
+        aus({"fehler": f.de, "error": f.en, "art": f.art})
+        return 1
+    finally:
+        VERB.alle_zu()
+    return 0
+
+
+def signal_ende():
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
