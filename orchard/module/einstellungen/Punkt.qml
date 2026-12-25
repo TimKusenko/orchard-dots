@@ -244,13 +244,20 @@ Item {
     Component {
         id: wahl
         Loader {
-            sourceComponent: wurzel.p.werte.length <= 4 && wurzel.p.werte.every(w => Sprache.t(w[1], w[2]).length <= 16) ? segment : knoepfe
+            // zuBreit: das Segment passt nicht in die Karte, dann umbrechende Knöpfe.
+            property bool zuBreit: false
+            sourceComponent: !zuBreit && wurzel.p.werte.length <= 4 && wurzel.p.werte.every(w => Sprache.t(w[1], w[2]).length <= 16) ? segment : knoepfe
         }
     }
     Component {
         id: segment
         Item {
             implicitHeight: seg.implicitHeight
+            readonly property bool zuBreit: parent !== null && parent.width > 0 && seg.implicitWidth > parent.width
+            onZuBreitChanged: if (zuBreit)
+                parent.zuBreit = true
+            Component.onCompleted: if (zuBreit)
+                parent.zuBreit = true
             Segment {
                 id: seg
                 width: implicitWidth
