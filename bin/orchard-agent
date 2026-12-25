@@ -467,6 +467,7 @@ class Dienst:
 
     def bediene(self, v):
         datei = v.makefile("rb")
+        arbeit = False  # nur Arbeit verlängert die Ruhezeit, ein Blick auf den Zustand nicht
         try:
             z = datei.readline(4_000_000)
             o = json.loads(z) if z else None
@@ -478,7 +479,9 @@ class Dienst:
             elif o.get("beenden"):
                 self.sende(v, {"ok": True})
                 self.wecke()
-            elif o.get("bruecke") == "werkzeuge":
+            elif o.get("bruecke") or isinstance(o.get("auftrag"), dict):
+                arbeit = True
+            if o.get("bruecke") == "werkzeuge":
                 self.sende(v, {"werkzeuge": self.werkzeuge})
             elif o.get("bruecke") == "rufe":
                 self.sende(v, self.leite_weiter(o))
@@ -487,7 +490,8 @@ class Dienst:
         except (OSError, ValueError):
             pass
         finally:
-            self.zuletzt = time.monotonic()
+            if arbeit:
+                self.zuletzt = time.monotonic()
             try:
                 v.close()
             except OSError:

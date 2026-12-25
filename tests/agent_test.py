@@ -220,7 +220,8 @@ def dienst_pids():
 pruefe("vorher: Motor und Dienst laufen", motor_pids() and dienst_pids(), (motor_pids(), dienst_pids()))
 ende = time.time() + 5  # Leerlauf 2 s, also spätestens nach gut 3 s vorbei
 while time.time() < ende and (os.path.exists(SOCKEL) or motor_pids() or dienst_pids()):
-    time.sleep(0.5)
+    ruf_agent("zustand")  # ein Blick auf den Zustand verlängert die Ruhezeit nicht
+    time.sleep(0.3)
 pruefe("nach der Leerlaufzeit: Sockel weg, Motor und Dienst beendet", not os.path.exists(SOCKEL) and not motor_pids() and not dienst_pids(), (motor_pids(), dienst_pids()))
 
 # Nach dem Ende startet die nächste Frage alles wieder.
