@@ -50,6 +50,8 @@ class Bruecke:
 
 
 sitzungen = {}
+zaehler = []
+log({"start": os.getpid()})
 
 
 def melde(sid, u):
@@ -69,7 +71,7 @@ def frage(o):
     log({"fremd": r["result"]["outcome"]})
     wunsch = text.split("rufe ")[-1].split()[0] if "rufe " in text else ""
     if wunsch:
-        args = {"minuten": 5} if wunsch == "timer" else {}
+        args = {"timer": {"minuten": 5}, "befehl_ausfuehren": {"befehl": ["sudo", "yay", "-S", "x"]}}.get(wunsch, {})
         melde(sid, {"sessionUpdate": "tool_call", "toolCallId": "e1", "title": wunsch, "_meta": {"goose": {"toolCall": {"toolName": "orchard__" + wunsch}}}})
         r = frage_client("session/request_permission", {"sessionId": sid, "toolCall": {"toolCallId": "e1"}, "options": []})
         log({"eigen": r["result"]["outcome"]})
@@ -96,11 +98,19 @@ for z in sys.stdin:
     elif m == "session/new":
         ext = o["params"]["_meta"]["enabledExtensions"]
         log({"erweiterungen": ext, "mcpServers": o["params"]["mcpServers"]})
-        sid = "s%d" % (len(sitzungen) + 1)
+        zaehler.append(1)
+        sid = "s%d" % len(zaehler)
         sitzungen[sid] = Bruecke(ext[0]["server"])
         sitzungen[sid].rufe("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}})
         raus({"jsonrpc": "2.0", "id": o["id"], "result": {"sessionId": sid}})
     elif m == "session/prompt":
         threading.Thread(target=frage, args=(o,), daemon=True).start()
+    elif m == "session/close":
+        b = sitzungen.pop(o["params"]["sessionId"], None)
+        if b:
+            b.p.stdin.close()
+            b.p.wait()
+        log({"geschlossen": o["params"]["sessionId"]})
+        raus({"jsonrpc": "2.0", "id": o["id"], "result": {}})
     elif m == "session/cancel":
         log({"abbruch": True})

@@ -12,22 +12,19 @@ Der Motor ist ein Open-Source-Agent (siehe CREDITS.md). Er bekommt keine eigenen
 jede Aktion geht über die Brücke zurück an orchard-ki und dort durch dieselben Prüfungen und
 Rückfragen wie ohne Motor. Was der Motor sonst anfragt, wird abgelehnt.
 """
-import hashlib
 import json
 import os
-import platform
 import shutil
 import signal
 import socket
 import struct
 import subprocess
 import sys
-import tarfile
-import tempfile
 import threading
 import time
-import urllib.request
 from urllib.parse import urlsplit
+
+# tarfile, tempfile, urllib.request, platform und hashlib erst bei Bedarf: Dienst und Brücke bleiben klein.
 
 DEUTSCH = (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").startswith("de")
 HEIM = os.path.expanduser("~")
@@ -104,6 +101,7 @@ def leerlauf_s():
 # ── Ablage ───────────────────────────────────────────────────────────────────
 def paket():
     """(Datei, Größe, SHA-256) für diesen Rechner. ORCHARD_AGENT_PAKET=url|größe|sha nur für Tests."""
+    import platform
     test = os.environ.get("ORCHARD_AGENT_PAKET")
     if test:
         url, groesse, sha = test.split("|")
@@ -128,6 +126,7 @@ def installiert():
 
 
 def sha256(pfad):
+    import hashlib
     h = hashlib.sha256()
     with open(pfad, "rb") as f:
         for stueck in iter(lambda: f.read(1 << 20), b""):
@@ -136,6 +135,7 @@ def sha256(pfad):
 
 
 def lade(url, ziel, groesse):
+    import urllib.request
     u = urlsplit(url)
     if u.scheme not in ("https", "file"):
         raise Fehler("Nur https-Adressen sind erlaubt.", "Only https addresses are allowed.")
@@ -161,6 +161,7 @@ def lade(url, ziel, groesse):
 
 def packe_aus(archiv, ziel):
     """Nur die eine Programmdatei, nie Pfade nach außen oder Verknüpfungen."""
+    import tarfile
     with tarfile.open(archiv, "r:gz") as tar:
         for m in tar.getmembers():
             if m.name.lstrip("./") == IM_PAKET:
@@ -184,6 +185,7 @@ def systemctl(*arg):
 
 
 def cmd_installiere():
+    import tempfile
     if os.getuid() == 0:
         raise Fehler("Bitte nicht als root ausführen.", "Please do not run this as root.")
     url, groesse, soll = paket()
@@ -254,6 +256,7 @@ def frage_dienst(o, warte=3.0):
 
 
 def cmd_zustand():
+    import platform
     da = installiert()
     z = frage_dienst({"zustand": True}, 1.0) if os.path.exists(SOCKEL) else None
     gib({"zustand": {"installiert": da, "fassung": FASSUNG, "aktuell": da == FASSUNG, "passt": platform.machine() in PAKETE,
@@ -271,10 +274,8 @@ class Motor:
 
     def __init__(self, kennung, umgebung):
         self.kennung = kennung
-        argv = [motor_pfad()]
-        if sys.platform == "linux" and shutil.which("setpriv"):
-            argv = ["setpriv", "--pdeathsig", "KILL", "--"] + argv
-        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=umgebung,
+        # Kein pdeathsig: das hinge am startenden Faden, nicht am Dienst. Der Motor endet, wenn sein stdin zugeht.
+        self.p = subprocess.Popen([motor_pfad()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=umgebung,
                                   cwd=os.path.join(ORDNER, "arbeit"), start_new_session=True, umask=UMASK)
         self.nr = 0
         self.warte = {}
@@ -418,7 +419,8 @@ class Dienst:
             rest = leerlauf_s() - (time.monotonic() - self.zuletzt)
             if self.auftrag is None and rest <= 0:
                 break
-            self.s.settimeout(max(1.0, rest) if self.auftrag is None else 30.0)
+            # Während eines Auftrags gibt es nichts zu zählen; an seinem Ende weckt stups() die Schleife.
+            self.s.settimeout(leerlauf_s() if self.auftrag is not None else max(1.0, rest))
             try:
                 v, _ = self.s.accept()
             except socket.timeout:
@@ -447,6 +449,9 @@ class Dienst:
     def wecke(self):
         """accept() wacht von close() aus einem anderen Faden nicht auf: darum eine kurze Verbindung zu sich selbst."""
         self.ende.set()
+        self.stups()
+
+    def stups(self):
         w = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             w.connect(self.s.getsockname())
@@ -513,6 +518,7 @@ class Dienst:
         return {"text": str(erg.get("text", "")), "fehler": erg.get("stand") in ("gesperrt", "fehler")}
 
     def motor_fuer(self, auftrag):
+        import hashlib
         kennung = hashlib.sha256(json.dumps([auftrag["adresse"], auftrag["modell"], auftrag.get("schluessel") or ""]).encode()).hexdigest()
         if self.motor and (self.motor.kennung != kennung or not self.motor.lebt()):
             self.motor.beende()
@@ -527,6 +533,13 @@ class Dienst:
     def sitzung(self, motor, gespraech):
         if gespraech in motor.sitzungen:
             return motor.sitzungen[gespraech], False
+        # Eine Sitzung zur Zeit: ältere schließen, damit ihre Brücke endet. Kommt ein altes Gespräch zurück, bekommt es den Verlauf als Text.
+        for alt, sid in list(motor.sitzungen.items()):
+            try:
+                motor.rufe("session/close", {"sessionId": sid}, 10)
+            except Fehler:
+                pass
+            del motor.sitzungen[alt]
         bruecke = {"name": "orchard", "command": sys.executable, "args": ["-I", os.path.abspath(__file__), "bruecke"], "env": []}
         r = motor.rufe("session/new", {"cwd": os.path.join(ORDNER, "arbeit"), "mcpServers": [],
                                        "_meta": {"enabledExtensions": [{"type": "mcp", "server": bruecke, "timeout": 900}]}}, 60)
@@ -613,6 +626,7 @@ class Dienst:
                 w[0].set()
             self.auftrag = None
             self.zuletzt = time.monotonic()
+            self.stups()
 
 
 def oeffne_sockel():

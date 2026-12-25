@@ -82,6 +82,14 @@ pruefe("Motor fragt vor jedem Werkzeug", u["GOOSE_MODE"] == "approve")
 pruefe("Motor ohne Telemetrie und Schlüsselbund", u["GOOSE_TELEMETRY_ENABLED"] == "false" and u["OTEL_SDK_DISABLED"] == "true" and u["GOOSE_DISABLE_KEYRING"] == "1")
 pruefe("Motor bekommt keine fremden Variablen", "SSH_AUTH_SOCK" not in u and "DBUS_SESSION_BUS_ADDRESS" not in u and u["GOOSE_PATH_ROOT"].endswith("/orchard/agent/daten"))
 
+os.environ.pop("ORCHARD_AGENT_LEERLAUF_S", None)
+oa.KONFIG = os.path.join(TMP, "konfig-probe")
+pruefe("Leerlauf: Vorgabe 2 Minuten", oa.leerlauf_s() == 120)
+datei(oa.KONFIG + "/einstellungen.json", json.dumps({"assistent": {"agentLeerlauf": 5}}))
+pruefe("Leerlauf: aus den Einstellungen", oa.leerlauf_s() == 300)
+datei(oa.KONFIG + "/einstellungen.json", json.dumps({"assistent": {"agentLeerlauf": True}}))
+pruefe("Leerlauf: Unsinn → Vorgabe", oa.leerlauf_s() == 120)
+
 werk = [{"type": "function", "function": {"name": "timer", "description": "Timer", "parameters": {"type": "object", "properties": {"minuten": {"type": "integer"}}}}}]
 a = oa.mcp_antwort({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
 pruefe("MCP: Handschlag", a["result"]["protocolVersion"] == "2025-06-18" and "tools" in a["result"]["capabilities"])
@@ -189,6 +197,12 @@ pruefe("Nein kommt beim Motor als Ablehnung an", "abgelehnt" in c.text(), c.text
 prompts = [e["prompt"] for e in motor_log() if "prompt" in e]
 pruefe("neue Sitzung bekommt den Verlauf nicht doppelt", prompts[-1].startswith("Stell bitte") or prompts[-1].startswith("Bisheriges"), prompts)
 
+# Die Regeln von orchard-ki gelten auch für den Agenten: gesperrt, ohne überhaupt zu fragen.
+c = Chat({"frage": "rufe befehl_ausfuehren"}).lauf(antwort=True)
+pruefe("sudo yay gesperrt, ohne Rückfrage", c.fragen == [] and "nie mit sudo" in c.text(), (c.fragen, c.text()))
+pruefe("alte Sitzungen geschlossen, ihre Brücke beendet", [e["geschlossen"] for e in motor_log() if "geschlossen" in e] == ["s1", "s2"], [e for e in motor_log() if "geschlossen" in e])
+pruefe("derselbe Motor für alle Fragen", len([e for e in motor_log() if "start" in e]) == 1, [e for e in motor_log() if "start" in e])
+
 code, aus, _ = ruf_agent("zustand")
 pruefe("Zustand: läuft mit Motor", aus[0]["zustand"]["laeuft"] is True and aus[0]["zustand"]["motor"] is True, aus)
 
@@ -204,7 +218,7 @@ def dienst_pids():
 
 
 pruefe("vorher: Motor und Dienst laufen", motor_pids() and dienst_pids(), (motor_pids(), dienst_pids()))
-ende = time.time() + 12
+ende = time.time() + 5  # Leerlauf 2 s, also spätestens nach gut 3 s vorbei
 while time.time() < ende and (os.path.exists(SOCKEL) or motor_pids() or dienst_pids()):
     time.sleep(0.5)
 pruefe("nach der Leerlaufzeit: Sockel weg, Motor und Dienst beendet", not os.path.exists(SOCKEL) and not motor_pids() and not dienst_pids(), (motor_pids(), dienst_pids()))

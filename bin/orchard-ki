@@ -1219,6 +1219,7 @@ SCHALEN = {"sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "ash", "tcsh", "c
 HUELLEN = {"env", "nohup", "setsid", "timeout", "nice", "ionice", "xargs", "time", "stdbuf", "setpriv", "unshare", "systemd-run", "find", "parallel", "script", "watch", "sudo", "doas", "run0", "pkexec"}
 # Damit liefe ein Befehl außerhalb der Abschirmung weiter: Ein anderer Dienst startet ihn dann.
 AUSBRUCH = {"systemd-run", "busctl", "gdbus", "dbus-send", "dbus-run-session", "dbus-launch", "hyprctl", "qs", "quickshell", "crontab", "at", "batch"}
+ROOT_PROGRAMME = {"sudo", "doas", "run0", "pkexec", "su"}
 GEHEIM_PROGRAMME = {"orchard-geheim", "orchard-ki", "systemd-creds", "secret-tool", "pass", "gpg", "gpg2", "ssh-add", "ssh-keygen", "kwallet-query", "kwalletcli", "op", "bw", "age", "sops"}
 
 
@@ -1241,6 +1242,9 @@ def v_befehl(e):
         raise Gesperrt(t("Dieses Programm kann Befehle an der Abschirmung vorbei starten und ist gesperrt.", "This program can start commands outside the sandbox and is blocked."))
     if namen & GEHEIM_PROGRAMME:
         raise Gesperrt(t("Programme, die Schlüssel verwalten, sind gesperrt.", "Programs that manage keys are blocked."))
+    paket_regeln(" ".join(argv))
+    if namen & ROOT_PROGRAMME:
+        raise Gesperrt(t("Rechte als Administrator gibt es nur im sichtbaren Terminal: dafür befehl_vorschlagen benutzen.", "Administrator rights only in the visible terminal: use befehl_vorschlagen for that."))
     frei = freigaben()
     ordner = loese_auf(e["ordner"]) if e.get("ordner") else (frei[0] if frei else HEIM)
     if not os.path.isdir(ordner):
@@ -1715,6 +1719,16 @@ def w_timer(e):
 ROOT_WORT = re.compile(r"(^|[\s;&|(])(sudo|doas|run0|pkexec|su)(\s|$)")
 
 
+def paket_regeln(b):
+    """Gilt für jeden Befehl, egal ob von der eingebauten Schleife oder vom Agenten."""
+    if re.search(r"\b(sudo|doas|run0)\s+(yay|paru)\b", b):
+        raise Gesperrt(t("yay und paru laufen nie mit sudo.", "yay and paru never run with sudo."))
+    if re.search(r"(^|\s)-R\w*\b", b) and "--noconfirm" in b:
+        raise Gesperrt(t("Entfernen nur mit Rückfrage, ohne --noconfirm.", "Removing only with confirmation, without --noconfirm."))
+    if re.search(r"(^|\s)-Sy(\s|$)", b):
+        raise Gesperrt(t("Keine Teil-Updates: bitte -Syu statt -Sy.", "No partial upgrades: please use -Syu instead of -Sy."))
+
+
 def v_terminal(e):
     b = e.get("befehl")
     if not isinstance(b, str) or not b.strip() or len(b) > 1000:
@@ -1722,12 +1736,7 @@ def v_terminal(e):
     b = b.strip()
     if sichtbar(b) != b:
         raise Gesperrt(t("Steuerzeichen und Zeilenumbrüche sind nicht erlaubt.", "Control characters and line breaks are not allowed."))
-    if re.search(r"\b(sudo|doas|run0)\s+(yay|paru)\b", b):
-        raise Gesperrt(t("yay und paru laufen nie mit sudo.", "yay and paru never run with sudo."))
-    if re.search(r"(^|\s)-R\w*\b", b) and "--noconfirm" in b:
-        raise Gesperrt(t("Entfernen nur mit Rückfrage, ohne --noconfirm.", "Removing only with confirmation, without --noconfirm."))
-    if re.search(r"(^|\s)-Sy(\s|$)", b):
-        raise Gesperrt(t("Keine Teil-Updates: bitte -Syu statt -Sy.", "No partial upgrades: please use -Syu instead of -Sy."))
+    paket_regeln(b)
     if not shutil.which("kitty"):
         raise Gesperrt(t("Das Terminal fehlt: sudo pacman -S kitty", "The terminal is missing: sudo pacman -S kitty"))
     e["_befehl"] = b
