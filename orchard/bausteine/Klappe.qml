@@ -64,7 +64,7 @@ PanelWindow {
         property real wert: fenster.offen ? 1 : 0
         Behavior on wert {
             NumberAnimation {
-                duration: fenster.offen ? Bewegung.oeffnen : Bewegung.schliessen
+                duration: !Bewegung.flaechen ? 0 : fenster.offen ? Bewegung.oeffnen : Bewegung.schliessen
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: fenster.offen ? (fenster.haengt ? Bewegung.weich : Bewegung.federnd) : Bewegung.ruhig
             }

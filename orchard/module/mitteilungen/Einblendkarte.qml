@@ -27,7 +27,7 @@ Item {
     readonly property alias tippt: inhalt.tippt
     readonly property bool dringend: m?.urgency === NotificationUrgency.Critical
     readonly property int dauer: (m?.expireTimeout ?? 0) > 0 ? Math.min(30000, Math.max(2000, m.expireTimeout)) : Math.max(2000, Einstellungen.wert("mitteilungen.dauer", 6000))
-    property real herein: Bewegung.an ? 1 : 0 // 1 = draußen
+    property real herein: Bewegung.mitteilungen ? 1 : 0 // 1 = draußen
     property bool geht: false
 
     height: hinten ? vorneHoehe : natuerlich
@@ -52,7 +52,7 @@ Item {
     NumberAnimation on herein {
         id: rein
         to: 0
-        duration: Bewegung.oeffnen
+        duration: Bewegung.mitteilungen ? Bewegung.oeffnen : 0
         easing.type: Easing.BezierSpline
         easing.bezierCurve: Bewegung.weich
     }
@@ -62,7 +62,7 @@ Item {
             target: wurzel
             property: "herein"
             to: 1
-            duration: Bewegung.schliessen * 1.5
+            duration: Bewegung.mitteilungen ? Bewegung.schliessen * 1.5 : 0
             easing.type: Easing.InCubic
         }
         ScriptAction {

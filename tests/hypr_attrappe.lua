@@ -35,6 +35,6 @@ hl.curve = function(name, t)
     print("curve " .. name .. " " .. p[1][1] .. "," .. p[1][2] .. "," .. p[2][1] .. "," .. p[2][2])
 end
 hl.animation = function(t)
-    print("anim " .. t.leaf .. " " .. tostring(t.bezier) .. " " .. tostring(t.style) .. " " .. string.format("%.2f", t.speed or 0))
+    print("anim " .. t.leaf .. " " .. tostring(t.bezier) .. " " .. tostring(t.style) .. " " .. string.format("%.2f", t.speed or 0) .. (t.enabled == false and " aus" or ""))
 end
 dofile(datei)

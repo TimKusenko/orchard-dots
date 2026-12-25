@@ -25,4 +25,25 @@ Singleton {
     readonly property var ruhig: [0.3, 0, 0.8, 0.15, 1, 1]
     // Verspielt federt auch das Weiche kaum merklich nach.
     readonly property var weich: verspielt ? [0.2, 0.9, 0.25, 1.06, 1, 1] : [0.2, 0.8, 0.2, 1, 1, 1]
+
+    // Jede Art einzeln abschaltbar (Einstellungen → Bewegung). Aus heißt: diese Stelle erscheint sofort,
+    // alles andere bewegt sich weiter. Mit „Animationen: Aus" ist alles aus.
+    function teil(name) {
+        return an && Einstellungen.wert("bewegung." + name, true) !== false;
+    }
+    readonly property bool fenster: teil("fenster") // Fenster öffnen und schließen (Hyprland)
+    readonly property bool arbeitsflaechen: teil("arbeitsflaechen") // Wechsel der Arbeitsfläche (Hyprland)
+    readonly property bool flaechen: teil("flaechen") // Suche, Schnellzugriff, Übersicht … klappen auf
+    readonly property bool mitteilungen: teil("mitteilungen") // Mitteilungen fliegen ein
+    readonly property bool start: teil("start") // Schreibtisch blendet beim Anmelden ein
+    readonly property bool federn: teil("federn") // Knöpfe und Schalter federn unter der Maus
+    // Wie Fenster erscheinen und Arbeitsflächen wechseln; unbekannte Werte fallen auf die Vorgabe.
+    readonly property var fensterArten: ["wachsen", "gleiten", "aufklappen"]
+    readonly property string fensterArt: _art("fensterArt", fensterArten)
+    readonly property var flaechenArten: ["schieben", "senkrecht", "blenden"]
+    readonly property string flaechenArt: _art("arbeitsflaechenArt", flaechenArten)
+    function _art(name, liste) {
+        const w = Einstellungen.wert("bewegung." + name, liste[0]);
+        return liste.indexOf(w) >= 0 ? w : liste[0];
+    }
 }

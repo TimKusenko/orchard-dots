@@ -63,7 +63,7 @@ hl.config({
     decoration = {
         rounding = wert("rundung", 12),
         rounding_power = 2.4,
-        shadow = { enabled = wert("schatten", false), range = 14, render_power = 3, color = "rgba(00000055)" },
+        shadow = { enabled = wert("schatten", false), range = wert("schatten_weite", 14), render_power = 3, color = wert("schatten_farbe", "rgba(00000055)") },
         blur = { enabled = wert("blur", true), size = wert("blur_groesse", 6), passes = 2, vibrancy = 0.18, popups = false },
     },
     animations = { enabled = wert("animationen", true) },
@@ -106,11 +106,17 @@ local stile = {
 local stil = stile[wert("stil", "normal")] or stile.normal
 hl.curve("orchard", { type = "bezier", points = stil.kurve })
 hl.curve("orchardRaus", { type = "bezier", points = { { 0.3, 0 }, { 0.8, 0.15 } } })
-hl.animation({ leaf = "windows", enabled = true, speed = 3.6 / tempo, bezier = "orchard", style = "popin " .. stil.popin })
-hl.animation({ leaf = "windowsOut", enabled = true, speed = 1.8 / tempo, bezier = "orchardRaus", style = "popin 92%" })
-hl.animation({ leaf = "fade", enabled = true, speed = 2 / tempo, bezier = "orchard" })
+-- Jede Art einzeln (Einstellungen → Bewegung): Fenster wachsen, gleiten oder klappen auf;
+-- Arbeitsflächen schieben seitlich, senkrecht oder blenden über.
+local fensterAn = wert("anim_fenster", true)
+local fensterArt = ({ wachsen = { "popin " .. stil.popin, "popin 92%" }, gleiten = { "slide", "slide" }, aufklappen = { "gnomed", "gnomed" } })[wert("anim_fenster_art", "wachsen")]
+    or { "popin " .. stil.popin, "popin 92%" }
+local flaechenArt = ({ schieben = "slide", senkrecht = "slidevert", blenden = "fade" })[wert("anim_flaechen_art", "schieben")] or "slide"
+hl.animation({ leaf = "windows", enabled = fensterAn, speed = 3.6 / tempo, bezier = "orchard", style = fensterArt[1] })
+hl.animation({ leaf = "windowsOut", enabled = fensterAn, speed = 1.8 / tempo, bezier = "orchardRaus", style = fensterArt[2] })
+hl.animation({ leaf = "fade", enabled = fensterAn, speed = 2 / tempo, bezier = "orchard" })
 hl.animation({ leaf = "border", enabled = true, speed = 3 / tempo, bezier = "orchard" })
-hl.animation({ leaf = "workspaces", enabled = true, speed = 3.8 / tempo, bezier = "orchard", style = "slide" })
+hl.animation({ leaf = "workspaces", enabled = wert("anim_flaechen", true), speed = 3.8 / tempo, bezier = "orchard", style = flaechenArt })
 -- Die Flächen der Shell bewegen sich selbst.
 hl.animation({ leaf = "layers", enabled = false })
 
