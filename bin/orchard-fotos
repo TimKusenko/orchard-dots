@@ -10,7 +10,10 @@ Originale werden nie verändert: Bearbeitetes landet immer als neue Datei danebe
   bearbeite  {pfad, drehen, schnitt:[x,y,b,h] 0…1, hell, kontrast, saettigung}  → Kopie, gibt pfad zurück
              (hell, kontrast −0,5…0,5; saettigung −1 grau … 0 unverändert … 1 doppelt)
   zeige      {pfad}             Format, das Qt nicht kann: große PNG-Kopie im Zwischenspeicher
-  papierkorb {pfad}             in den Papierkorb (orchard-dateien)
+  papierkorb {pfad | pfade}     in den Papierkorb (orchard-dateien)
+  info       {pfad}             Abmessungen, Format, Größe, Kamera und Aufnahmewerte (EXIF)
+  duplikate  {ordner}           Gruppen gleicher (Prüfsumme) und ähnlicher Bilder (Fingerabdruck),
+                                das beste Bild (größte Auflösung) zuerst; Zwischenstände als {stand, gesamt}
 """
 import ctypes as c
 import hashlib
@@ -19,6 +22,7 @@ import os
 import re
 import select
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -91,6 +95,9 @@ def pb():
             ("gdk_pixbuf_get_width", i, [v]),
             ("gdk_pixbuf_get_height", i, [v]),
             ("gdk_pixbuf_get_n_channels", i, [v]),
+            ("gdk_pixbuf_get_rowstride", i, [v]),
+            ("gdk_pixbuf_get_file_info", v, [s, c.POINTER(i), c.POINTER(i)]),
+            ("gdk_pixbuf_format_get_name", c.c_void_p, [v]),
             ("gdk_pixbuf_get_has_alpha", i, [v]),
             ("gdk_pixbuf_get_pixels_with_length", c.POINTER(c.c_ubyte), [v, c.POINTER(c.c_uint)]),
             ("gdk_pixbuf_savev", i, [v, s, s, c.POINTER(s), c.POINTER(s), v]),
@@ -176,6 +183,26 @@ def vorschau_da(p, mtime):
         return ""
 
 
+def bilder_in(ordner, flach=False):
+    """(Pfad, stat) aller Bilder, versteckte Ordner und Dateien ausgelassen."""
+    for oben, unter, dateien in os.walk(ordner):
+        unter[:] = [] if flach else sorted(u for u in unter if not u.startswith("."))
+        for n in sorted(dateien):
+            if n.startswith(".") or not n.lower().endswith(ENDUNGEN):
+                continue
+            p = os.path.join(oben, n)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            if stat_ok(st):
+                yield p, st
+
+
+def stat_ok(st):
+    return stat.S_ISREG(st.st_mode)
+
+
 def liste(a):
     ordner = bilderordner(a.get("ordner"))
     flach = bool(a.get("flach"))
@@ -186,23 +213,15 @@ def liste(a):
     except (OSError, ValueError):
         alt = {}
     neu, l = {}, []
-    for oben, unter, dateien in os.walk(ordner):
-        unter[:] = [] if flach else sorted(u for u in unter if not u.startswith("."))
-        for n in dateien:
-            if n.startswith(".") or not n.lower().endswith(ENDUNGEN):
-                continue
-            p = os.path.join(oben, n)
-            try:
-                st = os.stat(p)
-            except OSError:
-                continue
-            k = f"{int(st.st_mtime)}:{st.st_size}"
-            d = alt.get(p, [None, None])
-            datum = d[1] if d[0] == k else (exif_datum(p) or int(st.st_mtime))
-            neu[p] = [k, datum]
-            l.append({"p": p, "d": datum, "v": vorschau_da(p, int(st.st_mtime)), "qt": n.lower().endswith(QT_KANN)})
-            if len(l) % 500 == 0:
-                sag(teil=l[-500:])
+    for p, st in bilder_in(ordner, flach):
+        n = os.path.basename(p)
+        k = f"{int(st.st_mtime)}:{st.st_size}"
+        d = alt.get(p, [None, None])
+        datum = d[1] if d[0] == k else (exif_datum(p) or int(st.st_mtime))
+        neu[p] = [k, datum]
+        l.append({"p": p, "d": datum, "v": vorschau_da(p, int(st.st_mtime)), "qt": n.lower().endswith(QT_KANN)})
+        if len(l) % 500 == 0:
+            sag(teil=l[-500:])
     rest = len(l) % 500
     if rest:
         sag(teil=l[-rest:])
@@ -368,11 +387,14 @@ def zeige(a):
 
 
 def papierkorb(a):
-    p = os.path.abspath(str(a.get("pfad") or ""))
+    roh = a.get("pfade") if isinstance(a.get("pfade"), list) else [a.get("pfad")]
+    pfade = [os.path.abspath(str(x)) for x in roh if x]
+    if not pfade:
+        raise Fehler("Kein Bild angegeben.", "No picture given.")
     helfer = shutil.which("orchard-dateien")
     if not helfer:
         raise Fehler("orchard-dateien fehlt, deshalb nichts gelöscht.", "orchard-dateien is missing, so nothing was deleted.")
-    r = subprocess.run([helfer, "papierkorb", "-"], input=json.dumps({"pfade": [p]}).encode(), capture_output=True, timeout=60)
+    r = subprocess.run([helfer, "papierkorb", "-"], input=json.dumps({"pfade": pfade}).encode(), capture_output=True, timeout=120)
     for z in r.stdout.decode("utf-8", "replace").splitlines():
         try:
             o = json.loads(z)
@@ -380,12 +402,306 @@ def papierkorb(a):
             continue
         if "fehler" in o:
             raise Fehler(o["fehler"], o.get("error", o["fehler"]))
-    if r.returncode != 0 or os.path.lexists(p):
+    if r.returncode != 0 or any(os.path.lexists(p) for p in pfade):
         raise Fehler("Das Bild ließ sich nicht in den Papierkorb legen.", "The image could not be moved to the trash.")
     sag(ok=True)
 
 
-BEFEHLE = {"liste": liste, "vorschau": vorschau, "bearbeite": bearbeite, "zeige": zeige, "papierkorb": papierkorb}
+# --- Angaben zum Bild -----------------------------------------------------------------------------
+def tiff_angaben(t):
+    """Wenige Werte aus einem EXIF-TIFF-Block: Kamera, Objektiv, Blende, Zeit, ISO, Brennweite, Drehung."""
+    if len(t) < 8 or t[:2] not in (b"II", b"MM"):
+        return {}
+    e = "<" if t[:2] == b"II" else ">"
+    groessen = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
+
+    def ifd(o):
+        werte = {}
+        if o <= 0 or o + 2 > len(t):
+            return werte
+        n = struct.unpack(e + "H", t[o:o + 2])[0]
+        for k in range(min(n, 200)):
+            q = o + 2 + 12 * k
+            if q + 12 > len(t):
+                break
+            tag, art, anzahl = struct.unpack(e + "HHI", t[q:q + 8])
+            g = groessen.get(art, 1) * anzahl
+            wo = q + 8 if g <= 4 else struct.unpack(e + "I", t[q + 8:q + 12])[0]
+            roh = t[wo:wo + g]
+            if len(roh) < g:
+                continue
+            if art == 2:
+                werte[tag] = roh.split(b"\x00")[0].decode("utf-8", "replace").strip()
+            elif art == 3:
+                werte[tag] = struct.unpack(e + "H", roh[:2])[0]
+            elif art == 4:
+                werte[tag] = struct.unpack(e + "I", roh[:4])[0]
+            elif art in (5, 10):
+                z, nn = struct.unpack(e + ("II" if art == 5 else "ii"), roh[:8])
+                werte[tag] = z / nn if nn else 0
+        return werte
+
+    a = ifd(struct.unpack(e + "I", t[4:8])[0])
+    x = ifd(a.get(0x8769, 0)) if isinstance(a.get(0x8769), int) else {}
+    return {"make": a.get(0x010F, ""), "model": a.get(0x0110, ""), "drehung": a.get(0x0112, 1),
+            "zeit": x.get(0x829A, 0), "blende": x.get(0x829D, 0), "iso": x.get(0x8827, 0),
+            "brennweite": x.get(0x920A, 0), "objektiv": x.get(0xA434, "")}
+
+
+def jpeg_teile(p):
+    """EXIF-Block und Abmessungen aus dem Kopf einer JPEG-Datei (ohne Bild zu laden)."""
+    try:
+        with open(p, "rb") as f:
+            kopf = f.read(262144)
+    except OSError:
+        return b"", 0, 0
+    if kopf[:2] != b"\xff\xd8":
+        return b"", 0, 0
+    exif, b, h, i = b"", 0, 0, 2
+    while i + 4 < len(kopf) and kopf[i] == 0xFF:
+        art, laenge = kopf[i + 1], struct.unpack(">H", kopf[i + 2:i + 4])[0]
+        if art == 0xE1 and kopf[i + 4:i + 10] == b"Exif\x00\x00":
+            exif = kopf[i + 10:i + 2 + laenge]
+        elif 0xC0 <= art <= 0xCF and art not in (0xC4, 0xC8, 0xCC) and i + 9 <= len(kopf):
+            h, b = struct.unpack(">HH", kopf[i + 5:i + 9])
+            break
+        elif art == 0xDA:
+            break
+        i += 2 + laenge
+    return exif, b, h
+
+
+def png_mass(p):
+    try:
+        with open(p, "rb") as f:
+            k = f.read(24)
+    except OSError:
+        return 0, 0
+    if k[:8] == b"\x89PNG\r\n\x1a\n" and k[12:16] == b"IHDR":
+        return struct.unpack(">II", k[16:24])
+    return 0, 0
+
+
+def zahl(w, stellen=1):
+    t = f"{w:.{stellen}f}".rstrip("0").rstrip(".")
+    return t.replace(".", ",") if DE else t
+
+
+def aufnahme_text(x):
+    teile = []
+    if x.get("blende"):
+        teile.append("ƒ/" + zahl(x["blende"]))
+    z = x.get("zeit") or 0
+    if z:
+        teile.append((f"1/{round(1 / z)}" if z < 1 else zahl(z)) + " s")
+    if x.get("iso"):
+        teile.append(f"ISO {x['iso']}")
+    if x.get("brennweite"):
+        teile.append(zahl(x["brennweite"]) + " mm")
+    return "  ·  ".join(teile)
+
+
+def angaben(p):
+    st = os.stat(p)
+    o = {"pfad": p, "groesse": st.st_size, "breite": 0, "hoehe": 0, "format": "", "kamera": "", "aufnahme": ""}
+    endung = os.path.splitext(p)[1].lower()
+    if endung in (".jpg", ".jpeg"):
+        exif, b, h = jpeg_teile(p)
+        x = tiff_angaben(exif)
+        if x.get("drehung") in (5, 6, 7, 8):
+            b, h = h, b
+        o.update(breite=b, hoehe=h, format="JPEG")
+        marke, modell = x.get("make", ""), x.get("model", "")
+        # „Canon Canon EOS 5D“ → „Canon EOS 5D“
+        o["kamera"] = modell if marke and modell.lower().startswith(marke.split()[0].lower()) else " ".join(t for t in (marke, modell) if t)
+        if x.get("objektiv"):
+            o["kamera"] = (o["kamera"] + "\n" + x["objektiv"]).strip()
+        o["aufnahme"] = aufnahme_text(x)
+    elif endung == ".png":
+        b, h = png_mass(p)
+        o.update(breite=b, hoehe=h, format="PNG")
+    if not o["breite"]:
+        try:
+            L, G = pb()
+            b, h = c.c_int(), c.c_int()
+            fmt = L.gdk_pixbuf_get_file_info(p.encode(), c.byref(b), c.byref(h))
+            if fmt:
+                o.update(breite=b.value, hoehe=h.value)
+                name = L.gdk_pixbuf_format_get_name(fmt)
+                if name:
+                    o["format"] = c.cast(name, c.c_char_p).value.decode("utf-8", "replace").upper()
+        except Fehler:
+            pass
+    if not o["format"]:
+        o["format"] = endung.lstrip(".").upper()
+    return o
+
+
+def info(a):
+    p = os.path.abspath(str(a.get("pfad") or ""))
+    if not os.path.isfile(p):
+        raise Fehler("Das Bild gibt es nicht mehr.", "The image no longer exists.")
+    sag(**angaben(p))
+
+
+# --- Duplikate ------------------------------------------------------------------------------------
+def pruefsumme(p):
+    h = hashlib.blake2b(digest_size=20)
+    with open(p, "rb") as f:
+        for stueck in iter(lambda: f.read(1 << 20), b""):
+            h.update(stueck)
+    return h.hexdigest()
+
+
+def fingerabdruck(p):
+    """64-Bit-Unterschiedswert (dHash): 9×8 Graustufen, jedes Pixel heller als sein rechter Nachbar?
+    Gleiche Motive in anderer Größe oder Qualität liegen nur wenige Bits auseinander."""
+    L, G = pb()
+    roh = L.gdk_pixbuf_new_from_file_at_scale(p.encode(), 9, 8, 0, None)
+    if not roh:
+        raise Fehler("Dieses Bild lässt sich nicht lesen.", "This image cannot be read.")
+    bild = L.gdk_pixbuf_apply_embedded_orientation(roh)
+    G.g_object_unref(roh)
+    try:
+        if L.gdk_pixbuf_get_width(bild) != 9 or L.gdk_pixbuf_get_height(bild) != 8:
+            klein = L.gdk_pixbuf_scale_simple(bild, 9, 8, 2)
+            G.g_object_unref(bild)
+            bild = klein
+        n, schritt, kanaele = c.c_uint(), L.gdk_pixbuf_get_rowstride(bild), L.gdk_pixbuf_get_n_channels(bild)
+        z = L.gdk_pixbuf_get_pixels_with_length(bild, c.byref(n))
+        daten = bytes((c.c_ubyte * n.value).from_address(c.addressof(z.contents)))
+    finally:
+        G.g_object_unref(bild)
+    grau = [[0] * 9 for _ in range(8)]
+    for y in range(8):
+        for x in range(9):
+            o = y * schritt + x * kanaele
+            r, g, b = daten[o], daten[o + 1] if kanaele > 1 else daten[o], daten[o + 2] if kanaele > 2 else daten[o]
+            grau[y][x] = r * 299 + g * 587 + b * 114
+    return dhash_aus(grau)
+
+
+def dhash_aus(grau):
+    w = 0
+    for y in range(8):
+        for x in range(8):
+            w = (w << 1) | (1 if grau[y][x] > grau[y][x + 1] else 0)
+    return w
+
+
+def aehnliche(werte, grenze=4):
+    """Paare (i, j) mit höchstens `grenze` verschiedenen Bits. Schnell über Schubfächer: liegen zwei Werte
+    nur so wenig auseinander, stimmt mindestens eines der grenze+1 Teilstücke genau überein."""
+    teile = grenze + 1
+    breite = [64 // teile + (1 if k < 64 % teile else 0) for k in range(teile)]
+    faecher, paare = {}, set()
+    for i, w in enumerate(werte):
+        ab = 0
+        for k, b in enumerate(breite):
+            stueck = (w >> ab) & ((1 << b) - 1)
+            ab += b
+            for j in faecher.get((k, stueck), ()):
+                if j not in paare and bin(werte[j] ^ w).count("1") <= grenze:
+                    paare.add((j, i))
+            faecher.setdefault((k, stueck), []).append(i)
+    return paare
+
+
+def duplikate(a):
+    ordner = bilderordner(a.get("ordner"))
+    liste_ = [(p, st) for p, st in bilder_in(ordner) if st.st_size > 0]
+    speicher = os.path.join(zwischen(), "orchard", "fotos-abdruck.json")
+    try:
+        with open(speicher, encoding="utf-8") as f:
+            alt = json.load(f)
+    except (OSError, ValueError):
+        alt = {}
+    neu = {}
+    nach_groesse = {}
+    for p, st in liste_:
+        nach_groesse.setdefault(st.st_size, []).append(p)
+    gesamt, fertig = len(liste_), 0
+    abdruck_geht = True
+    summe, abdruck, mass = {}, {}, {}
+    for p, st in liste_:
+        k = f"{int(st.st_mtime)}:{st.st_size}"
+        v = alt.get(p) if isinstance(alt.get(p), dict) and alt[p].get("k") == k else {"k": k}
+        if len(nach_groesse[st.st_size]) > 1 and "s" not in v:
+            try:
+                v["s"] = pruefsumme(p)
+            except OSError:
+                pass
+        if abdruck_geht and "a" not in v:
+            try:
+                v["a"] = fingerabdruck(p)
+            except Fehler as e:
+                if "fehlt" in e.de:  # ohne gdk-pixbuf nur genau gleiche Dateien
+                    abdruck_geht = False
+            except OSError:
+                pass
+        if "m" not in v:
+            o = angaben(p) if abdruck_geht or p.lower().endswith((".jpg", ".jpeg", ".png")) else {}
+            v["m"] = (o.get("breite") or 0) * (o.get("hoehe") or 0)
+        neu[p] = v
+        if "s" in v:
+            summe[p] = v["s"]
+        if "a" in v:
+            abdruck[p] = v["a"]
+        mass[p] = (v.get("m") or 0, st.st_size, -st.st_mtime)
+        fertig += 1
+        if fertig % 20 == 0 or fertig == gesamt:
+            sag(stand=fertig, gesamt=gesamt)
+    try:
+        os.makedirs(os.path.dirname(speicher), exist_ok=True)
+        with open(speicher + ".neu", "w", encoding="utf-8") as f:
+            json.dump(neu, f)
+        os.replace(speicher + ".neu", speicher)
+    except OSError:
+        pass
+    sag(gruppen=gruppiere([p for p, _ in liste_], summe, abdruck, mass))
+
+
+def gruppiere(pfade, summe, abdruck, mass, grenze=4):
+    """Gleiche Prüfsumme = gleich; dazu ähnliche Fingerabdrücke. Je Gruppe das beste Bild zuerst."""
+    vater = {p: p for p in pfade}
+
+    def wurzel(p):
+        while vater[p] != p:
+            vater[p] = vater[vater[p]]
+            p = vater[p]
+        return p
+
+    def eins(a, b):
+        ra, rb = wurzel(a), wurzel(b)
+        if ra != rb:
+            vater[rb] = ra
+
+    gleich = {}
+    for p in pfade:
+        if p in summe:
+            gleich.setdefault(summe[p], []).append(p)
+    for l in gleich.values():
+        for p in l[1:]:
+            eins(l[0], p)
+    mit = [p for p in pfade if p in abdruck]
+    for i, j in aehnliche([abdruck[p] for p in mit], grenze):
+        eins(mit[i], mit[j])
+    gruppen = {}
+    for p in pfade:
+        gruppen.setdefault(wurzel(p), []).append(p)
+    aus = []
+    for l in gruppen.values():
+        if len(l) < 2:
+            continue
+        l.sort(key=lambda p: mass.get(p, (0, 0, 0)), reverse=True)
+        art = "gleich" if len({summe.get(p, p) for p in l}) == 1 else "aehnlich"
+        aus.append({"art": art, "bilder": l})
+    aus.sort(key=lambda g: (g["art"] != "gleich", -len(g["bilder"]), g["bilder"][0]))
+    return aus
+
+
+BEFEHLE = {"liste": liste, "vorschau": vorschau, "bearbeite": bearbeite, "zeige": zeige, "papierkorb": papierkorb,
+           "info": info, "duplikate": duplikate}
 
 
 def main():

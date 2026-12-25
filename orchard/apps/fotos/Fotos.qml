@@ -6,17 +6,22 @@ import qs.bausteine
 import qs.apps.gemeinsam
 import "../dateien" as D
 
-// Fotos: alle Bilder aus dem Bilderordner nach Monaten, groß ansehen, als Kopie bearbeiten.
+// Fotos: alle Bilder aus dem Bilderordner nach Tagen, Monaten oder Jahren, Favoriten, eigene Alben,
+// Duplikate finden, groß ansehen, als Kopie bearbeiten. Gelesen wird einmal (bibliothek); die Seiten
+// sind nur Filter darüber und wechseln deshalb sofort.
 // Argument: eine Bilddatei (dann ihr Ordner, das Bild offen) oder ein Ordner.
 Item {
     id: wurzel
 
     property string argument: ""
     readonly property string heim: Quickshell.env("HOME")
-    property string seite: "mediathek" // mediathek | bildschirmfotos
+    property string seite: "mediathek" // mediathek | favoriten | bildschirmfotos | duplikate | album:<Name>
+    property int knopfBreite: 0 // Platz oben links für die Fensterknöpfe, wenn das Bild das ganze Fenster hat
     property alias rasterGroesse: raster.groesse
     readonly property bool betrachtet: ansicht.visible
     readonly property bool menueOffen: menue.visible
+    readonly property alias sammlung: sammlung_
+    readonly property string gliederung: seite === "duplikate" ? "gruppen" : String(Einstellungen.wert("fotos.gliederung", "monate"))
     // Leer oder die alte Vorgabe ~/Pictures: der Bilderordner des Systems (bin/orchard-ordner, deutsch zuerst).
     readonly property string einstellung: {
         const e = String(Einstellungen.wert("fotos.ordner", "")).trim();
@@ -28,25 +33,74 @@ Item {
         let o = a !== "" ? a : einstellung;
         if (o === "")
             return "";
-        o = o.startsWith("~/") ? heim + o.slice(1) : o;
-        return a === "" && seite === "bildschirmfotos" ? o + "/Screenshots" : o;
+        return o.startsWith("~/") ? heim + o.slice(1) : o;
     }
+    readonly property bool vonAussen: argument !== ""
     Standardordner {
         id: bilder
         art: "PICTURES"
     }
-    property var alle: []
+    Sammlung {
+        id: sammlung_
+    }
+    property var bibliothek: []
+    property var duplikate: [] // Einträge mit g (Gruppe), gt (Kopf) und behalten
+    property int duplikatZahl: 0 // so viele Bilder könnten weg
+    property bool suchtDuplikate: false
+    property string duplikatStand: ""
+    property bool _duplikateFrisch: false
     property bool geladen: false
     property var karte: ({}) // Pfad → Vorschaubild
     property int stand: 0
     property string meldung: ""
     property string _oeffnen: "" // nach dem Laden zeigen
+    property var auswahl: ({}) // Pfad → true
+    property int _anker: -1
+    readonly property int gewaehltZahl: Object.keys(auswahl).length
+    property bool waehlModus: false // „Auswählen“ gedrückt: ein Klick wählt statt zu öffnen
+    readonly property bool waehlt: waehlModus || gewaehltZahl > 0
+
+    function filtere(s) {
+        if (vonAussen || s === "mediathek")
+            return bibliothek;
+        if (s === "favoriten")
+            return bibliothek.filter(e => sammlung.favoriten[e.p] === true);
+        if (s === "bildschirmfotos") {
+            const o = ordner + "/Screenshots/";
+            return bibliothek.filter(e => e.p.startsWith(o));
+        }
+        if (s === "duplikate")
+            return duplikate;
+        if (s.startsWith("album:")) {
+            const a = sammlung.album(s.slice(6));
+            if (!a)
+                return [];
+            const da = {};
+            for (const e of bibliothek)
+                da[e.p] = e;
+            // Im Album in der Reihenfolge des Hinzufügens, neueste zuletzt – wie man es zusammengestellt hat.
+            return a.bilder.filter(p => da[p] !== undefined).map(p => da[p]);
+        }
+        return bibliothek;
+    }
+    readonly property var alle: filtere(seite)
+    function anzahl(s) {
+        return filtere(s).length;
+    }
+    onSeiteChanged: {
+        waehleNichts();
+        if (seite === "duplikate" && !_duplikateFrisch)
+            sucheDuplikate();
+    }
 
     function lies() {
         if (ordner === "")
             return; // der Bilderordner wird noch erfragt
         liste.neu = [];
-        liste.rufe(["orchard-fotos", "liste", "-"], JSON.stringify({ ordner: ordner, flach: einzeln !== "" || argument !== "" }));
+        liste.rufe(["orchard-fotos", "liste", "-"], JSON.stringify({ ordner: ordner, flach: vonAussen }));
+        _duplikateFrisch = false;
+        if (seite === "duplikate")
+            sucheDuplikate();
     }
     onOrdnerChanged: lies()
     onEinzelnChanged: if (einzeln !== "") {
@@ -90,21 +144,131 @@ Item {
         rufe.rufe(["orchard-fotos", "bearbeite", "-"], JSON.stringify(auftrag));
         melde(Sprache.t("Wird gespeichert …", "Saving …"));
     }
-    function wegwerfen(i) {
+
+    // --- Auswahl ---
+    function waehle(i) {
         const e = alle[i];
         if (!e)
             return;
-        rufe.rufe(["orchard-fotos", "papierkorb", "-"], JSON.stringify({ pfad: e.p }));
-        const l = alle.slice();
-        l.splice(i, 1);
-        alle = l;
-        if (l.length === 0)
-            ansicht.stelle = -1;
-        else if (ansicht.stelle >= l.length)
-            ansicht.stelle = l.length - 1;
+        const a = Object.assign({}, auswahl);
+        if (a[e.p])
+            delete a[e.p];
         else
-            ansicht.neu();
-        melde(Sprache.t("In den Papierkorb gelegt", "Moved to trash"));
+            a[e.p] = true;
+        auswahl = a;
+        _anker = i;
+    }
+    function waehleBis(i) {
+        if (_anker < 0)
+            return waehle(i);
+        const a = Object.assign({}, auswahl);
+        for (let k = Math.min(_anker, i); k <= Math.max(_anker, i); k++)
+            if (alle[k])
+                a[alle[k].p] = true;
+        auswahl = a;
+    }
+    function waehleAlle() {
+        const a = {};
+        for (const e of alle)
+            a[e.p] = true;
+        auswahl = a;
+    }
+    function waehleNichts() {
+        waehlModus = false;
+        auswahl = {};
+        _anker = -1;
+    }
+    function gewaehlte() {
+        return alle.filter(e => auswahl[e.p] === true).map(e => e.p);
+    }
+    // Die Pfade, um die es geht: die Auswahl, wenn das Bild darin liegt, sonst nur das Bild.
+    function betroffen(i) {
+        const e = alle[i];
+        if (!e)
+            return [];
+        return auswahl[e.p] ? gewaehlte() : [e.p];
+    }
+
+    // --- Favoriten und Alben ---
+    function favorit(pfade) {
+        if (pfade.length === 0)
+            return;
+        const an = sammlung.umschalten(pfade);
+        melde(pfade.length === 1 ? (an ? Sprache.t("Zu den Favoriten", "Added to favourites") : Sprache.t("Aus den Favoriten", "Removed from favourites")) : (an ? Sprache.t("%1 Bilder zu den Favoriten", "%1 pictures added to favourites") : Sprache.t("%1 Bilder aus den Favoriten", "%1 pictures removed from favourites")).arg(pfade.length));
+    }
+    function albumMenue(pfade, x, y) {
+        const l = sammlung.alben.map(a => ({ symbol: "photo_album", text: a.name, aus: seite === "album:" + a.name, tun: () => {
+                    sammlung.dazu(a.name, pfade);
+                    melde(Sprache.t("Zu „%1“ hinzugefügt", "Added to “%1”").arg(a.name));
+                    waehleNichts();
+                } }));
+        if (l.length > 0)
+            l.push(null);
+        l.push({ symbol: "add", text: Sprache.t("Neues Album …", "New album …"), tun: () => neuesAlbum(pfade) });
+        Qt.callLater(() => menue.zeige(x, y, l, 240));
+    }
+    function neuesAlbum(pfade) {
+        eingabe.frage(Sprache.t("Neues Album", "New album"), sammlung.freierName(Sprache.t("Neues Album", "New album")), Sprache.t("Anlegen", "Create"), n => {
+            const name = sammlung.neuesAlbum(n, pfade ?? []);
+            if ((pfade ?? []).length > 0) {
+                melde(Sprache.t("Album „%1“ angelegt", "Album “%1” created").arg(name));
+                waehleNichts();
+            } else
+                seiteWechseln("album:" + name);
+        });
+    }
+    function albumBearbeiten(name, x, y) {
+        menue.zeige(x, y, [
+            { symbol: "slideshow", text: Sprache.t("Diashow", "Slideshow"), aus: anzahl("album:" + name) === 0, tun: () => {
+                    seiteWechseln("album:" + name);
+                    Qt.callLater(() => {
+                        ansicht.stelle = 0;
+                        ansicht.diashow = true;
+                        ansicht.forceActiveFocus();
+                    });
+                } },
+            { symbol: "edit", text: Sprache.t("Umbenennen …", "Rename …"), tun: () => eingabe.frage(Sprache.t("Album umbenennen", "Rename album"), name, Sprache.t("Umbenennen", "Rename"), (n, gleich) => {
+                        if (gleich)
+                            return;
+                        if (!sammlung.umbenennen(name, n))
+                            melde(Sprache.t("Ein Album „%1“ gibt es schon.", "An album “%1” already exists.").arg(n.trim()));
+                        else if (seite === "album:" + name)
+                            seiteWechseln("album:" + n.trim());
+                    }) },
+            null,
+            { symbol: "delete", text: Sprache.t("Album löschen", "Delete album"), gefahr: true, tun: () => rueckfrage.frage(Sprache.t("Album löschen?", "Delete album?"), Sprache.t("„%1“ verschwindet, die Bilder darin bleiben in der Mediathek.", "“%1” goes away, its pictures stay in the library.").arg(name), Sprache.t("Löschen", "Delete"), true, () => {
+                        if (seite === "album:" + name)
+                            seiteWechseln("mediathek");
+                        sammlung.loeschen(name);
+                    }) }
+        ], 240);
+    }
+    signal seiteWechseln(string s)
+
+    // --- Papierkorb ---
+    function wegwerfen(pfade) {
+        if (pfade.length === 0)
+            return;
+        rufe.rufe(["orchard-fotos", "papierkorb", "-"], JSON.stringify({ pfade: pfade }));
+        const weg = {};
+        for (const p of pfade)
+            weg[p] = true;
+        const bleibt = e => weg[e.p] !== true;
+        const vorher = ansicht.e?.p ?? "";
+        bibliothek = bibliothek.filter(bleibt);
+        if (duplikate.length > 0)
+            setzeDuplikate(duplikate.filter(bleibt).map(e => e.p), duplikatGruppen);
+        sammlung.vergiss(pfade);
+        waehleNichts();
+        if (ansicht.stelle >= 0) {
+            if (alle.length === 0)
+                ansicht.stelle = -1;
+            else if (weg[vorher]) {
+                ansicht.stelle = Math.min(ansicht.stelle, alle.length - 1);
+                ansicht.neu();
+            }
+        }
+        melde(pfade.length === 1 ? Sprache.t("In den Papierkorb gelegt", "Moved to trash") : Sprache.t("%1 Bilder in den Papierkorb gelegt", "%1 pictures moved to trash").arg(pfade.length));
         Klang.spiele("papierkorb");
     }
     function hintergrund(p) {
@@ -115,8 +279,14 @@ Item {
         meldung = t;
         weg.restart();
     }
-    // Das Bild selbst in die Zwischenablage, damit man es woanders einfügen kann.
-    function kopiere(p) {
+    // Ein Bild selbst in die Zwischenablage, damit man es woanders einfügen kann; mehrere als Dateiliste.
+    function kopiere(pfade) {
+        if (pfade.length > 1) {
+            Quickshell.execDetached(["sh", "-c", 'printf "%s\\r\\n" "$@" | wl-copy --type text/uri-list', "sh"].concat(pfade.map(url)));
+            melde(Sprache.t("%1 Bilder kopiert", "%1 pictures copied").arg(pfade.length));
+            return;
+        }
+        const p = pfade[0];
         const endung = p.slice(p.lastIndexOf(".") + 1).toLowerCase();
         const art = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff", heic: "image/heic", heif: "image/heif", avif: "image/avif", jxl: "image/jxl" }[endung] ?? "application/octet-stream";
         Quickshell.execDetached(["sh", "-c", "exec wl-copy --type \"$2\" <\"$1\"", "sh", p, art]);
@@ -127,37 +297,99 @@ Item {
         const e = alle[i];
         if (!e)
             return;
+        const p = imBetrachter ? [e.p] : betroffen(i), einer = p.length === 1;
+        const alleFav = p.every(x => sammlung.favoriten[x] === true);
+        const album = seite.startsWith("album:") ? seite.slice(6) : "";
         menue.zeige(x, y, [
             { symbol: "open_in_full", text: Sprache.t("Öffnen", "Open"), tun: () => {
                     ansicht.stelle = i;
                     ansicht.forceActiveFocus();
-                }, aus: imBetrachter },
-            { symbol: "tune", text: Sprache.t("Bearbeiten", "Edit"), tun: () => {
+                }, aus: imBetrachter || !einer },
+            { symbol: "favorite", text: alleFav ? Sprache.t("Aus den Favoriten", "Remove from favourites") : Sprache.t("Zu den Favoriten", "Add to favourites"), taste: einer ? "F" : "", tun: () => favorit(p) },
+            { symbol: "photo_album", text: Sprache.t("Zu Album hinzufügen …", "Add to album …"), tun: () => albumMenue(p, x, y) },
+            { symbol: "remove_circle_outline", text: Sprache.t("Aus diesem Album entfernen", "Remove from this album"), aus: album === "", tun: () => {
+                    sammlung.heraus(album, p);
+                    waehleNichts();
+                } },
+            null,
+            { symbol: "tune", text: Sprache.t("Bearbeiten", "Edit"), aus: !einer, tun: () => {
                     ansicht.stelle = i;
                     ansicht.bearbeitet = true;
                     ansicht.forceActiveFocus();
                 } },
-            { symbol: "rotate_right", text: Sprache.t("Nach rechts drehen", "Rotate right"), tun: () => {
-                    ansicht.stelle = i;
-                    ansicht.bearbeitet = true;
-                    ansicht.drehen = (ansicht.drehen + 90) % 360;
-                    ansicht.forceActiveFocus();
-                } },
-            { symbol: "slideshow", text: Sprache.t("Diashow ab hier", "Slideshow from here"), tun: () => {
+            { symbol: "slideshow", text: Sprache.t("Diashow ab hier", "Slideshow from here"), aus: !einer, tun: () => {
                     ansicht.stelle = i;
                     ansicht.diashow = true;
                     ansicht.forceActiveFocus();
                 } },
+            { symbol: "wallpaper", text: Sprache.t("Als Hintergrund", "Set as wallpaper"), aus: !einer, tun: () => hintergrund(e.p) },
+            { symbol: "content_copy", text: einer ? Sprache.t("Kopieren", "Copy") : Sprache.t("%1 Bilder kopieren", "Copy %1 pictures").arg(p.length), tun: () => kopiere(p) },
+            { symbol: "folder_open", text: Sprache.t("In Dateien zeigen", "Show in Files"), aus: !einer, tun: () => Quickshell.execDetached(["orchard-app", "dateien", e.p]) },
             null,
-            { symbol: "wallpaper", text: Sprache.t("Als Hintergrund", "Set as wallpaper"), tun: () => hintergrund(e.p) },
-            { symbol: "content_copy", text: Sprache.t("Kopieren", "Copy"), tun: () => kopiere(e.p) },
-            { symbol: "folder_open", text: Sprache.t("In Dateien zeigen", "Show in Files"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", e.p]) },
-            null,
-            { symbol: "delete", text: Sprache.t("In den Papierkorb", "Move to trash"), gefahr: true, tun: () => wegwerfen(i) }
-        ], 250);
+            { symbol: "delete", text: einer ? Sprache.t("In den Papierkorb", "Move to trash") : Sprache.t("%1 Bilder in den Papierkorb", "Move %1 pictures to trash").arg(p.length), gefahr: true, tun: () => wegwerfen(p) }
+        ], 270);
     }
     function ordnerWaehlen() {
         ordnerFrage.auf();
+    }
+
+    // --- Duplikate ---
+    property var duplikatGruppen: [] // [{ art, bilder }]
+    function sucheDuplikate() {
+        if (ordner === "" || vonAussen)
+            return;
+        suchtDuplikate = true;
+        duplikatStand = "";
+        dupRuf.rufe(["orchard-fotos", "duplikate", "-"], JSON.stringify({ ordner: ordner }));
+    }
+    // Aus den Gruppen (Pfadlisten) die Einträge für das Raster: je Gruppe ein Kopf, das erste Bild bleibt.
+    function setzeDuplikate(nochDa, gruppen) {
+        const da = {}, ok = {};
+        for (const e of bibliothek)
+            da[e.p] = e;
+        for (const p of nochDa ?? Object.keys(da))
+            ok[p] = true;
+        const l = [], rest = [];
+        let weg = 0;
+        for (const g of gruppen) {
+            const b = g.bilder.filter(p => da[p] !== undefined && ok[p]);
+            if (b.length < 2)
+                continue;
+            rest.push({ art: g.art, bilder: b });
+            const kopf = g.art === "gleich" ? Sprache.t("%1 gleiche Bilder", "%1 identical pictures").arg(b.length) : Sprache.t("%1 ähnliche Bilder", "%1 similar pictures").arg(b.length);
+            b.forEach((p, k) => l.push(Object.assign({}, da[p], { g: rest.length, gt: kopf, behalten: k === 0 })));
+            weg += b.length - 1;
+        }
+        duplikatGruppen = rest;
+        duplikate = l;
+        duplikatZahl = weg;
+    }
+    function raeumeGruppe(von, bis) {
+        const p = alle.slice(von, bis).filter(e => !e.behalten).map(e => e.p);
+        rueckfrage.frage(Sprache.t("Duplikate entfernen?", "Remove duplicates?"), Sprache.t("Das markierte Bild bleibt, %1 weitere kommen in den Papierkorb.", "The marked picture stays, %1 others go to the trash.").arg(p.length), Sprache.t("Entfernen", "Remove"), true, () => wegwerfen(p));
+    }
+    function raeumeAlle() {
+        const p = duplikate.filter(e => !e.behalten).map(e => e.p);
+        if (p.length === 0)
+            return;
+        rueckfrage.frage(Sprache.t("Alle Duplikate entfernen?", "Remove all duplicates?"), Sprache.t("Aus jeder Gruppe bleibt das markierte Bild (größte Auflösung), %1 Bilder kommen in den Papierkorb. Von dort lassen sie sich wiederherstellen.", "One marked picture (highest resolution) stays in each group, %1 pictures go to the trash. They can be restored from there.").arg(p.length), Sprache.t("Entfernen", "Remove"), true, () => wegwerfen(p));
+    }
+    Ruf {
+        id: dupRuf
+        onZeile: o => {
+            if (o.stand !== undefined)
+                wurzel.duplikatStand = Sprache.t("Prüft %1 von %2 …", "Checking %1 of %2 …").arg(o.stand).arg(o.gesamt);
+            if (o.gruppen) {
+                wurzel.setzeDuplikate(null, o.gruppen);
+                wurzel._duplikateFrisch = true;
+            }
+        }
+        onFertig: (code, m) => {
+            wurzel.suchtDuplikate = false;
+            wurzel.duplikatStand = "";
+            if (code !== 0)
+                wurzel.melde(m);
+        }
     }
 
     Timer {
@@ -173,12 +405,14 @@ Item {
                 neu = neu.concat(o.teil);
             if (o.fertig) {
                 const l = neu;
-                if (wurzel.einzeln !== "" || wurzel.argument !== "")
+                if (wurzel.vonAussen)
                     l.sort((a, b) => a.p.localeCompare(b.p, undefined, { numeric: true }));
                 else
                     l.sort((a, b) => b.d - a.d);
-                wurzel.alle = l;
+                wurzel.bibliothek = l;
                 wurzel.geladen = true;
+                if (wurzel.duplikatGruppen.length > 0)
+                    wurzel.setzeDuplikate(null, wurzel.duplikatGruppen);
                 wurzel.zeigeOffen();
             }
         }
@@ -252,6 +486,8 @@ Item {
             rightMargin: Rahmen.rand
         }
         fotos: wurzel
+        gliederung: wurzel.gliederung
+        gruppenKnopf: wurzel.seite === "duplikate" ? Sprache.t("Übrige entfernen", "Remove others") : ""
         focus: true
         onMenue: (i, x, y) => {
             const p = raster.mapToItem(wurzel, x, y);
@@ -261,11 +497,21 @@ Item {
             ansicht.stelle = i;
             ansicht.forceActiveFocus();
         }
+        onGruppenAktion: (von, bis) => wurzel.raeumeGruppe(von, bis)
         Keys.onPressed: k => {
-            if (k.modifiers & Qt.ControlModifier && (k.key === Qt.Key_Plus || k.key === Qt.Key_Equal) && groesse < 300)
+            const strg = k.modifiers & Qt.ControlModifier;
+            if (strg && (k.key === Qt.Key_Plus || k.key === Qt.Key_Equal) && groesse < 300)
                 groesse += 40;
-            else if (k.modifiers & Qt.ControlModifier && k.key === Qt.Key_Minus && groesse > 100)
+            else if (strg && k.key === Qt.Key_Minus && groesse > 100)
                 groesse -= 40;
+            else if (strg && k.key === Qt.Key_A)
+                wurzel.waehleAlle();
+            else if (k.key === Qt.Key_Escape && wurzel.waehlt)
+                wurzel.waehleNichts();
+            else if (k.key === Qt.Key_Delete && wurzel.gewaehltZahl > 0)
+                wurzel.wegwerfen(wurzel.gewaehlte());
+            else if (k.key === Qt.Key_F && !strg && wurzel.gewaehltZahl > 0)
+                wurzel.favorit(wurzel.gewaehlte());
             else if (k.key === Qt.Key_Return && wurzel.alle.length > 0)
                 oeffne(0);
             else
@@ -277,19 +523,44 @@ Item {
     // Leer
     Leer {
         anchors.centerIn: parent
-        visible: wurzel.geladen && wurzel.alle.length === 0
-        symbol: wurzel.seite === "bildschirmfotos" && wurzel.argument === "" ? "screenshot_monitor" : "photo_library"
-        titel: wurzel.seite === "bildschirmfotos" && wurzel.argument === "" ? Sprache.t("Noch keine Bildschirmfotos", "No screenshots yet") : Sprache.t("Noch keine Bilder", "No pictures yet")
-        text: Sprache.t("Fotos zeigt alle Bilder in %1 und seinen Unterordnern.", "Photos shows every picture in %1 and its subfolders.").arg(wurzel.ordner.replace(wurzel.heim, "~"))
-        knopf: wurzel.argument === "" && wurzel.seite === "mediathek" ? Sprache.t("Anderen Ordner wählen …", "Choose another folder …") : ""
-        knopfSymbol: "folder_open"
-        onGedrueckt: wurzel.ordnerWaehlen()
+        readonly property bool album: wurzel.seite.startsWith("album:")
+        visible: wurzel.geladen && wurzel.alle.length === 0 && !(wurzel.seite === "duplikate" && wurzel.suchtDuplikate)
+        symbol: wurzel.vonAussen ? "photo_library" : ({ bildschirmfotos: "screenshot_monitor", favoriten: "favorite", duplikate: "verified" })[wurzel.seite] ?? (album ? "photo_album" : "photo_library")
+        titel: wurzel.vonAussen ? Sprache.t("Keine Bilder in diesem Ordner", "No pictures in this folder") : wurzel.seite === "bildschirmfotos" ? Sprache.t("Noch keine Bildschirmfotos", "No screenshots yet") : wurzel.seite === "favoriten" ? Sprache.t("Noch keine Favoriten", "No favourites yet") : wurzel.seite === "duplikate" ? Sprache.t("Keine Duplikate", "No duplicates") : album ? Sprache.t("Dieses Album ist leer", "This album is empty") : Sprache.t("Noch keine Bilder", "No pictures yet")
+        text: wurzel.seite === "favoriten" ? Sprache.t("Ein Herz im Betrachter oder F markiert ein Bild als Favorit.", "A heart in the viewer or F marks a picture as a favourite.") : wurzel.seite === "duplikate" ? Sprache.t("Kein Bild liegt doppelt oder fast gleich in %1.", "No picture appears twice or nearly the same in %1.").arg(wurzel.ordner.replace(wurzel.heim, "~")) : album ? Sprache.t("In der Mediathek Bilder auswählen (Strg+Klick) und „Zu Album hinzufügen“ wählen.", "Select pictures in the library (Ctrl+click) and choose “Add to album”.") : Sprache.t("Fotos zeigt alle Bilder in %1 und seinen Unterordnern.", "Photos shows every picture in %1 and its subfolders.").arg(wurzel.ordner.replace(wurzel.heim, "~"))
+        knopf: !wurzel.vonAussen && wurzel.seite === "mediathek" ? Sprache.t("Anderen Ordner wählen …", "Choose another folder …") : wurzel.seite === "duplikate" ? Sprache.t("Noch einmal suchen", "Search again") : ""
+        knopfSymbol: wurzel.seite === "duplikate" ? "refresh" : "folder_open"
+        onGedrueckt: wurzel.seite === "duplikate" ? wurzel.sucheDuplikate() : wurzel.ordnerWaehlen()
+    }
+    // Duplikate werden gesucht
+    Column {
+        anchors.centerIn: parent
+        visible: wurzel.seite === "duplikate" && wurzel.suchtDuplikate && wurzel.duplikate.length === 0
+        spacing: 12
+        Symbol {
+            anchors.horizontalCenter: parent.horizontalCenter
+            name: "manage_search"
+            groesse: 56
+            color: Optik.leise
+        }
+        Schrift {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: Sprache.t("Sucht gleiche und ähnliche Bilder …", "Looking for identical and similar pictures …")
+            groesse: Optik.gross
+            font.weight: Font.DemiBold
+        }
+        Schrift {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: wurzel.duplikatStand
+            leise: true
+        }
     }
 
     Ansicht {
         id: ansicht
         anchors.fill: parent
         fotos: wurzel
+        knopfBreite: wurzel.knopfBreite
         onZu: {
             stelle = -1;
             diashow = false;
@@ -318,6 +589,12 @@ Item {
 
     D.Menue {
         id: menue
+    }
+    D.Eingabe {
+        id: eingabe
+    }
+    Rueckfrage {
+        id: rueckfrage
     }
     D.Blatt {
         id: ordnerFrage
