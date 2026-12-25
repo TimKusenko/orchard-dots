@@ -26,8 +26,34 @@ Singleton {
             ["abstand_innen", Math.round(f("abstand", 10) / 2)],
             ["schatten", f("schatten", false) === true],
             ["natuerlich_scrollen", f("natuerlichScrollen", true) === true],
+            ...wurzel.eingabe,
             ["rand_aktiv", '"rgba(' + h(a.r) + h(a.g) + h(a.b) + 'aa)"']
         ].map(p => "    " + p[0] + " = " + p[1] + ",").join("\n") + "\n}\n";
+    }
+    // Einstellungen → Bildschirm, Tastatur, Maus: nur geprüfte Werte landen in der Lua-Datei.
+    readonly property var eingabe: {
+        const e = (k, v) => Einstellungen.wert(k, v);
+        const zahl = (v, a, b, n) => typeof v === "number" && isFinite(v) ? Math.max(a, Math.min(b, v)) : n;
+        const l = [];
+        const modi = e("bildschirm.modi", {});
+        const m = Object.keys(modi ?? {}).filter(k => /^[A-Za-z0-9-]+$/.test(k) && /^[0-9]+x[0-9]+@[0-9.]+$/.test(modi[k])).map(k => '["' + k + '"] = "' + modi[k] + '"');
+        l.push(["modi", "{ " + m.join(", ") + " }"]);
+        const b = (e("tastatur.belegungen", []) ?? []).filter(x => x && /^[a-z]{2,8}$/.test(x.belegung) && /^[A-Za-z0-9_-]*$/.test(x.variante ?? "")).slice(0, 4);
+        if (b.length > 0) {
+            l.push(["tastatur", JSON.stringify(b.map(x => x.belegung).join(","))]);
+            l.push(["tastatur_variante", JSON.stringify(b.map(x => x.variante ?? "").join(","))]);
+            l.push(["tastatur_optionen", JSON.stringify(b.length > 1 ? "grp:alt_shift_toggle" : "")]);
+        }
+        l.push(["wiederholung_verzoegerung", Math.round(zahl(e("tastatur.verzoegerung", 280), 150, 1000, 280))]);
+        l.push(["wiederholung_rate", Math.round(zahl(e("tastatur.rate", 32), 10, 80, 32))]);
+        l.push(["maus_tempo", (zahl(e("maus.tempo", 0), -100, 100, 0) / 100).toFixed(2)]);
+        l.push(["maus_profil", e("maus.beschleunigung", true) === false ? '"flat"' : '"adaptive"']);
+        l.push(["maus_natuerlich", e("maus.natuerlichScrollen", false) === true]);
+        l.push(["linkshaender", e("maus.linkshaender", false) === true]);
+        l.push(["tippen_klicken", e("touchpad.tippen", true) !== false]);
+        l.push(["tipp_sperre", e("touchpad.tippSperre", true) !== false]);
+        l.push(["touchpad_scroll", (zahl(e("touchpad.scrollTempo", 100), 20, 300, 100) / 100).toFixed(2)]);
+        return l;
     }
     readonly property string tasten: {
         const e = Tasten.eigene;

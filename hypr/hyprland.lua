@@ -44,6 +44,12 @@ hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
 hl.env("PATH", heim .. "/.local/bin:" .. (os.getenv("PATH") or "/usr/local/bin:/usr/bin"))
 
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = wert("skalierung", "auto") })
+-- Auflösung je Bildschirm (Einstellungen → Bildschirm).
+for name, modus in pairs(wert("modi", {})) do
+    if type(name) == "string" and type(modus) == "string" then
+        hl.monitor({ output = name, mode = modus, position = "auto", scale = wert("skalierung", "auto") })
+    end
+end
 
 hl.config({
     general = {
@@ -76,10 +82,15 @@ hl.config({
     input = {
         kb_layout = wert("tastatur", belegung.layout),
         kb_variant = wert("tastatur_variante", belegung.variante),
+        kb_options = wert("tastatur_optionen", ""),
         follow_mouse = 1,
-        repeat_delay = 280,
-        repeat_rate = 32,
-        touchpad = { natural_scroll = wert("natuerlich_scrollen", true), tap_to_click = true, disable_while_typing = true },
+        repeat_delay = wert("wiederholung_verzoegerung", 280),
+        repeat_rate = wert("wiederholung_rate", 32),
+        sensitivity = wert("maus_tempo", 0),
+        accel_profile = wert("maus_profil", "adaptive"),
+        natural_scroll = wert("maus_natuerlich", false),
+        left_handed = wert("linkshaender", false),
+        touchpad = { natural_scroll = wert("natuerlich_scrollen", true), tap_to_click = wert("tippen_klicken", true), disable_while_typing = wert("tipp_sperre", true), scroll_factor = wert("touchpad_scroll", 1) },
     },
 })
 

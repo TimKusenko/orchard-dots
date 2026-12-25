@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""orchard-system – Daten und kleine Handgriffe für die Systemseiten der Einstellungen.
+
+Aufruf (Ausgabe immer JSON auf stdout):
+  orchard-system info                       Über diesen Rechner
+  orchard-system speicher                   Platten und was Platz belegt
+  orchard-system leere <papierkorb|vorschaubilder|zuletzt|gespraeche>
+  orchard-system standard                   Standard-Apps je Art mit Auswahl
+  orchard-system standard-setze <art> <programm.desktop>
+  orchard-system tastaturen                 Belegungen und Varianten (xkb)
+  orchard-system zeit                       Zeitzone, Zeitabgleich, alle Zonen
+  orchard-system rechnername <name>         Rechnernamen ändern (hostnamectl, fragt über polkit)
+
+Nur Python-Standardbibliothek. Läuft nie als root und ruft nichts mit sudo auf.
+ORCHARD_WURZEL: Vorsilbe für /proc, /sys, /etc, /usr, /var (nur für Tests).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+WURZEL = os.environ.get("ORCHARD_WURZEL", "")
+HEIM = os.path.expanduser("~")
+KONF = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HEIM, ".config")
+DATEN = os.environ.get("XDG_DATA_HOME") or os.path.join(HEIM, ".local", "share")
+CACHE = os.environ.get("XDG_CACHE_HOME") or os.path.join(HEIM, ".cache")
+
+
+def w(pfad):
+    return WURZEL + pfad
+
+
+def lies(pfad, ersatz=""):
+    try:
+        with open(pfad, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ersatz
+
+
+def befehl(argv, zeit=8):
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=zeit, env=dict(os.environ, LC_ALL="C"))
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+
+
+def aus(daten):
+    json.dump(daten, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+
+
+# ── Über diesen Rechner ──
+def info():
+    cpu = ""
+    kerne = 0
+    for z in lies(w("/proc/cpuinfo")).splitlines():
+        if z.startswith("model name") and not cpu:
+            cpu = re.sub(r"\s+", " ", z.split(":", 1)[1]).strip()
+        if z.startswith("processor"):
+            kerne += 1
+    if not cpu:  # ARM und Co. nennen kein „model name“: lscpu weiß es
+        code, text = befehl(["lscpu"])
+        m = re.search(r"^Model name:\s*(.+)$", text, re.M) if code == 0 else None
+        cpu = m.group(1).strip() if m and m.group(1).strip() != "-" else ""
+    ram = 0
+    m = re.search(r"^MemTotal:\s+(\d+)", lies(w("/proc/meminfo")), re.M)
+    if m:
+        ram = int(m.group(1)) * 1024
+    system = ""
+    m = re.search(r'^PRETTY_NAME="?([^"\n]*)', lies(w("/etc/os-release")), re.M)
+    if m:
+        system = m.group(1)
+    dmi = lambda n: lies(w("/sys/class/dmi/id/" + n)).strip()  # noqa: E731
+    hersteller, modell = dmi("sys_vendor"), dmi("product_name")
+    if hersteller and modell.lower().startswith(hersteller.lower()):
+        modell = modell[len(hersteller):].strip()
+    if modell.lower() in ("", "to be filled by o.e.m.", "system product name", "default string"):
+        modell = dmi("board_name")
+    gpu = []
+    code, text = befehl(["lspci", "-mm"])
+    if code == 0:
+        for z in text.splitlines():
+            t = re.findall(r'"([^"]*)"', z)
+            if len(t) >= 3 and re.search(r"VGA|3D|Display", t[0]):
+                gpu.append(re.sub(r"\s*\(rev.*", "", t[1].replace(" Corporation", "") + " " + t[2]).strip())
+    laufzeit = 0
+    try:
+        laufzeit = int(float(lies(w("/proc/uptime"), "0").split()[0]))
+    except (ValueError, IndexError):
+        pass
+    akku = None
+    netz = w("/sys/class/power_supply")
+    for n in sorted(os.listdir(netz)) if os.path.isdir(netz) else []:
+        b = os.path.join(netz, n)
+        if lies(os.path.join(b, "type")).strip() != "Battery":
+            continue
+        voll = lies(os.path.join(b, "energy_full")) or lies(os.path.join(b, "charge_full"))
+        neu = lies(os.path.join(b, "energy_full_design")) or lies(os.path.join(b, "charge_full_design"))
+        try:
+            gesund = round(100 * int(voll) / int(neu)) if int(neu) > 0 else None
+        except ValueError:
+            gesund = None
+        zyklen = lies(os.path.join(b, "cycle_count")).strip()
+        akku = {"gesundheit": gesund, "zyklen": int(zyklen) if zyklen.isdigit() and int(zyklen) > 0 else None}
+        break
+    platte = {}
+    try:
+        g = shutil.disk_usage(WURZEL or "/")
+        platte = {"groesse": g.total, "frei": g.free}
+    except OSError:
+        pass
+    stand = lies(os.path.join(HEIM, ".local", "state", "orchard", "stand")).strip()[:7]
+    return {
+        "rechner": lies(w("/etc/hostname")).strip() or os.uname().nodename,
+        "hersteller": hersteller, "modell": modell, "cpu": cpu, "kerne": kerne, "ram": ram, "gpu": gpu,
+        "kernel": os.uname().release, "system": system, "laufzeit": laufzeit, "akku": akku, "platte": platte,
+        "orchard": stand,
+    }
+
+
+def rechnername(name):
+    # RFC 1123: Buchstaben, Ziffern, Bindestrich, nicht am Rand, höchstens 63 Zeichen.
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", name or ""):
+        return {"ok": False, "fehler": "name"}
+    code, _ = befehl(["hostnamectl", "set-hostname", name], zeit=120)
+    return {"ok": code == 0}
+
+
+# ── Speicher ──
+def groesse(pfad, frist):
+    """Belegte Bytes unter pfad, ohne Verknüpfungen zu folgen; bricht nach der Frist ab."""
+    summe = 0
+    stapel = [pfad]
+    while stapel:
+        if time.monotonic() > frist:
+            return summe, False
+        p = stapel.pop()
+        try:
+            with os.scandir(p) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stapel.append(e.path)
+                        elif e.is_file(follow_symlinks=False):
+                            summe += e.stat(follow_symlinks=False).st_blocks * 512
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return summe, True
+
+
+TEILE = [
+    ("paketcache", w("/var/cache/pacman/pkg")),
+    ("papierkorb", os.path.join(DATEN, "Trash")),
+    ("vorschaubilder", os.path.join(CACHE, "thumbnails")),
+    ("cache", CACHE),
+    ("downloads", os.path.join(HEIM, "Downloads")),
+]
+
+
+def speicher():
+    platten = []
+    gesehen = set()
+    for ort in (WURZEL or "/", HEIM):
+        try:
+            dev = os.stat(ort).st_dev
+            if dev in gesehen:
+                continue
+            gesehen.add(dev)
+            g = shutil.disk_usage(ort)
+            platten.append({"ort": "/" if ort == (WURZEL or "/") else "~", "groesse": g.total, "belegt": g.total - g.free, "frei": g.free})
+        except OSError:
+            pass
+    frist = time.monotonic() + 6
+    teile = []
+    for kennung, pfad in TEILE:
+        if not os.path.isdir(pfad):
+            continue
+        b, ganz = groesse(pfad, frist)
+        teile.append({"id": kennung, "groesse": b, "ganz": ganz})
+    code, text = befehl(["pacman", "-Qdtq"])
+    verwaist = [z for z in text.split() if z] if code == 0 else []
+    return {"platten": platten, "teile": teile, "verwaist": verwaist}
+
+
+def leere(was):
+    """Löscht nur Dinge des Nutzers. Der Papierkorb bleibt als Ordner bestehen."""
+    if was == "papierkorb":
+        ziele = [os.path.join(DATEN, "Trash", t) for t in ("files", "info", "expunged")]
+    elif was == "vorschaubilder":
+        ziele = [os.path.join(CACHE, "thumbnails")]
+    elif was == "zuletzt":
+        ziele = [os.path.join(DATEN, "recently-used.xbel")]
+    elif was == "gespraeche":
+        ordner = os.path.join(DATEN, "orchard", "gespraeche")
+        ziele = [os.path.join(ordner, n) for n in (os.listdir(ordner) if os.path.isdir(ordner) else []) if re.fullmatch(r"[0-9a-f]{16}\.json", n)]
+    else:
+        return {"ok": False, "fehler": "art"}
+    for z in ziele:
+        if os.path.islink(z) or os.path.isfile(z):
+            os.remove(z)
+        elif os.path.isdir(z):
+            shutil.rmtree(z, ignore_errors=True)
+    if was == "papierkorb":
+        for t in ("files", "info"):
+            os.makedirs(os.path.join(DATEN, "Trash", t), exist_ok=True)
+    return {"ok": True}
+
+
+# ── Standard-Apps ──
+ARTEN = [
+    ("browser", ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"]),
+    ("mail", ["x-scheme-handler/mailto"]),
+    ("dateien", ["inode/directory"]),
+    ("text", ["text/plain"]),
+    ("bilder", ["image/png", "image/jpeg", "image/webp", "image/gif"]),
+    ("pdf", ["application/pdf"]),
+    ("musik", ["audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav"]),
+    ("video", ["video/mp4", "video/x-matroska", "video/webm"]),
+]
+
+
+def anwendungsordner():
+    dirs = [os.path.join(DATEN, "applications")]
+    for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"):
+        if d:
+            dirs.append(os.path.join(d, "applications"))
+    return dirs
+
+
+def programme():
+    """Alle .desktop-Einträge: id → {name, typen}; der erste Fund gewinnt (Nutzer vor System)."""
+    funde = {}
+    for d in anwendungsordner():
+        if not os.path.isdir(d):
+            continue
+        for wurzel, _, dateien in os.walk(d):
+            for n in sorted(dateien):
+                if not n.endswith(".desktop"):
+                    continue
+                kennung = os.path.relpath(os.path.join(wurzel, n), d).replace(os.sep, "-")
+                if kennung in funde:
+                    continue
+                eintrag, im = {}, False
+                for z in lies(os.path.join(wurzel, n)).splitlines():
+                    z = z.strip()
+                    if z.startswith("["):
+                        im = z == "[Desktop Entry]"
+                    elif im and "=" in z:
+                        k, v = z.split("=", 1)
+                        eintrag.setdefault(k.strip(), v.strip())
+                funde[kennung] = None if eintrag.get("Hidden") == "true" or eintrag.get("Type", "Application") != "Application" else {
+                    "name": eintrag.get("Name", kennung[:-8]),
+                    "typen": [t for t in eintrag.get("MimeType", "").split(";") if t],
+                }
+    return {k: v for k, v in funde.items() if v}
+
+
+MIMEAPPS = os.path.join(KONF, "mimeapps.list")
+
+
+def lies_mimeapps():
+    """Gibt (zeilen, standards) zurück; standards aus [Default Applications]."""
+    zeilen = lies(MIMEAPPS).splitlines()
+    standards, im = {}, False
+    for z in zeilen:
+        t = z.strip()
+        if t.startswith("["):
+            im = t == "[Default Applications]"
+        elif im and "=" in t and not t.startswith("#"):
+            k, v = t.split("=", 1)
+            erste = [x for x in v.split(";") if x.strip()]
+            if erste:
+                standards[k.strip()] = erste[0].strip()
+    return zeilen, standards
+
+
+def standard():
+    progs = programme()
+    _, std = lies_mimeapps()
+    ergebnis = []
+    for art, typen in ARTEN:
+        wahl = sorted(((k, p["name"]) for k, p in progs.items() if any(t in p["typen"] for t in typen)), key=lambda x: x[1].lower())
+        jetzt = std.get(typen[0], "")
+        if not jetzt:
+            code, text = befehl(["xdg-mime", "query", "default", typen[0]], zeit=4)
+            jetzt = text.strip() if code == 0 else ""
+        ergebnis.append({"art": art, "jetzt": jetzt, "wahl": [{"id": k, "name": n} for k, n in wahl]})
+    return ergebnis
+
+
+def standard_setze(art, kennung):
+    typen = dict(ARTEN).get(art)
+    if not typen or not re.fullmatch(r"[A-Za-z0-9._+-]+\.desktop", kennung or "") or kennung not in programme():
+        return {"ok": False}
+    zeilen, _ = lies_mimeapps()
+    neu, im, gesetzt, abschnitt = [], False, set(), False
+    for z in zeilen:
+        t = z.strip()
+        if t.startswith("["):
+            if im:  # Abschnitt endet: fehlende Typen anhängen
+                neu.extend(f"{x}={kennung};" for x in typen if x not in gesetzt)
+                gesetzt.update(typen)
+            im = t == "[Default Applications]"
+            abschnitt = abschnitt or im
+        elif im and "=" in t and t.split("=", 1)[0].strip() in typen:
+            k = t.split("=", 1)[0].strip()
+            if k in gesetzt:
+                continue
+            gesetzt.add(k)
+            z = f"{k}={kennung};"
+        neu.append(z)
+    if im:
+        neu.extend(f"{x}={kennung};" for x in typen if x not in gesetzt)
+    elif not abschnitt:
+        if neu and neu[-1].strip():
+            neu.append("")
+        neu.append("[Default Applications]")
+        neu.extend(f"{x}={kennung};" for x in typen)
+    os.makedirs(KONF, exist_ok=True)
+    tmp = MIMEAPPS + ".neu"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(neu) + "\n")
+    os.replace(tmp, MIMEAPPS)
+    return {"ok": True}
+
+
+# ── Tastatur ──
+def tastaturen():
+    belegungen, varianten, teil = [], [], ""
+    for z in lies(w("/usr/share/X11/xkb/rules/base.lst")).splitlines():
+        if z.startswith("!"):
+            teil = z[1:].strip()
+            continue
+        m = re.match(r"\s+(\S+)\s+(.*)", z)
+        if not m:
+            continue
+        if teil == "layout":
+            belegungen.append({"id": m.group(1), "name": m.group(2).strip()})
+        elif teil == "variant":
+            v = re.match(r"(\S+):\s*(.*)", m.group(2))
+            if v:
+                varianten.append({"id": m.group(1), "belegung": v.group(1), "name": v.group(2).strip()})
+    return {"belegungen": belegungen, "varianten": varianten}
+
+
+# ── Datum und Zeit ──
+def zeit():
+    code, text = befehl(["timedatectl", "show", "-p", "Timezone", "-p", "NTP", "-p", "NTPSynchronized", "-p", "CanNTP"])
+    werte = dict(z.split("=", 1) for z in text.splitlines() if "=" in z) if code == 0 else {}
+    zone = werte.get("Timezone", "")
+    if not zone:
+        try:
+            zone = os.readlink(w("/etc/localtime")).split("zoneinfo/", 1)[1]
+        except (OSError, IndexError):
+            zone = ""
+    code, text = befehl(["timedatectl", "list-timezones", "--no-pager"])
+    zonen = [z for z in text.split() if z] if code == 0 else []
+    return {"zone": zone, "ntp": werte.get("NTP") == "yes", "synchron": werte.get("NTPSynchronized") == "yes",
+            "ntpMoeglich": werte.get("CanNTP", "yes") == "yes", "zonen": zonen, "timedatectl": bool(werte)}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "hilfe"):
+        print(__doc__.strip())
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "info":
+        aus(info())
+    elif cmd == "speicher":
+        aus(speicher())
+    elif cmd == "leere" and len(rest) == 1:
+        aus(leere(rest[0]))
+    elif cmd == "standard":
+        aus(standard())
+    elif cmd == "standard-setze" and len(rest) == 2:
+        aus(standard_setze(rest[0], rest[1]))
+    elif cmd == "tastaturen":
+        aus(tastaturen())
+    elif cmd == "zeit":
+        aus(zeit())
+    elif cmd == "rechnername" and len(rest) == 1:
+        aus(rechnername(rest[0]))
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

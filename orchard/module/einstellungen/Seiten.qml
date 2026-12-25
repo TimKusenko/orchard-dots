@@ -9,18 +9,22 @@ import "finden.js" as Finden
 // art: schalter, regler (von, bis, schritt, einheit), wahl (werte: [[wert, de, en], …]), text, schrift (fest: nur feste Breite, leer: darf leer sein), farbe, tasten, bilder, karten, widgets, befehl (befehl: im Terminal, knopf: [de, en]), info
 Singleton {
     // mehr: steht zugeklappt unter „Mehr"; wenn: ["name", wert, …]: nur bei diesen Werten zeigen; gruppe: Zwischenüberschrift; bau: eigene Datei; reihe: Auswahl mit Reihenfolge
-    readonly property var bereiche: ({ optik: ["Optik", "Look"], flaechen: ["Oberfläche", "Desktop"], apps: ["Programme", "Apps"], system: ["System", "System"] })
+    readonly property var bereiche: ({ verbindungen: ["Verbindungen", "Connections"], optik: ["Optik", "Look"], flaechen: ["Oberfläche", "Desktop"], apps: ["Programme", "Apps"], system: ["System", "System"] })
     readonly property var _zuordnung: ({
+            wlan: ["verbindungen", "#2f8fef"], bluetooth: ["verbindungen", "#3b6ef0"],
             aussehen: ["optik", "#b05ce0"], schrift: ["optik", "#7c6cf0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"], symbole: ["optik", "#2f9e8f"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
             assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], musik: ["apps", "#f2545b"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"],
-            aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], anmeldung: ["system", "#f0803c"], tasten: ["system", "#6b7280"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
+            aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], bildschirm: ["system", "#3f7fe0"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], anmeldung: ["system", "#f0803c"], tasten: ["system", "#6b7280"], maus: ["system", "#7a8594"],
+            datumzeit: ["system", "#ef5b4c"], benutzer: ["system", "#8b5cf6"], standardapps: ["system", "#14a3a3"], speicher: ["system", "#8a94a6"], datenschutz: ["system", "#3b82f6"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
         })
     readonly property var liste: Object.keys(_zuordnung).map(id => {
         const s = _alle.find(x => x.id === id);
         return s ? Object.assign({ bereich: _zuordnung[id][0], farbe: _zuordnung[id][1] }, s) : null;
     }).filter(s => s !== null)
     readonly property var _alle: [
+        { id: "wlan", symbol: "wifi", de: "WLAN", en: "Wi-Fi", gruppe: "", punkte: [{ art: "bau", datei: "Wlan", de: "WLAN und Netzwerk", en: "Wi-Fi and network" }] },
+        { id: "bluetooth", symbol: "bluetooth", de: "Bluetooth", en: "Bluetooth", gruppe: "", punkte: [{ art: "bau", datei: "Bluetooth", de: "Bluetooth-Geräte", en: "Bluetooth devices" }] },
         { id: "aussehen", symbol: "palette", de: "Aussehen", en: "Appearance", gruppe: "optik", punkte: [
             { w: "optik.modus", art: "wahl", de: "Modus", en: "Mode", hde: "Automatisch: hell zwischen Sonnenauf- und -untergang am Wetter-Ort, ohne Wetter von 7 bis 19 Uhr.", hen: "Automatic: light between sunrise and sunset at the weather location, without weather from 7 am to 7 pm.", werte: [["dunkel", "Dunkel", "Dark"], ["hell", "Hell", "Light"], ["automatisch", "Automatisch", "Automatic"]] },
             { w: "optik.akzent", art: "wahl", de: "Akzentfarbe", en: "Accent colour", werte: [["auto", "Aus dem Bild", "From the wallpaper"], ["fest", "Fest", "Fixed"]] },
@@ -69,18 +73,32 @@ Singleton {
             { art: "bau", datei: "SymbolThema", de: "Symbol-Thema für Programme", en: "Icon theme for apps", hde: "Gilt für Dock, Programmliste und fremde Programme. Orchard-Programme behalten ihre eigenen Symbole.", hen: "Used by the dock, the app list and other apps. Orchard apps keep their own icons." },
             { art: "gruppe", de: "Kleine Symbole der Oberfläche", en: "Small icons of the desktop" },
             { w: "optik.symbolStil", art: "wahl", de: "Füllung", en: "Fill", hde: "Gefüllt heißt sonst: eingeschaltet oder wichtig.", hen: "Otherwise filled means: switched on or important.", werte: [["umriss", "Umriss, Aktives gefüllt", "Outline, active filled"], ["gefuellt", "Alle gefüllt", "All filled"], ["linie", "Nur Umriss", "Outline only"]] },
-            { w: "optik.symbolStaerke", art: "wahl", de: "Strichstärke", en: "Line weight", werte: [["duenn", "Dünn", "Thin"], ["normal", "Normal", "Regular"], ["kraeftig", "Kräftig", "Bold"]] }] },
+            { w: "optik.symbolStaerke", art: "wahl", de: "Strichstärke", en: "Line weight", werte: [["duenn", "Dünn", "Thin"], ["normal", "Normal", "Regular"], ["kraeftig", "Kräftig", "Bold"]] },
+            { w: "einstellungen.symbolStil", art: "wahl", de: "Symbole der Einstellungen", en: "Settings icons", hde: "Farbig: jede Seite mit eigener Farbe. Einfarbig: alle in der Akzentfarbe.", hen: "Colourful: each page its own colour. Single colour: all in the accent colour.", werte: [["farbig", "Farbig", "Colourful"], ["einfarbig", "Einfarbig", "Single colour"]] }] },
         { id: "bild", symbol: "wallpaper", de: "Hintergrundbild", en: "Wallpaper", gruppe: "bild", punkte: [
             { art: "bilder", de: "Bild wählen", en: "Choose image" },
             { w: "bild.ansicht", art: "wahl", de: "Auswahl zeigen als", en: "Show picker as", werte: [["streifen", "Streifen", "Strip"], ["raster", "Raster", "Grid"]] },
             { w: "bild.ordner", art: "text", de: "Ordner", en: "Folder" },
             { w: "bild.uebergang", art: "wahl", de: "Übergang", en: "Transition", werte: [["zufall", "Zufall", "Random"], ["keiner", "Keiner", "None"], ["ueberblenden", "Überblenden", "Fade"], ["teilen", "Teilen", "Split"], ["kreis", "Kreis", "Circle"], ["wischen", "Wischen", "Wipe"], ["farbe", "Farbe", "Paint"], ["welle", "Welle", "Wave"], ["streifen", "Streifen", "Blinds"], ["uhr", "Uhr", "Clock"], ["waben", "Waben", "Hexagons"], ["tinte", "Tinte", "Ink"]] },
             { w: "bild.dauer", mehr: true, art: "regler", de: "Dauer", en: "Duration", von: 200, bis: 3000, schritt: 100, einheit: "ms" }] },
-        { id: "fenster", symbol: "select_window", de: "Fenster und Bildschirm", en: "Windows and display", gruppe: "fenster", punkte: [
-            { w: "fenster.skalierung", art: "wahl", de: "Größe der Anzeige", en: "Display scale", werte: [["auto", "Automatisch", "Automatic"], ["1", "100 %", "100 %"], ["1.25", "125 %", "125 %"], ["1.5", "150 %", "150 %"], ["2", "200 %", "200 %"]] },
+        { id: "fenster", symbol: "select_window", de: "Fenster", en: "Windows", gruppe: "fenster", punkte: [
             { w: "fenster.abstand", art: "regler", de: "Abstand zwischen Fenstern", en: "Gap between windows", von: 0, bis: 30, schritt: 1, einheit: "px" },
-            { w: "fenster.schatten", art: "schalter", de: "Schatten", en: "Shadows" },
-            { w: "fenster.natuerlichScrollen", mehr: true, art: "schalter", de: "Touchpad: Inhalt folgt den Fingern", en: "Touchpad: content follows your fingers" }] },
+            { w: "fenster.schatten", art: "schalter", de: "Schatten", en: "Shadows" }] },
+        { id: "bildschirm", symbol: "desktop_windows", de: "Bildschirm", en: "Display", gruppe: "fenster", punkte: [
+            { art: "bau", datei: "Bildschirm", de: "Auflösung, Helligkeit und Nachtlicht", en: "Resolution, brightness and night light" },
+            { w: "fenster.skalierung", art: "wahl", de: "Größe der Anzeige", en: "Display scale", hde: "Größer heißt: alles wirkt größer, es passt weniger auf den Bildschirm.", hen: "Larger means: everything looks bigger, less fits on the screen.", werte: [["auto", "Automatisch", "Automatic"], ["1", "100 %", "100 %"], ["1.25", "125 %", "125 %"], ["1.5", "150 %", "150 %"], ["2", "200 %", "200 %"]] },
+            { w: "energie.nachtWaerme", art: "regler", de: "Farbe des Nachtlichts", en: "Night light colour", hde: "Weniger Kelvin heißt wärmer.", hen: "Fewer kelvin means warmer.", von: 2500, bis: 6000, schritt: 100, einheit: "K" }] },
+        { id: "maus", symbol: "mouse", de: "Maus und Touchpad", en: "Mouse and touchpad", gruppe: "eingabe", punkte: [
+            { art: "gruppe", de: "Maus", en: "Mouse" },
+            { w: "maus.tempo", art: "regler", de: "Zeigertempo", en: "Pointer speed", hde: "0 = wie das Gerät es meldet.", hen: "0 = as reported by the device.", von: -100, bis: 100, schritt: 10, einheit: "" },
+            { w: "maus.beschleunigung", art: "schalter", de: "Zeiger beschleunigen", en: "Pointer acceleration", hde: "An: schnelle Bewegungen tragen weiter. Aus: gleichmäßig, gut für Spiele und Grafik.", hen: "On: fast movements travel further. Off: linear, good for games and graphics." },
+            { w: "maus.natuerlichScrollen", art: "schalter", de: "Mausrad: Inhalt folgt dem Rad", en: "Mouse wheel: content follows the wheel" },
+            { w: "maus.linkshaender", mehr: true, art: "schalter", de: "Für Linkshänder", en: "Left-handed", hde: "Tauscht linke und rechte Taste.", hen: "Swaps the left and right button." },
+            { art: "gruppe", de: "Touchpad", en: "Touchpad" },
+            { w: "touchpad.tippen", art: "schalter", de: "Tippen zum Klicken", en: "Tap to click" },
+            { w: "fenster.natuerlichScrollen", art: "schalter", de: "Inhalt folgt den Fingern", en: "Content follows your fingers" },
+            { w: "touchpad.tippSperre", art: "schalter", de: "Beim Schreiben aus", en: "Off while typing", hde: "Verhindert, dass der Handballen den Zeiger verschiebt.", hen: "Keeps your palm from moving the pointer." },
+            { w: "touchpad.scrollTempo", mehr: true, art: "regler", de: "Tempo beim Rollen", en: "Scroll speed", von: 20, bis: 300, schritt: 10, einheit: "%" }] },
         { id: "leiste", symbol: "toolbar", de: "Leiste", en: "Bar", gruppe: "leiste", punkte: [
             { w: "leiste.an", art: "schalter", de: "Anzeigen", en: "Show" },
             { art: "bau", datei: "LeisteBauen", de: "Baukasten: Bausteine und Vorlagen", en: "Builder: items and presets" },
@@ -170,7 +188,9 @@ Singleton {
             { w: "notizen.ordner", art: "text", de: "Notizordner", en: "Notes folder" },
             { w: "fotos.ordner", art: "text", de: "Bilderordner für Fotos", en: "Pictures folder for Photos" },
             { w: "rechner.grad", art: "schalter", de: "Rechner in Grad", en: "Calculator in degrees" }] },
-        { id: "klang", symbol: "volume_up", de: "Klänge", en: "Sounds", gruppe: "klang", punkte: [
+        { id: "klang", symbol: "volume_up", de: "Ton", en: "Sound", gruppe: "klang", punkte: [
+            { art: "bau", datei: "TonGeraete", de: "Ausgabe, Eingabe und Programme", en: "Output, input and apps" },
+            { art: "gruppe", de: "Klänge der Oberfläche", en: "Interface sounds" },
             { w: "klang.an", art: "schalter", de: "Klänge", en: "Sounds" },
             { w: "klang.art", art: "wahl", de: "Klangfarbe", en: "Sound style", werte: [["holz", "Holz", "Wood"], ["glas", "Glas", "Glass"], ["weich", "Weich", "Soft"]] },
             { w: "klang.lautstaerke", art: "regler", de: "Lautstärke", en: "Volume", von: 5, bis: 100, schritt: 5, einheit: "%" },
@@ -211,8 +231,7 @@ Singleton {
             { w: "sperre.wetter", art: "schalter", de: "Wetter auf der Sperre", en: "Weather on the lock screen" },
             { w: "energie.bildschirmAusMinuten", art: "regler", de: "Bildschirm aus nach", en: "Screen off after", von: 0, bis: 60, schritt: 1, einheit: "min" },
             { w: "energie.schlafMinuten", art: "regler", de: "Schlafen nach", en: "Sleep after", von: 0, bis: 120, schritt: 5, einheit: "min" },
-            { w: "energie.schlafNurAkku", art: "schalter", de: "Nur im Akkubetrieb schlafen", en: "Sleep on battery only" },
-            { w: "energie.nachtWaerme", mehr: true, art: "regler", de: "Farbe des Nachtlichts", en: "Night light colour", von: 2500, bis: 6000, schritt: 100, einheit: "K" }] },
+            { w: "energie.schlafNurAkku", art: "schalter", de: "Nur im Akkubetrieb schlafen", en: "Sleep on battery only" }] },
         { id: "anmeldung", symbol: "login", de: "Anmeldung", en: "Login screen", gruppe: "sperre", punkte: [
             { art: "bau", datei: "AnmeldungVorschau", de: "Vorschau", en: "Preview" },
             { art: "gruppe", de: "Hintergrund", en: "Background" },
@@ -293,13 +312,32 @@ Singleton {
             { w: "aktualisierung.stunden", art: "wahl", de: "Nachsehen", en: "Check", hde: "Nie im Akkubetrieb unter 30 % und nicht über getaktete Verbindungen wie einen Handy-Hotspot. Installiert wird nur, wenn du es startest.", hen: "Never on battery below 30% and not over metered connections such as a phone hotspot. Nothing is installed unless you start it.", werte: [[0, "Nur von Hand", "Only by hand"], [6, "Alle 6 Stunden", "Every 6 hours"], [12, "Alle 12 Stunden", "Every 12 hours"], [24, "Täglich", "Daily"], [168, "Wöchentlich", "Weekly"]] },
             { w: "aktualisierung.melden", art: "schalter", de: "Bei wichtigen Updates Bescheid sagen", en: "Notify about important updates", hde: "Sicherheitsupdates und neue Orchard-Versionen, jedes nur einmal.", hen: "Security updates and new Orchard versions, each only once." },
             { w: "aktualisierung.nachrichten", art: "schalter", de: "Arch-Nachrichten zeigen", en: "Show Arch news", hde: "Manche Updates brauchen vorher einen Handgriff. Wird nur geladen, wenn Updates da sind.", hen: "Some updates need a manual step first. Only fetched when updates are available." }] },
-        { id: "tasten", symbol: "keyboard", de: "Tasten", en: "Keyboard shortcuts", gruppe: "", punkte: [{ art: "tasten", de: "Tasten", en: "Keyboard shortcuts" }] },
+        { id: "tasten", symbol: "keyboard", de: "Tastatur", en: "Keyboard", gruppe: "eingabe", punkte: [
+            { art: "gruppe", de: "Belegung", en: "Layout" },
+            { art: "bau", datei: "TastaturBelegung", de: "Tastaturbelegung", en: "Keyboard layout" },
+            { art: "gruppe", de: "Gedrückt halten", en: "Holding a key" },
+            { w: "tastatur.verzoegerung", art: "regler", de: "Wiederholen nach", en: "Repeat after", von: 150, bis: 1000, schritt: 10, einheit: "ms" },
+            { w: "tastatur.rate", art: "regler", de: "Wiederholungen je Sekunde", en: "Repeats per second", von: 10, bis: 80, schritt: 1, einheit: "" },
+            { art: "gruppe", de: "Tastenkürzel", en: "Keyboard shortcuts" },
+            { art: "tasten", de: "Tastenkürzel", en: "Keyboard shortcuts" }] },
+        { id: "datumzeit", symbol: "schedule", de: "Datum und Zeit", en: "Date and time", gruppe: "", punkte: [{ art: "bau", datei: "DatumZeit", de: "Datum, Zeit und Zeitzone", en: "Date, time and time zone" }] },
+        { id: "benutzer", symbol: "person", de: "Benutzer", en: "User", gruppe: "", punkte: [{ art: "bau", datei: "Benutzer", de: "Profilbild, Name und Passwort", en: "Profile picture, name and password" }] },
+        { id: "standardapps", symbol: "app_registration", de: "Standard-Apps", en: "Default apps", gruppe: "", punkte: [{ art: "bau", datei: "StandardApps", de: "Womit Links und Dateien öffnen", en: "What opens links and files" }] },
+        { id: "speicher", symbol: "hard_drive", de: "Speicher", en: "Storage", gruppe: "", punkte: [{ art: "bau", datei: "Speicher", de: "Belegung und Aufräumen", en: "Usage and clean-up" }] },
+        { id: "datenschutz", symbol: "shield", de: "Datenschutz", en: "Privacy", gruppe: "", punkte: [
+            { art: "gruppe", de: "Was ins Netz geht", en: "What goes online" },
+            { art: "bau", datei: "Netzdienste", de: "Dienste im Netz", en: "Online services" },
+            { art: "gruppe", de: "Verlauf auf diesem Gerät", en: "History on this device" },
+            { art: "bau", datei: "Verlauf", de: "Verlauf löschen", en: "Clear history" }] },
         { id: "system", symbol: "build", de: "System", en: "System", gruppe: "", punkte: [
             { art: "befehl", befehl: ["orchard-programme"], knopf: ["Auswählen", "Choose"], de: "Programme installieren", en: "Install apps", hde: "Browser, Chat, Büro, Medien und mehr zum Ankreuzen.", hen: "Browsers, chat, office, media and more to tick." },
             { art: "befehl", befehl: ["orchard-pruefen"], knopf: ["Prüfen", "Check"], de: "Orchard prüfen", en: "Check Orchard", hde: "Zeigt, ob alles da ist und läuft.", hen: "Shows whether everything is in place and running." },
             { art: "befehl", befehl: ["orchard-startmenue", "zeige"], knopf: ["Ansehen", "Show"], de: "Start-Auswahl des Computers", en: "Boot menu of the computer", hde: "Zeigt zuerst nur, was es gibt. Einrichten: orchard-startmenue einrichten", hen: "Only shows what there is. To set it up: orchard-startmenue setup" },
             { art: "befehl", befehl: ["orchard-cyber"], knopf: ["Öffnen", "Open"], de: "Cyber-Umgebung", en: "Security lab", hde: "Werkzeuge zum Lernen und für erlaubte Tests, in einem eigenen Container. Nur für eigene Systeme oder mit Erlaubnis.", hen: "Tools for learning and permitted tests, in a separate container. Only for your own systems or with permission." }] },
-        { id: "ueber", symbol: "info", de: "Über Orchard", en: "About Orchard", gruppe: "", punkte: [{ art: "info", de: "Über Orchard", en: "About Orchard" }] }
+        { id: "ueber", symbol: "info", de: "Über diesen Rechner", en: "About this computer", gruppe: "", punkte: [
+            { art: "bau", datei: "UeberRechner", de: "Rechner, Ausstattung und System", en: "Computer, hardware and system" },
+            { art: "gruppe", de: "Über Orchard", en: "About Orchard" },
+            { art: "info", de: "Über Orchard", en: "About Orchard" }] }
     ]
 
     // Treffer nach Seite gebündelt, beste zuerst (siehe finden.js).
