@@ -90,7 +90,7 @@ def appstream():
     try:
         with open(ablage, encoding="utf-8") as f:
             alt = json.load(f)
-        if alt.get("stempel") == stempel and alt.get("sprache") == DE:
+        if alt.get("stempel") == stempel and alt.get("sprache") == DE and alt.get("stand") == 2:
             return alt["pakete"]
     except (OSError, ValueError, KeyError):
         pass
@@ -115,15 +115,37 @@ def appstream():
                                         beste = (x.text or "").strip()
                                 return beste
                             symbol = next((i.text for i in el.findall("icon") if i.get("type") == "stock" and i.text), "")
+                            # Längere Beschreibung (Absätze und Aufzählungen) und ein Bildschirmfoto für die Detailseite
+                            lang = ""
+                            for b in el.findall("description"):
+                                lb = b.get("{http://www.w3.org/XML/1998/namespace}lang")
+                                if lb in (None, sprache):
+                                    teile = []
+                                    for x in b.iter():
+                                        if x.tag in ("p", "li") and (x.get("{http://www.w3.org/XML/1998/namespace}lang") in (None, sprache)):
+                                            t = " ".join("".join(x.itertext()).split())
+                                            if t:
+                                                teile.append(("• " if x.tag == "li" else "") + t)
+                                    if teile and (lb == sprache or not lang):
+                                        lang = "\n".join(teile)
+                            bild = ""
+                            for sc in el.iter("screenshot"):
+                                bilder = [i for i in sc.findall("image") if (i.text or "").startswith("https://")]
+                                vorschau = [i for i in bilder if i.get("type") == "thumbnail" and 500 <= int(i.get("width") or 0) <= 1000]
+                                wahl_bild = (vorschau or bilder or [None])[0]
+                                if wahl_bild is not None:
+                                    bild = wahl_bild.text.strip()
+                                    if sc.get("type") == "default":
+                                        break
                             kennung = (el.findtext("launchable") or el.findtext("id") or "").removesuffix(".desktop")
-                            l.setdefault(paket, {"name": wahl("name")[:80], "text": wahl("summary")[:200], "icon": symbol[:120], "id": kennung[:120]})
+                            l.setdefault(paket, {"name": wahl("name")[:80], "text": wahl("summary")[:200], "icon": symbol[:120], "id": kennung[:120], "lang": lang[:900], "bild": bild[:400]})
                     el.clear()
         except (OSError, ET.ParseError, EOFError):
             continue
     try:
         os.makedirs(puffer(), mode=0o700, exist_ok=True)
         with open(ablage + ".neu", "w", encoding="utf-8") as f:
-            json.dump({"stempel": stempel, "sprache": DE, "pakete": l}, f, ensure_ascii=False)
+            json.dump({"stempel": stempel, "sprache": DE, "stand": 2, "pakete": l}, f, ensure_ascii=False)
         os.replace(ablage + ".neu", ablage)
     except OSError:
         pass
@@ -329,7 +351,7 @@ def details(a):
         code, aus = lauf(["pacman", "-Qi", "--", paket])
     f = felder(aus)
     a = appstream().get(paket) or {}
-    sag(paket=paket, quelle=quelle, name=a.get("name") or f.get("Name", paket), text=a.get("text") or f.get("Description", ""), version=f.get("Version", ""), groesse=groesse_text(f.get("Installed Size", "")), laden=groesse_text(f.get("Download Size", "")), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), abzeichen=QUELLNAME[quelle], da=da, gibt=code == 0, schutz=geschuetzt(paket), ohneListe=zeilen("pacman.txt") is None)
+    sag(paket=paket, quelle=quelle, name=a.get("name") or f.get("Name", paket), text=a.get("text") or f.get("Description", ""), lang=a.get("lang", ""), bild=a.get("bild", ""), version=f.get("Version", ""), groesse=groesse_text(f.get("Installed Size", "")), laden=groesse_text(f.get("Download Size", "")), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), abzeichen=QUELLNAME[quelle], da=da, gibt=code == 0, schutz=geschuetzt(paket), ohneListe=zeilen("pacman.txt") is None)
 
 
 def installiert(_):

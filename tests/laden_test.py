@@ -240,6 +240,21 @@ class Laden(unittest.TestCase):
         self.assertFalse(t[1]["programm"])  # bashtop hat keinen AppStream-Eintrag
         self.assertTrue(os.path.isfile(os.path.join(self.tmp.name, "puffer", "orchard", "laden-appstream.json")))
 
+    def test_appstream_beschreibung_und_bild(self):
+        import gzip
+        o = os.path.join(self.tmp.name, "appstream")
+        os.makedirs(o)
+        with gzip.open(os.path.join(o, "extra.xml.gz"), "wt", encoding="utf-8") as f:
+            f.write('<components><component type="desktop-application"><id>htop.desktop</id><pkgname>htop</pkgname><name>Htop</name>'
+                    '<summary>Process viewer</summary><description><p>Shows   processes.</p><ul><li>Sort</li></ul></description>'
+                    '<description xml:lang="de"><p>Zeigt Prozesse.</p><ul><li>Sortieren</li></ul></description>'
+                    '<screenshots><screenshot type="default"><image type="source" width="1920">https://bild.example/gross.png</image>'
+                    '<image type="thumbnail" width="624">https://bild.example/klein.png</image></screenshot>'
+                    '<screenshot><image type="source">http://unsicher.example/x.png</image></screenshot></screenshots></component></components>')
+        code, z = self.json("details", "-", eingabe='{"quelle": "repo", "paket": "htop"}')
+        self.assertEqual(z[-1]["lang"], "Zeigt Prozesse.\n• Sortieren")
+        self.assertEqual(z[-1]["bild"], "https://bild.example/klein.png")
+
     def test_installiert_programme_haben_starter(self):
         o = os.path.join(self.tmp.name, "starter")
         os.makedirs(o)
