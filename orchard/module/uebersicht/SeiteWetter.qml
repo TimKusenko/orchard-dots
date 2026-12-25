@@ -1,7 +1,10 @@
 import QtQuick
+import QtQuick.Shapes
 import qs.dienste
 import qs.bausteine
 import qs.module.karten
+import "../karten/himmel.js" as Himmel
+import "../karten/wetterart.js" as WetterArt
 
 Item {
     id: wurzel
@@ -25,6 +28,68 @@ Item {
         const c = Wetter.fahrenheit ? (grad - 32) / 1.8 : grad;
         const t = Math.max(0, Math.min(1, (c + 5) / 30));
         return t < 0.5 ? _misch(kalt, mild, t * 2) : _misch(mild, Optik.akzent, t * 2 - 1);
+    }
+
+    // Kleine Kachel mit Symbol, Titel und Wert
+    component Kachel: Karte {
+        id: kachel
+        property string symbol
+        property real drehung: 0
+        property bool pfeil: false
+        property string titel
+        property string wert
+        property int nummer
+        width: (wurzel.linksB - 10) / 2
+        height: 76
+        Auftritt {
+            nummer: kachel.nummer
+        }
+        Symbol {
+            x: 12
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !kachel.pfeil
+            name: kachel.symbol
+            groesse: 22
+            color: Optik.akzent
+        }
+        // Windpfeil: eigene Form, damit er gedreht scharf bleibt
+        Shape {
+            visible: kachel.pfeil
+            x: 11
+            anchors.verticalCenter: parent.verticalCenter
+            width: 24
+            height: 24
+            rotation: kachel.drehung
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: Optik.akzent
+                strokeWidth: 2.2
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                fillColor: "transparent"
+                PathMultiline {
+                    paths: [[Qt.point(12, 21), Qt.point(12, 4)], [Qt.point(6, 10), Qt.point(12, 3.5), Qt.point(18, 10)]]
+                }
+            }
+        }
+        Schrift {
+            x: 43
+            y: parent.height / 2 - 19
+            width: parent.width - 48
+            text: kachel.titel
+            elide: Text.ElideRight
+            leise: true
+            groesse: Optik.klein
+        }
+        Schrift {
+            x: 43
+            y: parent.height / 2 - 2
+            width: parent.width - 48
+            text: kachel.wert
+            elide: Text.ElideRight
+            groesse: Optik.gross + 1
+            font.weight: Font.DemiBold
+        }
     }
 
     // Ort suchen, wo sonst das Jetzt steht
@@ -89,12 +154,21 @@ Item {
         anchors.fill: parent
         active: Wetter.da
         sourceComponent: Item {
-            // Jetzt
+            // Jetzt – auf dem lebendigen Himmel
             Karte {
                 id: jetzt
                 visible: !wurzel.sucht
                 width: wurzel.linksB
                 height: wurzel.jetztH
+                Auftritt {
+                    nummer: 0
+                }
+                WetterHimmel {
+                    id: himmel
+                    anchors.fill: parent
+                    daten: wurzel.d
+                    sonnePos: Qt.point(0.8, 0.4)
+                }
                 Item {
                     anchors.fill: parent
                     anchors.margins: 12
@@ -115,6 +189,7 @@ Item {
                         code: wurzel.d.code
                         tag: wurzel.d.tag
                         groesse: 92
+                        phase: himmel.laeuft ? himmel.zeit : -1
                     }
                     Schrift {
                         id: zahl
@@ -142,44 +217,56 @@ Item {
                     }
                 }
             }
-            // Einzelheiten
+            // Einzelheiten: vier Kacheln, darunter der Weg der Sonne
             Grid {
                 id: einzeln
                 visible: !wurzel.sucht
+                readonly property bool mitRichtung: typeof wurzel.d.richtung === "number"
+                readonly property int uv: Himmel.uvStufe(wurzel.d.uv)
                 y: wurzel.jetztH + 10
                 columns: 2
                 spacing: 10
-                Repeater {
-                    model: [["air", Sprache.t("Wind", "Wind"), wurzel.d.wind + " " + wurzel.d.windEinheit], ["humidity_percentage", Sprache.t("Feuchte", "Humidity"), wurzel.d.feuchte + " %"], ["umbrella", Sprache.t("Regen", "Rain"), wurzel.d.regen + " %"], ["wb_sunny", Sprache.t("UV-Index", "UV index"), String(Math.round(wurzel.d.uv))], ["wb_twilight", Sprache.t("Aufgang", "Sunrise"), wurzel.d.auf], ["bedtime", Sprache.t("Untergang", "Sunset"), wurzel.d.unter]]
-                    Karte {
-                        id: kachel
-                        required property var modelData
-                        width: (wurzel.linksB - 10) / 2
-                        height: (wurzel.height - einzeln.y - 20) / 3
-                        Symbol {
-                            x: 12
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: kachel.modelData[0]
-                            groesse: 22
-                            color: Optik.akzent
-                        }
-                        Schrift {
-                            x: 43
-                            y: parent.height / 2 - 19
-                            width: parent.width - 48
-                            text: kachel.modelData[1]
-                            leise: true
-                            groesse: Optik.klein
-                        }
-                        Schrift {
-                            x: 43
-                            y: parent.height / 2 - 2
-                            width: parent.width - 48
-                            text: kachel.modelData[2]
-                            groesse: Optik.gross + 1
-                            font.weight: Font.DemiBold
-                        }
-                    }
+                // Der Pfeil zeigt, wohin der Wind weht; die Angabe sagt, woher er kommt.
+                Kachel {
+                    nummer: 2
+                    symbol: "air"
+                    pfeil: einzeln.mitRichtung
+                    drehung: einzeln.mitRichtung ? wurzel.d.richtung + 180 : 0
+                    titel: Sprache.t("Wind", "Wind") + (einzeln.mitRichtung ? Sprache.t(" aus ", " from ") + Himmel.windAus(wurzel.d.richtung, Sprache.deutsch) : "")
+                    wert: wurzel.d.wind + " " + wurzel.d.windEinheit
+                }
+                Kachel {
+                    nummer: 3
+                    symbol: "humidity_percentage"
+                    titel: Sprache.t("Feuchte", "Humidity")
+                    wert: wurzel.d.feuchte + " %"
+                }
+                Kachel {
+                    nummer: 4
+                    symbol: "umbrella"
+                    titel: Sprache.t("Regen heute", "Rain today")
+                    wert: wurzel.d.regen + " %"
+                }
+                Kachel {
+                    nummer: 5
+                    symbol: "wb_sunny"
+                    titel: Sprache.t("UV-Index", "UV index")
+                    wert: Math.round(wurzel.d.uv) + " · " + [Sprache.t("niedrig", "low"), Sprache.t("mäßig", "moderate"), Sprache.t("hoch", "high"), Sprache.t("sehr hoch", "very high"), Sprache.t("extrem", "extreme")][einzeln.uv]
+                }
+            }
+            Karte {
+                id: sonnenKarte
+                visible: !wurzel.sucht
+                y: einzeln.y + 2 * 76 + 20
+                width: wurzel.linksB
+                height: wurzel.height - y
+                Auftritt {
+                    nummer: 6
+                }
+                SonnenBogen {
+                    anchors.fill: parent
+                    anchors.topMargin: 6
+                    daten: wurzel.d
                 }
             }
             // 24 Stunden
@@ -188,10 +275,35 @@ Item {
                 x: wurzel.linksB + 10
                 width: parent.width - x
                 height: wurzel.jetztH
+                readonly property var hinweis: Himmel.hinweis(wurzel.d.stunden, WetterArt.art)
+                Auftritt {
+                    nummer: 1
+                }
+                // Was in den nächsten Stunden kommt, in einem Satz
+                Row {
+                    x: 16
+                    y: 11
+                    spacing: 6
+                    visible: verlauf.hinweis !== null
+                    Symbol {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: verlauf.hinweis?.[2] ?? ""
+                        groesse: 16
+                        color: Optik.akzent
+                    }
+                    Schrift {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: verlauf.hinweis ? Sprache.t(verlauf.hinweis[0], verlauf.hinweis[1]) : ""
+                        groesse: Optik.klein
+                        font.weight: Font.DemiBold
+                    }
+                }
                 StundenKurve {
                     anchors.fill: parent
                     anchors.margins: 12
+                    anchors.topMargin: 34
                     stunden: wurzel.d.stunden
+                    regenFarbe: wurzel.kalt
                 }
             }
             // 7 Tage
@@ -203,6 +315,9 @@ Item {
                 y: wurzel.jetztH + 10
                 width: verlauf.width
                 height: parent.height - y
+                Auftritt {
+                    nummer: 3
+                }
                 Column {
                     anchors.centerIn: parent
                     width: parent.width - 32
@@ -225,6 +340,8 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 code: tag.modelData.code
                                 groesse: 26
+                                // Im vollen Stil bewegen sich auch die kleinen Symbole – im selben Bild wie der Himmel.
+                                phase: himmel.laeuft && himmel.stufe === "voll" ? himmel.zeit + tag.index * 0.7 : -1
                             }
                             Schrift {
                                 x: 126

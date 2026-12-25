@@ -4,10 +4,12 @@ import qs.bausteine
 import qs.module.karten
 
 // Temperatur der nächsten 24 Stunden; alle drei Stunden mit Zahl, Symbol und Regenchance.
+// Darunter je Stunde ein weicher Balken für die Regenwahrscheinlichkeit.
 Item {
     id: wurzel
 
     property var stunden: []
+    property color regenFarbe: Optik.akzent
     readonly property real tief: Math.min(...stunden.map(s => s.genau))
     readonly property real hoch: Math.max(...stunden.map(s => s.genau))
     readonly property int rand: 18
@@ -24,7 +26,7 @@ Item {
         id: bild
         width: parent.width
         height: wurzel.kurveOben + wurzel.kurveH + 10
-        readonly property var bei: [wurzel.stunden, Optik.akzent]
+        readonly property var bei: [wurzel.stunden, Optik.akzent, wurzel.regenFarbe]
         onBeiChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
@@ -33,6 +35,21 @@ Item {
             c.reset();
             if (s.length < 2)
                 return;
+            // Regenwahrscheinlichkeit: runde Balken vom unteren Rand, höchstens 28 px hoch
+            const schritt = (width - 2 * wurzel.rand) / (s.length - 1), b = Math.max(3, schritt * 0.5);
+            for (let i = 0; i < s.length; i++) {
+                const h = Math.round(Math.max(0, Math.min(100, s[i].regen)) / 100 * 28);
+                if (h < 2)
+                    continue;
+                const x = wurzel.ortX(i) - b / 2, y = height - h;
+                const rg = c.createLinearGradient(0, y, 0, height);
+                rg.addColorStop(0, Qt.alpha(wurzel.regenFarbe, 0.55));
+                rg.addColorStop(1, Qt.alpha(wurzel.regenFarbe, 0.12));
+                c.fillStyle = rg;
+                c.beginPath();
+                c.roundedRect(x, y, b, h + b / 2, b / 2, b / 2);
+                c.fill();
+            }
             const linie = () => {
                 c.beginPath();
                 c.moveTo(wurzel.ortX(0), wurzel.ortY(s[0].genau));
