@@ -11,6 +11,7 @@ PanelWindow {
     id: fenster
 
     readonly property bool offen: Flaechen.offen === "bilder"
+    readonly property bool beschaeftigt: laden.running // lädt noch Bilder: nicht freigeben (shell.qml)
     readonly property bool raster: Einstellungen.wert("bild.ansicht", "streifen") === "raster"
     readonly property var blatt: raster ? gitter : streifen
     readonly property string jetzt: blatt.mitte

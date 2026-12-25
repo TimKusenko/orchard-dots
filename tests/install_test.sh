@@ -99,6 +99,9 @@ echo '{"leiste":{"an":false}}' >"$H/.config/orchard/einstellungen.json"
 echo alt >"$H/.config/quickshell/orchard/verwaist.qml"
 lauf install.sh --ja --ohne-bilder
 assert_eq "zweiter Lauf: fertig" 0 "$RC"
+# Systemprotokoll begrenzt (Speicher, Platte); ein zweiter Lauf startet journald nicht noch einmal neu.
+assert_eq "journald begrenzt" "ja" "$(grep -qx 'SystemMaxUse=100M' "$W/etc/systemd/journald.conf.d/orchard.conf" 2>/dev/null && echo ja || echo nein)"
+assert_eq "journald nur einmal neu gestartet" 1 "$(grep -c 'systemctl restart systemd-journald.service' "$LOG")"
 assert_eq "eigene.lua bleibt" "-- meins" "$(cat "$H/.config/orchard/eigene.lua")"
 assert_eq "Einstellungen bleiben" '{"leiste":{"an":false}}' "$(cat "$H/.config/orchard/einstellungen.json")"
 assert_not_file "$H/.config/quickshell/orchard/verwaist.qml"
@@ -114,6 +117,7 @@ assert_eq "Dienste werden ausgeschaltet" 1 "$(grep -c 'systemctl --user disable 
 assert_eq "keine Dienstdateien übrig" "" "$(find "$H/.config/systemd" -name 'orchard-*')"
 assert_file "$H/.local/share/orchard/geschaeft.db"
 assert_eq "entfernen geht" 0 "$RC"
+assert_not_file "$W/etc/systemd/journald.conf.d/orchard.conf"
 assert_not_file "$H/.config/quickshell/orchard"
 assert_not_file "$H/.local/bin/orchard-start"
 assert_not_file "$W/etc/systemd/system/display-manager.service"

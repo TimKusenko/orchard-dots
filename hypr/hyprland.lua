@@ -79,6 +79,9 @@ hl.config({
         mouse_move_enables_dpms = true,
     },
     ecosystem = { no_update_news = true, no_donation_nag = true },
+    -- Hyprland startet Xwayland immer gleich mit, nicht erst bei Bedarf: wer keine X11-Programme braucht,
+    -- schaltet es in den Einstellungen ab (System → Leistung) und spart den Prozess.
+    xwayland = { enabled = wert("xwayland", true) },
     input = {
         kb_layout = wert("tastatur", belegung.layout),
         kb_variant = wert("tastatur_variante", belegung.variante),

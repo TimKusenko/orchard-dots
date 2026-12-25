@@ -21,6 +21,7 @@ Klappe {
     breite: Math.max(360, Math.min(600, Einstellungen.wert("assistent.breite", 440)))
     hoehe: Math.min(920, height) // Klappe nimmt sich davon, was zwischen Leiste und Dock passt
     haelt: eingabe.text !== "" || (leitung?.laeuft ?? false) || nachfrage.visible || zeigtWahl
+    beschaeftigt: eingabe.text !== "" || nachfrage.visible // Getipptes und offene Rückfragen bleiben
     onGeoeffnet: {
         einrichten = false;
         _hole();

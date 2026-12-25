@@ -1,17 +1,16 @@
 import QtQuick
 import Quickshell
-import Quickshell.Wayland
-import Quickshell.Hyprland
 import qs.dienste
 import "rand.js" as Rand
 
 // Schmaler, unsichtbarer Streifen am Bildschirmrand: fährt die Maus hinein, klappt die Fläche auf.
 // Ein Klick auf den Rand öffnet sofort. Kurz wieder hinausrutschen bricht nicht ab (Nachsicht).
 // Beim Hinfahren leuchtet ein feiner Lichtsaum am Rand (abschaltbar).
-PanelWindow {
+// Liegt mit den anderen Fühlern und Ecken des Bildschirms in einem gemeinsamen Fenster (Raender.qml).
+Item {
     id: fenster
 
-    required property var modelData
+    required property var schirm
     required property string rand // "oben", "links", "rechts", "obenlinks", "obenrechts"
     required property string name // Fläche, die aufgeht
     readonly property bool ecke: rand === "obenlinks" || rand === "obenrechts"
@@ -19,34 +18,26 @@ PanelWindow {
     readonly property real anteil: Math.max(10, Math.min(100, Einstellungen.wert("raender.breite", 40))) / 100
     // Die Ecke endet, bevor der Streifen fürs Dashboard beginnt.
     readonly property bool oben: Einstellungen.wert("raender.oben", true) && Einstellungen.wert("uebersicht.an", true)
-    readonly property bool vollbild: Hyprland.monitorFor(modelData)?.activeWorkspace?.hasFullscreen ?? false
     // Platz zwischen Bildschirmrand und Leiste: darin bleibt der Fühler, die Leisten-Knöpfe bleiben frei.
     readonly property int luft: !Einstellungen.wert("leiste.an", true) || Einstellungen.wert("leiste.lage", "oben") !== "oben" ? -1 : Einstellungen.wert("leiste.form", "voll") === "voll" ? 0 : Einstellungen.wert("leiste.abstand", 8)
     readonly property int dicke: Rand.dicke(Einstellungen.wert("raender.dicke", 5), quer, luft)
     readonly property bool zu: Flaechen.offen !== name
     property bool wartet: false // Verzögerung lief ab, während die Maus kurz draußen war
+    readonly property real schirmB: parent?.width ?? 0
+    readonly property real schirmH: parent?.height ?? 0
 
     function auf() {
         wartet = false;
         nachsicht.stop();
         if (zu)
-            Flaechen.zeige(name, modelData.name);
+            Flaechen.zeige(name, schirm.name);
     }
 
-    screen: modelData
-    visible: !Flaechen.gesperrt && (!vollbild || Einstellungen.wert("raender.imVollbild", false))
-    anchors {
-        top: quer
-        left: rand === "links" || rand === "obenlinks"
-        right: rand === "rechts" || rand === "obenrechts"
-    }
-    implicitWidth: ecke ? Math.round(modelData.width * Math.max(0.04, Math.min(0.2, (1 - (oben ? anteil : 0)) / 2 - 0.02))) : quer ? Math.round(modelData.width * anteil) : dicke
-    implicitHeight: quer ? dicke : Math.round(modelData.height * anteil)
-    exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "orchard-rand"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    color: "transparent"
+    // Lage wie früher als eigenes Randfenster: oben mittig, links/rechts senkrecht mittig, Ecken in der Ecke.
+    width: ecke ? Math.round(schirmB * Math.max(0.04, Math.min(0.2, (1 - (oben ? anteil : 0)) / 2 - 0.02))) : quer ? Math.round(schirmB * anteil) : dicke
+    height: quer ? dicke : Math.round(schirmH * anteil)
+    x: rand === "links" || rand === "obenlinks" ? 0 : rand === "rechts" || rand === "obenrechts" ? schirmB - width : Math.round((schirmB - width) / 2)
+    y: quer ? 0 : Math.round((schirmH - height) / 2)
 
     HoverHandler {
         id: zeiger

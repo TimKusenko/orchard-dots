@@ -15,6 +15,7 @@ Singleton {
     property string bildschirm: "" // wo sie aufging; die Maus darf danach auf den anderen wandern
     property string seite: "" // Unterseite, z. B. für die Einstellungen
     property bool perMaus: false // am Bildschirmrand aufgegangen: schließt, sobald die Maus weggeht
+    property var gemerkt: ({}) // was Flächen über ihr Freigeben hinaus behalten (z. B. der letzte Reiter)
     readonly property bool leisteVoll: Einstellungen.wert("leiste.an", true) && Einstellungen.wert("leiste.lage", "oben") === "oben" && Einstellungen.wert("leiste.form", "voll") === "voll"
     readonly property int leisteHoehe: Math.max(24, Math.min(72, Einstellungen.wert("leiste.hoehe", 38)))
     // So viel Platz nimmt die Leiste oben bzw. unten weg (mit dem Abstand, wenn sie schwebt).

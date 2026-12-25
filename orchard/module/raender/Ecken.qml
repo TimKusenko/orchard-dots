@@ -7,6 +7,7 @@ import "ecken.js" as EckenJs
 import "../dock/dock.js" as DockJs
 
 // Heiße Ecken (unten links, unten rechts, wahlweise oben links) und was sie tun.
+// Die Fühler selbst (Ecke.qml) liegen mit den Randfühlern in einem Fenster je Bildschirm (Raender.qml).
 // Einstellungen: ecken.an, ecken.untenLinks, ecken.untenRechts, ecken.obenLinks, ecken.verzoegerung, ecken.leuchten.
 // Tasten/Skripte: qs -c orchard ipc call ecken tue fenster
 Scope {
@@ -94,19 +95,6 @@ Scope {
             beiseite = l;
         }
         Qt.callLater(Hyprland.refreshToplevels);
-    }
-
-    Variants {
-        model: {
-            const l = [];
-            for (const s of Quickshell.screens)
-                for (const e of wurzel.liste)
-                    l.push({ schirm: s, ecke: e.ecke, aktion: e.aktion });
-            return l;
-        }
-        Ecke {
-            onAusgeloest: (a, s) => wurzel.tue(a, s)
-        }
     }
 
     IpcHandler {

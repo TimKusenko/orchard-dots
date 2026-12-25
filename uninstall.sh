@@ -138,6 +138,12 @@ if [ -d "$W/usr/share/orchard-login" ]; then
   fi
   sudo rm -rf "$W/usr/share/orchard-login" "$W/var/lib/orchard-login" "$W/var/lib/orchard-aussehen" "$W/etc/orchard-login"
 fi
+# Die Begrenzung des Systemprotokolls (install.sh) wieder heraus.
+if [ -f "$W/etc/systemd/journald.conf.d/orchard.conf" ]; then
+  if ! { sudo rm -f "$W/etc/systemd/journald.conf.d/orchard.conf" && sudo systemctl restart systemd-journald.service; }; then
+    msg "Hinweis: Die Begrenzung des Systemprotokolls ließ sich nicht entfernen." "Note: the system journal limit could not be removed."
+  fi
+fi
 # Erledigt: Ein späteres Installieren und Entfernen soll nicht wieder bei diesem Stand landen.
 for d in "$SICHER"/alt-*/; do
   if [ -d "$d" ]; then mv "$d" "$SICHER/zurueckgeholt-$(basename "$d")"; fi
