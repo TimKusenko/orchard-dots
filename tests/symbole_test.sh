@@ -48,7 +48,7 @@ for f in sys.argv[1:]:
 EOF
 }
 assert_eq "SVG sauber" "" "$(pruefe_svg menue/symbole/*.svg)"
-assert_eq "Symbole haben Verlauf und Tiefe" "$(ls menue/symbole/*.svg | wc -l | tr -d ' ')" "$(grep -l 'radialGradient' menue/symbole/*.svg | wc -l | tr -d ' ')"
+assert_eq "Symbole haben Verlauf und Tiefe" "$(find menue/symbole -name '*.svg' | wc -l | tr -d ' ')" "$(grep -l 'radialGradient' menue/symbole/*.svg | wc -l | tr -d ' ')"
 
 # --- Symbolsatz: ein Baustein, eine Strichstärke, Stil aus den Einstellungen ---
 assert_eq "nur Symbol.qml benutzt die Symbolschrift" "orchard/bausteine/Symbol.qml" "$(grep -rl 'Material Symbols' orchard --include='*.qml')"
