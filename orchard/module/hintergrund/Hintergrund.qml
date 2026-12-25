@@ -104,6 +104,31 @@ PanelWindow {
         id: b
     }
 
+    // Einblenden beim Anmelden (Einstellungen → Bewegung): das Bild taucht sanft aus der Flächenfarbe auf.
+    // Läuft einmal; danach ist der Schleier unsichtbar und kostet nichts.
+    Rectangle {
+        id: schleier
+        anchors.fill: parent
+        z: 10
+        color: Optik.grund
+        visible: opacity > 0
+        NumberAnimation {
+            id: weg
+            target: schleier
+            property: "opacity"
+            to: 0
+            easing.type: Easing.OutCubic
+        }
+        // Kurz warten, bis die Einstellungen gelesen sind und das Bild geladen ist.
+        Timer {
+            interval: 300
+            running: true
+            onTriggered: {
+                weg.duration = Bewegung.start ? Math.round(1100 / Math.max(0.25, Bewegung.tempo)) : 0;
+                weg.start();
+            }
+        }
+    }
     Loader {
         anchors.fill: parent
         active: fenster.laeuft

@@ -38,15 +38,21 @@ Item {
         Rectangle {
             y: 3
             x: wurzel.an ? parent.width - width - 3 : 3
-            width: maus.pressed ? 23 : 19
+            width: maus.pressed && Bewegung.federn ? 23 : 19
             height: 19
             radius: 9.5
             color: "#ffffff"
+            // Federn: der Knopf schnellt mit leichtem Überschwingen hinüber.
             Behavior on x {
                 NumberAnimation {
-                    duration: Bewegung.effekt
+                    duration: Bewegung.federn ? Bewegung.oeffnen * 0.7 : Bewegung.effekt
                     easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Bewegung.weich
+                    easing.bezierCurve: Bewegung.federn ? Bewegung.federnd : Bewegung.weich
+                }
+            }
+            Behavior on width {
+                NumberAnimation {
+                    duration: Bewegung.effekt
                 }
             }
         }

@@ -9,12 +9,12 @@ Column {
     spacing: 12
 
     readonly property var vorlagen: [
-        { de: "Klar", en: "Clear", w: { stufe: "glas", durchsichtig: 88, unschaerfe: 30, brechung: 70, glanz: 75, saettigung: 140, farbton: 0, karten: 40 } },
-        { de: "Ausgewogen", en: "Balanced", w: { stufe: "glas", durchsichtig: 65, unschaerfe: 55, brechung: 45, glanz: 55, saettigung: 135, farbton: 8, karten: 45 } },
-        { de: "Milchig", en: "Frosted", w: { stufe: "glas", durchsichtig: 52, unschaerfe: 88, brechung: 25, glanz: 40, saettigung: 115, farbton: 0, karten: 60 } },
-        { de: "Farbig", en: "Tinted", w: { stufe: "glas", durchsichtig: 72, unschaerfe: 65, brechung: 45, glanz: 60, saettigung: 190, farbton: 38, karten: 45 } },
-        { de: "Tief", en: "Deep", w: { stufe: "glas", durchsichtig: 30, unschaerfe: 70, brechung: 40, glanz: 35, saettigung: 130, farbton: 4, karten: 35 } },
-        { de: "Sparsam", en: "Light on power", w: { stufe: "schlicht", karten: 45 } }
+        { de: "Klar", en: "Clear", w: { material: "glas", stufe: "glas", durchsichtig: 88, unschaerfe: 30, brechung: 70, glanz: 75, saettigung: 140, farbton: 0, karten: 40 } },
+        { de: "Ausgewogen", en: "Balanced", w: { material: "glas", stufe: "glas", durchsichtig: 65, unschaerfe: 55, brechung: 45, glanz: 55, saettigung: 135, farbton: 8, karten: 45 } },
+        { de: "Milchig", en: "Frosted", w: { material: "glas", stufe: "glas", durchsichtig: 52, unschaerfe: 88, brechung: 25, glanz: 40, saettigung: 115, farbton: 0, karten: 60 } },
+        { de: "Farbig", en: "Tinted", w: { material: "glas", stufe: "glas", durchsichtig: 72, unschaerfe: 65, brechung: 45, glanz: 60, saettigung: 190, farbton: 38, karten: 45 } },
+        { de: "Tief", en: "Deep", w: { material: "glas", stufe: "glas", durchsichtig: 30, unschaerfe: 70, brechung: 40, glanz: 35, saettigung: 130, farbton: 4, karten: 35 } },
+        { de: "Sparsam", en: "Light on power", w: { material: "glas", stufe: "schlicht", karten: 45 } }
     ]
     function passt(v) {
         return Object.keys(v.w).every(k => Einstellungen.wert("optik." + k) === v.w[k]);
@@ -101,7 +101,7 @@ Column {
             schirmH: probe.bildH
             Schrift {
                 anchors.centerIn: parent
-                text: Sprache.t("Glas", "Glass")
+                text: Optik.farbig ? Sprache.t("Farbe", "Colour") : Sprache.t("Glas", "Glass")
                 groesse: 19
                 font.weight: Font.DemiBold
             }

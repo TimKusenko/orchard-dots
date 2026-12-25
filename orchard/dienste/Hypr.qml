@@ -21,15 +21,23 @@ Singleton {
             ["animationen", Bewegung.an],
             ["tempo", Math.max(0.25, Bewegung.tempo)],
             ["stil", JSON.stringify(Bewegung.stil)],
+            ["anim_fenster", Bewegung.fenster],
+            ["anim_fenster_art", JSON.stringify(Bewegung.fensterArt)],
+            ["anim_flaechen", Bewegung.arbeitsflaechen],
+            ["anim_flaechen_art", JSON.stringify(Bewegung.flaechenArt)],
             ["skalierung", JSON.stringify(/^(auto|[0-9.]+)$/.test(f("skalierung", "auto")) ? f("skalierung", "auto") : "auto")],
             ["abstand_aussen", Math.round(f("abstand", 10))],
             ["abstand_innen", Math.round(f("abstand", 10) / 2)],
             ["schatten", f("schatten", false) === true],
+            // Stärke 0–100: weiter und dunkler. 50 entspricht dem bisherigen Schatten.
+            ["schatten_weite", Math.round(6 + 0.16 * wurzel.schatten)],
+            ["schatten_farbe", '"rgba(000000' + h(Math.min(0.75, 0.12 + 0.0042 * wurzel.schatten)) + ')"'],
             ["natuerlich_scrollen", f("natuerlichScrollen", true) === true],
             ...wurzel.eingabe,
             ["rand_aktiv", '"rgba(' + h(a.r) + h(a.g) + h(a.b) + 'aa)"']
         ].map(p => "    " + p[0] + " = " + p[1] + ",").join("\n") + "\n}\n";
     }
+    readonly property real schatten: Math.max(0, Math.min(100, Number(Einstellungen.wert("optik.schatten", 50)) || 0))
     // Einstellungen → Bildschirm, Tastatur, Maus: nur geprüfte Werte landen in der Lua-Datei.
     readonly property var eingabe: {
         const e = (k, v) => Einstellungen.wert(k, v);

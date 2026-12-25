@@ -23,12 +23,13 @@ Item {
     implicitWidth: inhalt.implicitWidth + (text !== "" ? 24 : 16)
     activeFocusOnTab: true
     opacity: enabled ? 1 : 0.45
-    scale: maus.pressed ? 0.96 : 1
+    // Federn (Einstellungen → Bewegung): gibt beim Drücken nach und schnellt beim Loslassen zurück.
+    scale: maus.pressed && Bewegung.federn ? 0.94 : 1
     Behavior on scale {
         NumberAnimation {
-            duration: Bewegung.effekt
+            duration: maus.pressed ? Bewegung.effekt * 0.6 : Bewegung.oeffnen * 0.8
             easing.type: Easing.BezierSpline
-            easing.bezierCurve: Bewegung.weich
+            easing.bezierCurve: maus.pressed ? Bewegung.weich : Bewegung.federnd
         }
     }
     Accessible.role: Accessible.Button
