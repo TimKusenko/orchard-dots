@@ -12,7 +12,7 @@ Item {
     readonly property var s: Bibliothek.stand
     readonly property bool breit: width >= 760
     // Schmal teilen sich Cover, Liedtext und Warteschlange einen Platz.
-    property string schmal: Ansicht.laeuftReiter === "schlange" ? "schlange" : "laeuft"
+    property string schmal: Ansicht.laeuftReiter === "schlange" || Ansicht.laeuftReiter === "angaben" ? Ansicht.laeuftReiter : "laeuft"
     readonly property string reiter: breit ? Ansicht.laeuftReiter : schmal
     Component.onCompleted: Bibliothek.gebraucht++
     Component.onDestruction: Bibliothek.gebraucht--
@@ -158,7 +158,7 @@ Item {
         id: umschalter
         x: wurzel.breit ? buehne.x + buehne.width + 32 : 24
         y: 6
-        wahlen: (wurzel.breit ? [] : [{ id: "laeuft", text: Sprache.t("Läuft", "Playing"), symbol: "album" }]).concat([{ id: "liedtext", text: Sprache.t("Liedtext", "Lyrics"), symbol: "lyrics" }, { id: "schlange", text: Sprache.t("Als Nächstes", "Up next"), symbol: "queue_music" }])
+        wahlen: (wurzel.breit ? [] : [{ id: "laeuft", text: Sprache.t("Läuft", "Playing"), symbol: "album" }]).concat([{ id: "liedtext", text: Sprache.t("Liedtext", "Lyrics"), symbol: "lyrics" }, { id: "schlange", text: Sprache.t("Als Nächstes", "Up next"), symbol: "queue_music" }, { id: "angaben", text: Sprache.t("Angaben", "Details"), symbol: "info" }])
         wahl: !wurzel.breit || wurzel.reiter !== "laeuft" ? wurzel.reiter : "liedtext"
         onGewaehlt: id => {
             wurzel.schmal = id;
@@ -174,8 +174,13 @@ Item {
         height: parent.height - y - 8
         Loader {
             anchors.fill: parent
-            active: wurzel.reiter !== "schlange"
+            active: wurzel.reiter !== "schlange" && wurzel.reiter !== "angaben"
             sourceComponent: Mitlesen {}
+        }
+        Loader {
+            anchors.fill: parent
+            active: wurzel.reiter === "angaben"
+            sourceComponent: Angaben {}
         }
         Loader {
             anchors.fill: parent

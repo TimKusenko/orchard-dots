@@ -8,7 +8,10 @@ FocusScope {
     id: wurzel
 
     readonly property bool zurueckGeht: Ansicht.laeuftOffen || Ansicht.weg.length > 0 || Ansicht.suche !== ""
-    readonly property string seite: Ansicht.suche !== "" ? "suche" : Ansicht.oben ? "detail" : Ansicht.seite
+    // Aus der Suche geöffnete Alben und Künstler liegen über der Suche; Zurück führt wieder zu ihr.
+    readonly property string seite: Ansicht.oben ? "detail" : Ansicht.suche !== "" ? "suche" : Ansicht.seite
+    // Suche und Seiten aus dem Netz gehen auch ohne eigene Quellen.
+    readonly property bool ohneQuellenOk: seite === "einrichten" || seite === "suche" || seite === "detail"
 
     Component.onCompleted: {
         Ansicht.menue = menue;
@@ -31,13 +34,13 @@ FocusScope {
         clip: true
         Loader {
             anchors.fill: parent
-            active: Bibliothek.leer
+            active: Bibliothek.leer && !wurzel.ohneQuellenOk
             sourceComponent: Item {
                 Leer {
                     anchors.centerIn: parent
                     symbol: "library_music"
                     titel: Sprache.t("Deine Musik, überall", "Your music, everywhere")
-                    text: Sprache.t("Verbinde deinen eigenen Musikserver, nimm die Musik auf diesem Computer oder füge Radiosender hinzu. Heruntergeladenes läuft auch ohne Netz.", "Connect your own music server, use the music on this computer or add radio stations. Downloads also play without a network.")
+                    text: Einstellungen.wert("musik.netzSuche", true) ? Sprache.t("Such oben nach einem Titel, Künstler oder Album – alles aus dem Netz, mit Cover und Liedangaben. Oder verbinde deinen Musikserver, nimm die Musik auf diesem Computer oder füge Radiosender hinzu.", "Search above for a song, artist or album – everything from the web, with cover and details. Or connect your music server, use the music on this computer or add radio stations.") : Sprache.t("Verbinde deinen eigenen Musikserver, nimm die Musik auf diesem Computer oder füge Radiosender hinzu. Heruntergeladenes läuft auch ohne Netz.", "Connect your own music server, use the music on this computer or add radio stations. Downloads also play without a network.")
                     Knopf {
                         height: 40
                         aktiv: true
@@ -62,7 +65,7 @@ FocusScope {
         }
         Item {
             anchors.fill: parent
-            visible: !Bibliothek.leer || wurzel.seite === "einrichten"
+            visible: !Bibliothek.leer || wurzel.ohneQuellenOk
             Loader {
                 anchors.fill: parent
                 active: wurzel.seite === "start"

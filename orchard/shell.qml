@@ -21,6 +21,7 @@ import qs.module.programme
 import qs.module.terminal
 import qs.module.raender
 import qs.module.assistent
+import qs.module.musik
 
 // Jede Fläche hängt an ihrem Schalter: aus heißt, sie wird gar nicht geladen.
 ShellRoot {
@@ -43,6 +44,11 @@ ShellRoot {
     Variants {
         model: Einstellungen.wert("dock.an", true) ? Quickshell.screens : []
         Dock {}
+    }
+    // Lichtband im Takt der Musik am unteren Rand: nur geladen, solange Musik spielt (Einstellung bewegung.musikWelle).
+    LazyLoader {
+        active: Einstellungen.wert("bewegung.musikWelle", true) === true && Spektrum.spielt
+        RandWelle {}
     }
     component Teil: LazyLoader {
         property string name

@@ -20,6 +20,9 @@ Singleton {
     property Item frage: null
     property Item nachtragen: null
 
+    // Neu getippt: zurück zur Suche, auch wenn gerade ein Album aus ihr offen ist.
+    onSucheChanged: if (suche !== "" && weg.length > 0)
+        weg = []
     function waehle(s) {
         seite = s;
         weg = [];

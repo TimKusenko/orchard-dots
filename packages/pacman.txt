@@ -28,6 +28,9 @@ playerctl
 # Werkzeuge der Shell
 mpv
 mpv-mpris
+yt-dlp                     # Musik: Ton zu Titeln aus dem Netz (streamen und laden)
+yt-dlp-ejs                 # Musik: Skripte, mit denen yt-dlp die Prüfaufgaben von YouTube löst (sonst nur ~1 MiB je Lied)
+deno                       # Musik: JavaScript-Laufzeit für yt-dlp-ejs; läuft nur kurz beim Auflösen eines Liedes
 ffmpeg
 xdg-user-dirs
 gdk-pixbuf2
