@@ -14,6 +14,7 @@ gdk-pixbuf (aus orchard-fotos) für Bilder. Ein Original wird nur ersetzt, wenn 
   sichern    {pfad, seiten: [{q, s, drehen}], anmerkungen: […], felder: {name: wert}, ziel?, ueberschreiben?}
   bild       {pfad, drehen, spiegeln, schnitt, breite, hoehe, format, qualitaet, ueberschreiben?}
   text       {pfad, seite}                 der Text einer Seite (zum Kopieren)
+  verpixeln  {pfad}                        verpixelte Kopie eines Bildes (Unkenntlich machen)
 
 Lagen in Aufträgen sind Anteile (0…1) der Seite, wie sie gezeigt wird (links oben 0,0, mit der Drehung der Datei).
 """
@@ -217,7 +218,7 @@ def woerter(a):
     p = datei(a)
     s = int(zahl(a.get("seite"), 1))
     seiten = alle_woerter(p)
-    sag(seite=s, woerter=seiten[s - 1] if 1 <= s <= len(seiten) else [])
+    sag(pfad=p, seite=s, woerter=seiten[s - 1] if 1 <= s <= len(seiten) else [])
 
 
 def falte(t):
@@ -696,29 +697,64 @@ def bild(a):
                 L.gdk_pixbuf_composite_color_simple.argtypes = [c.c_void_p, c.c_int, c.c_int, c.c_int, c.c_int, c.c_int, c.c_uint32, c.c_uint32]
                 bild_ = L.gdk_pixbuf_composite_color_simple(bild_, bb, hh, 2, 255, 8, 0xFFFFFFFF, 0xFFFFFFFF)
                 weg.append(bild_)
-        gleich = {"jpeg": "jpg", "tiff": "tif"}.get(endung, endung) == neueEndung.lstrip(".")
+        # original: pfad ist eine Zwischenstufe (z. B. das gezeichnete Bild der App); Name und Ziel kommen vom Original.
+        basis = os.path.abspath(os.path.expanduser(str(a["original"]))) if a.get("original") else p
+        alteEndung = os.path.splitext(basis)[1].lower().lstrip(".")
+        gleich = {"jpeg": "jpg", "tiff": "tif"}.get(alteEndung, alteEndung) == neueEndung.lstrip(".")
         # Ersetzt wird nur bei gleichem Format; ein anderes Format ist immer eine neue Datei.
-        ziel = p if a.get("ueberschreiben") and gleich else freier_name(p, "bearbeitet" if DE else "edited", neueEndung)
+        ziel = basis if a.get("ueberschreiben") and gleich else freier_name(basis, "bearbeitet" if DE else "edited", neueEndung)
         try:
             teil = F.speichere(bild_, ziel, art, optionen)
         except F.Fehler:
             if art == "webp":
                 raise Fehler("WebP lässt sich nicht schreiben (Paket webp-pixbuf-loader fehlt).", "WebP cannot be written (package webp-pixbuf-loader is missing).")
             raise Fehler("Das Bild ließ sich nicht speichern.", "The image could not be saved.")
-        if ziel == p:
+        if ziel == basis and a.get("ueberschreiben"):
             os.replace(teil, ziel)
         else:
             try:
                 os.link(teil, ziel)
             finally:
                 os.unlink(teil)
+        if a.get("original") and a.get("weg") and os.path.basename(p).startswith(".orchard-"):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
         sag(pfad=ziel, breite=L.gdk_pixbuf_get_width(bild_), hoehe=L.gdk_pixbuf_get_height(bild_))
     finally:
         for x in reversed(weg):
             G.g_object_unref(x)
 
 
-BEFEHLE = {"info": info, "arbeiter": arbeiter, "woerter": woerter, "suche": suche, "felder": felder, "sichern": sichern, "bild": bild, "text": seitentext}
+def verpixeln(a):
+    """Grob verpixelte Kopie (für „Unkenntlich machen“): erst klein, dann ohne Glätten wieder groß."""
+    p = datei(a)
+    F = fotos_modul()
+    ziel = os.path.join(zwischen(), kennung(p) + "-pixel.png")
+    if not os.path.exists(ziel):
+        try:
+            L, G = F.pb()
+            b_ = F.lade(p)
+        except F.Fehler as e:
+            raise Fehler(e.de, e.en)
+        weg = [b_]
+        try:
+            b, h = L.gdk_pixbuf_get_width(b_), L.gdk_pixbuf_get_height(b_)
+            k = max(4, round(max(b, h) / 90))
+            klein = L.gdk_pixbuf_scale_simple(b_, max(1, b // k), max(1, h // k), 2)
+            weg.append(klein)
+            gross = L.gdk_pixbuf_scale_simple(klein, b, h, 0)  # GDK_INTERP_NEAREST
+            weg.append(gross)
+            os.makedirs(zwischen(), mode=0o700, exist_ok=True)
+            os.replace(F.speichere(gross, ziel, "png"), ziel)
+        finally:
+            for x in reversed(weg):
+                G.g_object_unref(x)
+    sag(pfad=ziel)
+
+
+BEFEHLE = {"info": info, "arbeiter": arbeiter, "woerter": woerter, "suche": suche, "felder": felder, "sichern": sichern, "bild": bild, "text": seitentext, "verpixeln": verpixeln}
 
 
 def main():
