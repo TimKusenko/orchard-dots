@@ -155,7 +155,7 @@ class KonfliktBeimWechsel(unittest.TestCase):
         q = self.quelle("Notizen.qml")
         sofort = q[q.index("function sofort()"):q.index("function merkeStand()")]
         self.assertIn("datei.konflikt", sofort)
-        self.assertIn("datei.sichereKopie(flaeche.text", sofort)
+        self.assertIn("datei.sichereKopie(editor.md", sofort)
         # Jeder Weg weg von der offenen Notiz geht über sofort() (verlasse() ruft es zuerst)
         def rumpf(f):
             r = q[q.index("function %s(" % f):]
@@ -182,6 +182,103 @@ console.log(JSON.stringify([konfliktName("/n/Plan.md", d, "Konflikt", 1), konfli
 """
         r = subprocess.run(["node", "-e", prog], capture_output=True, text=True)
         self.assertEqual(json.loads(r.stdout), ["/n/Plan (Konflikt 2026-12-21 09-05-07).md", "/n/Plan (Konflikt 2026-12-21 09-05-07 2).md", "/n.x/ohne (conflict 2026-12-21 09-05-07).md"])
+
+
+class Editorhilfen(unittest.TestCase):
+    """Einfügen, Anhänge, Rückverweise, Export als Markdown und PDF."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.w = os.path.join(self.tmp.name, "Notizen")
+        os.makedirs(os.path.join(self.w, "Arbeit"))
+        self.schreib("Plan.md", "# Plan\n![Foto](Anhänge/foto%201.png)\n![weg](https://a.b/c.png)\n")
+        self.schreib("Arbeit/Idee.md", "Siehe [[Plan]] und mehr\n")
+        self.schreib("Alias.md", "Text [[plan|der Plan]]\n")
+        self.schreib("Fremd.md", "[[Planung]] zählt nicht\n")
+        os.makedirs(os.path.join(self.w, "Anhänge"))
+        with open(os.path.join(self.w, "Anhänge", "foto 1.png"), "wb") as f:
+            f.write(b"\x89PNG-test")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def schreib(self, rel, text):
+        with open(os.path.join(self.w, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def modul(self):
+        import importlib.machinery
+        import importlib.util
+        lader = importlib.machinery.SourceFileLoader("orchard_notizen", HELFER)
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_notizen", lader))
+        lader.exec_module(m)
+        return m
+
+    def test_rueckverweise(self):
+        code, z = rufe("rueckverweise", {"ordner": self.w, "pfad": "Plan.md"})
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(v["pfad"] for v in z[0]["verweise"]), ["Alias.md", "Arbeit/Idee.md"])
+        self.assertIn("Siehe", next(v["stelle"] for v in z[0]["verweise"] if v["titel"] == "Idee"))
+
+    def test_anhaenge_ordner_ist_kein_notizordner(self):
+        _, z = rufe("liste", {"ordner": self.w})
+        self.assertEqual(z[-1]["ordner"], ["Arbeit"])
+
+    def test_anhang_kopiert_bilder(self):
+        bild = os.path.join(self.tmp.name, "Urlaub am See.png")
+        with open(bild, "wb") as f:
+            f.write(b"\x89PNG")
+        andere = os.path.join(self.tmp.name, "Liste.md")
+        open(andere, "w").close()
+        code, z = rufe("anhang", {"notiz": os.path.join(self.w, "Arbeit", "Idee.md"), "pfade": [bild, andere], "anhang": "Anhänge"})
+        self.assertEqual(code, 0)
+        self.assertEqual(z[0]["markdown"], "![Urlaub am See](Anhänge/Urlaub%20am%20See.png)\n[[Liste]]")
+        self.assertTrue(os.path.isfile(os.path.join(self.w, "Arbeit", "Anhänge", "Urlaub am See.png")))
+        # zweimal: nie überschreiben
+        _, z = rufe("anhang", {"notiz": os.path.join(self.w, "Arbeit", "Idee.md"), "pfade": [bild], "anhang": "Anhänge"})
+        self.assertEqual(z[0]["markdown"], "![Urlaub am See](Anhänge/Urlaub%20am%20See%202.png)")
+
+    def test_export_md_mit_bildern(self):
+        ziel = os.path.join(self.tmp.name, "raus")
+        os.makedirs(ziel)
+        for _ in range(2):
+            code, z = rufe("export_md", {"notiz": os.path.join(self.w, "Plan.md"), "ziel": ziel})
+            self.assertEqual(code, 0)
+        self.assertEqual(sorted(os.listdir(ziel)), ["Anhänge", "Plan 2.md", "Plan.md"])
+        self.assertEqual(os.listdir(os.path.join(ziel, "Anhänge")), ["foto 1.png"])
+        with open(os.path.join(ziel, "Plan.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "# Plan\n![Foto](Anhänge/foto%201.png)\n![weg](https://a.b/c.png)\n")
+
+    def test_html_zu_markdown(self):
+        m = self.modul()
+        h = '<h2>Titel</h2><p>Ein <b>fettes</b> und <a href="https://x.de">Link</a>.</p><ul><li>eins<ul><li>tief</li></ul></li></ul><script>weg()</script><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2|3</td></tr></table><pre>code\n  zeile</pre>'
+        self.assertEqual(m.html_zu_markdown(h), "## Titel\n\nEin **fettes** und [Link](https://x.de).\n\n- eins\n  - tief\n\n| A | B |\n| --- | --- |\n| 1 | 2\\|3 |\n\n```\ncode\n  zeile\n```")
+
+    def test_pdf(self):
+        # kleinstes gültiges JPEG-Kopfstück reicht für Größe und Aufbau
+        jpeg = b"\xff\xd8\xff\xc0\x00\x11\x08\x04\x63\x03\x1a\x03\x01\x22\x00" + b"\x00" * 40 + b"\xff\xd9"
+        seiten = []
+        for i in range(2):
+            p = os.path.join(self.tmp.name, f"s{i}.jpg")
+            with open(p, "wb") as f:
+                f.write(jpeg)
+            seiten.append(p)
+        code, z = rufe("pdf", {"seiten": seiten, "ziel": self.tmp.name, "name": "Plan: neu"})
+        self.assertEqual(code, 0)
+        with open(z[0]["pfad"], "rb") as f:
+            d = f.read()
+        self.assertTrue(d.startswith(b"%PDF-1.4") and d.rstrip().endswith(b"%%EOF"))
+        self.assertIn(b"/Count 2", d)
+        self.assertIn(b"/Width 794 /Height 1123", d)
+        # Querverweise zeigen genau auf die Objekte
+        xref = int(d[d.rindex(b"startxref") + 10 :].split()[0])
+        anzahl = int(d[d.rindex(b"/Size") + 6 :].split()[0])
+        self.assertEqual(anzahl, 9)
+        eintraege = d[xref:].split(b"\n")[3:3 + anzahl - 1]
+        for n, e in enumerate(eintraege, 1):
+            self.assertTrue(d[int(e[:10]) :].startswith(b"%d 0 obj" % n), n)
+        self.assertEqual(os.path.basename(z[0]["pfad"]), "Plan neu.pdf")
+        self.assertFalse(any(os.path.exists(p) for p in seiten))  # Seitenbilder aufgeräumt
 
 
 if __name__ == "__main__":
