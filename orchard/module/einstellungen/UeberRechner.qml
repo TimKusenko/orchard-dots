@@ -135,7 +135,7 @@ ColumnLayout {
     }
     Repeater {
         model: wurzel.d === null ? [] : [
-            ["memory", Sprache.t("Prozessor", "Processor"), (wurzel.d.cpu || "–") + (wurzel.d.kerne > 0 ? " · " + wurzel.d.kerne + Sprache.t(" Kerne", " cores") : "")],
+            ["memory", Sprache.t("Prozessor", "Processor"), [wurzel.d.cpu, wurzel.d.kerne > 0 ? wurzel.d.kerne + Sprache.t(" Kerne", " cores") : ""].filter(x => x).join(" · ") || "–"],
             ["memory_alt", Sprache.t("Arbeitsspeicher", "Memory"), wurzel.d.ram > 0 ? wurzel.gb(wurzel.d.ram) : "–"],
             ["developer_board", Sprache.t("Grafik", "Graphics"), wurzel.d.gpu.join(", ") || "–"],
             ["desktop_windows", Sprache.t("Bildschirm", "Display"), Quickshell.screens.map(s => Math.round(s.width * s.devicePixelRatio) + " × " + Math.round(s.height * s.devicePixelRatio)).join(", ")],
