@@ -59,7 +59,7 @@ Singleton {
             an: () => Optik.dunkel, tue: () => Einstellungen.setze("optik.modus", Optik.dunkel ? "hell" : "dunkel") },
         { id: "glas", symbol: "blur_on", de: "Glas-Stufe", en: "Glass level", groessen: ["klein", "breit"],
             zeile: () => ({ schlicht: Sprache.t("Schlicht", "Plain"), weich: Sprache.t("Weich", "Soft"), glas: Sprache.t("Glas", "Glass"), glasplus: Sprache.t("Glas Plus", "Glass Plus") })[Optik.stufe],
-            an: () => Optik.glas, tue: () => Einstellungen.setze("optik.stufe", Optik.stufen[(Optik.stufen.indexOf(Optik.stufe) + 1) % Optik.stufen.length]) },
+            an: () => Optik.glas, tue: () => { if (Einstellungen.wert("optik.material", "glas") !== "glas") { Einstellungen.setze("optik.material", "glas"); return } Einstellungen.setze("optik.stufe", Optik.stufen[(Optik.stufen.indexOf(Optik.stufe) + 1) % Optik.stufen.length]) } },
         { id: "wach", symbol: "coffee", de: "Wach bleiben", en: "Keep awake", groessen: ["klein", "breit"],
             an: () => Energie.wach, tue: () => Energie.wach = !Energie.wach },
         { id: "energieprofil", symbol: "balance", de: "Energieprofil", en: "Power mode", groessen: ["breit", "klein"], seite: "energie",
