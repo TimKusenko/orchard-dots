@@ -6,11 +6,12 @@ import qs.dienste
 import qs.bausteine
 import qs.module.sperre
 
-// Verkleinerte, echte Ansicht von Anmeldung und Sperre mit allen Einstellungen dieser Seite.
-// Nur zum Ansehen: keine Eingabe, keine Musik, keine Abfragen.
+// Verkleinerte, echte Ansicht von Anmeldung und Sperre mit allen Einstellungen dieser Seite – live.
+// Nur zum Ansehen: keine Eingabe, keine Abfragen; die Sperre zeigt Beispiel-Mitteilungen und -Musik.
 ColumnLayout {
     id: wurzel
     spacing: 12
+    property bool sperre: false // Startansicht: Sperre statt Anmeldung
 
     function pfad(url) {
         return decodeURIComponent(String(url).replace(/^file:\/\//, ""));
@@ -29,7 +30,7 @@ ColumnLayout {
             scale: rahmen.width / 1366
             transformOrigin: Item.TopLeft
             vorschau: true
-            login: true
+            login: !wurzel.sperre
             name: Quickshell.env("USER") || ""
         }
         // Der Rahmen rundet die Ecken nicht mit ab; eine feine Linie verbirgt die Kante.
@@ -39,6 +40,28 @@ ColumnLayout {
             color: "transparent"
             border.width: 1
             border.color: Optik.linie
+        }
+    }
+    Row {
+        spacing: 6
+        Knopf {
+            height: 30
+            text: Sprache.t("Sperre", "Lock screen")
+            aktiv: wurzel.sperre
+            onGedrueckt: wurzel.sperre = true
+        }
+        Knopf {
+            height: 30
+            text: Sprache.t("Anmeldung", "Login screen")
+            aktiv: !wurzel.sperre
+            onGedrueckt: wurzel.sperre = false
+        }
+        Knopf {
+            height: 30
+            flach: true
+            symbol: "lock"
+            text: Sprache.t("Jetzt sperren", "Lock now")
+            onGedrueckt: Quickshell.execDetached(["qs", "-c", "orchard", "ipc", "call", "sperre", "sperren"])
         }
     }
     Schrift {

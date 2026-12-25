@@ -39,6 +39,8 @@ cava
 pacman-contrib
 archlinux-appstream-data   # Namen, Beschreibungen und Symbole im Laden
 wl-clipboard
+wtype                      # Passwörter: Ausfüllen per Tastenkürzel (tippt in das Fenster vorn)
+python-pykeepass           # Passwörter: KeePass-Tresor (.kdbx) lesen und schreiben
 grim
 slurp
 wf-recorder

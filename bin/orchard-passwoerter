@@ -1,0 +1,594 @@
+#!/usr/bin/env python3
+"""orchard-passwoerter dienst | leere <sekunden> | generiere [länge] | totp
+
+Hilft der Passwörter-App. Der Tresor ist eine KeePass-Datei (.kdbx, KDBX 4) – dieselbe Datei öffnen auch
+KeePassXC und die KeePass-Apps auf dem Handy. Entschlüsselt liegt er nur im Speicher dieses Prozesses,
+solange die App offen und der Tresor entsperrt ist. Nichts Geheimes landet auf der Platte, in Logs oder
+in Befehlszeilen (die kann jeder Nutzer in /proc lesen): Passwörter kommen und gehen nur über stdin/stdout.
+
+  dienst         JSON-Zeilen {n, b, …} auf stdin, Antworten {n, …} auf stdout. Endet mit stdin.
+                 b: zustand | oeffne {pfad, passwort, schluessel?} | neu {pfad, passwort, schluessel?}
+                    | sperre | liste | eintrag {id} | zeige {id} | totp {id}
+                    | kopiere {id, feld, sekunden} | tippe {id, art, warten, enter?}
+                    | speichere {eintrag} | loesche {id} | gruppe {name} | generiere {…} | pruefe {passwort}
+  leere <s>      (intern) leert nach <s> Sekunden die Zwischenablage, falls sie noch das Geheimnis enthält.
+                 Prüfwert (Salz + SHA-256) kommt über stdin, nie das Geheimnis selbst.
+  generiere [n]  ein Passwort auf stdout (für Skripte)
+  totp           Schlüssel oder otpauth://-Adresse auf stdin → aktueller Code
+"""
+import base64
+import ctypes
+import hashlib
+import hmac
+import json
+import math
+import os
+import resource
+import secrets
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+
+DE = os.environ.get("ORCHARD_LANG", "de") == "de"
+os.umask(0o077)
+
+
+def schuetze_prozess():
+    """Kein Speicherabbild bei Absturz, kein Auslesen des Speichers durch andere Prozesse desselben Nutzers."""
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ValueError, OSError):
+        pass
+    try:
+        ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE = 4
+    except (OSError, AttributeError):
+        pass
+
+
+def still(*_):
+    """Fehler ohne Rückverfolgung: Die könnte Werte aus dem Speicher zeigen."""
+    print("orchard-passwoerter: interner Fehler", file=sys.stderr)
+
+
+sys.excepthook = still
+
+
+def text(de, en):
+    return de if DE else en
+
+
+def fehler(de, en):
+    return {"fehler": de, "error": en}
+
+
+# ── Erzeugen und Bewerten ─────────────────────────────────────────────────────────────────────────────
+KLEIN = "abcdefghijklmnopqrstuvwxyz"
+GROSS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+ZIFFERN = "0123456789"
+ZEICHEN = "!#$%&*+-=?@_.:,;~^/()[]{}"
+AEHNLICH = set("Il1O0o|`'\"")
+SILBEN_K = "bdfghjklmnprstvwz"
+SILBEN_V = "aeiou"
+
+
+def generiere(laenge=20, gross=True, ziffern=True, zeichen=True, ohne_aehnliche=True, art="zeichen"):
+    """art „zeichen“: zufällige Zeichen aus allen gewählten Gruppen (jede kommt vor).
+    art „silben“: aussprechbare Silben in Gruppen mit Bindestrich, eine Ziffer und ein Großbuchstabe dabei."""
+    laenge = max(4, min(128, int(laenge)))
+    if art == "silben":
+        gruppen = max(2, min(8, laenge // 6 or 3))
+        teile = []
+        for _ in range(gruppen):
+            teile.append("".join(secrets.choice(SILBEN_K) + secrets.choice(SILBEN_V) for _ in range(3)))
+        i = secrets.randbelow(len(teile))
+        teile[i] = teile[i][0].upper() + teile[i][1:]
+        teile[secrets.randbelow(len(teile))] += str(secrets.randbelow(10))
+        return "-".join(teile)
+    pools = [KLEIN] + ([GROSS] if gross else []) + ([ZIFFERN] if ziffern else []) + ([ZEICHEN] if zeichen else [])
+    if ohne_aehnliche:
+        pools = ["".join(c for c in p if c not in AEHNLICH) for p in pools]
+    alle = "".join(pools)
+    while True:
+        pw = "".join(secrets.choice(alle) for _ in range(laenge))
+        if laenge < len(pools) or all(any(c in p for c in pw) for p in pools):
+            return pw
+
+
+HAEUFIG = {"passwort", "password", "123456", "12345678", "qwertz", "qwerty", "hallo", "admin", "letmein", "geheim",
+           "111111", "abc123", "iloveyou", "sommer", "winter", "fussball", "schatz", "dragon", "monkey"}
+
+
+def bits(pw):
+    """Grobe Stärke in Bit: Zeichenvorrat × Länge, Abzug für Wiederholungen und bekannte Wörter."""
+    if not pw:
+        return 0
+    vorrat = 0
+    if any(c in KLEIN for c in pw):
+        vorrat += 26
+    if any(c in GROSS for c in pw):
+        vorrat += 26
+    if any(c in ZIFFERN for c in pw):
+        vorrat += 10
+    if any(not c.isascii() or (not c.isalnum()) for c in pw):
+        vorrat += 33
+    einzigartig = len(set(pw))
+    wirksam = min(len(pw), einzigartig * 2)
+    b = wirksam * math.log2(max(vorrat, 2))
+    klein = pw.lower()
+    if any(w in klein for w in HAEUFIG):
+        b = min(b, 20)
+    return int(b)
+
+
+def stufe(b):
+    return "schwach" if b < 45 else "mittel" if b < 70 else "stark"
+
+
+# ── Einmalcodes (RFC 6238) ────────────────────────────────────────────────────────────────────────────
+def totp_angaben(wert):
+    """otpauth://totp/…?secret=…&digits=…&period=…&algorithm=… oder ein nackter Base32-Schlüssel."""
+    wert = (wert or "").strip()
+    if not wert:
+        return None
+    angaben = {"secret": wert, "digits": 6, "period": 30, "algorithm": "SHA1"}
+    if wert.lower().startswith("otpauth://"):
+        teile = urllib.parse.urlparse(wert)
+        if teile.netloc.lower() != "totp":
+            return None
+        q = {k.lower(): v[0] for k, v in urllib.parse.parse_qs(teile.query).items()}
+        angaben["secret"] = q.get("secret", "")
+        try:
+            angaben["digits"] = int(q.get("digits", 6))
+            angaben["period"] = int(q.get("period", 30))
+        except ValueError:
+            return None
+        angaben["algorithm"] = q.get("algorithm", "SHA1").upper()
+    angaben["secret"] = angaben["secret"].replace(" ", "").upper()
+    if angaben["algorithm"] not in ("SHA1", "SHA256", "SHA512") or not 6 <= angaben["digits"] <= 10 or not 10 <= angaben["period"] <= 120:
+        return None
+    try:
+        base64.b32decode(angaben["secret"] + "=" * (-len(angaben["secret"]) % 8))
+    except (ValueError, base64.binascii.Error):
+        return None
+    return angaben
+
+
+def totp(wert, jetzt=None):
+    a = totp_angaben(wert)
+    if not a:
+        return None
+    schluessel = base64.b32decode(a["secret"] + "=" * (-len(a["secret"]) % 8))
+    jetzt = time.time() if jetzt is None else jetzt
+    zaehler = int(jetzt // a["period"])
+    h = hmac.new(schluessel, struct.pack(">Q", zaehler), getattr(hashlib, a["algorithm"].lower())).digest()
+    o = h[-1] & 0x0F
+    code = (struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % (10 ** a["digits"])
+    return {"code": str(code).zfill(a["digits"]), "rest": int(a["period"] - jetzt % a["period"]), "periode": a["period"]}
+
+
+def als_otpauth(wert, titel, nutzer):
+    """Was der Nutzer eingibt (Adresse oder Schlüssel), wird als otpauth-Adresse gespeichert – wie KeePassXC."""
+    wert = (wert or "").strip()
+    if not wert:
+        return ""
+    if wert.lower().startswith("otpauth://"):
+        return wert
+    name = urllib.parse.quote((titel or "Orchard") + (":" + nutzer if nutzer else ""))
+    return "otpauth://totp/%s?secret=%s&period=30&digits=6&issuer=%s" % (name, wert.replace(" ", "").upper(), urllib.parse.quote(titel or "Orchard"))
+
+
+# ── Zwischenablage und Tippen ─────────────────────────────────────────────────────────────────────────
+def pruefwert(geheim, salz=None):
+    salz = salz or secrets.token_hex(16)
+    return salz, hashlib.sha256((salz + geheim).encode()).hexdigest()
+
+
+def kopiere(geheim, sekunden):
+    """In die Zwischenablage (mit Hinweis „vertraulich“), danach ein eigener kleiner Prozess, der sie leert –
+    auch wenn die App vorher geschlossen wird."""
+    befehl = ["wl-copy", "--type", "text/plain"]
+    for versuch in (befehl[:1] + ["--sensitive"] + befehl[1:], befehl):
+        try:
+            r = subprocess.run(versuch, input=geheim.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if r.returncode == 0:
+            break
+    else:
+        return False
+    if sekunden > 0:
+        salz, wert = pruefwert(geheim)
+        try:
+            p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "leere", str(int(sekunden))], stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            p.stdin.write((salz + " " + wert + "\n").encode())
+            p.stdin.close()
+        except OSError:
+            pass
+    return True
+
+
+def leere(sekunden):
+    zeile = sys.stdin.readline().split()
+    if len(zeile) != 2:
+        return 64
+    time.sleep(max(1, min(600, sekunden)))
+    try:
+        r = subprocess.run(["wl-paste", "--no-newline", "--type", "text/plain"], capture_output=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+    jetzt = r.stdout.decode(errors="replace") if r.returncode == 0 else ""
+    if jetzt and pruefwert(jetzt, zeile[0])[1] == zeile[1]:
+        subprocess.run(["wl-copy", "--clear"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    return 0
+
+
+def tippe(teile, warten):
+    """Tippt in das Fenster, das nach dem Schließen der Suche vorn ist. wtype liest den Text von stdin."""
+    time.sleep(max(0.15, min(3.0, warten)))
+    for art, wert in teile:
+        try:
+            if art == "text":
+                r = subprocess.run(["wtype", "-d", "6", "-"], input=wert.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            else:
+                r = subprocess.run(["wtype", "-k", wert], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if r.returncode != 0:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+# ── Der Tresor ────────────────────────────────────────────────────────────────────────────────────────
+class Tresor:
+    def __init__(self):
+        self.kp = None
+        self.pfad = ""
+        self.mtime = 0
+
+    @staticmethod
+    def _bibliothek():
+        try:
+            import pykeepass  # noqa: F401
+            return pykeepass
+        except ImportError:
+            return None
+
+    def zustand(self):
+        return {"offen": self.kp is not None, "pfad": self.pfad, "bibliothek": self._bibliothek() is not None}
+
+    def _pfad(self, pfad):
+        pfad = os.path.abspath(os.path.expanduser(pfad or ""))
+        if not pfad.endswith(".kdbx"):
+            return None
+        return pfad
+
+    def oeffne(self, pfad, passwort, schluessel=""):
+        pk = self._bibliothek()
+        if not pk:
+            return fehler("Es fehlt python-pykeepass (sudo pacman -S python-pykeepass).", "python-pykeepass is missing (sudo pacman -S python-pykeepass).")
+        pfad = self._pfad(pfad)
+        if not pfad or not os.path.isfile(pfad):
+            return fehler("Tresor nicht gefunden.", "Vault not found.")
+        schluessel = os.path.expanduser(schluessel) if schluessel else None
+        if schluessel and not os.path.isfile(schluessel):
+            return fehler("Schlüsseldatei nicht gefunden.", "Key file not found.")
+        try:
+            self.kp = pk.PyKeePass(pfad, password=passwort or None, keyfile=schluessel)
+        except pk.exceptions.CredentialsError:
+            return fehler("Falsches Passwort oder falsche Schlüsseldatei.", "Wrong password or key file.")
+        except Exception:  # beschädigte Datei, fremdes Format …
+            return fehler("Der Tresor lässt sich nicht lesen.", "The vault cannot be read.")
+        self.pfad = pfad
+        self.mtime = os.path.getmtime(pfad)
+        return {"ok": True}
+
+    def neu(self, pfad, passwort, schluessel=""):
+        pk = self._bibliothek()
+        if not pk:
+            return fehler("Es fehlt python-pykeepass.", "python-pykeepass is missing.")
+        pfad = self._pfad(pfad)
+        if not pfad:
+            return fehler("Der Name muss auf .kdbx enden.", "The name must end in .kdbx.")
+        if os.path.exists(pfad):
+            return fehler("Dort liegt schon eine Datei.", "A file already exists there.")
+        if len(passwort or "") < 8:
+            return fehler("Das Hauptpasswort braucht mindestens 8 Zeichen.", "The master password needs at least 8 characters.")
+        os.makedirs(os.path.dirname(pfad), exist_ok=True)
+        try:
+            self.kp = pk.create_database(pfad, password=passwort, keyfile=os.path.expanduser(schluessel) if schluessel else None)
+        except Exception:
+            return fehler("Der Tresor ließ sich nicht anlegen.", "The vault could not be created.")
+        self.pfad = pfad
+        self.mtime = os.path.getmtime(pfad)
+        return {"ok": True}
+
+    def sperre(self):
+        self.kp = None
+        import gc
+        gc.collect()
+        return {"ok": True}
+
+    def _speichere(self):
+        if os.path.exists(self.pfad) and os.path.getmtime(self.pfad) != self.mtime:
+            return fehler("Der Tresor wurde inzwischen außerhalb geändert. Sperren und neu öffnen, dann noch einmal.",
+                          "The vault was changed elsewhere. Lock and reopen it, then try again.")
+        neu = os.path.join(os.path.dirname(self.pfad), ".%s.%s.neu" % (os.path.basename(self.pfad), secrets.token_hex(4)))
+        try:
+            self.kp.save(filename=neu)
+            os.replace(neu, self.pfad)
+        except Exception:
+            try:
+                os.unlink(neu)
+            except OSError:
+                pass
+            return fehler("Speichern ging nicht.", "Saving failed.")
+        self.mtime = os.path.getmtime(self.pfad)
+        return None
+
+    def _im_papierkorb(self, e):
+        pk = self.kp.recyclebin_group
+        g = e.group
+        while pk is not None and g is not None:
+            if g.uuid == pk.uuid:
+                return True
+            g = g.parentgroup
+        return False
+
+    def _eintraege(self):
+        return [e for e in self.kp.entries if not self._im_papierkorb(e)]
+
+    def _finde(self, id_):
+        try:
+            return self.kp.find_entries(uuid=uuid.UUID(str(id_)), first=True)
+        except (ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def _otp(e):
+        wert = e.otp or ""
+        if not wert:
+            seed = e.get_custom_property("TOTP Seed") if hasattr(e, "get_custom_property") else None
+            wert = seed or ""
+        return wert
+
+    def _gruppenpfad(self, g):
+        teile = []
+        while g is not None and g.parentgroup is not None:
+            teile.append(g.name or "")
+            g = g.parentgroup
+        return "/".join(reversed(teile))
+
+    def liste(self):
+        eintraege = self._eintraege()
+        # Doppelte Passwörter: nur im Speicher verglichen, als Hash.
+        zaehler = {}
+        for e in eintraege:
+            if e.password:
+                h = hashlib.sha256(e.password.encode()).digest()
+                zaehler[h] = zaehler.get(h, 0) + 1
+        aus = []
+        for e in eintraege:
+            pw = e.password or ""
+            b = bits(pw)
+            aus.append({
+                "id": str(e.uuid), "titel": e.title or "", "nutzer": e.username or "", "url": e.url or "",
+                "gruppe": self._gruppenpfad(e.group), "totp": bool(totp_angaben(self._otp(e))), "hatPasswort": pw != "",
+                "stufe": stufe(b) if pw else "", "doppelt": bool(pw) and zaehler.get(hashlib.sha256(pw.encode()).digest(), 0) > 1,
+                "favorit": "Favorit" in (e.tags or []) or "favorite" in (e.tags or []),
+                "geaendert": int(e.mtime.timestamp()) if e.mtime else 0,
+            })
+        aus.sort(key=lambda x: x["titel"].lower())
+        gruppen = sorted({self._gruppenpfad(g) for g in self.kp.groups if g.parentgroup is not None and not
+                          (self.kp.recyclebin_group is not None and (g.uuid == self.kp.recyclebin_group.uuid))} - {""}, key=str.lower)
+        return {"eintraege": aus, "gruppen": gruppen, "pfad": self.pfad}
+
+    def eintrag(self, id_):
+        e = self._finde(id_)
+        if not e:
+            return fehler("Eintrag nicht gefunden.", "Entry not found.")
+        pw = e.password or ""
+        return {"id": str(e.uuid), "titel": e.title or "", "nutzer": e.username or "", "url": e.url or "", "notiz": e.notes or "",
+                "gruppe": self._gruppenpfad(e.group), "totp": bool(totp_angaben(self._otp(e))), "laenge": len(pw),
+                "stufe": stufe(bits(pw)) if pw else "", "bits": bits(pw), "favorit": "Favorit" in (e.tags or []),
+                "geaendert": int(e.mtime.timestamp()) if e.mtime else 0, "erstellt": int(e.ctime.timestamp()) if e.ctime else 0}
+
+    def zeige(self, id_):
+        e = self._finde(id_)
+        return {"passwort": e.password or ""} if e else fehler("Eintrag nicht gefunden.", "Entry not found.")
+
+    def totp(self, id_):
+        e = self._finde(id_)
+        if not e:
+            return fehler("Eintrag nicht gefunden.", "Entry not found.")
+        t = totp(self._otp(e))
+        return t if t else fehler("Kein gültiger Einmalcode-Schlüssel.", "No valid one-time code key.")
+
+    def feld(self, id_, feld):
+        e = self._finde(id_)
+        if not e:
+            return None
+        if feld == "passwort":
+            return e.password or ""
+        if feld == "nutzer":
+            return e.username or ""
+        if feld == "url":
+            return e.url or ""
+        if feld == "totp":
+            t = totp(self._otp(e))
+            return t["code"] if t else ""
+        return None
+
+    def _gruppe(self, pfad):
+        g = self.kp.root_group
+        for name in [t for t in (pfad or "").split("/") if t.strip()]:
+            unter = next((x for x in g.subgroups if x.name == name), None)
+            g = unter or self.kp.add_group(g, name)
+        return g
+
+    def speichere(self, d):
+        titel = (d.get("titel") or "").strip()
+        if not titel:
+            return fehler("Der Eintrag braucht einen Namen.", "The entry needs a name.")
+        otp = d.get("totp")
+        if otp is not None and otp.strip() and not totp_angaben(als_otpauth(otp, titel, d.get("nutzer", ""))):
+            return fehler("Der Einmalcode-Schlüssel ist ungültig.", "The one-time code key is invalid.")
+        e = self._finde(d["id"]) if d.get("id") else None
+        gruppe = self._gruppe(d.get("gruppe", ""))
+        if e is None:
+            e = self.kp.add_entry(gruppe, titel, d.get("nutzer", ""), d.get("passwort") or "", force_creation=True)
+        else:
+            e.save_history()
+            e.title = titel
+            e.username = d.get("nutzer", "")
+            if d.get("passwort") is not None:
+                e.password = d["passwort"]
+            if e.group.uuid != gruppe.uuid:
+                self.kp.move_entry(e, gruppe)
+        # pykeepass nimmt hier kein None: leer heißt leerer Text.
+        e.url = d.get("url", "") or ""
+        e.notes = d.get("notiz", "") or ""
+        if otp is not None:
+            e.otp = als_otpauth(otp, titel, d.get("nutzer", ""))
+        if d.get("favorit") is not None:
+            tags = [t for t in (e.tags or []) if t not in ("Favorit", "favorite")]
+            e.tags = tags + (["Favorit"] if d["favorit"] else [])
+        e.touch(modify=True)
+        f = self._speichere()
+        return f or {"ok": True, "id": str(e.uuid)}
+
+    def loesche(self, id_):
+        e = self._finde(id_)
+        if not e:
+            return fehler("Eintrag nicht gefunden.", "Entry not found.")
+        if hasattr(self.kp, "trash_entry"):
+            self.kp.trash_entry(e)  # in den Papierkorb des Tresors, wie KeePassXC
+        else:
+            self.kp.delete_entry(e)
+        f = self._speichere()
+        return f or {"ok": True}
+
+    def neue_gruppe(self, name):
+        name = (name or "").strip().strip("/")
+        if not name:
+            return fehler("Name fehlt.", "Name missing.")
+        self._gruppe(name)
+        f = self._speichere()
+        return f or {"ok": True}
+
+
+def dienst():
+    schuetze_prozess()
+    t = Tresor()
+    sperre = threading.Lock()
+
+    def antworte(n, o):
+        o["n"] = n
+        with sperre:
+            sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+    braucht_offen = {"liste", "eintrag", "zeige", "totp", "kopiere", "tippe", "speichere", "loesche", "gruppe"}
+    for zeile in sys.stdin:
+        try:
+            a = json.loads(zeile)
+        except ValueError:
+            continue
+        n, b = a.get("n", 0), a.get("b", "")
+        try:
+            if b in braucht_offen and t.kp is None:
+                antworte(n, dict(fehler("Der Tresor ist gesperrt.", "The vault is locked."), gesperrt=True))
+            elif b == "zustand":
+                antworte(n, t.zustand())
+            elif b == "oeffne":
+                antworte(n, t.oeffne(a.get("pfad", ""), a.get("passwort", ""), a.get("schluessel", "")))
+            elif b == "neu":
+                antworte(n, t.neu(a.get("pfad", ""), a.get("passwort", ""), a.get("schluessel", "")))
+            elif b == "sperre":
+                antworte(n, t.sperre())
+            elif b == "liste":
+                antworte(n, t.liste())
+            elif b == "eintrag":
+                antworte(n, t.eintrag(a.get("id")))
+            elif b == "zeige":
+                antworte(n, t.zeige(a.get("id")))
+            elif b == "totp":
+                antworte(n, t.totp(a.get("id")))
+            elif b == "kopiere":
+                wert = t.feld(a.get("id"), a.get("feld", "passwort"))
+                if not wert:
+                    antworte(n, fehler("Nichts zum Kopieren.", "Nothing to copy."))
+                else:
+                    ok = kopiere(wert, int(a.get("sekunden", 30)) if a.get("feld") != "url" else 0)
+                    antworte(n, {"ok": True} if ok else fehler("Zwischenablage nicht erreichbar (wl-copy).", "Clipboard not available (wl-copy)."))
+            elif b == "kopiereText":  # erzeugtes Passwort aus dem Generator, ohne Eintrag
+                wert = a.get("text", "")
+                ok = bool(wert) and kopiere(wert, int(a.get("sekunden", 30)))
+                antworte(n, {"ok": True} if ok else fehler("Zwischenablage nicht erreichbar (wl-copy).", "Clipboard not available (wl-copy)."))
+            elif b == "tippe":
+                art = a.get("art", "alles")
+                nutzer, pw = t.feld(a.get("id"), "nutzer"), t.feld(a.get("id"), "passwort")
+                teile = []
+                if art in ("alles", "nutzer") and nutzer:
+                    teile.append(("text", nutzer))
+                if art == "alles" and nutzer and pw:
+                    teile.append(("taste", "Tab"))
+                if art in ("alles", "passwort") and pw:
+                    teile.append(("text", pw))
+                if art == "totp":
+                    teile.append(("text", t.feld(a.get("id"), "totp") or ""))
+                if a.get("enter"):
+                    teile.append(("taste", "Return"))
+                warten = float(a.get("warten", 0.4))
+                # Im Hintergrund: Der Dienst bleibt für die App ansprechbar, während getippt wird.
+                def los(n=n, teile=teile, warten=warten):
+                    antworte(n, {"ok": True} if tippe(teile, warten) else fehler("Tippen ging nicht (wtype).", "Typing failed (wtype)."))
+                threading.Thread(target=los, daemon=True).start()
+            elif b == "speichere":
+                antworte(n, t.speichere(a.get("eintrag") or {}))
+            elif b == "loesche":
+                antworte(n, t.loesche(a.get("id")))
+            elif b == "gruppe":
+                antworte(n, t.neue_gruppe(a.get("name", "")))
+            elif b == "generiere":
+                antworte(n, {"passwort": generiere(a.get("laenge", 20), a.get("gross", True), a.get("ziffern", True),
+                                                   a.get("zeichen", True), a.get("ohneAehnliche", True), a.get("art", "zeichen"))})
+            elif b == "pruefe":
+                bb = bits(a.get("passwort", ""))
+                antworte(n, {"bits": bb, "stufe": stufe(bb)})
+            else:
+                antworte(n, fehler("Unbekannter Befehl.", "Unknown command."))
+        except Exception:
+            antworte(n, fehler("Das ging nicht.", "That did not work."))
+        finally:
+            a = None
+            zeile = None
+    t.sperre()
+    return 0
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[1] == "dienst":
+        return dienst()
+    if len(argv) == 3 and argv[1] == "leere" and argv[2].isdigit():
+        return leere(int(argv[2]))
+    if len(argv) in (2, 3) and argv[1] == "generiere":
+        print(generiere(int(argv[2]) if len(argv) == 3 and argv[2].isdigit() else 20))
+        return 0
+    if len(argv) == 2 and argv[1] == "totp":
+        t = totp(sys.stdin.readline())
+        if not t:
+            return 1
+        print(t["code"])
+        return 0
+    print(__doc__.strip().splitlines()[0], file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Passwörter
+Name[en]=Passwords
+Comment=Passwörter sicher in einem KeePass-Tresor
+Comment[en]=Passwords kept safe in a KeePass vault
+Exec=orchard-app passwoerter
+Icon=orchard-passwoerter
+Categories=Utility;Security;
+Keywords=Passwort;Kennwort;KeePass;TOTP;2FA;password;
+StartupWMClass=orchard-passwoerter
+MimeType=application/x-keepass2;

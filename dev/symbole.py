@@ -269,6 +269,17 @@ def z_terminal(b):
     return [("", schirm), (zeichen + zeiger, "")]
 
 
+def z_passwoerter(b):
+    # Ein goldener Schlüssel, schräg, darunter eine leise Passwortzeile aus Punkten.
+    gold = b.lin((0, "#ffe9a3"), (1, "#f0a91c"))
+    bart = pfad("M60 59h40a4.5 4.5 0 0 1 0 9h-6v9a4 4 0 0 1-8 0v-9h-5v6a4 4 0 0 1-8 0v-6H60z", gold)
+    ring = punkt(46, 63.5, 21, gold)
+    schluessel = gruppe(ring + bart, "translate(2 -9) rotate(-32 64 64)")
+    loch = gruppe(punkt(46, 63.5, 7.5, "#0e5a66", .55) + punkt(44, 61, 3, W, .5), "translate(2 -9) rotate(-32 64 64)")
+    zeile = kasten(30, 90, 68, 16, 8, "#000000", .22) + "".join(punkt(41 + 11.5 * i, 98, 3.2, W, .9) for i in range(5))
+    return [("", zeile), (schluessel, loch)]
+
+
 # name: (Verlauf oben, Verlauf unten, Schattenfarbe, Zeichen)
 SYMBOLE = {
     "orchard": ("#3b3f48", "#141519", "#000000", z_orchard),
@@ -285,6 +296,7 @@ SYMBOLE = {
     "orchard-rechner": ("#5c6370", "#1b1e25", "#000000", z_rechner),
     "orchard-monitor": ("#323d4c", "#0f1318", "#000000", z_monitor),
     "orchard-laden": ("#66b0ff", "#4a39e0", "#1f1680", z_laden),
+    "orchard-passwoerter": ("#3fc3c8", "#0c5d78", "#03303f", z_passwoerter),
 }
 
 
