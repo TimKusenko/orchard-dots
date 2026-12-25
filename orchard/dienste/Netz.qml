@@ -35,19 +35,141 @@ Singleton {
     }
 
     // Bluetooth
-    readonly property var bt: Bluetooth.defaultAdapter
+    readonly property var bt: _attrappe !== "" ? (attrappe.item?.adapter ?? null) : Bluetooth.defaultAdapter
     readonly property bool btDa: bt !== null
     readonly property bool btAn: bt?.enabled ?? false
-    // Geräte ohne Namen melden nur ihre Adresse: uninteressant, außer sie sind gekoppelt.
-    readonly property var btGeraete: !btAn ? [] : bt.devices.values.filter(g => g.paired || g.deviceName !== "").sort((a, b) => (b.connected - a.connected) || (b.paired - a.paired) || a.name.localeCompare(b.name))
+    // Gezeigt wird, was einen Namen oder einen erkennbaren Typ hat, und alles Gekoppelte.
+    // Namenlose Funkfetzen (Werbung von Handys, Uhren …) zählen nur mit (btUnbenannt).
+    readonly property var _btAlle: !btAn ? [] : bt.devices.values
+    readonly property var btGeraete: _btAlle.filter(g => g.paired || g.connected || _btBekannt(g)).sort((a, b) => (b.connected - a.connected) || (b.paired - a.paired) || btName(a).localeCompare(btName(b)))
+    readonly property int btUnbenannt: _btAlle.length - btGeraete.length
     readonly property var btVerbunden: btGeraete.filter(g => g.connected)
+    // Was nur bluetoothctl weiß (Modell, Klasse, Akku), je Adresse. Gelesen, wenn eine Liste offen ist
+    // oder sich die Geräte ändern – nie im Takt.
+    property var btInfo: ({})
+    property var btExperimentell: null // null: unbekannt, sonst ob BlueZ Akkustände von Kopfhörern liefert
     function schalteBt(an) {
         if (bt)
             bt.enabled = an;
     }
+    function _lesbar(n) {
+        return n && !/^([0-9A-F]{2}[-:_]){5}[0-9A-F]{2}$/i.test(n) ? n : "";
+    }
+    function _btI(g) {
+        return btInfo[(g?.address ?? "").toUpperCase()] ?? null;
+    }
+    function _btBekannt(g) {
+        return _lesbar(g.name) !== "" || _lesbar(g.deviceName) !== "" || (_btI(g)?.anzeige ?? "") !== "" || btTyp(g).symbol !== "bluetooth";
+    }
+    function btBenannt(g) {
+        return (_lesbar(g.name) || _lesbar(g.deviceName) || _lesbar(_btI(g)?.anzeige ?? "")) !== "";
+    }
+    // Eigener Name (Alias) vor Gerätename vor Modell; ohne alles: Typ und Ende der Adresse.
+    function btName(g) {
+        const n = _lesbar(g.name) || _lesbar(g.deviceName) || _lesbar(_btI(g)?.anzeige ?? "");
+        if (n !== "")
+            return n;
+        const t = btTyp(g);
+        return Sprache.t(t.de, t.en) + " · " + (g.address ?? "").slice(-5);
+    }
+    // Gerätetyp aus dem Symbol von BlueZ, sonst aus der Klasse (bluetoothctl), sonst aus dem Namen.
+    function btTyp(g) {
+        const i = ((g.icon || _btI(g)?.icon) ?? "").toLowerCase();
+        const n = (_lesbar(g.name) || _lesbar(g.deviceName) || (_btI(g)?.anzeige ?? "")).toLowerCase();
+        const passt = (wo, ...w) => w.some(x => wo.includes(x));
+        if (passt(i, "headset", "headphone") || passt(n, "airpods", "buds", "headphone", "kopfhörer", "headset", "wh-", "wf-", "earbud", "beats"))
+            return { symbol: "headphones", de: "Kopfhörer", en: "Headphones" };
+        if (passt(i, "speaker", "audio-card") || passt(n, "speaker", "lautsprecher", "boombox", "soundbar"))
+            return { symbol: "speaker", de: "Lautsprecher", en: "Speaker" };
+        if (passt(i, "microphone"))
+            return { symbol: "mic", de: "Mikrofon", en: "Microphone" };
+        if (passt(i, "keyboard") || passt(n, "keyboard", "tastatur"))
+            return { symbol: "keyboard", de: "Tastatur", en: "Keyboard" };
+        if (passt(i, "mouse") || passt(n, "mouse", "maus", "trackpad"))
+            return { symbol: "mouse", de: "Maus", en: "Mouse" };
+        if (passt(i, "gaming") || passt(n, "controller", "gamepad", "dualsense", "joy-con"))
+            return { symbol: "sports_esports", de: "Controller", en: "Controller" };
+        if (passt(i, "tablet"))
+            return { symbol: "draw", de: "Grafiktablett", en: "Drawing tablet" };
+        if (passt(i, "phone") || passt(n, "iphone", "galaxy", "pixel", "phone", "handy"))
+            return { symbol: "smartphone", de: "Telefon", en: "Phone" };
+        if (passt(i, "computer") || passt(n, "laptop", "macbook", "thinkpad"))
+            return { symbol: "computer", de: "Computer", en: "Computer" };
+        if (passt(i, "watch") || passt(n, "watch", "uhr", "band"))
+            return { symbol: "watch", de: "Uhr", en: "Watch" };
+        if (passt(i, "camera"))
+            return { symbol: "photo_camera", de: "Kamera", en: "Camera" };
+        if (passt(i, "printer"))
+            return { symbol: "print", de: "Drucker", en: "Printer" };
+        if (passt(i, "video-display", "tv") || passt(n, " tv", "fernseher"))
+            return { symbol: "tv", de: "Bildschirm", en: "Display" };
+        return { symbol: "bluetooth", de: "Gerät", en: "Device" };
+    }
     function btSymbol(g) {
-        const i = g.icon;
-        return i.includes("headset") || i.includes("headphone") ? "headphones" : i.includes("audio") ? "speaker" : i.includes("keyboard") ? "keyboard" : i.includes("mouse") ? "mouse" : i.includes("phone") ? "smartphone" : i.includes("gaming") ? "sports_esports" : "bluetooth";
+        return btTyp(g).symbol;
+    }
+    // Akku von 0 bis 1, -1 wenn unbekannt. Quickshell zuerst, sonst was bluetoothctl meldet.
+    function btAkku(g) {
+        if (g.batteryAvailable)
+            return g.battery;
+        const a = _btI(g)?.akku;
+        return a === null || a === undefined ? -1 : a / 100;
+    }
+    // Leerer Name: zurück zum Namen, den das Gerät selbst meldet.
+    function btUmbenennen(g, neu) {
+        g.name = (neu ?? "").trim();
+        btLies();
+    }
+    function btLies() {
+        if (btDa && btAn && _attrappe === "")
+            _btTakt.start();
+    }
+    function btAkkuFreischalten() {
+        if (!_btFreischalten.running)
+            _btFreischalten.running = true;
+    }
+    readonly property string _btFrage: btAn ? _btAlle.filter(g => g.paired || g.connected || !_lesbar(g.name)).map(g => g.address + (g.connected ? "+" : "")).join(" ") : ""
+    on_BtFrageChanged: if (btSuchende > 0 || btVerbunden.length > 0)
+        btLies()
+    onBtSuchendeChanged: if (btSuchende > 0)
+        btLies()
+    Timer {
+        id: _btTakt
+        interval: 1500 // sammelt die vielen Änderungen während der Suche
+        onTriggered: {
+            if (_btLesen.running)
+                restart();
+            else
+                _btLesen.exec(["orchard-system", "bluetooth"].concat(wurzel._btAlle.filter(g => g.paired || g.connected || !wurzel._lesbar(g.name)).map(g => g.address).slice(0, 40)));
+        }
+    }
+    Process {
+        id: _btLesen
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const o = JSON.parse(text);
+                    const neu = Object.assign({}, wurzel.btInfo);
+                    for (const g of o.geraete ?? [])
+                        neu[g.adresse] = g;
+                    wurzel.btInfo = neu;
+                    wurzel.btExperimentell = o.experimentell ?? null;
+                } catch (e) {}
+            }
+        }
+    }
+    Process {
+        id: _btFreischalten
+        command: ["orchard-system", "bluetooth-akku"]
+        onExited: wurzel.btLies()
+    }
+    readonly property string _attrappe: Quickshell.env("ORCHARD_BT_ATTRAPPE") || ""
+    LazyLoader {
+        id: attrappe
+        active: wurzel._attrappe !== ""
+        BtAttrappe {
+            datei: wurzel._attrappe
+        }
     }
 
     // Flugmodus: alles Funkende aus; beim Ausschalten kommt zurück, was vorher an war.

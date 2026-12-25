@@ -34,7 +34,7 @@ Singleton {
         { id: "bluetooth", symbol: "bluetooth", de: "Bluetooth", en: "Bluetooth", groessen: ["breit", "klein"], seite: "bluetooth",
             da: () => Netz.btDa, grund: () => Sprache.t("Kein Bluetooth in diesem Gerät", "No Bluetooth in this device"),
             zeichen: () => !Netz.btAn ? "bluetooth_disabled" : Netz.btVerbunden.length > 0 ? "bluetooth_connected" : "bluetooth",
-            zeile: () => !Netz.btAn ? Sprache.t("Aus", "Off") : Netz.btVerbunden.length > 1 ? Netz.btVerbunden.length + Sprache.t(" Geräte", " devices") : Netz.btVerbunden[0]?.name ?? Sprache.t("An", "On"),
+            zeile: () => !Netz.btAn ? Sprache.t("Aus", "Off") : Netz.btVerbunden.length > 1 ? Netz.btVerbunden.length + Sprache.t(" Geräte", " devices") : (Netz.btVerbunden.length > 0 ? Netz.btName(Netz.btVerbunden[0]) : Sprache.t("An", "On")),
             an: () => Netz.btAn, tue: () => Netz.schalteBt(!Netz.btAn) },
         { id: "flug", symbol: "flight", de: "Flugmodus", en: "Flight mode", groessen: ["klein", "breit"],
             da: () => Netz.wlanDa || Netz.btDa, grund: () => Sprache.t("Weder WLAN noch Bluetooth da", "Neither Wi-Fi nor Bluetooth here"),

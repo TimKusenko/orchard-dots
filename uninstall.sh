@@ -79,7 +79,7 @@ fi
 # Dienste der Infrastruktur anhalten, solange der Helfer noch da ist: Er hängt Netzordner sauber aus.
 EINHEITEN="$HOME/.config/systemd/user"
 if command -v systemctl >/dev/null 2>&1; then
-  for e in orchard-waechter.timer orchard-fernzugriff.service orchard-agent.socket "$EINHEITEN"/default.target.wants/orchard-netzordner@*.service; do
+  for e in orchard-waechter.timer orchard-fernzugriff.service orchard-agent.socket orchard-weckwort.service "$EINHEITEN"/default.target.wants/orchard-netzordner@*.service; do
     systemctl --user disable --now "${e##*/}" >/dev/null 2>&1 || true
   done
 fi
@@ -95,7 +95,7 @@ if [ -f "$W/etc/orchard-start/aktiv" ]; then
   bash "$HOME/.local/bin/orchard-startmenue" zurueck --ja ||
     msg "Hinweis: Die Start-Auswahl ließ sich nicht zurückstellen. Siehe docs/startmenue.md." "Note: the boot menu could not be restored. See docs/startmenue.md."
 fi
-rm -rf "$HOME/.cache/orchard/geschaeft" "$HOME/.cache/orchard/terminal" "$HOME/.local/share/orchard/agent"
+rm -rf "$HOME/.cache/orchard/geschaeft" "$HOME/.cache/orchard/terminal" "$HOME/.local/share/orchard/agent" "$HOME/.local/share/orchard/weckwort"
 if [ -d "$HOME/.local/share/orchard/gespraeche" ]; then
   msg "Gespräche mit dem Assistenten bleiben in ~/.local/share/orchard/gespraeche." "Conversations with the assistant stay in ~/.local/share/orchard/gespraeche."
 fi

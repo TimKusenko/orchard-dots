@@ -10,6 +10,8 @@ Aufruf (Ausgabe immer JSON auf stdout):
   orchard-system tastaturen                 Belegungen und Varianten (xkb)
   orchard-system zeit                       Zeitzone, Zeitabgleich, alle Zonen
   orchard-system rechnername <name>         Rechnernamen ändern (hostnamectl, fragt über polkit)
+  orchard-system bluetooth [adresse …]      Namen, Typ, Akku der Bluetooth-Geräte (bluetoothctl info)
+  orchard-system bluetooth-akku             Akkustand von Kopfhörern freischalten (BlueZ „Experimental“, pkexec)
 
 Nur Python-Standardbibliothek. Läuft nie als root und ruft nichts mit sudo auf.
 ORCHARD_WURZEL: Vorsilbe für /proc, /sys, /etc, /usr, /var (nur für Tests).
@@ -366,6 +368,107 @@ def zeit():
             "ntpMoeglich": werte.get("CanNTP", "yes") == "yes", "zonen": zonen, "timedatectl": bool(werte)}
 
 
+# ── Bluetooth ──
+# Quickshell kennt Alias, Name und Symbol schon; hier kommt dazu, was nur bluetoothctl weiß:
+# Modalias (Hersteller/Modell), Geräteklasse, Akkustand – und ein lesbarer Name, wenn das Gerät keinen meldet.
+ADRESSE = re.compile(r"^([0-9A-Fa-f]{2}[-:_]){5}[0-9A-Fa-f]{2}$")
+# Modelle, die oft ohne Namen auftauchen (Hersteller 0x004C, Produktnummer aus der Modalias).
+BT_MODELLE = {
+    ("004c", "2002"): "AirPods", ("004c", "200f"): "AirPods 2", ("004c", "2013"): "AirPods 3",
+    ("004c", "200e"): "AirPods Pro", ("004c", "2014"): "AirPods Pro 2", ("004c", "2024"): "AirPods Pro 2",
+    ("004c", "200a"): "AirPods Max",
+}
+# Geräteklasse (Hauptklasse, Unterklasse) → Symbolname wie bei BlueZ.
+BT_KLASSE_AUDIO = {1: "audio-headset", 2: "audio-headset", 4: "audio-input-microphone", 5: "audio-speakers", 6: "audio-headphones", 7: "audio-speakers", 8: "audio-card", 10: "audio-speakers"}
+BT_KLASSE = {1: "computer", 2: "phone", 3: "network-wireless", 6: "camera-photo", 7: "watch", 8: "input-gaming"}
+BT_SKRIPT = (  # fest; läuft über pkexec als root, ändert nur diese eine Zeile und startet BlueZ neu
+    'f=/etc/bluetooth/main.conf; [ -f "$f" ] || exit 1; [ -f "$f.orchard-vorher" ] || cp -p "$f" "$f.orchard-vorher"; '
+    'if grep -qE "^[#[:space:]]*Experimental[[:space:]]*=" "$f"; then '
+    'sed -i -E "s/^[#[:space:]]*Experimental[[:space:]]*=.*/Experimental = true/" "$f"; '
+    'else sed -i "/^\\[General\\]/a Experimental = true" "$f"; fi; systemctl try-restart bluetooth.service'
+)
+
+
+def bt_klasse(text):
+    try:
+        k = int(text, 16)
+    except ValueError:
+        return ""
+    haupt, unter = (k >> 8) & 0x1F, (k >> 2) & 0x3F
+    if haupt == 4:
+        return BT_KLASSE_AUDIO.get(unter, "audio-card")
+    if haupt == 5:  # Eingabe: Tastatur 0x10, Zeiger 0x20, beides = Tastatur mit Touchpad
+        return "input-keyboard" if unter & 0x10 else "input-mouse" if unter & 0x20 else "input-gaming" if unter & 0x0F in (1, 2) else "input-tablet" if unter & 0x0F == 5 else ""
+    return BT_KLASSE.get(haupt, "")
+
+
+def bt_info(adresse):
+    code, text = befehl(["bluetoothctl", "info", adresse], zeit=4)
+    if code != 0:
+        return None
+    w = {}
+    for z in text.splitlines():
+        if ":" in z and z[:1] in ("\t", " "):
+            k, v = z.strip().split(":", 1)
+            w.setdefault(k.strip(), v.strip())
+    if not w:
+        return None
+    name, alias = w.get("Name", ""), w.get("Alias", "")
+    modell = ""
+    m = re.match(r"bluetooth:v([0-9A-Fa-f]{4})p([0-9A-Fa-f]{4})", w.get("Modalias", ""))
+    if m:
+        modell = BT_MODELLE.get((m.group(1).lower(), m.group(2).lower()), "")
+    akku = None
+    m = re.search(r"\((\d+)\)", w.get("Battery Percentage", ""))
+    if m:
+        akku = max(0, min(100, int(m.group(1))))
+    lesbar = lambda n: n if n and not ADRESSE.match(n) else ""  # noqa: E731
+    return {"adresse": adresse.upper(), "name": lesbar(name), "alias": lesbar(alias),
+            "anzeige": lesbar(alias) or lesbar(name) or modell, "modell": modell,
+            "icon": w.get("Icon", "") or bt_klasse(w.get("Class", "")), "akku": akku,
+            "gekoppelt": w.get("Paired") == "yes", "verbunden": w.get("Connected") == "yes", "vertraut": w.get("Trusted") == "yes"}
+
+
+def bt_experimentell():
+    text = lies(w("/etc/bluetooth/main.conf"), None)
+    if text is None:
+        return None
+    teil = ""
+    for z in text.splitlines():
+        z = z.strip()
+        if z.startswith("["):
+            teil = z
+        elif teil == "[General]" and re.match(r"Experimental\s*=\s*true\b", z, re.I):
+            return True
+    return False
+
+
+def bluetooth(adressen):
+    if not shutil.which("bluetoothctl"):
+        return {"bluetoothctl": False, "geraete": [], "experimentell": bt_experimentell()}
+    if not adressen:
+        code, text = befehl(["bluetoothctl", "devices"], zeit=4)
+        adressen = [z.split()[1] for z in text.splitlines() if code == 0 and z.startswith("Device ") and len(z.split()) > 1]
+    geraete = []
+    for a in [a for a in adressen if ADRESSE.match(a) and ":" in a][:40]:
+        g = bt_info(a)
+        if g:
+            geraete.append(g)
+    return {"bluetoothctl": True, "geraete": geraete, "experimentell": bt_experimentell()}
+
+
+def bluetooth_akku():
+    if bt_experimentell() is None:
+        return {"ok": False, "fehler": "keine-konfig"}
+    if bt_experimentell():
+        return {"ok": True}
+    pk = shutil.which("pkexec")
+    if not pk:
+        return {"ok": False, "fehler": "pkexec"}
+    code, _ = befehl([pk, "/bin/sh", "-c", BT_SKRIPT], zeit=300)
+    return {"ok": code == 0}
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "hilfe"):
         print(__doc__.strip())
@@ -387,6 +490,10 @@ def main(argv):
         aus(zeit())
     elif cmd == "rechnername" and len(rest) == 1:
         aus(rechnername(rest[0]))
+    elif cmd == "bluetooth":
+        aus(bluetooth(rest))
+    elif cmd == "bluetooth-akku" and not rest:
+        aus(bluetooth_akku())
     else:
         print(__doc__.strip(), file=sys.stderr)
         return 2

@@ -1,0 +1,22 @@
+[Unit]
+Description=Orchard: Weckwort für den Assistenten (offline, nichts verlässt den Rechner)
+After=pipewire.service pipewire-pulse.service
+# Läuft nur, wenn in den Einstellungen eingeschaltet (Einstellungen → Assistent → Weckwort).
+
+[Service]
+ExecStart=%h/.local/bin/orchard-weckwort lauschen
+Restart=on-failure
+RestartSec=15
+# Niedrige Priorität, gedeckelt: Erkennung braucht auf einem i3 nur wenige Prozent eines Kerns.
+Nice=10
+IOSchedulingClass=idle
+CPUQuota=60%
+MemoryMax=450M
+UMask=0077
+NoNewPrivileges=yes
+# Kein Netz: nur lokale Sockel (PipeWire, Oberfläche). Der Assistent selbst startet außerhalb.
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=default.target

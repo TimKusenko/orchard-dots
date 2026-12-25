@@ -16,7 +16,7 @@ Column {
         symbol: wurzel.an ? "bluetooth" : "bluetooth_disabled"
         an: wurzel.an
         titel: "Bluetooth"
-        zeile: !wurzel.an ? Sprache.t("Aus", "Off") : wurzel.verbunden.length > 0 ? wurzel.verbunden.map(g => g.name).join(", ") : Sprache.t("Nichts verbunden", "Nothing connected")
+        zeile: !wurzel.an ? Sprache.t("Aus", "Off") : wurzel.verbunden.length > 0 ? wurzel.verbunden.map(g => Netz.btName(g)).join(", ") : Sprache.t("Nichts verbunden", "Nothing connected")
         Schalter {
             an: wurzel.an
             name: "Bluetooth"
@@ -47,7 +47,7 @@ Column {
                             rightMargin: 8
                             verticalCenter: parent.verticalCenter
                         }
-                        text: zeile.modelData.name
+                        text: Netz.btName(zeile.modelData)
                     }
                     Schrift {
                         id: stand

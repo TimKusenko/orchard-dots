@@ -1,0 +1,1010 @@
+#!/usr/bin/env python3
+"""orchard-weckwort – Weckwort und Zuhören für den Assistenten, ganz auf diesem Rechner.
+
+Aufruf (Ausgabe JSON-Zeilen auf stdout):
+  orchard-weckwort status              eingerichtet?, Sprache, Weckwort, läuft der Dienst?
+  orchard-weckwort einrichten          Spracherkennung laden (feste Fassung, SHA-256 geprüft)
+  orchard-weckwort entfernen           Geladenes löschen, Dienst aus
+  orchard-weckwort lauschen            der Dienst: wartet aufs Weckwort, öffnet den Assistenten und hört zu
+  orchard-weckwort hoere               einmal zuhören (Mikrofon-Knopf im Assistenten), Text als JSON-Zeilen
+  orchard-weckwort anlernen            Weckwort dreimal sprechen: merkt sich die eigene Aussprache
+  orchard-weckwort pruefe <wav>…       Dateien statt Mikrofon (16 kHz, mono, 16 Bit), zum Ausprobieren
+  orchard-weckwort --schalte an|aus    Dienst ein- oder ausschalten
+
+Erkennung: Vosk (kleines Modell) mit fester Grammatik. Das Weckwort wird als Wortfolge gesucht; viele
+Füllwörter fangen das übrige Gerede ab, damit nicht jedes Wort zum Weckwort wird. Im Leerlauf ist nur der
+akustische Teil geladen (kein Sprachmodell, rund 100 MB); das volle Modell kommt erst nach dem Weckwort
+und geht danach wieder. Kein Ton und kein Text verlässt den Rechner. Bei gesperrtem Bildschirm ist das
+Mikrofon zu. Nur Python-Standardbibliothek; läuft nie als root.
+"""
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+# ctypes, hashlib, struct, urllib, zipfile erst bei Bedarf: der Dienst bleibt klein.
+
+DEUTSCH = (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").startswith("de")
+HEIM = os.path.expanduser("~")
+KONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "orchard")
+ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or HEIM + "/.local/state", "orchard")
+ORDNER = os.path.join(os.environ.get("XDG_DATA_HOME") or HEIM + "/.local/share", "orchard", "weckwort")
+LAUF = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp/orchard-%d" % os.getuid(), "orchard-weckwort")
+DIENST = "orchard-weckwort.service"
+RATE = 16000
+STUECK = 3200  # 0,1 s Ton (16 Bit mono)
+
+# Feste Fassungen. Neue Fassung = neue Zeilen hier, Prüfsummen von PyPI bzw. selbst nachgerechnet.
+FASSUNG = "0.3.45"
+BIBLIOTHEK = {
+    "x86_64": ("https://files.pythonhosted.org/packages/fc/ca/83398cfcd557360a3d7b2d732aee1c5f6999f68618d1645f38d53e14c9ff/vosk-0.3.45-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.whl", 7173758, "25e025093c4399d7278f543568ed8cc5460ac3a4bf48c23673ace1e25d26619f"),
+    "aarch64": ("https://files.pythonhosted.org/packages/a4/23/3130a69fa0bf4f5566a52e415c18cd854bf561547bb6505666a6eb1bb625/vosk-0.3.45-py3-none-manylinux2014_aarch64.whl", 2368543, "54efb47dd890e544e9e20f0316413acec7f8680d04ec095c6140ab4e70262704"),
+}
+MODELLE = {
+    "de": ("vosk-model-small-de-0.15", "https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip", 46499967, "b7e53c90b1f0a38456f4cd62b366ecd58803cd97cd42b06438e2c131713d5e43"),
+    "en": ("vosk-model-small-en-us-0.15", "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip", 41205931, "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"),
+}
+GROESSE_MAX = 200 * 1024 * 1024
+UMASK = os.umask(0o077)
+
+# Weckwörter als Wortfolgen, wie das kleine Modell sie hört. „Orchard“ kennt das deutsche Modell nicht:
+# dort steht, was es stattdessen versteht (ausprobiert). Eigene Aussprache: „anlernen“.
+NAMEN = {
+    "hey_orchard": {"de": ["hey york hart", "hey york hat", "herr york hart", "herr york hat", "hi york hart", "hey york chart", "york chart", "hey chart", "hi chart"],
+                    "en": ["hey orchard", "hi orchard", "they orchard", "a orchard"]},
+    "hallo_orchard": {"de": ["hallo york hart", "hallo york hat", "hallo chart", "hallo york chart"], "en": ["hello orchard", "hallo orchard"]},
+    "hey_computer": {"de": ["hey computer", "hi computer"], "en": ["hey computer", "hi computer"]},
+    "hallo_computer": {"de": ["hallo computer"], "en": ["hello computer"]},
+    "hey_jarvis": {"de": ["hey jarvis", "hi jarvis"], "en": ["hey jarvis", "hi jarvis"]},
+}
+FUELLWOERTER = {
+    "de": "ich du er sie es wir ihr und oder aber die der das den dem des ein eine einen einem ist sind war waren hat habe haben hatte "
+          "nicht ja nein auch so wie was wer wo wann warum heute morgen gestern gut mal noch schon hier da dann jetzt mit auf in im zu "
+          "von bei nach aus um an vor kann können muss will soll wird werden mehr sehr viel alle immer wieder machen gehen sehen sagen "
+          "kommen geben bitte danke okay also eben doch nur gerade bis man mich dich mir dir uns euch sein mein dein zeit tag jahr uhr "
+          "haus geld arbeit spiel abend gesagt fertig klar genau weiß glaube denke richtig wirklich einfach ganz oben unten links rechts "
+          "eins zwei drei vier fünf zehn hundert schule auto essen wasser musik film leute kinder mama papa frau mann straße stadt",
+    "en": "i you he she it we they and or but the a an is are was were has have had not yes no also so how what who where when why "
+          "today tomorrow yesterday good just still already here there then now with on in to of at from for by about can could must "
+          "will would should more very much all always again make go see say come give please thanks okay well only right until me "
+          "him her us them my your time day year house money work game evening done sure know think really simple up down left "
+          "one two three four five ten hundred school car food water music movie people kids mom dad woman man street city",
+}
+SCHWELLE = {"hoch": 0.35, "normal": 0.5, "niedrig": 0.7}  # Empfindlichkeit → kleinste Sicherheit je Wort
+
+
+def t(de, en):
+    return de if DEUTSCH else en
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def gib(o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def lies_json(pfad, ersatz):
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            o = json.load(f)
+        return o if isinstance(o, type(ersatz)) else ersatz
+    except (OSError, ValueError):
+        return ersatz
+
+
+def schreibe_json(pfad, o):
+    os.makedirs(os.path.dirname(pfad), mode=0o700, exist_ok=True)
+    neu = pfad + ".neu"
+    with open(neu, "w", encoding="utf-8") as f:
+        json.dump(o, f, ensure_ascii=False)
+    os.replace(neu, pfad)
+
+
+# ── Einstellungen ──
+class Einstellungen:
+    """Liest einstellungen.json nur neu, wenn sie sich geändert hat."""
+
+    def __init__(self):
+        self.pfad = os.path.join(KONFIG, "einstellungen.json")
+        self.stand = None
+        self.o = {}
+
+    def frisch(self):
+        try:
+            st = os.stat(self.pfad)
+            stand = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stand = None
+        if stand == self.stand:
+            return False
+        self.stand = stand
+        self.o = lies_json(self.pfad, {})
+        return True
+
+    def wert(self, name, ersatz):
+        k = self.o
+        for teil in name.split("."):
+            if not isinstance(k, dict) or teil not in k:
+                return ersatz
+            k = k[teil]
+        return k if type(k) is type(ersatz) else ersatz
+
+    def sprache(self):
+        s = self.wert("sprache", "auto")
+        if s in ("de", "en"):
+            return s
+        return "de" if (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "de").startswith("de") else "en"
+
+    def name(self):
+        n = self.wert("assistent.weckwortName", "hey_orchard")
+        return n if n in NAMEN else "hey_orchard"
+
+    def schwelle(self):
+        return SCHWELLE.get(self.wert("assistent.weckwortEmpfindlichkeit", "normal"), SCHWELLE["normal"])
+
+
+# ── Laden und Einrichten ──
+def quellen():
+    """Nur für Tests: andere Adressen und Prüfsummen aus einer Datei."""
+    p = os.environ.get("ORCHARD_WECKWORT_QUELLEN")
+    if not p:
+        return BIBLIOTHEK, MODELLE
+    o = lies_json(p, {})
+    return {k: tuple(v) for k, v in o.get("bibliothek", {}).items()}, {k: tuple(v) for k, v in o.get("modelle", {}).items()}
+
+
+def maschine():
+    import platform
+    m = platform.machine().lower()
+    return {"amd64": "x86_64", "arm64": "aarch64"}.get(m, m)
+
+
+def sha256(pfad):
+    import hashlib
+    h = hashlib.sha256()
+    with open(pfad, "rb") as f:
+        for stueck in iter(lambda: f.read(1 << 20), b""):
+            h.update(stueck)
+    return h.hexdigest()
+
+
+def lade(url, ziel, groesse, was, anfang, anteil):
+    import urllib.request
+    from urllib.parse import urlsplit
+    if urlsplit(url).scheme not in ("https", "file"):
+        raise Fehler("Nur https-Adressen sind erlaubt.", "Only https addresses are allowed.")
+    anfrage = urllib.request.Request(url, headers={"User-Agent": "orchard-weckwort"})
+    geladen, zuletzt = 0, -1
+    try:
+        with urllib.request.urlopen(anfrage, timeout=30) as r, open(ziel, "wb") as f:
+            while True:
+                stueck = r.read(1 << 16)
+                if not stueck:
+                    break
+                geladen += len(stueck)
+                if geladen > GROESSE_MAX:
+                    raise Fehler("Die Datei ist größer als erwartet.", "The file is larger than expected.")
+                f.write(stueck)
+                prozent = min(99, int((anfang + anteil * geladen / max(1, groesse)) * 100))
+                if prozent != zuletzt:
+                    zuletzt = prozent
+                    gib({"schritt": "laden", "was": was, "anteil": prozent / 100})
+    except OSError as x:
+        raise Fehler("Laden fehlgeschlagen. Ist das Internet da? (%s)" % type(x).__name__, "Download failed. Are you online? (%s)" % type(x).__name__) from None
+
+
+def woerter_aus_fst(fst, ziel):
+    """Die Wortliste steckt als Symboltabelle im Kopf von Gr.fst (OpenFst-Format). Ohne sie braucht
+    der Weckwort-Teil das große Sprachmodell nicht zu laden."""
+    import struct
+    with open(fst, "rb") as f:
+        b = f.read(64 << 20)
+    o = 0
+
+    def zahl(form):
+        nonlocal o
+        v = struct.unpack_from(form, b, o)[0]
+        o += struct.calcsize(form)
+        return v
+
+    def text():
+        n = zahl("<i")
+        nonlocal o
+        if n < 0 or o + n > len(b):
+            raise ValueError("kaputt")
+        v = b[o:o + n].decode("utf-8", "replace")
+        o += n
+        return v
+
+    if zahl("<i") != 2125659606:
+        raise ValueError("kein OpenFst")
+    text(), text()
+    zahl("<i")
+    flaggen = zahl("<i")
+    o += 8 + 3 * 8
+    tabelle = None
+    for bit in (1, 2):
+        if flaggen & bit:
+            if zahl("<i") != 2125658996:
+                raise ValueError("keine Symboltabelle")
+            text()
+            zahl("<q")
+            tabelle = [(text(), zahl("<q")) for _ in range(zahl("<q"))]
+    if not tabelle:
+        raise ValueError("ohne Wortliste")
+    with open(ziel, "w", encoding="utf-8") as f:
+        for wort, nr in tabelle:
+            f.write("%s %d\n" % (wort, nr))
+
+
+def packe_modell_aus(archiv, name, ziel):
+    """Nur Dateien unter <name>/, keine Pfade nach außen."""
+    import zipfile
+    with zipfile.ZipFile(archiv) as z:
+        summe = 0
+        for e in z.infolist():
+            teile = e.filename.split("/")
+            if teile[0] != name or ".." in teile or e.filename.startswith("/"):
+                continue
+            summe += e.file_size
+            if summe > GROESSE_MAX:
+                raise Fehler("Das Modell ist größer als erwartet.", "The model is larger than expected.")
+            rest = "/".join(teile[1:])
+            if not rest:
+                continue
+            p = os.path.join(ziel, rest)
+            if e.is_dir():
+                os.makedirs(p, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with z.open(e) as q, open(p, "wb") as f:
+                shutil.copyfileobj(q, f)
+    for pflicht in ("am/final.mdl", "graph/HCLr.fst", "graph/Gr.fst", "conf/mfcc.conf"):
+        if not os.path.isfile(os.path.join(ziel, pflicht)):
+            raise Fehler("Im Modell fehlt etwas: " + pflicht, "Something is missing in the model: " + pflicht)
+
+
+def baue_wachmodell(voll, wach):
+    """Weckwort-Teil: dieselben Dateien, aber ohne das große Gr.fst – stattdessen nur die Wortliste."""
+    if os.path.isdir(wach):
+        shutil.rmtree(wach)
+    os.makedirs(os.path.join(wach, "graph"))
+    name = os.path.basename(voll)  # relative Verweise: der Ordner darf umziehen
+    for teil in os.listdir(voll):
+        if teil != "graph":
+            os.symlink(os.path.join("..", name, teil), os.path.join(wach, teil))
+    for teil in os.listdir(os.path.join(voll, "graph")):
+        if teil != "Gr.fst":
+            os.symlink(os.path.join("..", "..", name, "graph", teil), os.path.join(wach, "graph", teil))
+    woerter_aus_fst(os.path.join(voll, "graph", "Gr.fst"), os.path.join(wach, "graph", "words.txt"))
+
+
+def bereit():
+    return lies_json(os.path.join(ORDNER, "bereit.json"), {})
+
+
+def modell_pfad(sprache, wach):
+    b = bereit()
+    name = b.get("modelle", {}).get(sprache)
+    if not name:
+        return None
+    p = os.path.join(ORDNER, name + ("-wach" if wach else ""))
+    return p if os.path.isdir(p) else None
+
+
+def bibliothek_pfad():
+    p = os.path.join(ORDNER, "lib", "libvosk.so")
+    return p if os.path.isfile(p) else None
+
+
+def cmd_einrichten(sprachen):
+    import tempfile
+    import zipfile
+    if os.getuid() == 0:
+        raise Fehler("Bitte nicht als root ausführen.", "Please do not run this as root.")
+    bib, modelle = quellen()
+    m = maschine()
+    if m not in bib:
+        raise Fehler("Für diesen Rechner (%s) gibt es die Spracherkennung nicht." % m, "Speech recognition is not available for this computer (%s)." % m)
+    sprachen = [s for s in sprachen if s in modelle] or [s for s in ("de", "en") if s in modelle][:1]
+    os.makedirs(ORDNER, mode=0o700, exist_ok=True)
+    arbeit = tempfile.mkdtemp(prefix=".laden-", dir=ORDNER)
+    try:
+        stand = bereit()
+        teile = ([] if stand.get("vosk") == FASSUNG and bibliothek_pfad() else ["bib"]) + [s for s in sprachen if not modell_pfad(s, True) or stand.get("modelle", {}).get(s) != modelle[s][0]]
+        gesamt = sum(bib[m][1] if x == "bib" else modelle[x][2] for x in teile) or 1
+        schon = 0
+        for x in teile:
+            url, groesse, soll = bib[m] if x == "bib" else modelle[x][1:]
+            datei = os.path.join(arbeit, "paket")
+            lade(url, datei, groesse, "programm" if x == "bib" else "modell", schon / gesamt, groesse / gesamt)
+            schon += groesse
+            gib({"schritt": "pruefen", "was": x})
+            if sha256(datei) != soll:
+                raise Fehler("Die Prüfsumme stimmt nicht. Nichts eingerichtet.", "The checksum does not match. Nothing set up.")
+            if x == "bib":
+                with zipfile.ZipFile(datei) as z:
+                    try:
+                        info = z.getinfo("vosk/libvosk.so")
+                    except KeyError:
+                        raise Fehler("Im Paket fehlt die Bibliothek.", "The library is missing in the package.") from None
+                    if info.file_size > GROESSE_MAX:
+                        raise Fehler("Die Bibliothek ist größer als erwartet.", "The library is larger than expected.")
+                    os.makedirs(os.path.join(ORDNER, "lib"), exist_ok=True)
+                    neu = os.path.join(ORDNER, "lib", ".libvosk.so.neu")
+                    with z.open(info) as q, open(neu, "wb") as f:
+                        shutil.copyfileobj(q, f)
+                    os.chmod(neu, 0o755)
+                    os.replace(neu, os.path.join(ORDNER, "lib", "libvosk.so"))
+                stand["vosk"] = FASSUNG
+            else:
+                gib({"schritt": "auspacken", "was": x})
+                name = modelle[x][0]
+                neu = os.path.join(arbeit, name)
+                packe_modell_aus(datei, name, neu)
+                ziel = os.path.join(ORDNER, name)
+                if os.path.isdir(ziel):
+                    shutil.rmtree(ziel)
+                os.replace(neu, ziel)
+                try:
+                    baue_wachmodell(ziel, ziel + "-wach")
+                except (OSError, ValueError, IndexError):
+                    raise Fehler("Die Wortliste des Modells ließ sich nicht lesen.", "Could not read the model's word list.") from None
+                stand.setdefault("modelle", {})[x] = name
+            os.unlink(datei)
+            schreibe_json(os.path.join(ORDNER, "bereit.json"), stand)
+    finally:
+        shutil.rmtree(arbeit, ignore_errors=True)
+    e = Einstellungen()
+    e.frisch()
+    if e.wert("assistent.weckwort", False):
+        schalte("an", neu=True)
+    gib({"fertig": True})
+
+
+def cmd_entfernen():
+    schalte("aus")
+    shutil.rmtree(ORDNER, ignore_errors=True)
+    gib({"fertig": True})
+
+
+# ── Erkennung ──
+class Vosk:
+    """Die Bibliothek direkt über ctypes – ohne das Python-Paket und seine Abhängigkeiten."""
+
+    def __init__(self, pfad):
+        import ctypes
+        self.c = ctypes
+        lib = ctypes.CDLL(pfad)
+        p, i, s, f = ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_float
+        for name, rueck, args in (("vosk_set_log_level", None, [i]), ("vosk_model_new", p, [s]), ("vosk_model_free", None, [p]),
+                                  ("vosk_recognizer_new", p, [p, f]), ("vosk_recognizer_new_grm", p, [p, f, s]),
+                                  ("vosk_recognizer_set_words", None, [p, i]), ("vosk_recognizer_accept_waveform", i, [p, s, i]),
+                                  ("vosk_recognizer_result", s, [p]), ("vosk_recognizer_partial_result", s, [p]),
+                                  ("vosk_recognizer_final_result", s, [p]), ("vosk_recognizer_free", None, [p])):
+            fn = getattr(lib, name)
+            fn.restype, fn.argtypes = rueck, args
+        lib.vosk_set_log_level(-1)
+        self.lib = lib
+
+    def modell(self, pfad):
+        # OpenFst meldet das fehlende Gr.fst des Weckwort-Teils auf stderr, obwohl alles stimmt: still.
+        alt = os.dup(2)
+        nul = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nul, 2)
+        try:
+            m = self.lib.vosk_model_new(pfad.encode())
+        finally:
+            os.dup2(alt, 2)
+            os.close(alt)
+            os.close(nul)
+        if not m:
+            raise Fehler("Das Sprachmodell ließ sich nicht laden.", "Could not load the speech model.")
+        return m
+
+    def modell_frei(self, m):
+        self.lib.vosk_model_free(m)
+
+    def erkenner(self, modell, grammatik=None):
+        return VoskErkenner(self, modell, grammatik)
+
+
+class VoskErkenner:
+    def __init__(self, v, modell, grammatik):
+        self.lib = v.lib
+        self.r = self.lib.vosk_recognizer_new_grm(modell, float(RATE), json.dumps(grammatik, ensure_ascii=False).encode()) if grammatik else self.lib.vosk_recognizer_new(modell, float(RATE))
+        if not self.r:
+            raise Fehler("Die Erkennung ließ sich nicht starten.", "Could not start recognition.")
+        self.lib.vosk_recognizer_set_words(self.r, 1)
+
+    def annehmen(self, daten):
+        return self.lib.vosk_recognizer_accept_waveform(self.r, daten, len(daten)) == 1
+
+    def ergebnis(self):
+        return json.loads(self.lib.vosk_recognizer_result(self.r) or b"{}")
+
+    def teil(self):
+        return json.loads(self.lib.vosk_recognizer_partial_result(self.r) or b"{}").get("partial", "")
+
+    def schluss(self):
+        return json.loads(self.lib.vosk_recognizer_final_result(self.r) or b"{}")
+
+    def frei(self):
+        if self.r:
+            self.lib.vosk_recognizer_free(self.r)
+            self.r = None
+
+
+class Attrappe:
+    """Nur für Tests (ORCHARD_WECKWORT_ATTRAPPE=1): der „Ton“ ist Text, ein Zeilenende ist eine Pause.
+    Zeitangaben wie beim echten Ton: 32000 Bytes je Sekunde."""
+
+    def modell(self, pfad):
+        if not os.path.isdir(pfad):
+            raise Fehler("Das Sprachmodell ließ sich nicht laden.", "Could not load the speech model.")
+        return pfad
+
+    def modell_frei(self, m):
+        pass
+
+    def erkenner(self, modell, grammatik=None):
+        return AttrappenErkenner(grammatik)
+
+
+class AttrappenErkenner:
+    def __init__(self, grammatik):
+        self.erlaubt = set(grammatik) if grammatik else None
+        self.puffer = b""
+        self.anfang = 0  # Byte, an dem der Puffer beginnt
+        self.fertig = []
+
+    def _satz(self, daten, anfang):
+        woerter, pos = [], 0
+        text = daten.decode("utf-8", "replace")
+        for w in text.split(" "):
+            roh = w.encode("utf-8")
+            if w.strip():
+                wort = w.strip().lower()
+                if self.erlaubt is not None and wort not in self.erlaubt:
+                    wort = "[unk]"
+                woerter.append({"word": wort, "conf": 0.9, "start": (anfang + pos) / (2 * RATE), "end": (anfang + pos + len(roh)) / (2 * RATE)})
+            pos += len(roh) + 1
+        return {"text": " ".join(x["word"] for x in woerter), "result": woerter}
+
+    def annehmen(self, daten):
+        self.puffer += daten
+        neu = False
+        while b"\n" in self.puffer:
+            satz, rest = self.puffer.split(b"\n", 1)
+            self.fertig.append(self._satz(satz, self.anfang))
+            self.anfang += len(satz) + 1
+            self.puffer = rest
+            neu = True
+        return neu
+
+    def ergebnis(self):
+        return self.fertig.pop(0) if self.fertig else {"text": ""}
+
+    def teil(self):
+        return self._satz(self.puffer, self.anfang)["text"]
+
+    def schluss(self):
+        r = self._satz(self.puffer, self.anfang) if self.puffer.strip() else {"text": ""}
+        self.puffer = b""
+        return r
+
+    def frei(self):
+        pass
+
+
+def motor():
+    if os.environ.get("ORCHARD_WECKWORT_ATTRAPPE") == "1":
+        return Attrappe()
+    p = bibliothek_pfad()
+    if not p:
+        raise Fehler("Die Spracherkennung ist noch nicht geladen (Einstellungen → Assistent).", "Speech recognition is not downloaded yet (Settings → Assistant).")
+    try:
+        return Vosk(p)
+    except OSError:
+        raise Fehler("Die Spracherkennung ließ sich nicht starten.", "Could not start speech recognition.") from None
+
+
+def wortliste(modell):
+    """Welche Wörter das Modell kennt (für die Grammatik); ohne Liste wird nichts gefiltert."""
+    try:
+        with open(os.path.join(modell, "graph", "words.txt"), encoding="utf-8") as f:
+            return {z.split(" ", 1)[0] for z in f}
+    except OSError:
+        return None
+
+
+def varianten(name, sprache):
+    eigene = lies_json(os.path.join(ORDNER, "gelernt.json"), {}).get(sprache, {}).get(name, [])
+    return [v for v in eigene if isinstance(v, str)] + NAMEN.get(name, {}).get(sprache, [])
+
+
+def grammatik(vari, sprache, bekannt):
+    woerter = []
+    for v in vari:
+        for w in v.split():
+            if w not in woerter:
+                woerter.append(w)
+    fuell = [w for w in FUELLWOERTER.get(sprache, "").split() if w not in woerter]
+    alle = woerter + fuell
+    if bekannt is not None:
+        alle = [w for w in alle if w in bekannt]
+    return alle + ["[unk]"]
+
+
+def treffer(ergebnis, vari, schwelle):
+    """Findet eine Weckwort-Folge im Ergebnis. Gibt das Ende (Sekunden) zurück oder None."""
+    woerter = ergebnis.get("result") or []
+    folge = [w.get("word", "") for w in woerter]
+    for v in vari:
+        teile = v.split()
+        for i in range(len(folge) - len(teile) + 1):
+            if folge[i:i + len(teile)] == teile and min(w.get("conf", 0) for w in woerter[i:i + len(teile)]) >= schwelle:
+                return woerter[i + len(teile) - 1].get("end", 0)
+    return None
+
+
+class Mikrofon:
+    """Ton vom Mikrofon in einem eigenen Faden, damit beim Laden des Modells nichts verloren geht."""
+
+    def __init__(self):
+        self.prozess = None
+        self.schlange = queue.Queue(maxsize=600)  # höchstens 60 s
+        self.ende = False
+
+    def befehl(self):
+        eigen = os.environ.get("ORCHARD_WECKWORT_MIKRO")
+        if eigen:
+            return ["sh", "-c", eigen]
+        if shutil.which("pw-record"):
+            return ["pw-record", "--raw", "--rate", str(RATE), "--channels", "1", "--format", "s16", "--media-category", "Capture", "--media-role", "Communication", "-"]
+        if shutil.which("parec"):
+            return ["parec", "--raw", "--rate=%d" % RATE, "--channels=1", "--format=s16le", "--latency-msec=100"]
+        raise Fehler("Kein Aufnahmeprogramm gefunden (pw-record).", "No recording program found (pw-record).")
+
+    def __enter__(self):
+        self.prozess = subprocess.Popen(self.befehl(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self._lies, daemon=True).start()
+        return self
+
+    def _lies(self):
+        rest = b""
+        try:
+            while True:
+                d = self.prozess.stdout.read1(STUECK)
+                if not d:
+                    break
+                d = rest + d
+                gerade = len(d) - len(d) % 2  # nie ein halbes Tonbeispiel weitergeben
+                d, rest = d[:gerade], d[gerade:]
+                if not d:
+                    continue
+                try:
+                    self.schlange.put(d, timeout=1)
+                except queue.Full:
+                    pass
+        except (OSError, ValueError):
+            pass
+        self.ende = True
+        self.schlange.put(None)
+
+    def hole(self, warte=0.5):
+        """Nächstes Stück Ton, b"" wenn gerade nichts da ist, None wenn die Aufnahme zu Ende ist."""
+        try:
+            return self.schlange.get(timeout=warte)
+        except queue.Empty:
+            return None if self.ende else b""  # das Ende bleibt das Ende, auch nach dem ersten None
+
+    def __exit__(self, *a):
+        if self.prozess and self.prozess.poll() is None:
+            self.prozess.terminate()
+            try:
+                self.prozess.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.prozess.kill()
+
+
+class Datei:
+    """Ton aus WAV-Dateien statt vom Mikrofon (für pruefe)."""
+
+    def __init__(self, daten):
+        daten += b"\0" * (2 * RATE)  # eine Sekunde Stille dahinter, wie nach dem Sprechen am Mikrofon
+        self.stuecke = [daten[i:i + STUECK] for i in range(0, len(daten), STUECK)]
+        self.ende = False
+
+    def hole(self, warte=0.5):
+        if not self.stuecke:
+            self.ende = True
+            return None
+        return self.stuecke.pop(0)
+
+
+def lies_wav(pfad):
+    import wave
+    try:
+        with wave.open(pfad) as w:
+            if w.getframerate() != RATE or w.getnchannels() != 1 or w.getsampwidth() != 2:
+                raise Fehler("Die Datei muss 16 kHz, mono, 16 Bit sein: " + pfad, "The file must be 16 kHz, mono, 16 bit: " + pfad)
+            return w.readframes(w.getnframes())
+    except (OSError, EOFError, wave.Error):
+        if os.environ.get("ORCHARD_WECKWORT_ATTRAPPE") == "1":
+            with open(pfad, "rb") as f:
+                return f.read()
+        raise Fehler("Die Datei ließ sich nicht lesen: " + pfad, "Could not read the file: " + pfad) from None
+
+
+def gesperrt():
+    try:
+        with open(os.path.join(ZUSTAND, "gesperrt"), encoding="utf-8") as f:
+            return f.read().strip() != ""
+    except OSError:
+        return False
+
+
+def hoeren(m, quelle, sprache, vorlauf=b"", melde=None, stopp=None, still=5.0, hoechstens=15.0, pause=1.2):
+    """Hört nach dem Weckwort (oder auf Knopfdruck) zu, bis eine Pause kommt. Gibt den Text zurück.
+    still: so lange (s) wird ohne ein Wort gewartet; pause: so lange (s Ton) darf sich nach dem Sprechen
+    nichts mehr tun, dann ist der Satz zu Ende – auch wenn die Erkennung selbst noch kein Ende sieht."""
+    pfad = modell_pfad(sprache, False)
+    if not pfad:
+        raise Fehler("Für diese Sprache ist kein Modell geladen.", "No model is downloaded for this language.")
+    modell = m.modell(pfad)
+    e = m.erkenner(modell)
+    text, letzter, gemeldet, gesprochen = "", "", 0.0, False
+    beginn = time.monotonic()
+    ton, geaendert = 0, 0  # Bytes Ton insgesamt und beim letzten neuen Wort
+    try:
+        stuecke = [vorlauf] if vorlauf else []
+        while True:
+            if stopp and stopp():
+                break
+            d = stuecke.pop(0) if stuecke else quelle.hole(0.3)
+            if d is None:
+                break
+            ton += len(d)
+            if d and e.annehmen(d):
+                text = e.ergebnis().get("text", "").strip()
+                while not text and getattr(e, "fertig", None):  # Attrappe: mehrere Sätze in einem Stück
+                    text = e.ergebnis().get("text", "").strip()
+                if text:
+                    break
+            elif d:
+                p = e.teil()
+                if p:
+                    gesprochen = True
+                    if p != letzter:
+                        letzter, geaendert = p, ton
+                        if melde and time.monotonic() - gemeldet > 0.2:
+                            gemeldet = time.monotonic()
+                            melde(p)
+            vergangen = time.monotonic() - beginn
+            if (not gesprochen and vergangen > still) or vergangen > hoechstens or (gesprochen and ton - geaendert > pause * 2 * RATE):
+                break
+        if not text:
+            text = e.schluss().get("text", "").strip()
+    finally:
+        e.frei()
+        m.modell_frei(modell)
+    return text
+
+
+def cmd_hoere():
+    e = Einstellungen()
+    e.frisch()
+    m = motor()
+    with Mikrofon() as mik:
+        gib({"zustand": "hoert", "text": ""})
+        text = hoeren(m, mik, e.sprache(), melde=lambda p: gib({"zustand": "hoert", "text": p}))
+    gib({"zustand": "fertig" if text else "leer", "text": text})
+
+
+def oeffne_assistent():
+    """Über die Oberfläche, damit der Assistent nicht im abgeschotteten Dienst läuft."""
+    for befehl in (["qs", "-c", "orchard", "ipc", "call", "assistent", "zuhoeren"],
+                   ["systemd-run", "--user", "--collect", "--quiet", "orchard-app", "assistent", "zuhoeren"]):
+        try:
+            if subprocess.run(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0:
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return False
+
+
+class Wache:
+    """Der Weckwort-Teil: Grammatik-Erkenner auf dem kleinen Modell, mit Tonpuffer der laufenden Äußerung."""
+
+    def __init__(self, m, e):
+        self.m, self.e = m, e
+        self.modell = self.erk = None
+        self.sprache = self.name = None
+        self.vari = []
+
+    def baue(self):
+        sprache, name = self.e.sprache(), self.e.name()
+        if sprache != self.sprache or self.modell is None:
+            self.weg()
+            pfad = modell_pfad(sprache, True)
+            if not pfad:
+                raise Fehler("Für diese Sprache ist kein Modell geladen.", "No model is downloaded for this language.")
+            self.modell = self.m.modell(pfad)
+            self.bekannt = wortliste(pfad)
+        if self.erk:
+            self.erk.frei()
+        self.sprache, self.name = sprache, name
+        self.vari = [v for v in varianten(name, sprache) if self.bekannt is None or all(w in self.bekannt for w in v.split())]
+        self.erk = self.m.erkenner(self.modell, grammatik(self.vari, sprache, self.bekannt))
+        self.puffer, self.start, self.gesamt = bytearray(), 0, 0  # in Bytes seit dem Start des Erkenners
+
+    def weg(self):
+        if self.erk:
+            self.erk.frei()
+            self.erk = None
+        if self.modell is not None:
+            self.m.modell_frei(self.modell)
+            self.modell = None
+
+    def nimm(self, d):
+        """Gibt den Ton nach dem Weckwort zurück (b"" wenn nichts folgte) oder None ohne Treffer."""
+        self.puffer += d
+        self.gesamt += len(d)
+        if len(self.puffer) > 30 * 2 * RATE:  # höchstens 30 s Äußerung merken
+            weg = len(self.puffer) - 30 * 2 * RATE
+            weg -= weg % 2
+            del self.puffer[:weg]
+            self.start += weg
+        if not self.erk.annehmen(d):
+            return None
+        ende = treffer(self.erk.ergebnis(), self.vari, self.e.schwelle())
+        while ende is None and getattr(self.erk, "fertig", None):  # Attrappe: mehrere Sätze in einem Stück
+            ende = treffer(self.erk.ergebnis(), self.vari, self.e.schwelle())
+        if ende is None:
+            self.puffer, self.start = bytearray(d), self.gesamt - len(d)
+            return None
+        ab = max(0, int(round(ende * 2 * RATE)) - self.start)
+        if not isinstance(self.m, Attrappe):
+            ab -= ab % 2
+        return bytes(self.puffer[ab:])
+
+
+def cmd_lauschen():
+    if os.getuid() == 0:
+        raise Fehler("orchard-weckwort läuft nie als root.", "orchard-weckwort never runs as root.")
+    e = Einstellungen()
+    e.frisch()
+    m = motor()
+    os.makedirs(LAUF, mode=0o700, exist_ok=True)
+    stand = os.path.join(LAUF, "zustand.json")
+    ohr = os.path.join(LAUF, "zuhoeren.json")
+    stopp = os.path.join(LAUF, "stopp")
+    wache = Wache(m, e)
+    nummer = int(time.time())
+    zuletzt = 0.0
+    try:
+        while True:
+            e.frisch()
+            if gesperrt() or not e.wert("assistent.weckwort", False):
+                schreibe_json(stand, {"lauscht": False, "pause": True})
+                time.sleep(2)
+                continue
+            wache.baue()
+            schreibe_json(stand, {"lauscht": True, "sprache": wache.sprache, "name": wache.name, "zuletzt": zuletzt})
+            with Mikrofon() as mik:
+                pruef = time.monotonic()
+                while True:
+                    d = mik.hole(0.5)
+                    if d is None:
+                        if os.environ.get("ORCHARD_WECKWORT_EINMAL") == "1":  # nur für Tests
+                            return
+                        time.sleep(2)  # Aufnahme beendet (Gerät weg?): neu anfangen
+                        break
+                    if time.monotonic() - pruef > 1.5:
+                        pruef = time.monotonic()
+                        if gesperrt() or (e.frisch() and (not e.wert("assistent.weckwort", False) or (e.sprache(), e.name()) != (wache.sprache, wache.name))):
+                            break
+                    if not d:
+                        continue
+                    rest = wache.nimm(d)
+                    if rest is None:
+                        continue
+                    # Geweckt: Assistent öffnen und zuhören. Er liest zuhoeren.json, solange er zuhört.
+                    nummer += 1
+                    zuletzt = time.time()
+                    try:
+                        os.unlink(stopp)
+                    except OSError:
+                        pass
+                    schreibe_json(ohr, {"zeit": time.time(), "n": nummer, "zustand": "hoert", "text": ""})
+                    wache.weg()  # Platz fürs volle Modell; der Ton wartet derweil in der Schlange
+                    oeffne_assistent()
+                    try:
+                        text = hoeren(m, mik, wache.sprache, rest, melde=lambda p: schreibe_json(ohr, {"zeit": time.time(), "n": nummer, "zustand": "hoert", "text": p}), stopp=lambda: os.path.exists(stopp))
+                        schreibe_json(ohr, {"zeit": time.time(), "n": nummer, "zustand": "fertig" if text else "leer", "text": text})
+                    except Fehler as x:
+                        schreibe_json(ohr, {"zeit": time.time(), "n": nummer, "zustand": "fehler", "text": t(x.de, x.en)})
+                    schreibe_json(stand, {"lauscht": True, "sprache": wache.sprache, "name": wache.name, "zuletzt": zuletzt})
+                    wache.baue()  # frisch anfangen, nichts vom eben Gesagten weckt erneut
+    finally:
+        wache.weg()
+        try:
+            schreibe_json(stand, {"lauscht": False})
+        except OSError:
+            pass
+
+
+def cmd_pruefe(dateien):
+    e = Einstellungen()
+    e.frisch()
+    m = motor()
+    wache = Wache(m, e)
+    wache.baue()
+    for pfad in dateien:
+        quelle = Datei(lies_wav(pfad))
+        wache.baue()
+        gefunden, text = False, ""
+        while True:
+            d = quelle.hole()
+            if d is None:
+                break
+            rest = wache.nimm(d)
+            if rest is not None:
+                gefunden = True
+                text = hoeren(m, quelle, wache.sprache, rest, still=999, hoechstens=999)
+                break
+        if not gefunden:
+            ende = treffer(wache.erk.schluss(), wache.vari, e.schwelle())
+            gefunden = ende is not None
+        gib({"datei": os.path.basename(pfad), "weckwort": gefunden, "text": text})
+    wache.weg()
+
+
+def cmd_anlernen(runden=3):
+    """Weckwort ein paar Mal sprechen. Gemerkt wird, was das Modell dabei hört – frei und mit Grammatik."""
+    e = Einstellungen()
+    e.frisch()
+    m = motor()
+    sprache, name = e.sprache(), e.name()
+    voll, wach = modell_pfad(sprache, False), modell_pfad(sprache, True)
+    if not voll or not wach:
+        raise Fehler("Für diese Sprache ist kein Modell geladen.", "No model is downloaded for this language.")
+    bekannt = wortliste(wach)
+    neu = []
+    with Mikrofon() as mik:
+        for runde in range(1, runden + 1):
+            gib({"anlernen": {"runde": runde, "von": runden, "zustand": "sprich"}})
+            ton = bytearray()
+
+            class Mitschnitt:
+                def hole(self, warte=0.5):
+                    d = mik.hole(warte)
+                    if d:
+                        ton.extend(d)
+                    return d
+
+            frei = hoeren(m, Mitschnitt(), sprache, still=4.0, hoechstens=5.0)
+            woerter = [w for w in frei.split() if w != "[unk]"]
+            if not woerter or len(woerter) > 5:
+                gib({"anlernen": {"runde": runde, "von": runden, "zustand": "nichts", "gehoert": frei}})
+                continue
+            kandidat = " ".join(woerter)
+            # Mit der Grammatik nachhören: so wie der Dienst später hört.
+            modell = m.modell(wach)
+            erk = m.erkenner(modell, grammatik(varianten(name, sprache) + neu + [kandidat], sprache, bekannt))
+            for i in range(0, len(ton), STUECK):
+                erk.annehmen(bytes(ton[i:i + STUECK]))
+            g = [w for w in erk.schluss().get("text", "").split() if w != "[unk]"]
+            erk.frei()
+            m.modell_frei(modell)
+            for v in (kandidat, " ".join(g) if 1 < len(g) <= 5 else ""):
+                if v and v not in neu:
+                    neu.append(v)
+            gib({"anlernen": {"runde": runde, "von": runden, "zustand": "gehoert", "gehoert": kandidat}})
+    if not neu:
+        raise Fehler("Es kam nichts Brauchbares an. Näher ans Mikrofon und deutlich sprechen.", "Nothing usable came through. Move closer to the microphone and speak clearly.")
+    alles = lies_json(os.path.join(ORDNER, "gelernt.json"), {})
+    alt = [v for v in alles.get(sprache, {}).get(name, []) if v not in neu]
+    alles.setdefault(sprache, {})[name] = (neu + alt)[:8]
+    schreibe_json(os.path.join(ORDNER, "gelernt.json"), alles)
+    gib({"fertig": True, "gelernt": neu})
+
+
+# ── Dienst und Zustand ──
+def systemctl(*arg):
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        return subprocess.run(["systemctl", "--user"] + list(arg), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def schalte(was, neu=False):
+    if was not in ("an", "aus"):
+        return 64
+    if was == "an" and not (bibliothek_pfad() and bereit().get("modelle")) and os.environ.get("ORCHARD_WECKWORT_ATTRAPPE") != "1":
+        systemctl("disable", "--now", DIENST)
+        return 3  # erst einrichten
+    laeuft = systemctl("is-active", "--quiet", DIENST)
+    if was == "an":
+        if neu and laeuft:
+            systemctl("restart", DIENST)
+        elif not laeuft:
+            systemctl("enable", "--now", DIENST)
+    elif laeuft or systemctl("is-enabled", "--quiet", DIENST):
+        systemctl("disable", "--now", DIENST)
+    return 0
+
+
+def cmd_status():
+    e = Einstellungen()
+    e.frisch()
+    b = bereit()
+    sprache = e.sprache()
+    z = lies_json(os.path.join(LAUF, "zustand.json"), {})
+    gib({"status": {
+        "eingerichtet": bool(bibliothek_pfad() and modell_pfad(sprache, True)),
+        "fassung": b.get("vosk", ""),
+        "modelle": sorted(b.get("modelle", {})),
+        "sprache": sprache,
+        "name": e.name(),
+        "gelernt": len(lies_json(os.path.join(ORDNER, "gelernt.json"), {}).get(sprache, {}).get(e.name(), [])),
+        "dienst": systemctl("is-active", "--quiet", DIENST),
+        "lauscht": bool(z.get("lauscht")),
+        "zuletzt": z.get("zuletzt", 0),
+        "passt": maschine() in quellen()[0],
+        "groesse": quellen()[1].get(sprache, ("", "", 0))[2] + (0 if bibliothek_pfad() else quellen()[0].get(maschine(), ("", 0))[1]),
+    }})
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "hilfe"):
+        print(__doc__.strip())
+        return 0
+    if os.getuid() == 0:
+        print("orchard-weckwort läuft nie als root.", file=sys.stderr)
+        return 1
+    cmd, rest = argv[0], argv[1:]
+    try:
+        if cmd == "status":
+            cmd_status()
+        elif cmd == "einrichten":
+            e = Einstellungen()
+            e.frisch()
+            cmd_einrichten(rest or [e.sprache()])
+        elif cmd == "entfernen":
+            cmd_entfernen()
+        elif cmd == "lauschen":
+            cmd_lauschen()
+        elif cmd == "hoere":
+            cmd_hoere()
+        elif cmd == "anlernen":
+            cmd_anlernen()
+        elif cmd == "pruefe" and rest:
+            cmd_pruefe(rest)
+        elif cmd == "--schalte" and len(rest) == 1:
+            return schalte(rest[0])
+        else:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+    except Fehler as x:
+        gib({"fehler": x.de, "error": x.en})
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

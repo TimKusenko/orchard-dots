@@ -58,7 +58,7 @@ Item {
                         rightMargin: 8
                         verticalCenter: parent.verticalCenter
                     }
-                    text: geraet.modelData.name
+                    text: Netz.btName(geraet.modelData)
                 }
                 Ring {
                     id: ring
