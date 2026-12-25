@@ -33,6 +33,81 @@ FocusScope {
     property bool fehlt: false
     property string filter: "" // Unterordner
     property string schlagwort: ""
+    property bool imPapierkorb: false // „Zuletzt gelöscht“: Notizen dieses Ordners im Papierkorb
+    property var geloescht: []
+    property string geloeschtWahl: "" // Pfad in der Tonne
+    readonly property var geloeschtListe: geloescht.map(g => ({ pfad: g.tonne, titel: g.titel, anfang: g.anfang, zeit: g.zeit, offen: 0, fertig: 0, ort: g.pfad }))
+    readonly property var geloeschtGewaehlt: geloescht.find(g => g.tonne === geloeschtWahl) ?? null
+    onFilterChanged: imPapierkorb = false
+    onSchlagwortChanged: imPapierkorb = false
+    function zeigePapierkorb() {
+        speichereJetzt();
+        filter = "";
+        schlagwort = "";
+        imPapierkorb = true;
+        geloeschtWahl = "";
+        liesPapierkorb();
+    }
+    function liesPapierkorb() {
+        tonne.rufe(["orchard-notizen", "geloescht", "-"], JSON.stringify({ ordner: ordner }));
+    }
+    function zurueckholen(t) {
+        rufe.weiter = () => {
+            wurzel.melde(Sprache.t("Notiz zurückgeholt", "Note restored"));
+            wurzel.geloeschtWahl = "";
+            wurzel.liesPapierkorb();
+            wurzel.lies();
+        };
+        rufe.rufe(["orchard-notizen", "zurueck", "-"], JSON.stringify({ ordner: ordner, tonne: t }));
+    }
+    function vernichten(t) {
+        const g = geloescht.find(x => x.tonne === t);
+        rueckfrage.frage(Sprache.t("Endgültig löschen?", "Delete permanently?"), "„" + (g?.titel ?? "") + "“\n\n" + Sprache.t("Das lässt sich nicht rückgängig machen.", "This cannot be undone."), Sprache.t("Löschen", "Delete"), true, () => {
+            rufe.weiter = () => {
+                wurzel.geloeschtWahl = "";
+                wurzel.liesPapierkorb();
+            };
+            rufe.rufe(["orchard-notizen", "vernichte", "-"], JSON.stringify({ ordner: ordner, tonne: t }));
+        });
+    }
+    function ordnerUmbenennen(o) {
+        eingabe.frage(Sprache.t("Ordner umbenennen", "Rename folder"), o.split("/").pop(), Sprache.t("Umbenennen", "Rename"), (n, gleich) => {
+            if (gleich)
+                return;
+            rufe.weiter = r => {
+                if (wurzel.filter === o)
+                    wurzel.filter = r.ordner;
+                // Angeheftetes zieht mit um
+                Einstellungen.setze("notizen.angeheftet", wurzel.angeheftet.map(x => x.startsWith(o + "/") ? r.ordner + x.slice(o.length) : x));
+                if (wurzel.offen.startsWith(o + "/")) {
+                    const neu = r.ordner + wurzel.offen.slice(o.length);
+                    wurzel.speichereJetzt();
+                    wurzel.offen = "";
+                    Qt.callLater(() => wurzel.oeffne(neu));
+                }
+                wurzel.lies();
+            };
+            sofort();
+            rufe.rufe(["orchard-notizen", "ordner_benennen", "-"], JSON.stringify({ ordner: ordner, pfad: o, name: n }));
+        });
+    }
+    function ordnerWeg(o) {
+        const n = alle.filter(x => x.ordner === o || x.ordner.startsWith(o + "/")).length;
+        rueckfrage.frage(Sprache.t("Ordner in den Papierkorb?", "Move folder to trash?"), "„" + o + "“" + (n > 0 ? "\n" + (n === 1 ? Sprache.t("mit 1 Notiz", "with 1 note") : Sprache.t("mit %1 Notizen", "with %1 notes").arg(n)) : ""), Sprache.t("Papierkorb", "Trash"), true, () => {
+            if (wurzel.offen === o || wurzel.offen.startsWith(o + "/")) {
+                sofort();
+                wurzel.offen = "";
+                datei.schliesse();
+                editor.setze("");
+            }
+            rufe.weiter = () => {
+                if (wurzel.filter === o || wurzel.filter.startsWith(o + "/"))
+                    wurzel.filter = "";
+                wurzel.lies();
+            };
+            rufe.rufe(["orchard-notizen", "ordner_weg", "-"], JSON.stringify({ ordner: ordner, pfad: o }));
+        });
+    }
     property var treffer: null // Volltextsuche: pfad → Stelle
     property string offen: "" // relativer Pfad der offenen Notiz
     property bool lesemodus: false // Strg+E: nur lesen (Verweise mit einfachem Klick)
@@ -48,7 +123,26 @@ FocusScope {
     readonly property var gezeigt: {
         const f = suche.text.trim().toLowerCase();
         const l = alle.filter(n => (filter === "" || n.ordner === filter || n.ordner.startsWith(filter + "/")) && (schlagwort === "" || (n.tags ?? []).indexOf(schlagwort) >= 0) && (f === "" || n.titel.toLowerCase().includes(f) || treffer !== null && treffer[n.pfad] !== undefined));
-        return l.map(n => Object.assign({ gruppe: angeheftet.indexOf(n.pfad) >= 0 ? "a" : "b" }, n)).sort((a, b) => a.gruppe.localeCompare(b.gruppe) || b.zeit - a.zeit);
+        const nachTitel = sortierung === "titel";
+        return l.map(n => Object.assign({ gruppe: angeheftet.indexOf(n.pfad) >= 0 ? "a" : "b" }, n)).sort((a, b) => a.gruppe.localeCompare(b.gruppe) || (nachTitel ? a.titel.localeCompare(b.titel, Sprache.gebiet, { numeric: true }) : b.zeit - a.zeit)).map(n => Object.assign({ abschnitt: n.gruppe === "a" ? Sprache.t("Angeheftet", "Pinned") : nachTitel ? "" : abschnittVon(n.zeit) }, n));
+    }
+    readonly property string sortierung: String(Einstellungen.wert("notizen.sortierung", "geaendert"))
+    // Wie im Notizbuch: Heute, Gestern, Vorige 7 Tage, Vorige 30 Tage, dann Monate und Jahre.
+    function abschnittVon(s) {
+        const d = new Date(s * 1000), jetzt = new Date();
+        const heute = new Date(jetzt.getFullYear(), jetzt.getMonth(), jetzt.getDate()).getTime();
+        const t = d.getTime();
+        if (t >= heute)
+            return Sprache.t("Heute", "Today");
+        if (t >= heute - 86400000)
+            return Sprache.t("Gestern", "Yesterday");
+        if (t >= heute - 7 * 86400000)
+            return Sprache.t("Vorige 7 Tage", "Previous 7 days");
+        if (t >= heute - 30 * 86400000)
+            return Sprache.t("Vorige 30 Tage", "Previous 30 days");
+        if (d.getFullYear() === jetzt.getFullYear())
+            return d.toLocaleDateString(Sprache.gebiet, "MMMM");
+        return String(d.getFullYear());
     }
     readonly property var notiz: alle.find(n => n.pfad === offen) ?? null
     // Neue Notizen heißen, wie ihre erste Zeile – schon beim Tippen, umbenannt wird beim Verlassen.
@@ -431,6 +525,13 @@ FocusScope {
         }
     }
     Ruf {
+        id: tonne
+        onZeile: o => {
+            if (o.geloescht)
+                wurzel.geloescht = o.geloescht;
+        }
+    }
+    Ruf {
         id: sucher
         onZeile: o => {
             const t = {};
@@ -537,14 +638,18 @@ FocusScope {
             filter: wurzel.filter
             schlagwort: wurzel.schlagwort
             onWaehleOrdner: o => {
+                wurzel.imPapierkorb = false;
                 wurzel.schlagwort = "";
                 wurzel.filter = o;
             }
             onWaehleSchlagwort: t => {
+                wurzel.imPapierkorb = false;
                 wurzel.filter = "";
                 wurzel.schlagwort = t;
             }
             onNeuerOrdner: wurzel.neuerOrdner(null)
+            papierkorbAn: wurzel.imPapierkorb
+            onWaehlePapierkorb: wurzel.zeigePapierkorb()
             onOrdnerMenue: (o, x, y) => {
                 const p = mapToItem(wurzel, x, y);
                 menue.zeige(p.x, p.y, [
@@ -553,7 +658,10 @@ FocusScope {
                             wurzel.filter = o;
                             wurzel.neu();
                         } },
-                    { symbol: "folder_open", text: Sprache.t("Im Dateimanager zeigen", "Show in file manager"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", wurzel.ganz(o)]) }
+                    { symbol: "folder_open", text: Sprache.t("Im Dateimanager zeigen", "Show in file manager"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", wurzel.ganz(o)]) },
+                    null,
+                    { symbol: "edit", text: Sprache.t("Umbenennen …", "Rename …"), tun: () => wurzel.ordnerUmbenennen(o) },
+                    { symbol: "delete", text: Sprache.t("In den Papierkorb …", "Move to trash …"), gefahr: true, tun: () => wurzel.ordnerWeg(o) }
                 ], 240);
             }
         }
@@ -589,7 +697,7 @@ FocusScope {
             y: 16 + wurzel.knopfTiefe
             width: parent.width - 96
             height: 28
-            text: wurzel.breit ? wurzel.filterName : Sprache.t("Notizen", "Notes")
+            text: wurzel.imPapierkorb ? Sprache.t("Zuletzt gelöscht", "Recently deleted") : wurzel.breit ? wurzel.filterName : Sprache.t("Notizen", "Notes")
             groesse: Optik.gross + (wurzel.breit ? 3 : 7)
             font.weight: Font.Bold
         }
@@ -667,21 +775,28 @@ FocusScope {
                 bottom: parent.bottom
                 margins: 6
             }
-            model: wurzel.gezeigt
-            gewaehlt: wurzel.offen
+            model: wurzel.imPapierkorb ? wurzel.geloeschtListe : wurzel.gezeigt
+            gewaehlt: wurzel.imPapierkorb ? wurzel.geloeschtWahl : wurzel.offen
             angeheftet: wurzel.angeheftet
             stellen: wurzel.treffer ?? {}
             titelVon: n => wurzel.titelVon(n)
-            onOeffne: p => wurzel.oeffne(p)
+            onOeffne: p => wurzel.imPapierkorb ? wurzel.geloeschtWahl = p : wurzel.oeffne(p)
             onMenue: (n, x, y) => {
                 const p = ansicht.mapToItem(wurzel, x, y);
-                wurzel.notizMenue(n, p.x, p.y);
+                if (wurzel.imPapierkorb)
+                    menue.zeige(p.x, p.y, [
+                        { symbol: "restore_from_trash", text: Sprache.t("Wiederherstellen", "Restore"), tun: () => wurzel.zurueckholen(n.pfad) },
+                        null,
+                        { symbol: "delete_forever", text: Sprache.t("Endgültig löschen", "Delete permanently"), gefahr: true, tun: () => wurzel.vernichten(n.pfad) }
+                    ], 240);
+                else
+                    wurzel.notizMenue(n, p.x, p.y);
             }
         }
         Schrift {
             anchors.centerIn: ansicht
-            visible: wurzel.geladen && wurzel.gezeigt.length === 0 && wurzel.alle.length > 0
-            text: suche.text.trim() !== "" ? Sprache.t("Nichts gefunden", "Nothing found") : Sprache.t("Hier ist noch keine Notiz", "No notes here yet")
+            visible: wurzel.imPapierkorb ? wurzel.geloescht.length === 0 : wurzel.geladen && wurzel.gezeigt.length === 0 && wurzel.alle.length > 0
+            text: wurzel.imPapierkorb ? Sprache.t("Der Papierkorb ist leer", "The trash is empty") : suche.text.trim() !== "" ? Sprache.t("Nichts gefunden", "Nothing found") : Sprache.t("Hier ist noch keine Notiz", "No notes here yet")
             leise: true
         }
     }
@@ -1130,5 +1245,38 @@ FocusScope {
     }
     Rueckfrage {
         id: rueckfrage
+    }
+
+    // „Zuletzt gelöscht“: rechts statt der Notiz ihr Anfang und was man tun kann
+    Rectangle {
+        visible: wurzel.imPapierkorb
+        x: rechts.x
+        width: rechts.width
+        height: parent.height
+        z: 40
+        color: Rahmen.inhalt
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onWheel: w => w.accepted = true
+        }
+        Leer {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 60, 520)
+            readonly property var g: wurzel.geloeschtGewaehlt
+            symbol: g ? "restore_from_trash" : "delete"
+            titel: g ? g.titel : Sprache.t("Zuletzt gelöscht", "Recently deleted")
+            text: g ? (g.anfang || Sprache.t("Kein weiterer Text", "No additional text")) + "\n\n" + Sprache.t("Lag in: %1", "Was in: %1").arg(g.pfad.indexOf("/") >= 0 ? g.pfad.slice(0, g.pfad.lastIndexOf("/")) : Sprache.t("oberste Ebene", "top level")) + "  ·  " + Sprache.t("gelöscht %1", "deleted %1").arg(new Date(g.zeit * 1000).toLocaleString(Sprache.gebiet, Locale.ShortFormat)) : Sprache.t("Gelöschte Notizen bleiben im Papierkorb, bis er geleert wird. Wähle links eine, um sie zurückzuholen.", "Deleted notes stay in the trash until it is emptied. Pick one on the left to restore it.")
+            knopf: g ? Sprache.t("Wiederherstellen", "Restore") : ""
+            knopfSymbol: "restore_from_trash"
+            onGedrueckt: wurzel.zurueckholen(g.tonne)
+            Knopf {
+                visible: parent.g !== null
+                implicitHeight: 36
+                symbol: "delete_forever"
+                text: Sprache.t("Endgültig löschen", "Delete permanently")
+                onGedrueckt: wurzel.vernichten(parent.g.tonne)
+            }
+        }
     }
 }

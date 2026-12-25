@@ -30,13 +30,15 @@ Scope {
     property var _neu: []
     property string _markiere: ""
     readonly property bool papierkorb: pfad === "papierkorb:"
+    // Sammlungen ohne echten Ordner: eine Farbmarkierung oder „Zuletzt benutzt“
+    readonly property bool sammlung: pfad.startsWith("markiert:") || pfad === "zuletzt:"
     // In einem Archiv (nur lesen): „archiv:/pfad/zum/archiv.zip!/innen"
     readonly property bool archiv: pfad.startsWith("archiv:")
     readonly property string archivDatei: archiv ? pfad.slice(7, pfad.indexOf("!", pfad.search(/\.(zip|jar|tar|tgz|tbz2|txz|gz|bz2|xz)!/i) + 1)) : ""
     property var anpassung: ({}) // Aussehen dieses Ordners (Ansicht), vom Helfer
     readonly property string ansicht: {
         const vorgabe = Einstellungen.wert("dateien.ansicht", "symbole");
-        return papierkorb || sucht || archiv || !Einstellungen.wert("dateien.ansichtJeOrdner", true) ? (vorgabe === "spalten" ? "liste" : vorgabe) : anpassung.ansicht ?? vorgabe;
+        return papierkorb || sammlung || sucht || archiv || !Einstellungen.wert("dateien.ansichtJeOrdner", true) ? (vorgabe === "spalten" ? "liste" : vorgabe) : anpassung.ansicht ?? vorgabe;
     }
     readonly property bool zeigeVersteckte: Einstellungen.wert("dateien.versteckt", false)
     readonly property string sortierung: Einstellungen.wert("dateien.sortierung", "name")
@@ -104,7 +106,7 @@ Scope {
             gehe(pfad);
         else if (archiv && pfad.endsWith("!"))
             gehe(Pfad.eltern(archivDatei), Pfad.name(archivDatei)); // aus dem Archiv heraus
-        else if (!papierkorb && pfad !== "/")
+        else if (!papierkorb && !sammlung && pfad !== "/")
             gehe(Pfad.eltern(pfad), Pfad.name(pfad));
     }
     function reiterAuf(p) {
@@ -143,7 +145,7 @@ Scope {
         lesen.rufe(["orchard-dateien", "liste", "-"], Pfad.json({ pfad: pfad, versteckt: zeigeVersteckte }));
     }
     function suche() {
-        if (filter.trim() === "" || papierkorb || archiv)
+        if (filter.trim() === "" || papierkorb || sammlung || archiv)
             return;
         waehleNichts();
         alle = [];
@@ -216,7 +218,7 @@ Scope {
     // --- Änderungen: der Wächter schläft, bis der Kernel etwas meldet, und läuft nur bei sichtbarem Fenster. ---
     property string _beobachtet: ""
     function _beobachte() {
-        const ziel = sichtbar && !papierkorb && !archiv && !sucht && fehler === "" ? pfad : "";
+        const ziel = sichtbar && !papierkorb && !sammlung && !archiv && !sucht && fehler === "" ? pfad : "";
         if (ziel === _beobachtet)
             return;
         _beobachtet = ziel;

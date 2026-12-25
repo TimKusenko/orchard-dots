@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.dienste
 import qs.bausteine
 import "Pfad.js" as Pfad
@@ -53,6 +54,10 @@ FocusScope {
             return;
         seite = n;
         lesen.rufe(["orchard-dateien", "vorschaubild", "-"], Pfad.json({ pfad: pfad, seite: n, groesse: Math.round(Math.max(rahmen.width, rahmen.height) * 1.25) }));
+    }
+    // Die eigene Vorschau-App, wenn es sie gibt, sonst das Standardprogramm des Systems.
+    function inVorschau(p) {
+        Quickshell.execDetached(["sh", "-c", 'if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/orchard/vorschau.qml" ]; then exec orchard-app vorschau "$1"; else exec xdg-open "$1"; fi', "sh", p]);
     }
     function zu() {
         visible = false;
@@ -132,6 +137,18 @@ FocusScope {
                 verticalCenter: titel.verticalCenter
             }
             spacing: 4
+            Knopf {
+                visible: (wurzel.bild || wurzel.pdf) && !wurzel.pfad.startsWith("archiv:")
+                flach: true
+                symbol: "preview"
+                text: Sprache.t("In Vorschau", "In Preview")
+                Accessible.name: Sprache.t("In der Vorschau-App öffnen (zum Bearbeiten, Markieren, Unterschreiben)", "Open in the Preview app (to edit, mark up, sign)")
+                onGedrueckt: {
+                    const p = wurzel.pfad;
+                    wurzel.zu();
+                    wurzel.inVorschau(p);
+                }
+            }
             Knopf {
                 flach: true
                 symbol: "open_in_new"

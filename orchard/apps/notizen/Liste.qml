@@ -25,12 +25,26 @@ ListView {
     delegate: Item {
         id: zeile
         required property var modelData
+        required property int index
         readonly property var n: modelData
         readonly property bool an: wurzel.gewaehlt === n.pfad
+        // Abschnittskopf (Angeheftet, Heute, Gestern …), wenn sich der Abschnitt gegenüber der Zeile davor ändert
+        readonly property bool kopf: (n.abschnitt ?? "") !== "" && (index === 0 || wurzel.model[index - 1]?.abschnitt !== n.abschnitt)
+        readonly property int oben: kopf ? 34 : 0
         width: ListView.view.width
-        height: 60
+        height: 60 + oben
+        Schrift {
+            visible: zeile.kopf
+            x: 14
+            y: 12
+            text: zeile.n.abschnitt ?? ""
+            groesse: Optik.klein
+            font.weight: Font.Bold
+            leise: true
+        }
         Rectangle {
             anchors.fill: parent
+            anchors.topMargin: zeile.oben
             anchors.leftMargin: 2
             anchors.rightMargin: 2
             radius: Optik.kartenRundung
@@ -39,7 +53,7 @@ ListView {
         Schrift {
             id: titel
             x: 14
-            y: 10
+            y: 10 + zeile.oben
             width: parent.width - 28 - (stift.visible ? 20 : 0) - (aufg.visible ? aufg.implicitWidth + 8 : 0)
             text: wurzel.titelVon(zeile.n)
             font.weight: Font.DemiBold
@@ -70,7 +84,7 @@ ListView {
         Schrift {
             id: datum
             x: 14
-            y: 33
+            y: 33 + zeile.oben
             text: wurzel.wann(zeile.n.zeit)
             groesse: Optik.klein
             color: zeile.an ? Optik.text : Optik.leise
@@ -89,6 +103,7 @@ ListView {
         MouseArea {
             id: maus
             anchors.fill: parent
+            anchors.topMargin: zeile.oben
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: e => {

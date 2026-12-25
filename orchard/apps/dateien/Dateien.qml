@@ -242,14 +242,17 @@ FocusScope {
             { symbol: "tab", text: Sprache.t("In neuem Reiter öffnen", "Open in new tab"), aus: !einer || !istOrdner, tun: () => oeffneOrt(p[0]) },
             { symbol: "apps", text: Sprache.t("Öffnen mit …", "Open with …"), aus: istOrdner, tun: () => oeffnenMit.frage(p[0], id => starten(["orchard-dateien", "oeffne", "-"], { pfade: p, mit: id })) },
             { symbol: "visibility", text: Sprache.t("Vorschau", "Preview"), taste: Sprache.t("Leer", "Space"), aus: !einer || istOrdner, tun: () => vorschau.zeige(e, p[0]) },
-            { symbol: "folder_open", text: Sprache.t("Im Ordner zeigen", "Show in folder"), aus: !einer || !ordner.sucht, tun: () => ordner.gehe(Pfad.eltern(p[0]), e.name) },
+            { symbol: "folder_open", text: Sprache.t("Im Ordner zeigen", "Show in folder"), aus: !einer || !(ordner.sucht || ordner.sammlung), tun: () => ordner.gehe(Pfad.eltern(p[0]), Pfad.name(p[0])) },
             { symbol: "terminal", text: Sprache.t("Terminal hier", "Terminal here"), aus: !einer || !istOrdner, tun: () => starten(["orchard-dateien", "terminal", "-"], { pfad: p[0] }) },
             null,
             { symbol: "content_cut", text: Sprache.t("Ausschneiden", "Cut"), taste: Sprache.t("Strg+X", "Ctrl+X"), tun: () => kopieren(true) },
             { symbol: "content_copy", text: Sprache.t("Kopieren", "Copy"), taste: Sprache.t("Strg+C", "Ctrl+C"), tun: () => kopieren(false) },
             { symbol: "edit", text: Sprache.t("Umbenennen", "Rename"), taste: "F2", aus: !einer, tun: () => umbenennen() },
             { symbol: "bookmark_add", text: Sprache.t("Zu Favoriten", "Add to favourites"), aus: !einer || !istOrdner, tun: () => orte.lesezeichen({ dazu: p[0] }) },
-            { symbol: "palette", text: Sprache.t("Ordner anpassen …", "Customize folder …"), aus: !einer || !istOrdner || ordner.sucht, tun: () => anpassen.zeige(p[0], e) },
+            { symbol: "palette", text: Sprache.t("Ordner anpassen …", "Customize folder …"), aus: !einer || !istOrdner || ordner.sucht || ordner.sammlung, tun: () => anpassen.zeige(p[0], e) },
+            null,
+            farbzeile(g, p),
+            { symbol: "label_off", text: Sprache.t("Markierungen entfernen", "Remove tags"), aus: !g.some(x => (x.tags ?? []).length > 0), tun: () => markiere(p, "", false) },
             null,
             { symbol: "folder_zip", text: Sprache.t("Packen …", "Compress …"), aus: !selberOrdner, tun: () => packen() },
             { symbol: "folder_zip", text: Sprache.t("Inhalt ansehen", "Browse contents"), aus: !einer || e.art !== "archiv" || !lesbar.test(e.name), tun: () => ordner.gehe("archiv:" + p[0] + "!") },
@@ -258,6 +261,33 @@ FocusScope {
             null,
             { symbol: "delete", text: Sprache.t("In den Papierkorb", "Move to trash"), taste: Sprache.t("Entf", "Del"), gefahr: true, tun: () => wegwerfen(false) }
         ]);
+    }
+    // --- Farbmarkierungen ---
+    readonly property var tagFarben: ["rot", "orange", "gelb", "gruen", "blau", "lila", "grau"]
+    function farbzeile(g, p) {
+        // Haken nur, wenn alle Gewählten die Farbe tragen; ein Klick setzt sie dann bei allen oder nimmt sie weg.
+        return { farben: tagFarben.map(f => ({ name: f, an: g.every(x => (x.tags ?? []).indexOf(f) >= 0) })), waehle: (f, an) => markiere(p, f, an) };
+    }
+    function markiere(p, farbe, an) {
+        // Gleich zeigen, dann speichern – der Ordner liest danach neu (der Wächter sieht keine Attribute).
+        ordner.alle = ordner.alle.map(e => {
+            if (p.indexOf(ordner.ganz(e)) < 0)
+                return e;
+            const t = (e.tags ?? []).filter(x => x !== farbe);
+            return Object.assign({}, e, { tags: farbe === "" ? [] : an ? tagFarben.filter(x => x === farbe || t.indexOf(x) >= 0) : t });
+        });
+        markieren.rufe(["orchard-dateien", "markiere", "-"], Pfad.json({ pfade: p, farbe: farbe, an: an }));
+    }
+    Ruf {
+        id: markieren
+        reihe: true
+        onFertig: (code, meldung) => {
+            if (code !== 0)
+                wurzel.melde(meldung, true);
+            orte.lies();
+            if (ordner.sammlung)
+                ordner.neuLaden();
+        }
     }
     function menueFlaeche(x, y) {
         if (ordner.archiv) {
@@ -369,7 +399,12 @@ FocusScope {
                     oeffne(ordner.gewaehlt[0]);
                 return;
             case Qt.Key_Space:
-                if (ordner.gewaehlt.length === 1)
+                if (ordner.gewaehlt.length !== 1)
+                    return;
+                // Einstellung „Leertaste“: Schnellansicht im Fenster (Vorgabe) oder gleich die Vorschau-App
+                if (Einstellungen.wert("dateien.leertaste", "schnell") === "vorschau" && ["bild", "pdf"].indexOf(ordner.gewaehlt[0].art) >= 0 && !pfade[0].startsWith("archiv:"))
+                    vorschau.inVorschau(pfade[0]);
+                else
                     vorschau.zeige(ordner.gewaehlt[0], pfade[0]);
                 return;
             }

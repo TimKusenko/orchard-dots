@@ -1,21 +1,29 @@
 import QtQuick
 import QtQuick.Effects
 import qs.dienste
+import Quickshell
 import qs.bausteine
+import "../dateien/Pfad.js" as P
 
 // Ein Bild groß auf deckendem Grund (dunkel schwarz, hell weiß): zoomen (Rad, Geste, Doppelklick), ziehen,
-// vor und zurück, Diashow, Bearbeiten, Rechtsklick. Die Bedienleiste blendet sich nach 2 s ohne Maus aus.
+// vor und zurück, Diashow (überblendet, Takt einstellbar), Favorit, Angaben zum Bild, Bearbeiten, Rechtsklick.
+// Die Bedienleiste blendet sich nach 2 s ohne Maus aus.
 // Bearbeitet wird nur die Vorschau; gespeichert wird immer eine Kopie.
 FocusScope {
     id: wurzel
 
     required property var fotos
+    property int knopfBreite: 0 // Fensterknöpfe oben links: der Titel beginnt dahinter
     property int stelle: -1
     readonly property var e: stelle >= 0 ? fotos.alle[stelle] ?? null : null
     property string ersatz: "" // umgewandelte Kopie für Formate, die Qt nicht lesen kann
     property real zoom: 1 // 1 = passt ins Fenster
     property bool diashow: false
     property bool bearbeitet: false
+    property bool infoAn: false
+    property var info: null // Angaben aus orchard-fotos info
+    readonly property bool favorit: e ? fotos.sammlung.favoriten[e.p] === true : false
+    readonly property int takt: Math.max(2, Math.min(30, Number(Einstellungen.wert("fotos.diashowTakt", 4)) || 4))
     // Bearbeiten
     property int drehen: 0
     property bool schneidet: false
@@ -26,7 +34,7 @@ FocusScope {
     readonly property bool veraendert: drehen !== 0 || hell !== 0 || kontrast !== 0 || saettigung !== 0 || schnitt !== Qt.rect(0, 0, 1, 1)
     // Bedienelemente ruhen nach 2 s ohne Mausbewegung, solange nichts bearbeitet wird.
     property bool ruhig: false
-    readonly property real bedienung: ruhig && !bearbeitet ? 0 : 1
+    readonly property real bedienung: ruhig && !bearbeitet && !infoAn ? 0 : 1
     function wach() {
         ruhig = false;
         schlaf.restart();
@@ -40,6 +48,9 @@ FocusScope {
         bild.x = 0;
         bild.y = 0;
         ersatz = "";
+        info = null;
+        if (infoAn && e)
+            infoRuf.rufe(["orchard-fotos", "info", "-"], JSON.stringify({ pfad: e.p }));
         zuruecksetzen();
         if (e && !e.qt)
             fotos.umwandeln(e.p, p => {
@@ -58,6 +69,12 @@ FocusScope {
     function weiter(um) {
         if (fotos.alle.length === 0)
             return;
+        // In der Diashow blendet das alte Bild sanft aus, statt hart zu wechseln.
+        if (diashow && Bewegung.an && foto.status === Image.Ready) {
+            alt.source = foto.source;
+            alt.opacity = 1;
+            ausblenden.restart();
+        }
         stelle = (stelle + um + fotos.alle.length) % fotos.alle.length;
     }
     function zoomeUm(f, px, py) {
@@ -105,8 +122,12 @@ FocusScope {
             zoomeUm(1 / zoom, 0, 0);
         else if (k.key === Qt.Key_E)
             bearbeitet = true;
+        else if (k.key === Qt.Key_F && e)
+            fotos.favorit([e.p]);
+        else if (k.key === Qt.Key_I)
+            zeigeInfo(!infoAn);
         else if (k.key === Qt.Key_Delete)
-            fotos.wegwerfen(stelle);
+            fotos.wegwerfen([e.p]);
         else
             k.accepted = false;
     }
@@ -129,8 +150,25 @@ FocusScope {
             wurzel.wach();
         }
     }
+    function zeigeInfo(an) {
+        infoAn = an;
+        info = null;
+        if (an && e)
+            infoRuf.rufe(["orchard-fotos", "info", "-"], JSON.stringify({ pfad: e.p }));
+    }
+    Ruf {
+        id: infoRuf
+        onZeile: o => {
+            if (o.pfad && wurzel.e && o.pfad === wurzel.e.p)
+                wurzel.info = o;
+        }
+    }
+    onDiashowChanged: if (diashow) {
+        bearbeitet = false;
+        infoAn = false;
+    }
     Timer {
-        interval: 4000
+        interval: wurzel.takt * 1000
         running: wurzel.diashow && wurzel.visible
         repeat: true
         onTriggered: wurzel.weiter(1)
@@ -147,7 +185,7 @@ FocusScope {
         id: buehne
         anchors {
             fill: parent
-            rightMargin: wurzel.bearbeitet ? seite.width + 20 : 0
+            rightMargin: wurzel.bearbeitet ? seite.width + 20 : wurzel.infoAn ? infoKarte.width + 20 : 0
         }
         clip: true
         Item {
@@ -206,6 +244,7 @@ FocusScope {
                     }
                 }
                 Zuschnitt {
+                    id: zuschnitt
                     anchors.fill: parent
                     visible: wurzel.schneidet
                     schnitt: wurzel.schnitt
@@ -222,6 +261,25 @@ FocusScope {
                     border.width: 2
                     border.color: Optik.akzent
                 }
+            }
+        }
+        // Das vorige Bild beim Überblenden der Diashow
+        Image {
+            id: alt
+            anchors.fill: parent
+            visible: opacity > 0 && wurzel.diashow
+            opacity: 0
+            fillMode: Image.PreserveAspectFit
+            sourceSize: Qt.size(Math.min(3840, buehne.width * 1.5), Math.min(3840, buehne.height * 1.5))
+            asynchronous: false
+            autoTransform: true
+            smooth: true
+            NumberAnimation on opacity {
+                id: ausblenden
+                running: false
+                to: 0
+                duration: Math.round(Bewegung.oeffnen * 1.7)
+                easing.type: Easing.InOutQuad
             }
         }
         Column {
@@ -293,9 +351,9 @@ FocusScope {
                 duration: Bewegung.oeffnen
             }
         }
-        x: 24
+        x: Math.max(24, wurzel.knopfBreite)
         y: 18
-        width: parent.width - 120
+        width: parent.width - x - 96 - (wurzel.bearbeitet ? seite.width : wurzel.infoAn ? infoKarte.width : 0)
         HoverHandler {
             id: kopfMaus
         }
@@ -322,7 +380,7 @@ FocusScope {
             }
         }
         anchors.right: parent.right
-        anchors.rightMargin: wurzel.bearbeitet ? seite.width + 36 : 18
+        anchors.rightMargin: wurzel.bearbeitet ? seite.width + 36 : wurzel.infoAn ? infoKarte.width + 36 : 18
         y: 16
         symbol: "close"
         Accessible.name: Sprache.t("Schließen", "Close")
@@ -390,6 +448,18 @@ FocusScope {
                 onGedrueckt: wurzel.zoomeUm(1 / 1.5, buehne.width / 2, buehne.height / 2)
             }
             Taste {
+                symbol: "favorite"
+                tipp: wurzel.favorit ? Sprache.t("Aus den Favoriten (F)", "Remove from favourites (F)") : Sprache.t("Zu den Favoriten (F)", "Add to favourites (F)")
+                aktiv: wurzel.favorit
+                onGedrueckt: wurzel.fotos.favorit([wurzel.e.p])
+            }
+            Taste {
+                symbol: "info"
+                tipp: Sprache.t("Angaben (I)", "Info (I)")
+                aktiv: wurzel.infoAn
+                onGedrueckt: wurzel.zeigeInfo(!wurzel.infoAn)
+            }
+            Taste {
                 symbol: "tune"
                 tipp: Sprache.t("Bearbeiten (E)", "Edit (E)")
                 onGedrueckt: wurzel.bearbeitet = true
@@ -413,7 +483,99 @@ FocusScope {
             Taste {
                 symbol: "delete"
                 tipp: Sprache.t("In den Papierkorb (Entf)", "Move to trash (Del)")
-                onGedrueckt: wurzel.fotos.wegwerfen(wurzel.stelle)
+                onGedrueckt: wurzel.fotos.wegwerfen([wurzel.e.p])
+            }
+        }
+    }
+
+    // Angaben zum Bild
+    Karte {
+        id: infoKarte
+        visible: wurzel.infoAn && !wurzel.bearbeitet && !wurzel.diashow
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        y: 12
+        width: 290
+        height: Math.min(parent.height - 24, infoSpalte.height + 36)
+        radius: Optik.kartenRundung + 4
+        border.width: 1
+        border.color: Optik.linie
+        Column {
+            id: infoSpalte
+            x: 18
+            y: 18
+            width: parent.width - 36
+            spacing: 12
+            Item {
+                width: parent.width
+                height: 28
+                Schrift {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Sprache.t("Angaben", "Info")
+                    groesse: Optik.gross + 4
+                    font.weight: Font.Bold
+                }
+                Knopf {
+                    anchors.right: parent.right
+                    width: 28
+                    height: 28
+                    flach: true
+                    symbol: "close"
+                    symbolGroesse: 16
+                    Accessible.name: Sprache.t("Angaben schließen", "Close info")
+                    onGedrueckt: wurzel.infoAn = false
+                }
+            }
+            component Angabe: Column {
+                property string titel
+                property string wert
+                visible: wert !== ""
+                width: parent.width
+                spacing: 2
+                Schrift {
+                    text: parent.titel
+                    leise: true
+                    groesse: Optik.klein
+                }
+                Schrift {
+                    width: parent.width
+                    text: parent.wert
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                    elide: Text.ElideNone
+                }
+            }
+            Angabe {
+                titel: Sprache.t("Name", "Name")
+                wert: wurzel.e ? wurzel.e.p.slice(wurzel.e.p.lastIndexOf("/") + 1) : ""
+            }
+            Angabe {
+                titel: Sprache.t("Aufgenommen", "Taken")
+                wert: wurzel.e ? new Date(wurzel.e.d * 1000).toLocaleString(Sprache.gebiet, Sprache.t("d. MMMM yyyy, HH:mm", "d MMMM yyyy, HH:mm")) : ""
+            }
+            Angabe {
+                titel: Sprache.t("Abmessungen", "Dimensions")
+                wert: wurzel.info && wurzel.info.breite > 0 ? wurzel.info.breite + " × " + wurzel.info.hoehe + " px  ·  " + (wurzel.info.breite * wurzel.info.hoehe / 1e6).toLocaleString(Sprache.gebiet, "f", 1) + " MP" : ""
+            }
+            Angabe {
+                titel: Sprache.t("Datei", "File")
+                wert: wurzel.info ? [wurzel.info.format ?? "", P.groesse(wurzel.info.groesse ?? 0, Sprache.gebiet)].filter(t => t !== "").join("  ·  ") : ""
+            }
+            Angabe {
+                titel: Sprache.t("Kamera", "Camera")
+                wert: wurzel.info?.kamera ?? ""
+            }
+            Angabe {
+                titel: Sprache.t("Aufnahme", "Exposure")
+                wert: wurzel.info?.aufnahme ?? ""
+            }
+            Angabe {
+                titel: Sprache.t("Ordner", "Folder")
+                wert: wurzel.e ? wurzel.e.p.slice(0, wurzel.e.p.lastIndexOf("/")).replace(wurzel.fotos.heim, "~") : ""
+            }
+            Knopf {
+                symbol: "folder_open"
+                text: Sprache.t("In Dateien zeigen", "Show in Files")
+                onGedrueckt: Quickshell.execDetached(["orchard-app", "dateien", wurzel.e.p])
             }
         }
     }

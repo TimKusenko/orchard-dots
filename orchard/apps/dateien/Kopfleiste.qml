@@ -3,6 +3,7 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 import "Pfad.js" as Pfad
+import "Farbe.js" as Farbe
 
 // Zurück, Vor, Hoch, Pfad zum Klicken oder Eintippen, Suche, Ansicht.
 Item {
@@ -19,7 +20,7 @@ Item {
 
     function ansicht(a) {
         const o = ordner;
-        if (Einstellungen.wert("dateien.ansichtJeOrdner", true) && !o.papierkorb && !o.archiv && !o.sucht) {
+        if (Einstellungen.wert("dateien.ansichtJeOrdner", true) && !o.papierkorb && !o.sammlung && !o.archiv && !o.sucht) {
             o.anpassung = Object.assign({}, o.anpassung, { ansicht: a });
             merken.rufe(["orchard-dateien", "anpassen", "-"], Pfad.json({ pfad: o.pfad, ansicht: a }));
         }
@@ -32,7 +33,7 @@ Item {
     }
     function tippe() {
         tippt = true;
-        eingabe.text = ordner.papierkorb || ordner.archiv ? "" : ordner.pfad;
+        eingabe.text = ordner.papierkorb || ordner.sammlung || ordner.archiv ? "" : ordner.pfad;
         eingabe.feld.forceActiveFocus();
         eingabe.feld.selectAll();
     }
@@ -59,7 +60,7 @@ Item {
         Knopf {
             flach: true
             symbol: "arrow_upward"
-            enabled: !wurzel.ordner.papierkorb && wurzel.ordner.pfad !== "/"
+            enabled: !wurzel.ordner.papierkorb && !wurzel.ordner.sammlung && wurzel.ordner.pfad !== "/"
             Accessible.name: Sprache.t("Eine Ebene höher", "Up one level")
             onGedrueckt: wurzel.ordner.hoch()
         }
@@ -97,6 +98,10 @@ Item {
                 let p = wurzel.ordner.pfad;
                 if (p === "papierkorb:")
                     return [{ name: Sprache.t("Papierkorb", "Trash"), pfad: p }];
+                if (p === "zuletzt:")
+                    return [{ name: Sprache.t("Zuletzt benutzt", "Recents"), pfad: p }];
+                if (p.startsWith("markiert:"))
+                    return [{ name: Sprache.t(Farbe.de(p.slice(9)), Farbe.en(p.slice(9))), pfad: p }];
                 // Im Archiv: erst der Weg zum Archiv, dann das Archiv, dann der Weg darin.
                 let innen = [];
                 if (wurzel.ordner.archiv) {
@@ -172,7 +177,7 @@ Item {
                     DropArea {
                         id: ablage
                         anchors.fill: parent
-                        enabled: !wurzel.ordner.papierkorb && !teil.modelData.pfad.startsWith("archiv:")
+                        enabled: !wurzel.ordner.papierkorb && !wurzel.ordner.sammlung && !teil.modelData.pfad.startsWith("archiv:")
                         keys: ["text/uri-list"]
                         onDropped: d => wurzel.nimm(d, teil.modelData.pfad, ablage)
                     }
@@ -217,7 +222,7 @@ Item {
         }
         width: Math.max(120, Math.min(220, wurzel.width * 0.24))
         height: 32
-        visible: !wurzel.ordner.papierkorb && !wurzel.ordner.archiv
+        visible: !wurzel.ordner.papierkorb && !wurzel.ordner.sammlung && !wurzel.ordner.archiv
         hinweis: Sprache.t("Suchen", "Search")
         onTextChanged: if (wurzel.ordner.filter !== text)
             wurzel.ordner.filter = text
@@ -262,7 +267,7 @@ Item {
                         id: knopf
                         required property var modelData
                         readonly property bool an: wurzel.ordner.ansicht === modelData[0]
-                        readonly property bool geht: modelData[0] !== "spalten" || !(wurzel.ordner.sucht || wurzel.ordner.papierkorb || wurzel.ordner.archiv)
+                        readonly property bool geht: modelData[0] !== "spalten" || !(wurzel.ordner.sucht || wurzel.ordner.papierkorb || wurzel.ordner.sammlung || wurzel.ordner.archiv)
                         width: 34
                         height: 28
                         radius: 8

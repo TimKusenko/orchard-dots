@@ -710,6 +710,65 @@ class Anpassen(Basis):
         self.assertEqual(D.anpassungen(), {})
 
 
+class Markierungen(Basis):
+    def eintraege(self):
+        return [e for z in self.feld("eintraege") for e in z]
+
+    def test_farbe_setzen_listen_wegnehmen(self):
+        a, b = self.schreibe("o/a.txt"), self.schreibe("o/b.txt")
+        self.assertEqual(self.tue("markiere", pfade=[a, b], farbe="rot"), 0)
+        self.assertEqual(self.tue("markiere", pfade=[a], farbe="blau"), 0)
+        self.assertEqual(D.tag_verzeichnis()[a], ["rot", "blau"])
+        self.assertEqual(stat.S_IMODE(os.stat(D.tag_datei()).st_mode), 0o600)
+        self.tue("liste", pfad=self.p("o"))
+        self.assertEqual({e["name"]: e.get("tags") for e in self.eintraege()}, {"a.txt": ["rot", "blau"], "b.txt": ["rot"]})
+        self.tue("liste", pfad="markiert:rot")
+        self.assertEqual(sorted(e["pfad"] for e in self.eintraege()), [a, b])
+        self.assertEqual(self.feld("ordner"), ["markiert:rot"])
+        self.assertEqual(self.tue("markiere", pfade=[b], farbe="rot", an=False), 0)
+        self.tue("liste", pfad="markiert:rot")
+        self.assertEqual([e["pfad"] for e in self.eintraege()], [a])
+        self.assertEqual(self.tue("markiere", pfade=[a], farbe=""), 0)
+        self.assertNotIn(a, D.tag_verzeichnis())
+        self.assertEqual(self.tue("markiere", pfade=[a], farbe="pink"), 1)
+
+    def test_umbenennen_und_verschieben_ziehen_mit(self):
+        a = self.schreibe("o/a.txt")
+        os.makedirs(self.p("z"))
+        self.tue("markiere", pfade=[a], farbe="gruen")
+        self.assertEqual(self.tue("benenne", pfad=a, name="c.txt"), 0)
+        self.assertEqual(D.tag_verzeichnis(), {self.p("o/c.txt"): ["gruen"]})
+        self.assertEqual(self.tue("verschiebe", pfade=[self.p("o")], ziel=self.p("z")), 0)
+        self.assertEqual(D.tag_verzeichnis(), {self.p("z/o/c.txt"): ["gruen"]})
+        self.tue("liste", pfad="markiert:gruen")
+        self.assertEqual([e["pfad"] for e in self.eintraege()], [self.p("z/o/c.txt")])
+
+    def test_kopie_traegt_farbe_im_attribut(self):
+        a = self.schreibe("o/a.txt")
+        os.makedirs(self.p("k"))
+        self.tue("markiere", pfade=[a], farbe="gelb")
+        if D.tag_attr(a) is None:
+            self.skipTest("Laufwerk ohne erweiterte Attribute")
+        self.assertEqual(self.tue("kopiere", pfade=[a], ziel=self.p("k")), 0)
+        self.assertEqual(D.tag_attr(self.p("k/a.txt")), ["gelb"])
+
+    def test_zuletzt_benutzt(self):
+        a, b = self.schreibe("d/a.txt"), self.schreibe("d/b c.txt")
+        os.makedirs(self.p(".local/share"), exist_ok=True)
+        with open(self.p(".local/share/recently-used.xbel"), "w") as f:
+            f.write('<?xml version="1.0"?><xbel version="1.0">'
+                    '<bookmark href="file://%s" modified="2026-12-01T10:00:00Z" visited="2026-12-01T10:00:00Z"/>'
+                    '<bookmark href="file://%s" modified="2026-12-20T10:00:00Z" visited="2026-12-20T10:00:00Z"/>'
+                    '<bookmark href="file:///weg/gibt-es-nicht.txt" visited="2026-12-24T10:00:00Z"/>'
+                    '<bookmark href="https://example.org/" visited="2026-12-24T10:00:00Z"/></xbel>' % (a, b.replace(" ", "%20")))
+        env = os.environ.pop("XDG_DATA_HOME", None)
+        try:
+            self.assertEqual(D.zuletzt_benutzt(), [b, a])
+        finally:
+            if env is not None:
+                os.environ["XDG_DATA_HOME"] = env
+
+
 class Standard(Basis):
     def test_xdg_mime(self):
         app = os.path.join(self.heim, ".local/share/applications")

@@ -104,5 +104,67 @@ class Fotos(unittest.TestCase):
         self.assertIn("fehler", json.loads(r.stdout))
 
 
+    def test_dhash_und_aehnliche(self):
+        grau = [[x * 10 for x in range(9)] for _ in range(8)]  # nach rechts heller: lauter Nullen
+        self.assertEqual(F.dhash_aus(grau), 0)
+        grau2 = [[90 - x * 10 for x in range(9)] for _ in range(8)]
+        self.assertEqual(F.dhash_aus(grau2), (1 << 64) - 1)
+        werte = [0b1011 << 40, (0b1011 << 40) ^ 0b111, (1 << 64) - 1, 0]
+        paare = F.aehnliche(werte, 4)
+        self.assertIn((0, 1), paare)  # 3 Bits Unterschied
+        self.assertNotIn((0, 2), paare)
+        self.assertIn((0, 3), paare)  # 3 gesetzte Bits gegen 0: auch nah
+        self.assertNotIn((1, 3), paare)  # 6 Bits: zu weit
+        self.assertIn((0, 1), F.aehnliche([werte[1], 0], 8))
+
+    def test_gruppiere_bestes_zuerst(self):
+        a, b, c, d = "/x/a.jpg", "/x/b.jpg", "/x/c.jpg", "/x/d.jpg"
+        g = F.gruppiere([a, b, c, d], {a: "s1", b: "s1"}, {c: 0b1111, d: 0b1110}, {a: (100, 5, 0), b: (400, 5, 0), c: (9, 1, 0), d: (10, 1, 0)})
+        self.assertEqual(g, [{"art": "gleich", "bilder": [b, a]}, {"art": "aehnlich", "bilder": [d, c]}])
+
+    def test_duplikate_ohne_pixbuf_nur_gleiche(self):
+        import shutil
+        shutil.copy(os.path.join(self.o, "a.jpg"), os.path.join(self.o, "Urlaub", "a-kopie.jpg"))
+        F.fingerabdruck = lambda p: (_ for _ in ()).throw(F.Fehler("gdk-pixbuf fehlt", "missing"))
+        os.environ["XDG_CACHE_HOME"] = os.path.join(self.tmp.name, "cache")
+        aus = []
+        alt = F.sag
+        F.sag = lambda **o: aus.append(o)
+        try:
+            F.duplikate({"ordner": self.o})
+        finally:
+            F.sag = alt
+        g = aus[-1]["gruppen"]
+        self.assertEqual(len(g), 1)
+        self.assertEqual(g[0]["art"], "gleich")
+        self.assertEqual(sorted(os.path.basename(p) for p in g[0]["bilder"]), ["a-kopie.jpg", "a.jpg"])
+        self.assertTrue(any("stand" in o for o in aus))
+
+    def test_angaben_aus_exif(self):
+        # TIFF (II): IFD0 mit Make, Model und Zeiger auf EXIF-IFD mit Blende und ISO
+        def eintrag(tag, art, n, wert):
+            return struct.pack("<HHI", tag, art, n) + wert
+        make, model = b"Canon\x00", b"Canon EOS R6\x00"
+        ifd0_ort, n0 = 8, 3
+        daten_ort = ifd0_ort + 2 + 12 * n0 + 4
+        exif_ort = daten_ort + len(make) + len(model)
+        ifd0 = struct.pack("<H", n0) + eintrag(0x010F, 2, len(make), struct.pack("<I", daten_ort)) + eintrag(0x0110, 2, len(model), struct.pack("<I", daten_ort + len(make))) + eintrag(0x8769, 4, 1, struct.pack("<I", exif_ort)) + b"\x00" * 4
+        rat_ort = exif_ort + 2 + 12 * 2 + 4
+        exif = struct.pack("<H", 2) + eintrag(0x829D, 5, 1, struct.pack("<I", rat_ort)) + eintrag(0x8827, 3, 1, struct.pack("<HH", 400, 0)) + b"\x00" * 4
+        t = b"II*\x00" + struct.pack("<I", ifd0_ort) + ifd0 + make + model + exif + struct.pack("<II", 18, 10)
+        x = F.tiff_angaben(t)
+        self.assertEqual((x["make"], x["model"], x["iso"]), ("Canon", "Canon EOS R6", 400))
+        self.assertAlmostEqual(x["blende"], 1.8)
+        self.assertEqual(F.aufnahme_text(x), "ƒ/1,8  ·  ISO 400")
+        self.assertEqual(F.tiff_angaben(b"kaputt"), {})
+
+    def test_info_png_mass(self):
+        p = os.path.join(self.o, "klein.png")
+        with open(p, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 640, 480) + b"\x08\x02\x00\x00\x00")
+        o = F.angaben(p)
+        self.assertEqual((o["breite"], o["hoehe"], o["format"]), (640, 480, "PNG"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

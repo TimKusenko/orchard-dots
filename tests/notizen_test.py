@@ -37,6 +37,42 @@ class Notizen(unittest.TestCase):
         with open(os.path.join(self.w, rel), "w", encoding="utf-8") as f:
             f.write(text)
 
+    def test_ordner_benennen_nie_ueberschreiben(self):
+        os.makedirs(os.path.join(self.w, "Schule"))
+        code, z = rufe("ordner_benennen", dict(self.a, pfad="Arbeit", name="Schule"))
+        self.assertEqual(code, 1)
+        self.assertIn("gibt es schon", z[0]["fehler"])
+        code, z = rufe("ordner_benennen", dict(self.a, pfad="Arbeit", name="Beruf"))
+        self.assertEqual((code, z[0]["ordner"]), (0, "Beruf"))
+        self.assertTrue(os.path.isfile(os.path.join(self.w, "Beruf", "Plan.md")))
+        code, z = rufe("ordner_benennen", dict(self.a, pfad="../", name="x"))
+        self.assertEqual(code, 1)
+
+    def test_geloescht_nur_aus_diesem_ordner(self):
+        daten = os.path.join(self.tmp.name, "daten")
+        t = os.path.join(daten, "Trash")
+        os.makedirs(os.path.join(t, "files"))
+        os.makedirs(os.path.join(t, "info"))
+
+        def lege(name, ursprung, zeit, text="# Alt\n\nWeg damit\n"):
+            with open(os.path.join(t, "files", name), "w", encoding="utf-8") as f:
+                f.write(text)
+            with open(os.path.join(t, "info", name + ".trashinfo"), "w", encoding="utf-8") as f:
+                f.write("[Trash Info]\nPath=%s\nDeletionDate=%s\n" % (__import__("urllib.parse").parse.quote(ursprung), zeit))
+        lege("Alt.md", os.path.join(os.path.realpath(self.w), "Arbeit", "Alt Notiz.md"), "2026-12-20T10:00:00")
+        lege("Neu.md", os.path.join(os.path.realpath(self.w), "Neu.md"), "2026-12-24T10:00:00")
+        lege("Fremd.md", "/anderswo/Fremd.md", "2026-12-24T11:00:00")
+        lege("bild.png", os.path.join(os.path.realpath(self.w), "bild.png"), "2026-12-24T11:00:00")
+        r = subprocess.run([sys.executable, HELFER, "geloescht", "-"], input=json.dumps(self.a), capture_output=True, text=True, env=dict(os.environ, ORCHARD_LANG="de", XDG_DATA_HOME=daten))
+        g = json.loads(r.stdout)["geloescht"]
+        self.assertEqual([x["titel"] for x in g], ["Neu", "Alt Notiz"])
+        self.assertEqual(g[1]["pfad"], "Arbeit/Alt Notiz.md")
+        self.assertEqual(g[1]["anfang"], "Weg damit")
+        # außerhalb der Tonne wird nichts zurückgeholt oder gelöscht
+        r = subprocess.run([sys.executable, HELFER, "vernichte", "-"], input=json.dumps(dict(self.a, tonne=os.path.join(self.w, "Einkauf.md"))), capture_output=True, text=True, env=dict(os.environ, ORCHARD_LANG="de", XDG_DATA_HOME=daten))
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.w, "Einkauf.md")))
+
     def test_liste(self):
         code, z = rufe("liste", self.a)
         self.assertEqual(code, 0)
