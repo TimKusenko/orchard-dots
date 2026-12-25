@@ -209,6 +209,7 @@ Singleton {
             { w: "wetter.an", art: "schalter", de: "Wetter benutzen", en: "Use the weather", hde: "Aus heißt: keine Anfragen.", hen: "Off means: no requests." },
             { w: "wetter.ort", art: "text", leer: true, de: "Ort", en: "Place", wenn: ["wetter.an", true], hde: "Leer = Stadt der Zeitzone. Der Ort geht an open-meteo.com.", hen: "Empty = the time zone’s city. The place is sent to open-meteo.com." },
             { w: "wetter.einheit", art: "wahl", de: "Temperatur", en: "Temperature", wenn: ["wetter.an", true], werte: [["c", "°C", "°C"], ["f", "°F", "°F"]] },
+            { w: "wetter.luft", art: "schalter", de: "Luftqualität und Pollen", en: "Air quality and pollen", wenn: ["wetter.an", true], hde: "Eine zweite Anfrage an open-meteo.com im selben Takt. Pollen gibt es nur für Europa.", hen: "A second request to open-meteo.com at the same pace. Pollen only for Europe." },
             { art: "gruppe", de: "Medien und Auslastung", en: "Media and performance" },
             { w: "uebersicht.strahlen", art: "schalter", de: "Klangkranz um die Platte", en: "Sound ring around the record", hde: "Bewegt sich mit der Musik. Aus spart Strom.", hen: "Moves with the music. Off saves power." },
             { w: "klangregler.an", art: "schalter", de: "Equalizer", en: "Equalizer", hde: "Klang für den ganzen Rechner. Einstellen in der Übersicht → Medien.", hen: "Sound for the whole computer. Adjust in Overview → Media." },

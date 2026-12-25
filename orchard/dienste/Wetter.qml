@@ -140,7 +140,55 @@ Singleton {
             };
             laedt = false;
             datei.setText(JSON.stringify(_roh));
+            if (luftAn)
+                _luft(p, lauf, f);
         });
+    }
+    // Luft und Pollen vom selben Dienst, im selben Takt wie das Wetter. Fehlt etwas, bleibt das Wetter einfach ohne.
+    // Pollen gibt es nur für Europa: außerhalb kommen nur Lücken, dann zeigt die Seite keine Pollen.
+    function _luft(p, lauf, f) {
+        const x = new XMLHttpRequest();
+        x.timeout = 12000;
+        x.onreadystatechange = () => {
+            if (x.readyState !== XMLHttpRequest.DONE || lauf !== _lauf || x.status !== 200)
+                return;
+            try {
+                nimm(JSON.parse(x.responseText));
+            } catch (e) {}
+        };
+        x.open("GET", "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + p.latitude.toFixed(2) + "&longitude=" + p.longitude.toFixed(2) + "&current=european_aqi,pm10,pm2_5,nitrogen_dioxide,ozone&hourly=" + pollenArten.map(x => x[0] + "_pollen").join(",") + "&forecast_hours=24&timezone=auto");
+        x.send();
+        function nimm(a) {
+            if (!_roh || _roh.frage !== f)
+                return;
+            const c = a.current ?? {}, h = a.hourly ?? {};
+            const zahl = v => typeof v === "number" && isFinite(v) ? v : null;
+            const pollen = {};
+            for (const art of pollenArten) {
+                const l = (h[art[0] + "_pollen"] ?? []).map(zahl).filter(v => v !== null);
+                pollen[art[0]] = l.length > 0 ? Math.max(...l) : null;
+            }
+            _roh = Object.assign({}, _roh, { luft: { aqi: zahl(c.european_aqi), pm25: zahl(c.pm2_5), pm10: zahl(c.pm10), no2: zahl(c.nitrogen_dioxide), o3: zahl(c.ozone), pollen: pollen } });
+            datei.setText(JSON.stringify(_roh));
+        }
+    }
+    readonly property bool luftAn: Einstellungen.wert("wetter.luft", true)
+    // [Kennung beim Dienst, deutsch, englisch, Grenzen für gering/mäßig/hoch/sehr hoch in Körnern je m³]
+    readonly property var pollenArten: [["alder", "Erle", "Alder", [1, 10, 50, 200]], ["birch", "Birke", "Birch", [1, 10, 50, 200]], ["grass", "Gräser", "Grass", [1, 5, 30, 100]], ["mugwort", "Beifuß", "Mugwort", [1, 5, 15, 50]], ["ragweed", "Ambrosie", "Ragweed", [1, 5, 15, 50]], ["olive", "Olive", "Olive", [1, 10, 50, 200]]]
+    // 0 keine … 4 sehr hoch
+    function pollenStufe(art, wert) {
+        const g = pollenArten.find(x => x[0] === art)?.[3] ?? [1, 10, 50, 200];
+        return wert === null || wert === undefined || wert < g[0] ? 0 : wert < g[1] ? 1 : wert < g[2] ? 2 : wert < g[3] ? 3 : 4;
+    }
+    function pollenWort(stufe) {
+        return [Sprache.t("keine", "none"), Sprache.t("gering", "low"), Sprache.t("mäßig", "moderate"), Sprache.t("hoch", "high"), Sprache.t("sehr hoch", "very high")][stufe] ?? "";
+    }
+    // Europäischer Luftqualitätsindex: 0 gut … 5 extrem schlecht
+    function luftStufe(aqi) {
+        return aqi === null || aqi === undefined ? -1 : aqi < 20 ? 0 : aqi < 40 ? 1 : aqi < 60 ? 2 : aqi < 80 ? 3 : aqi < 100 ? 4 : 5;
+    }
+    function luftWort(stufe) {
+        return [Sprache.t("Gut", "Good"), Sprache.t("Ordentlich", "Fair"), Sprache.t("Mäßig", "Moderate"), Sprache.t("Schlecht", "Poor"), Sprache.t("Sehr schlecht", "Very poor"), Sprache.t("Extrem schlecht", "Extremely poor")][stufe] ?? "";
     }
     function _lade(adresse, lauf, dann) {
         const x = new XMLHttpRequest();
