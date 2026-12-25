@@ -17,6 +17,9 @@ Singleton {
     property int version: 0
     property var stand: ({})
     property var laden: ({})
+    // Spotify (orchard-spotify): verbunden, geraet (Ton freigeschaltet), motor, anmeldung, aktiv, konto …
+    property var spotify: ({})
+    readonly property bool spotifyDa: spotify.verbunden === true
     property string musikordner: ""
     property string meldung: ""
     property bool meldungGut: false
@@ -105,8 +108,16 @@ Singleton {
             quellen = o.liste;
         else if (o.e === "laden")
             laden = o;
+        else if (o.e === "spotify")
+            spotify = Object.assign({}, spotify, o);
         else if (o.e === "meldung")
             melde(Sprache.t(o.de, o.en), o.gut);
+    }
+    function spotifyNeu() {
+        rufe("sp_status", { konto: true }, o => {
+            if (o.fehler === undefined)
+                spotify = o;
+        });
     }
     function verbinde() {
         starter.running = true;
@@ -140,6 +151,7 @@ Singleton {
                     wurzel.musikordner = o.musikordner ?? "";
                     wurzel.version = o.v ?? 0;
                     wurzel.bereit = true;
+                    wurzel.spotifyNeu();
                 });
             } else if (wurzel._versuche < 5) {
                 // Dienst beendet (z. B. lange nichts gespielt): neu starten.

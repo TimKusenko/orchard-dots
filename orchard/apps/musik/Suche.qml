@@ -14,6 +14,12 @@ Flickable {
     property bool netzSucht: false
     property bool netzFehler: false
     property bool netzAus: false
+    // Spotify (wenn verbunden): eigene Reihe zwischen Mediathek und Netz
+    property var sp: ({ titel: [], alben: [], kuenstler: [], listen: [], oben: null })
+    property bool spSucht: false
+    property int _ns: 0
+    readonly property bool spAn: Bibliothek.spotifyDa && Einstellungen.wert("spotify.suche", true)
+    readonly property int spZahl: spAn ? sp.titel.length + sp.alben.length + sp.kuenstler.length + sp.listen.length : 0
     property bool alleTitel: false
     property int _n: 0
     property int _nn: 0
@@ -53,8 +59,20 @@ Flickable {
             const k = ++wurzel._nn;
             if (q.length < 2) {
                 wurzel.n = { titel: [], alben: [], kuenstler: [], oben: null };
+                wurzel.sp = { titel: [], alben: [], kuenstler: [], listen: [], oben: null };
                 wurzel.netzSucht = false;
+                wurzel.spSucht = false;
                 return;
+            }
+            if (wurzel.spAn) {
+                const ks = ++wurzel._ns;
+                wurzel.spSucht = true;
+                Bibliothek.rufe("sp_suche", { q: q }, o => {
+                    if (ks !== wurzel._ns)
+                        return;
+                    wurzel.spSucht = false;
+                    wurzel.sp = o.fehler === undefined ? o : { titel: [], alben: [], kuenstler: [], listen: [], oben: null };
+                });
             }
             wurzel.netzSucht = true;
             wurzel.netzFehler = false;
@@ -129,9 +147,95 @@ Flickable {
             kachel: 140
         }
 
+        // ---- Spotify ----
+        Item {
+            visible: wurzel.lokalZahl > 0 && (wurzel.spZahl > 0 || (wurzel.spAn && wurzel.spSucht))
+            width: parent.width
+            height: 18
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: Optik.kartenLinie
+            }
+        }
+        Abschnitt {
+            visible: wurzel.spZahl > 0 || (wurzel.spAn && wurzel.spSucht)
+            text: Sprache.t("BEI SPOTIFY", "ON SPOTIFY")
+        }
+        Sucht {
+            visible: wurzel.spAn && wurzel.spSucht && wurzel.spZahl === 0
+            text: Sprache.t("Suche bei Spotify …", "Searching Spotify …")
+        }
+        Flow {
+            visible: wurzel.spZahl > 0
+            width: parent.width
+            spacing: 24
+            Column {
+                visible: wurzel.sp.oben !== null && wurzel.sp.oben !== undefined
+                width: wurzel.breit ? 340 : parent.width
+                spacing: 12
+                Ueberschrift {
+                    text: Sprache.t("Bester Treffer", "Top result")
+                }
+                BesterTreffer {
+                    width: parent.width
+                    height: 236
+                    eintrag: wurzel.sp.oben ?? null
+                    titelListe: wurzel.sp.titel
+                }
+            }
+            Column {
+                visible: wurzel.sp.titel.length > 0
+                width: wurzel.breit && wurzel.sp.oben ? parent.width - 364 : parent.width
+                spacing: 12
+                Ueberschrift {
+                    text: Sprache.t("Titel", "Songs")
+                }
+                Column {
+                    width: parent.width
+                    spacing: 2
+                    Repeater {
+                        model: wurzel.sp.titel.slice(0, wurzel.alleTitel ? 10 : (wurzel.breit && wurzel.sp.oben ? 4 : 5))
+                        TitelZeile {
+                            required property var modelData
+                            required property int index
+                            width: parent.width
+                            titel: modelData
+                            onSpielen: Bibliothek.spiele({ titel: wurzel.sp.titel.map(t => t.id), ab: index })
+                            onMenue: (x, y) => Ansicht.titelMenue(this, x, y, modelData)
+                        }
+                    }
+                }
+            }
+        }
+        Regal {
+            visible: wurzel.spAn && alben.length > 0
+            width: parent.width
+            titel: Sprache.t("Künstler", "Artists")
+            alben: wurzel.sp.kuenstler
+            art: "kuenstler"
+            kachel: 120
+        }
+        Regal {
+            visible: wurzel.spAn && alben.length > 0
+            width: parent.width
+            titel: Sprache.t("Alben und Singles", "Albums and singles")
+            alben: wurzel.sp.alben
+            kachel: 150
+        }
+        Regal {
+            visible: wurzel.spAn && alben.length > 0
+            width: parent.width
+            titel: Sprache.t("Playlists", "Playlists")
+            alben: wurzel.sp.listen
+            art: "liste"
+            kachel: 150
+        }
+
         // ---- Im Netz ----
         Item {
-            visible: wurzel.lokalZahl > 0 && (wurzel.netzZahl > 0 || wurzel.netzSucht)
+            visible: (wurzel.lokalZahl > 0 || wurzel.spZahl > 0) && (wurzel.netzZahl > 0 || wurzel.netzSucht)
             width: parent.width
             height: 18
             Rectangle {
@@ -248,7 +352,7 @@ Flickable {
 
         // ---- Nichts / Hinweise ----
         Leer {
-            visible: wurzel.lokalZahl + wurzel.netzZahl === 0 && !wurzel.netzSucht && wurzel.text.trim().length > 0
+            visible: wurzel.lokalZahl + wurzel.netzZahl + wurzel.spZahl === 0 && !wurzel.netzSucht && !wurzel.spSucht && wurzel.text.trim().length > 0
             anchors.horizontalCenter: parent.horizontalCenter
             symbol: wurzel.netzFehler ? "cloud_off" : "search_off"
             titel: Sprache.t("Nichts gefunden", "Nothing found")

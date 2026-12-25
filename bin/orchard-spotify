@@ -1,0 +1,896 @@
+#!/usr/bin/env python3
+# orchard-spotify – Spotify für die Musik-App: Suche, Bibliothek und Steuerung über die Spotify Web API,
+# Ton über spotifyd als Spotify-Connect-Gerät „Orchard“ auf diesem Computer (nur gestartet, solange Spotify spielt).
+#   orchard-spotify status            angemeldet? Gerät freigeschaltet? (JSON)
+#   orchard-spotify anmelden [<id>]   eigene App (Client-ID aus dem Spotify-Entwicklerportal) mit PKCE verbinden
+#   orchard-spotify geraet-anmelden   Ton auf diesem Computer freischalten (einmal im Browser bestätigen)
+#   orchard-spotify abmelden          beides vergessen
+#   orchard-spotify suche <text>      zum Ausprobieren (JSON)
+# Wird auch als Modul vom Dienst orchard-musik geladen (spotify_modul()).
+#
+# Stand der Web API (Dezember 2026, „Personal“-Stufe, früher Development Mode): eigene App braucht Premium beim
+# Besitzer, höchstens fünf freigeschaltete Nutzer; Suche liefert höchstens 10 je Art; „Top-Titel eines Künstlers“,
+# Neuerscheinungen und Kategorien gibt es nicht mehr; Bibliothek ändern geht über /me/library, Playlist-Inhalt
+# über /playlists/{id}/items. Redirect nur über http://127.0.0.1:<port> (nicht „localhost“).
+#
+# Sicherheit: Zugangs-Token liegen nur verschlüsselt in orchard-geheim („spotify-zugang“), die Anmeldung von spotifyd
+# ebenso („spotify-geraet“) und als Klartext nur, solange spotifyd läuft, in $XDG_RUNTIME_DIR (Arbeitsspeicher).
+# Keine Tokens in Einstellungen, Logs oder Befehlszeilen. Herunterladen von Spotify-Titeln gibt es bewusst nicht
+# (Kopierschutz und Nutzungsbedingungen).
+import base64
+import contextlib
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
+
+HEIM = os.path.expanduser("~")
+KONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "orchard")
+LAUFZEIT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or os.path.join(HEIM, ".local/state/orchard"), "orchard-spotify")
+API = os.environ.get("ORCHARD_SPOTIFY_API", "https://api.spotify.com/v1").rstrip("/")
+KONTO = os.environ.get("ORCHARD_SPOTIFY_KONTO", "https://accounts.spotify.com").rstrip("/")
+GEHEIMNIS = os.environ.get("ORCHARD_GEHEIM", "orchard-geheim")
+MOTOR = os.environ.get("ORCHARD_SPOTIFYD", "spotifyd")
+ZUGANG = "spotify-zugang"
+GERAET = "spotify-geraet"
+UMFANG = ("user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played "
+          "user-library-read user-library-modify playlist-read-private playlist-read-collaborative user-read-private")
+VORGABEN = {"clientId": "", "port": 8898, "suche": True, "geraetName": "Orchard", "bitrate": 320, "sichtbar": False,
+            "normalisieren": False}
+GRENZE = 4 * 1024 * 1024
+KENNUNG = re.compile(r"^[A-Za-z0-9]{1,64}$")
+
+
+class Fehler(Exception):
+    """art: anmeldung, premium, geraet, motor, takt, netz, fehlt, eingabe."""
+
+    def __init__(self, de, en, art="", **mehr):
+        super().__init__(de)
+        self.de, self.en, self.art, self.mehr = de, en, art, mehr
+
+    def als(self):
+        return dict(fehler=self.de, error=self.en, art=self.art, **self.mehr)
+
+
+def einstellungen():
+    try:
+        with open(KONF + "/einstellungen.json", encoding="utf-8") as f:
+            o = json.load(f).get("spotify")
+    except (OSError, ValueError, AttributeError):
+        o = None
+    o = o if isinstance(o, dict) else {}
+    aus = dict(VORGABEN)
+    for k, v in VORGABEN.items():
+        w = o.get(k, v)
+        aus[k] = w if isinstance(w, type(v)) and not (isinstance(v, int) and isinstance(w, bool)) else v
+    aus["clientId"] = aus["clientId"].strip()
+    aus["port"] = aus["port"] if 1024 < aus["port"] < 65536 else 8898
+    aus["bitrate"] = aus["bitrate"] if aus["bitrate"] in (96, 160, 320) else 320
+    aus["geraetName"] = re.sub(r"[^\w .-]", "", aus["geraetName"])[:40].strip() or "Orchard"
+    return aus
+
+
+def geheim(art, name, eingabe=None):
+    try:
+        p = subprocess.run([GEHEIMNIS, art, name], input=eingabe or "", capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None if art == "lies" else False
+    if art == "lies":
+        return p.stdout if p.returncode == 0 and p.stdout else None
+    return p.returncode == 0
+
+
+def client_id_pruefen(c):
+    c = str(c or "").strip()
+    if not re.fullmatch(r"[0-9a-f]{32}", c):
+        raise Fehler("Die Client-ID hat 32 Zeichen aus 0–9 und a–f. Du findest sie im Entwicklerportal bei deiner App.",
+                     "The client ID has 32 characters from 0–9 and a–f. You find it in the developer dashboard of your app.", "eingabe")
+    return c
+
+
+# ---------- Netz ----------
+
+def erlaubt(url):
+    u = urlsplit(url)
+    return u.scheme == "https" or (u.scheme == "http" and u.hostname == "127.0.0.1")
+
+
+def anfrage(methode, url, kopf=None, koerper=None, frist=12):
+    """Eine Anfrage; Antwort als (Status, Kopf, Daten). Nur https (Tests: http auf 127.0.0.1)."""
+    if not erlaubt(url):
+        raise Fehler("Unsichere Adresse.", "Insecure address.", "netz")
+    u = urlsplit(url)
+    try:
+        if u.scheme == "https":
+            c = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=frist, context=ssl.create_default_context())
+        else:
+            c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=frist)
+        pfad = u.path + ("?" + u.query if u.query else "")
+        k = {"User-Agent": "Orchard-Musik", "Accept": "application/json"}
+        k.update(kopf or {})
+        if koerper is not None and not isinstance(koerper, bytes):
+            koerper = koerper.encode()
+        if methode in ("PUT", "POST") and koerper is None:
+            koerper = b""
+        c.request(methode, pfad, body=koerper, headers=k)
+        a = c.getresponse()
+        daten = a.read(GRENZE + 1)
+        kopf_aus = {h.lower(): v for h, v in a.getheaders()}
+        c.close()
+    except (OSError, http.client.HTTPException) as e:
+        raise Fehler("Spotify ist gerade nicht erreichbar. Ist das Netz da?", "Spotify cannot be reached right now. Is the network up?",
+                     "netz") from e
+    if len(daten) > GRENZE:
+        raise Fehler("Antwort zu groß.", "Response too large.", "netz")
+    return a.status, kopf_aus, daten
+
+
+def als_json(daten):
+    if not daten:
+        return {}
+    try:
+        o = json.loads(daten)
+    except ValueError:
+        return {}
+    return o if isinstance(o, dict) else {"liste": o}
+
+
+# ---------- Anmeldung (PKCE) ----------
+
+class Zugang:
+    """Tokens dieses Nutzers. Liegen verschlüsselt in orchard-geheim; im Speicher nur in diesem Prozess."""
+
+    def __init__(self):
+        self.sperre = threading.Lock()
+        self.daten = None
+        self.gesperrt_bis = 0.0
+
+    def laden(self):
+        if self.daten is None:
+            roh = geheim("lies", ZUGANG)
+            with contextlib.suppress(ValueError, TypeError):
+                o = json.loads(roh) if roh else None
+                self.daten = o if isinstance(o, dict) and o.get("refresh") and o.get("client") else None
+        return self.daten
+
+    def da(self):
+        return self.laden() is not None
+
+    def speichern(self, d):
+        self.daten = d
+        if not geheim("setze", ZUGANG, json.dumps(d)):
+            raise Fehler("Die Anmeldung lässt sich nicht sicher ablegen (orchard-geheim).", "The sign-in cannot be stored securely (orchard-geheim).",
+                         "anmeldung")
+
+    def vergessen(self):
+        self.daten = None
+        geheim("loesche", ZUGANG)
+
+    def token(self, neu=False):
+        with self.sperre:
+            d = self.laden()
+            if not d:
+                raise Fehler("Spotify ist nicht verbunden.", "Spotify is not connected.", "anmeldung")
+            if not neu and d.get("access") and d.get("bis", 0) > time.time() + 60:
+                return d["access"]
+            s, _, roh = anfrage("POST", KONTO + "/api/token", {"Content-Type": "application/x-www-form-urlencoded"},
+                                urlencode({"grant_type": "refresh_token", "refresh_token": d["refresh"], "client_id": d["client"]}))
+            o = als_json(roh)
+            if s != 200 or not o.get("access_token"):
+                if s in (400, 401):
+                    self.vergessen()
+                    raise Fehler("Die Spotify-Anmeldung ist abgelaufen. Bitte neu verbinden.", "The Spotify sign-in has expired. Please connect again.",
+                                 "anmeldung")
+                raise Fehler("Spotify antwortet gerade nicht.", "Spotify is not answering right now.", "netz")
+            d = dict(d, access=o["access_token"], bis=time.time() + int(o.get("expires_in") or 3600))
+            if o.get("refresh_token"):  # Spotify tauscht den Erneuerungs-Token oft mit aus
+                d["refresh"] = o["refresh_token"]
+            self.speichern(d)
+            return d["access"]
+
+
+def pkce():
+    pruef = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode()
+    herausf = base64.urlsafe_b64encode(hashlib.sha256(pruef.encode()).digest()).rstrip(b"=").decode()
+    return pruef, herausf
+
+
+SEITE = """<!doctype html><meta charset="utf-8"><title>Orchard</title>
+<style>body{font:16px system-ui,sans-serif;display:grid;place-items:center;height:90vh;margin:0;background:#f5f5f7;color:#1d1d1f}
+@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f5f5f7}}div{text-align:center;max-width:28em}h1{font-size:22px}</style>
+<div><h1>%s</h1><p>%s</p></div>"""
+
+
+def anmelden(client_id, zugang, oeffnen=None, frist=300, port=None):
+    """PKCE-Anmeldung mit eigener Client-ID: kleiner Empfänger auf 127.0.0.1:<port>/callback, Browser öffnet die Freigabe."""
+    client_id = client_id_pruefen(client_id)
+    port = port or einstellungen()["port"]
+    ruecksprung = f"http://127.0.0.1:{port}/callback"
+    pruef, herausf = pkce()
+    zustand = secrets.token_urlsafe(16)
+    ergebnis = {}
+
+    class Empfang(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            u = urlsplit(self.path)
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if u.path != "/callback" or q.get("state") != zustand:
+                self.send_response(404)
+                self.end_headers()
+                return
+            ergebnis.update(q)
+            gut = "code" in q
+            text = SEITE % (("Spotify ist verbunden" if gut else "Nicht verbunden"),
+                            ("Du kannst dieses Fenster schließen und zur Musik-App zurückkehren. · You can close this window." if gut else
+                             "Die Freigabe wurde abgelehnt. Du kannst es in der Musik-App noch einmal versuchen. · Access was denied."))
+            roh = text.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(roh)))
+            self.end_headers()
+            self.wfile.write(roh)
+
+    try:
+        srv = http.server.HTTPServer(("127.0.0.1", port), Empfang)
+    except OSError as e:
+        raise Fehler(f"Port {port} ist belegt. Wähle in den Einstellungen einen anderen und trage die Adresse auch bei deiner App ein.",
+                     f"Port {port} is in use. Choose another one in Settings and update the redirect URI of your app too.", "eingabe") from e
+    srv.timeout = 0.5
+    adresse = KONTO + "/authorize?" + urlencode({"client_id": client_id, "response_type": "code", "redirect_uri": ruecksprung,
+                                                 "code_challenge_method": "S256", "code_challenge": herausf, "state": zustand, "scope": UMFANG})
+    try:
+        (oeffnen or browser)(adresse)
+        ende = time.time() + frist
+        while not ergebnis and time.time() < ende:
+            srv.handle_request()
+    finally:
+        srv.server_close()
+    if not ergebnis:
+        raise Fehler("Keine Antwort aus dem Browser. Bitte noch einmal versuchen.", "No answer from the browser. Please try again.", "anmeldung")
+    if "code" not in ergebnis:
+        raise Fehler("Die Freigabe wurde abgelehnt.", "Access was denied.", "anmeldung")
+    s, _, roh = anfrage("POST", KONTO + "/api/token", {"Content-Type": "application/x-www-form-urlencoded"},
+                        urlencode({"grant_type": "authorization_code", "code": ergebnis["code"], "redirect_uri": ruecksprung,
+                                   "client_id": client_id, "code_verifier": pruef}))
+    o = als_json(roh)
+    if s != 200 or not o.get("access_token") or not o.get("refresh_token"):
+        beschr = str(o.get("error_description") or o.get("error") or "")[:120]
+        raise Fehler("Spotify hat die Anmeldung abgelehnt" + (": " + beschr if beschr else "") + ". Stimmt die Redirect-Adresse bei deiner App?",
+                     "Spotify rejected the sign-in" + (": " + beschr if beschr else "") + ". Is the redirect URI of your app right?", "anmeldung")
+    zugang.speichern({"client": client_id, "refresh": o["refresh_token"], "access": o["access_token"],
+                      "bis": time.time() + int(o.get("expires_in") or 3600)})
+    return True
+
+
+def browser(adresse):
+    for b in (["xdg-open"], ["gio", "open"]):
+        if shutil.which(b[0]):
+            subprocess.Popen(b + [adresse], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return
+    raise Fehler("Kein Browser gefunden.", "No browser found.", "anmeldung")
+
+
+# ---------- Web API ----------
+
+def bild(bilder, groesse=300):
+    bilder = [b for b in bilder or [] if isinstance(b, dict) and b.get("url")]
+    if not bilder:
+        return ""
+    passend = sorted(bilder, key=lambda b: (int(b.get("width") or 0) < groesse, abs(int(b.get("width") or 640) - groesse)))
+    url = str(passend[0]["url"])[:500]
+    return "u:" + url if erlaubt(url) else ""
+
+
+def jahr(datum):
+    m = re.match(r"(\d{4})", str(datum or ""))
+    return int(m.group(1)) if m else 0
+
+
+def text(x, n=300):
+    return str(x or "")[:n]
+
+
+def kurz(art, kennung):
+    k = str(kennung or "")
+    return f"sp:{art}:{k}" if KENNUNG.match(k) else ""
+
+
+def lang(kennung):
+    """sp:t:<id> → spotify:track:<id> (und Album, Künstler, Playlist)."""
+    m = re.fullmatch(r"sp:([takl]):([A-Za-z0-9]{1,64})", str(kennung or ""))
+    if not m:
+        raise Fehler("Unbekannter Spotify-Eintrag.", "Unknown Spotify item.", "fehlt")
+    return "spotify:" + {"t": "track", "a": "album", "k": "artist", "l": "playlist"}[m.group(1)] + ":" + m.group(2), m.group(2)
+
+
+def titel_zeile(t, album=None):
+    if not isinstance(t, dict) or t.get("type", "track") != "track" or not t.get("id") or not KENNUNG.match(str(t.get("id"))):
+        return None
+    al = t.get("album") if isinstance(t.get("album"), dict) else (album or {})
+    kue = [k for k in t.get("artists") or [] if isinstance(k, dict)]
+    return {"id": kurz("t", t["id"]), "quelle": "spotify", "titel": text(t.get("name")), "kuenstler": text(", ".join(text(k.get("name"), 100) for k in kue)),
+            "kuenstler_id": kurz("k", kue[0].get("id")) if kue else "", "album": text(al.get("name")), "album_id": kurz("a", al.get("id")),
+            "nr": int(t.get("track_number") or 0), "scheibe": int(t.get("disc_number") or 1), "jahr": jahr(al.get("release_date")),
+            "dauer": round((t.get("duration_ms") or 0) / 1000, 1), "cover": bild(al.get("images")), "favorit": 0, "bewertung": 0, "gehoert": 0,
+            "offline": "", "spielbar": t.get("is_playable", True) is not False and not t.get("is_local"), "explizit": bool(t.get("explicit"))}
+
+
+def album_zeile(a):
+    if not isinstance(a, dict) or not a.get("id") or not KENNUNG.match(str(a.get("id"))):
+        return None
+    kue = [k for k in a.get("artists") or [] if isinstance(k, dict)]
+    return {"id": kurz("a", a["id"]), "quelle": "spotify", "name": text(a.get("name")), "kuenstler": text(", ".join(text(k.get("name"), 100) for k in kue)),
+            "kuenstler_id": kurz("k", kue[0].get("id")) if kue else "", "jahr": jahr(a.get("release_date")), "cover": bild(a.get("images")),
+            "anzahl": int(a.get("total_tracks") or 0), "art_album": text(a.get("album_type"), 20), "favorit": 0}
+
+
+def kuenstler_zeile(k):
+    if not isinstance(k, dict) or not k.get("id") or not KENNUNG.match(str(k.get("id"))):
+        return None
+    return {"id": kurz("k", k["id"]), "quelle": "spotify", "name": text(k.get("name")), "cover": bild(k.get("images")), "alben": 0}
+
+
+def liste_zeile(p):
+    if not isinstance(p, dict) or not p.get("id") or not KENNUNG.match(str(p.get("id"))):
+        return None
+    inhalt = p.get("items") if isinstance(p.get("items"), dict) else p.get("tracks") if isinstance(p.get("tracks"), dict) else {}
+    return {"id": kurz("l", p["id"]), "quelle": "spotify", "name": text(p.get("name")), "kuenstler": text((p.get("owner") or {}).get("display_name")),
+            "cover": bild(p.get("images")), "anzahl": int(inhalt.get("total") or 0)}
+
+
+def ohne_leere(z):
+    return [x for x in z if x]
+
+
+class Spotify:
+    """Web API mit Erneuern bei 401, Pause bei 429 (Retry-After) und verständlichen Fehlern."""
+
+    def __init__(self, zugang=None):
+        self.zugang = zugang or Zugang()
+
+    def rufe(self, methode, pfad, param=None, koerper=None, nochmal=True):
+        if time.time() < self.zugang.gesperrt_bis:
+            raise Fehler("Spotify bremst gerade – gleich noch einmal versuchen.", "Spotify is rate limiting – try again in a moment.", "takt",
+                         warten=int(self.zugang.gesperrt_bis - time.time()) + 1)
+        q = urlencode({k: v for k, v in (param or {}).items() if v is not None})
+        url = API + pfad + ("?" + q if q else "")
+        kopf = {"Authorization": "Bearer " + self.zugang.token()}
+        if koerper is not None:
+            kopf["Content-Type"] = "application/json"
+            koerper = json.dumps(koerper)
+        s, k, roh = anfrage(methode, url, kopf, koerper)
+        if s == 401 and nochmal:
+            self.zugang.token(neu=True)
+            return self.rufe(methode, pfad, param, None if koerper is None else json.loads(koerper), nochmal=False)
+        if s == 429:
+            try:
+                w = max(1, min(3600, int(k.get("retry-after", "5"))))
+            except ValueError:
+                w = 5
+            self.zugang.gesperrt_bis = time.time() + w
+            raise Fehler(f"Spotify bremst gerade ({w} s).", f"Spotify is rate limiting ({w} s).", "takt", warten=w)
+        o = als_json(roh)
+        if s >= 400:
+            f = o.get("error") if isinstance(o.get("error"), dict) else {}
+            grund, nachricht = str(f.get("reason") or ""), str(f.get("message") or "")[:160]
+            if grund == "PREMIUM_REQUIRED" or (s == 403 and "premium" in nachricht.lower()):
+                raise Fehler("Dafür braucht es Spotify Premium.", "This needs Spotify Premium.", "premium")
+            if grund == "NO_ACTIVE_DEVICE" or (s == 404 and "device" in nachricht.lower()):
+                raise Fehler("Kein Spotify-Gerät bereit.", "No Spotify device is ready.", "geraet")
+            if s == 403 and ("user not registered" in nachricht.lower() or "not registered" in nachricht.lower()):
+                raise Fehler("Dein Konto ist bei deiner App nicht freigeschaltet: im Entwicklerportal unter „User Management“ eintragen.",
+                             "Your account is not allowed for your app: add it under “User Management” in the developer dashboard.", "anmeldung")
+            if s == 404:
+                raise Fehler("Bei Spotify nicht gefunden.", "Not found on Spotify.", "fehlt")
+            raise Fehler("Spotify: " + (nachricht or f"Fehler {s}"), "Spotify: " + (nachricht or f"error {s}"), "netz", status=s)
+        return o
+
+    # ----- Konto -----
+
+    def ich(self):
+        o = self.rufe("GET", "/me")
+        return {"name": text(o.get("display_name") or o.get("id"), 100), "premium": (o.get("product") == "premium") if o.get("product") else None,
+                "bild": bild(o.get("images"), 64)}
+
+    # ----- Suchen und Ansehen -----
+
+    def suche(self, q):
+        q = str(q or "").strip()[:200]
+        if not q:
+            return {"titel": [], "alben": [], "kuenstler": [], "listen": [], "oben": None}
+        o = self.rufe("GET", "/search", {"q": q, "type": "track,artist,album,playlist", "limit": 10, "best_match": "true"})
+        aus = {"titel": ohne_leere(titel_zeile(t) for t in (o.get("tracks") or {}).get("items") or []),
+               "alben": ohne_leere(album_zeile(a) for a in (o.get("albums") or {}).get("items") or []),
+               "kuenstler": ohne_leere(kuenstler_zeile(k) for k in (o.get("artists") or {}).get("items") or []),
+               "listen": ohne_leere(liste_zeile(p) for p in (o.get("playlists") or {}).get("items") or []), "oben": None}
+        for b in ((o.get("best_match") or {}).get("items") or [])[:1]:
+            art = (b or {}).get("type")
+            # Bester Treffer zeigt die App für Titel und Künstler (wie bei der Suche im Netz).
+            z = {"track": titel_zeile, "artist": kuenstler_zeile}.get(art, lambda x: None)(b)
+            if z:
+                aus["oben"] = dict(z, art={"track": "titel", "artist": "kuenstler"}[art])
+        return aus
+
+    def seiten(self, pfad, param, feld="items", hoechstens=200):
+        """Blättert durch eine Liste (limit 50) bis hoechstens."""
+        aus, von = [], 0
+        while len(aus) < hoechstens:
+            o = self.rufe("GET", pfad, dict(param, limit=50, offset=von))
+            teil = o.get(feld) or []
+            aus += teil
+            von += len(teil)
+            if not teil or not o.get("next"):
+                break
+        return aus[:hoechstens]
+
+    def album(self, kennung):
+        _, i = lang(kennung)
+        a = self.rufe("GET", "/albums/" + i)
+        z = album_zeile(a) or {}
+        titel = (a.get("tracks") or {}).get("items") or []
+        if (a.get("tracks") or {}).get("next"):
+            titel = self.seiten(f"/albums/{i}/tracks", {}, hoechstens=300)
+        z["titel"] = ohne_leere(titel_zeile(t, a) for t in titel)
+        z["dauer"] = sum(t["dauer"] for t in z["titel"])
+        z["anzahl"] = len(z["titel"])
+        z["label"] = text(a.get("label"), 200)
+        z["datum"] = text(a.get("release_date"), 10) if len(str(a.get("release_date") or "")) == 10 else ""
+        z["genres"] = [text(g, 60) for g in a.get("genres") or []][:4]
+        return z
+
+    def kuenstler(self, kennung):
+        _, i = lang(kennung)
+        k = self.rufe("GET", "/artists/" + i)
+        z = kuenstler_zeile(k) or {}
+        alben = ohne_leere(album_zeile(a) for a in self.rufe("GET", f"/artists/{i}/albums", {"include_groups": "album,single", "limit": 20}).get("items") or [])
+        z["alben_liste"] = [a for a in alben if a["art_album"] != "single"]
+        z["singles"] = [a for a in alben if a["art_album"] == "single"]
+        z["alben"] = len(z["alben_liste"])
+        z["fans"] = int((k.get("followers") or {}).get("total") or 0)
+        # „Top-Titel“ gibt es für eigene Apps nicht mehr: beliebte Titel über die Suche nach dem Künstler.
+        name = k.get("name") or ""
+        treffer = self.rufe("GET", "/search", {"q": f'artist:"{name}"', "type": "track", "limit": 10}).get("tracks") or {}
+        z["beliebt"] = [t for t in ohne_leere(titel_zeile(t) for t in treffer.get("items") or []) if t["kuenstler_id"] == z["id"]
+                        or z["name"] in t["kuenstler"]][:10]
+        z["aehnlich"] = []
+        return z
+
+    def liste(self, kennung):
+        _, i = lang(kennung)
+        p = self.rufe("GET", "/playlists/" + i, {"fields": "id,name,owner(display_name),images,description,items(total),tracks(total)"})
+        z = liste_zeile(p) or {}
+        roh = self.seiten(f"/playlists/{i}/items", {}, hoechstens=500)
+        z["titel"] = ohne_leere(titel_zeile((e or {}).get("item") or (e or {}).get("track")) for e in roh)
+        z["dauer"] = sum(t["dauer"] for t in z["titel"])
+        z["anzahl"] = len(z["titel"])
+        return z
+
+    def bibliothek(self, art, von=0):
+        von = max(0, int(von or 0))
+        if art == "listen":
+            o = self.rufe("GET", "/me/playlists", {"limit": 50, "offset": von})
+            zeilen = ohne_leere(liste_zeile(p) for p in o.get("items") or [])
+        elif art == "alben":
+            o = self.rufe("GET", "/me/albums", {"limit": 50, "offset": von})
+            zeilen = [dict(z, favorit=1) for z in ohne_leere(album_zeile((e or {}).get("album")) for e in o.get("items") or [])]
+        elif art == "titel":
+            o = self.rufe("GET", "/me/tracks", {"limit": 50, "offset": von})
+            zeilen = [dict(z, favorit=1) for z in ohne_leere(titel_zeile((e or {}).get("track")) for e in o.get("items") or [])]
+        elif art == "zuletzt":
+            o = self.rufe("GET", "/me/player/recently-played", {"limit": 20})
+            gesehen, zeilen = set(), []
+            for e in o.get("items") or []:
+                z = titel_zeile((e or {}).get("track"))
+                if z and z["id"] not in gesehen:
+                    gesehen.add(z["id"])
+                    zeilen.append(z)
+            o["next"] = None
+        else:
+            raise Fehler("Unbekannte Ansicht.", "Unknown view.", "eingabe")
+        return {"zeilen": zeilen, "weiter": bool(o.get("next")), "gesamt": int(o.get("total") or len(zeilen))}
+
+    def merke(self, kennungen, an):
+        uris = ",".join(lang(k)[0] for k in kennungen[:40])
+        self.rufe("PUT" if an else "DELETE", "/me/library", {"uris": uris})
+        return True
+
+    def enthalten(self, kennungen):
+        if not kennungen:
+            return []
+        o = self.rufe("GET", "/me/library/contains", {"uris": ",".join(lang(k)[0] for k in kennungen[:40])})
+        l = o.get("liste") if "liste" in o else []
+        return [bool(x) for x in l]
+
+    # ----- Wiedergabe -----
+
+    def geraete(self):
+        return [{"id": text(g.get("id"), 80), "name": text(g.get("name"), 80), "art": text(g.get("type"), 20).lower(), "aktiv": bool(g.get("is_active")),
+                 "lautstaerke": g.get("volume_percent")} for g in self.rufe("GET", "/me/player/devices").get("devices") or [] if g.get("id")]
+
+    def zustand(self):
+        o = self.rufe("GET", "/me/player", {"additional_types": "track"})
+        if not o:
+            return None
+        g = o.get("device") or {}
+        return {"titel": titel_zeile(o.get("item")), "laeuft": bool(o.get("is_playing")), "ort": (o.get("progress_ms") or 0) / 1000,
+                "zufall": bool(o.get("shuffle_state")), "wiederholen": {"context": "alle", "track": "eins"}.get(o.get("repeat_state"), "aus"),
+                "geraet": {"id": text(g.get("id"), 80), "name": text(g.get("name"), 80), "art": text(g.get("type"), 20).lower(),
+                           "lautstaerke": g.get("volume_percent")},
+                "kontext": text((o.get("context") or {}).get("uri"), 120)}
+
+    def spiele(self, geraet, uris=None, kontext=None, ab=0, ort=0):
+        k = {}
+        if kontext:
+            k["context_uri"] = kontext
+            if ab:
+                k["offset"] = {"position": int(ab)}
+        elif uris:
+            k["uris"] = uris[:100]
+            k["offset"] = {"position": max(0, min(int(ab), len(k["uris"]) - 1))}
+        if ort:
+            k["position_ms"] = int(ort * 1000)
+        self.rufe("PUT", "/me/player/play", {"device_id": geraet or None}, k or None)
+
+    def weiterspielen(self, geraet=None):
+        self.rufe("PUT", "/me/player/play", {"device_id": geraet or None})
+
+    def pause(self):
+        self.rufe("PUT", "/me/player/pause")
+
+    def weiter(self):
+        self.rufe("POST", "/me/player/next")
+
+    def zurueck(self):
+        self.rufe("POST", "/me/player/previous")
+
+    def springe(self, s):
+        self.rufe("PUT", "/me/player/seek", {"position_ms": int(max(0, s) * 1000)})
+
+    def lautstaerke(self, w):
+        self.rufe("PUT", "/me/player/volume", {"volume_percent": max(0, min(100, int(w)))})
+
+    def zufall(self, an):
+        self.rufe("PUT", "/me/player/shuffle", {"state": "true" if an else "false"})
+
+    def wiederholen(self, w):
+        self.rufe("PUT", "/me/player/repeat", {"state": {"alle": "context", "eins": "track"}.get(w, "off")})
+
+    def einreihen(self, kennung):
+        self.rufe("POST", "/me/player/queue", {"uri": lang(kennung)[0]})
+
+    def schlange(self):
+        o = self.rufe("GET", "/me/player/queue")
+        return titel_zeile(o.get("currently_playing")), ohne_leere(titel_zeile(t) for t in (o.get("queue") or [])[:50])
+
+    def uebertrage(self, geraet, spielen=True):
+        self.rufe("PUT", "/me/player", koerper={"device_ids": [geraet], "play": bool(spielen)})
+
+
+# ---------- Gerät auf diesem Computer (spotifyd) ----------
+
+def _sterbe_mit():
+    """spotifyd endet mit dem Musikdienst (Linux: PR_SET_PDEATHSIG)."""
+    with contextlib.suppress(Exception):
+        import ctypes
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)
+
+
+class Geraet:
+    """spotifyd als Connect-Gerät. Läuft nur, solange Spotify auf diesem Computer spielt; MPRIS bringt es selbst mit."""
+
+    def __init__(self):
+        self.prozess = None
+        self.cache = LAUFZEIT + "/cache"
+        self.roh = ""
+
+    def motor(self):
+        p = shutil.which(MOTOR) if not os.path.isabs(MOTOR) else (MOTOR if os.access(MOTOR, os.X_OK) else None)
+        if not p:
+            raise Fehler("spotifyd fehlt. Bitte über Einstellungen → Aktualisieren nachinstallieren (Paket spotifyd).",
+                         "spotifyd is missing. Please install it via Settings → Update (package spotifyd).", "motor")
+        return p
+
+    def freigeschaltet(self):
+        return bool(geheim("da", GERAET))
+
+    def laeuft(self):
+        return self.prozess is not None and self.prozess.poll() is None
+
+    def _ordner(self):
+        os.makedirs(LAUFZEIT, mode=0o700, exist_ok=True)
+        os.chmod(LAUFZEIT, 0o700)
+
+    def anmelden(self, frist=300):
+        """spotifyd authenticate: einmal im Browser bestätigen; danach liegt die Anmeldung verschlüsselt in orchard-geheim."""
+        motor = self.motor()
+        self._ordner()
+        tmp = LAUFZEIT + "/anmelden"
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp, mode=0o700)
+        port = einstellungen()["port"] + 1
+        try:
+            p = subprocess.run([motor, "authenticate", "--cache-path", tmp, "--oauth-port", str(port)], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=frist)
+            datei = tmp + "/oauth/credentials.json"
+            if p.returncode != 0 or not os.path.isfile(datei):
+                raise Fehler("Die Freischaltung hat nicht geklappt. Bitte noch einmal versuchen.", "Unlocking did not work. Please try again.", "geraet")
+            with open(datei, encoding="utf-8") as f:
+                inhalt = f.read(64 * 1024)
+            if not geheim("setze", GERAET, inhalt):
+                raise Fehler("Die Freischaltung lässt sich nicht sicher ablegen.", "The unlock cannot be stored securely.", "geraet")
+        except subprocess.TimeoutExpired as e:
+            raise Fehler("Keine Bestätigung aus dem Browser.", "No confirmation from the browser.", "geraet") from e
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return True
+
+    def starten(self):
+        if self.laeuft():
+            return False
+        motor = self.motor()
+        roh = geheim("lies", GERAET)
+        if not roh:
+            raise Fehler("Ton auf diesem Computer ist noch nicht freigeschaltet.", "Audio on this computer is not unlocked yet.", "geraet_anmeldung")
+        e = einstellungen()
+        self._ordner()
+        shutil.rmtree(self.cache, ignore_errors=True)
+        os.makedirs(self.cache + "/oauth", mode=0o700)
+        alt = os.umask(0o177)
+        try:
+            with open(self.cache + "/oauth/credentials.json", "w", encoding="utf-8") as f:
+                f.write(roh)
+        finally:
+            os.umask(alt)
+        self.roh = roh
+        befehl = [motor, "--no-daemon", "--cache-path", self.cache, "--no-audio-cache", "--backend", "pulseaudio",
+                  "--device-name", e["geraetName"], "--device-type", "computer", "--bitrate", str(e["bitrate"]), "--use-mpris",
+                  "--initial-volume", "80"]
+        if not e["sichtbar"]:
+            befehl.append("--disable-discovery")
+        if e["normalisieren"]:
+            befehl.append("--volume-normalisation")
+        self.prozess = subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        preexec_fn=_sterbe_mit if sys.platform.startswith("linux") else None)
+        return True
+
+    def stoppen(self):
+        p, self.prozess = self.prozess, None
+        if p and p.poll() is None:
+            p.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(3)
+            if p.poll() is None:
+                p.kill()
+        # Hat spotifyd die Anmeldung erneuert, die neue verschlüsselt behalten; Klartext fort.
+        with contextlib.suppress(OSError):
+            with open(self.cache + "/oauth/credentials.json", encoding="utf-8") as f:
+                neu = f.read(64 * 1024)
+            if neu and neu != self.roh:
+                geheim("setze", GERAET, neu)
+        shutil.rmtree(self.cache, ignore_errors=True)
+        self.roh = ""
+
+    def finde(self, sp, warten=10.0):
+        """Wartet, bis das eigene Gerät bei Spotify auftaucht; gibt seine Kennung."""
+        name = einstellungen()["geraetName"]
+        ende = time.time() + warten
+        while True:
+            for g in sp.geraete():
+                if g["name"] == name:
+                    return g["id"]
+            if time.time() >= ende or (self.prozess is not None and self.prozess.poll() is not None):
+                break
+            time.sleep(0.7)
+        if self.prozess is not None and self.prozess.poll() is not None:
+            raise Fehler("spotifyd hat sich beendet. Ist die Freischaltung noch gültig?", "spotifyd stopped. Is the unlock still valid?", "geraet_anmeldung")
+        raise Fehler("Das Gerät „%s“ meldet sich nicht bei Spotify." % name, "The device “%s” does not show up on Spotify." % name, "geraet")
+
+
+# ---------- Steuerung für den Musikdienst ----------
+
+class Steuerung:
+    """Was der Dienst orchard-musik braucht: abspielen, Tasten, Zustand. Alles blockierend – der Dienst ruft es aus
+    seinen Arbeits-Threads. aktiv: Spotify ist gerade die Wiedergabe der Musik-App (statt mpv)."""
+
+    def __init__(self):
+        self.zugang = Zugang()
+        self.sp = Spotify(self.zugang)
+        self.geraet = Geraet()
+        self.sperre = threading.Lock()
+        self.aktiv = False
+        self.ziel = ""  # gewähltes anderes Gerät (Handy, Box …); leer = dieser Computer
+        self.eigen = ""  # Kennung des eigenen Geräts bei Spotify
+        self.z = None
+        self.z_zeit = 0.0
+        self.bekannt = {}
+        self.favorit = {}
+        self.anmeldung = ""  # läuft gerade: web | geraet
+
+    def merke_zeilen(self, zeilen):
+        for z in zeilen or []:
+            if isinstance(z, dict) and str(z.get("id", "")).startswith("sp:t:"):
+                self.bekannt[z["id"]] = z
+        if len(self.bekannt) > 3000:
+            for k in list(self.bekannt)[:1000]:
+                self.bekannt.pop(k, None)
+
+    def status(self):
+        s = status(self.zugang, self.geraet)
+        s.update(aktiv=self.aktiv, anmeldung=self.anmeldung, geraetLaeuft=self.geraet.laeuft(), ziel=self.ziel)
+        return s
+
+    def geraet_bereit(self):
+        """Kennung des Zielgeräts; startet spotifyd, wenn auf diesem Computer gespielt werden soll."""
+        if self.ziel:
+            return self.ziel
+        neu = self.geraet.starten()
+        if neu or not self.eigen:
+            self.eigen = self.geraet.finde(self.sp)
+        return self.eigen
+
+    def spiele(self, ids=None, art="", kennung="", ab=0, zufall=False):
+        with self.sperre:
+            g = self.geraet_bereit()
+            kontext, uris = "", None
+            if kennung.startswith(("sp:a:", "sp:l:", "sp:k:")):
+                kontext = lang(kennung)[0]
+            else:
+                ids = [str(i) for i in ids or []]
+                ab = max(0, min(int(ab or 0), len(ids) - 1)) if ids else 0
+                erstes = ids[ab] if ids else ""
+                alle = [i for i in ids if i.startswith("sp:t:")]
+                ab = alle.index(erstes) if erstes in alle else 0
+                unten = max(0, ab - 20)  # Spotify nimmt höchstens 100 Titel auf einmal
+                uris = [lang(i)[0] for i in alle[unten:unten + 100]]
+                ab -= unten
+                if not uris:
+                    raise Fehler("Nichts zum Abspielen.", "Nothing to play.", "fehlt")
+            if zufall and kontext:
+                ab = 0
+            try:
+                self.sp.spiele(g, uris=uris, kontext=kontext, ab=ab)
+            except Fehler as f:
+                # Gerät ist bei Spotify (noch) nicht „aktiv“: erst übertragen, dann spielen.
+                if f.art != "geraet":
+                    raise
+                self.sp.uebertrage(g, spielen=False)
+                time.sleep(0.5)
+                self.sp.spiele(g, uris=uris, kontext=kontext, ab=ab)
+            with contextlib.suppress(Fehler):
+                self.sp.zufall(bool(zufall))
+            self.aktiv = True
+        time.sleep(0.4)
+        return self.abfrage()
+
+    def abfrage(self):
+        z = self.sp.zustand()
+        self.z, self.z_zeit = z, time.time()
+        t = (z or {}).get("titel")
+        if t:
+            self.merke_zeilen([t])
+            if t["id"] not in self.favorit:
+                with contextlib.suppress(Fehler):
+                    self.favorit[t["id"]] = (self.sp.enthalten([t["id"]]) or [False])[0]
+        return z
+
+    def stand(self):
+        """Stand im Format des Musikdienstes."""
+        z = self.z or {}
+        t = dict(z["titel"]) if z.get("titel") else None
+        if t:
+            t["favorit"] = int(bool(self.favorit.get(t["id"])))
+        g = z.get("geraet") or {}
+        ort = z.get("ort", 0) + (time.time() - self.z_zeit if z.get("laeuft") else 0)
+        return {"titel": t, "laeuft": bool(z.get("laeuft")), "puffert": False, "ort": min(ort, (t or {}).get("dauer") or ort),
+                "laenge": (t or {}).get("dauer") or 0, "lautstaerke": g.get("lautstaerke") if isinstance(g.get("lautstaerke"), int) else 80,
+                "zufall": bool(z.get("zufall")), "wiederholen": z.get("wiederholen", "aus"), "platz": 0 if t else -1, "anzahl": 1 if t else 0,
+                "spotify": {"geraet": g.get("name", ""), "eigen": bool(g.get("id")) and g.get("id") == self.eigen}}
+
+    def taste(self, w):
+        z = self.z or {}
+        if w in ("umschalten", "spielen", "pause"):
+            spielen = (not z.get("laeuft")) if w == "umschalten" else w == "spielen"
+            if spielen:
+                # Eigenes Gerät nach langer Pause beendet oder noch keins aktiv: erst bereit machen.
+                g = self.geraet_bereit() if (not self.ziel and not self.geraet.laeuft()) or not (z.get("geraet") or {}).get("id") else None
+                try:
+                    self.sp.weiterspielen(g)
+                except Fehler as f:
+                    if f.art != "geraet":
+                        raise
+                    self.sp.uebertrage(self.geraet_bereit(), spielen=True)
+            else:
+                self.sp.pause()
+        elif w == "weiter":
+            self.sp.weiter()
+        elif w == "zurueck":
+            self.sp.springe(0) if self.stand()["ort"] > 4 else self.sp.zurueck()
+        elif w == "stopp":
+            self.sp.pause()
+        time.sleep(0.3)
+        return self.abfrage()
+
+    def pausieren(self):
+        """Etwas anderes spielt jetzt in der Musik-App."""
+        if self.aktiv and (self.z or {}).get("laeuft"):
+            with contextlib.suppress(Fehler):
+                self.sp.pause()
+        self.aktiv = False
+
+    def waehle_geraet(self, kennung):
+        """Wiedergabe auf ein Gerät übertragen; leer oder eigenes = dieser Computer."""
+        kennung = str(kennung or "")
+        if not kennung or kennung == self.eigen or kennung == "dieser":
+            self.ziel = ""
+            g = self.geraet_bereit()
+        else:
+            self.ziel = g = kennung
+        self.sp.uebertrage(g, spielen=bool((self.z or {}).get("laeuft")))
+        if self.ziel:
+            self.geraet.stoppen()
+            self.eigen = ""
+        time.sleep(0.4)
+        return self.abfrage()
+
+    def beenden(self):
+        self.geraet.stoppen()
+        self.eigen = ""
+
+
+# ---------- Befehlszeile ----------
+
+def status(zugang=None, geraet=None):
+    zugang = zugang or Zugang()
+    e = einstellungen()
+    return {"verbunden": zugang.da(), "clientId": bool(e["clientId"]), "geraet": (geraet or Geraet()).freigeschaltet(),
+            "motor": bool(shutil.which(MOTOR) or os.access(MOTOR, os.X_OK)), "ruecksprung": f"http://127.0.0.1:{e['port']}/callback"}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        with open(os.path.realpath(__file__), encoding="utf-8") as f:
+            print("".join(z[2:] for z in f.read().split("\nimport", 1)[0].splitlines(True)[1:8]), end="")
+        return 0 if argv else 64
+    b, z = argv[0], Zugang()
+    try:
+        if b == "status":
+            aus = status(z)
+        elif b == "anmelden":
+            anmelden(argv[1] if len(argv) > 1 else einstellungen()["clientId"], z)
+            aus = {"ok": True, **Spotify(z).ich()}
+        elif b == "geraet-anmelden":
+            aus = {"ok": Geraet().anmelden()}
+        elif b == "abmelden":
+            z.vergessen()
+            geheim("loesche", GERAET)
+            aus = {"ok": True}
+        elif b == "suche" and len(argv) > 1:
+            aus = Spotify(z).suche(" ".join(argv[1:]))
+        else:
+            print("orchard-spotify status|anmelden [client-id]|geraet-anmelden|abmelden|suche <text>", file=sys.stderr)
+            return 64
+    except Fehler as f:
+        print(json.dumps(f.als(), ensure_ascii=False))
+        return 1
+    print(json.dumps(aus, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -84,6 +84,25 @@ def netz_fehler(f):
     """Fehler aus orchard-musik-netz in einen Fehler dieses Dienstes übersetzen."""
     return Fehler(getattr(f, "de", str(f)), getattr(f, "en", str(f)), "netz")
 GEHEIMNIS = os.environ.get("ORCHARD_GEHEIM", "orchard-geheim")
+_SPOTIFY = None
+
+
+def spotify_modul():
+    """bin/orchard-spotify erst laden, wenn Spotify gebraucht wird."""
+    global _SPOTIFY
+    if _SPOTIFY is None:
+        import importlib.machinery
+        import importlib.util
+        p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-spotify")
+        lader = importlib.machinery.SourceFileLoader("orchard_spotify", p)
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_spotify", lader))
+        lader.exec_module(m)
+        _SPOTIFY = m
+    return _SPOTIFY
+
+
+def ist_spotify(i):
+    return str(i or "").startswith("sp:")
 
 
 class Fehler(Exception):
@@ -621,6 +640,8 @@ class Dienst:
         self.stroeme = {}  # Titel → Tonstrom von YouTube (Adresse läuft nach Stunden ab)
         self.netz_sperren = {}
         self.netz_sperre = threading.Lock()
+        self._sp = None  # Spotify-Steuerung, erst bei Bedarf (orchard-spotify)
+        self.sp_wache_an = False
 
     # ----- Hilfen -----
 
@@ -857,6 +878,8 @@ class Dienst:
         return {"ok": True, "id": o["id"], "gefunden": len(ids), "fehlt": fehlt}
 
     def b_album(self, a):
+        if ist_spotify(a.get("id")):
+            return self.sp_ruf(lambda s: s.sp.album(str(a["id"])), merken="titel")
         if str(a.get("id", "")).startswith("na:"):
             return self.netz_album(str(a["id"]))
         al = self.m.eins(f"SELECT {self.ALBUM}, a.hinzu FROM alben a WHERE a.id=?", a.get("id"))
@@ -869,6 +892,8 @@ class Dienst:
         return al
 
     def b_kuenstler(self, a):
+        if ist_spotify(a.get("id")):
+            return self.sp_ruf(lambda s: s.sp.kuenstler(str(a["id"])), merken="beliebt")
         if str(a.get("id", "")).startswith("nk:"):
             return self.netz_kuenstler(str(a["id"]))
         k = self.m.eins("SELECT id, quelle, name, alben, cover, favorit FROM kuenstler WHERE id=?", a.get("id"))
@@ -881,6 +906,8 @@ class Dienst:
         return k
 
     def b_listeninhalt(self, a):
+        if ist_spotify(a.get("id")):
+            return self.sp_ruf(lambda s: s.sp.liste(str(a["id"])), merken="titel")
         l = self.m.eins("SELECT id, quelle, name, anzahl, dauer, cover FROM listen WHERE id=?", a.get("id"))
         if not l:
             raise Fehler("Liste nicht gefunden.", "Playlist not found.", "fehlt")
@@ -1250,6 +1277,14 @@ class Dienst:
 
     def b_favorit(self, a):
         i, an = str(a.get("id", "")), bool(a.get("an"))
+        if ist_spotify(i):
+            self.sp_ruf(lambda s: s.sp.merke([i], an))
+            sp = self.spotify()
+            sp.favorit[i] = an
+            if sp.aktiv:
+                self.stand()
+            self.bibliothek_geaendert()
+            return {"ok": True}
         for tab, schl in (("titel", "id"), ("alben", "albumId"), ("kuenstler", "artistId")):
             r = self.m.eins(f"SELECT quelle, sid FROM {tab} WHERE id=?", i)
             if r:
@@ -1592,6 +1627,8 @@ class Dienst:
         if r:
             return json.loads(r["daten"])
         t = self.m.eins("SELECT * FROM titel WHERE id=?", i)
+        if not t and ist_spotify(i) and i in self.spotify().bekannt:
+            t = dict(self.spotify().bekannt[i], quelle="netz", pfad="")
         if not t:
             return {"zeilen": [], "synchron": False}
         aus = None
@@ -1954,6 +1991,9 @@ class Dienst:
         return self.titel_von(art, i, a)
 
     def b_laden(self, a):
+        if ist_spotify(a.get("id")):
+            raise Fehler("Spotify-Titel lassen sich nicht herunterladen: Sie sind kopiergeschützt, und die Nutzungsbedingungen verbieten es. Offline hören geht in der Spotify-App.",
+                         "Spotify songs cannot be downloaded: they are copy-protected and the terms of use forbid it. Offline listening works in the Spotify app.", "spotify_laden")
         ids = self.titel_von(a.get("art"), str(a.get("id", "")))
         jetzt, n = int(time.time()), 0
         for i in ids:
@@ -2496,6 +2536,10 @@ class Dienst:
             self.eintraege[e] = p
 
     def stand(self):
+        if self.sp_aktiv():
+            self.sende(dict(self.spotify().stand(), e="stand", v=self.version,
+                            schlaf=max(0, int(self.schlaf_bis - time.time())) if self.schlaf else 0))
+            return
         t = self.aktuell()
         if t:
             t = dict(t)
@@ -2536,9 +2580,234 @@ class Dienst:
         self.mpv_abgleich()
         self.merken()
 
+    # ----- Spotify (bin/orchard-spotify): Suche, Bibliothek, Steuerung über die Web API, Ton über spotifyd -----
+
+    def spotify(self):
+        if self._sp is None:
+            self._sp = spotify_modul().Steuerung()
+        return self._sp
+
+    def sp_aktiv(self):
+        return self._sp is not None and self._sp.aktiv
+
+    def sp_spielt(self):
+        return self.sp_aktiv() and bool((self._sp.z or {}).get("laeuft"))
+
+    def sp_ruf(self, f, merken=None):
+        """Blockierend (aus einem Arbeits-Thread). Fehler von Spotify werden Fehler dieses Dienstes."""
+        s = self.spotify()
+        try:
+            o = f(s)
+        except spotify_modul().Fehler as e:
+            if e.art == "anmeldung":
+                self.aus_thread(self.sp_melden)
+            raise Fehler(e.de, e.en, "spotify_" + e.art, **e.mehr) from None
+        if merken and isinstance(o, dict):
+            s.merke_zeilen(o.get(merken))
+            if merken != "titel":
+                s.merke_zeilen(o.get("titel"))
+        return o
+
+    async def sp_async(self, f, merken=None):
+        return await self.schleife.run_in_executor(self.arbeit, self.sp_ruf, f, merken)
+
+    def sp_melden(self):
+        with contextlib.suppress(Exception):
+            self.sende(dict(self.spotify().status(), e="spotify"))
+
+    async def sp_spiele(self, a):
+        # mpv pausiert, Spotify übernimmt (Stelle in der eigenen Schlange bleibt erhalten).
+        if self.mpv_schreiber and self.laeuft:
+            self.mpv_setze("pause", True)
+            self.laeuft = False
+            self.merken()
+        try:
+            await self.sp_async(lambda s: s.spiele(ids=a.get("titel"), kennung=str(a.get("id") or ""), ab=zahl(a.get("ab")), zufall=bool(a.get("zufall"))))
+        except Fehler as f:
+            self.melde(f.de, f.en)
+            self.sp_melden()
+            return {"ok": False, "art": f.art}
+        self.sp_wache_starten()
+        self.stand()
+        return {"ok": True}
+
+    async def sp_einreihen(self, a):
+        ids = [str(x) for x in a.get("titel") or [] if ist_spotify(x)]
+        if not ids and str(a.get("id", "")).startswith("sp:t:"):
+            ids = [str(a["id"])]
+        elif not ids:
+            # Album/Playlist: dessen Titel einzeln in die Spotify-Warteschlange (höchstens 30)
+            art = {"a": "album", "l": "liste", "k": "kuenstler"}.get(str(a.get("id"))[3:4], "")
+            d = await self.sp_async(lambda s: getattr(s.sp, art)(str(a["id"])) if art else {})
+            ids = [t["id"] for t in (d.get("beliebt") if art == "kuenstler" else d.get("titel")) or []][:30]
+        if not self.sp_aktiv():
+            return await self.sp_spiele({"titel": ids, "ab": 0})
+
+        def reihe(s):
+            for i in ids[:30]:
+                s.sp.einreihen(i)
+        await self.sp_async(reihe)
+        self.melde(f"{len(ids)} in der Spotify-Warteschlange.", f"{len(ids)} added to the Spotify queue.", True)
+        return {"ok": True, "n": len(ids)}
+
+    SP_STEUERN = {"taste", "springe", "lautstaerke", "modus", "schlange", "schlange_aendere"}
+
+    async def sp_steuern(self, b, a):
+        def tue(s):
+            if b == "taste":
+                return s.taste(a.get("was"))
+            if b == "springe":
+                s.sp.springe(bruch(a.get("s"), 0))
+            elif b == "lautstaerke":
+                s.sp.lautstaerke(min(100, zahl(a.get("w"), 80)))
+            elif b == "modus":
+                if "zufall" in a:
+                    s.sp.zufall(bool(a["zufall"]))
+                if a.get("wiederholen") in ("aus", "alle", "eins"):
+                    s.sp.wiederholen(a["wiederholen"])
+            elif b == "schlange":
+                jetzt, rest = s.sp.schlange()
+                s.merke_zeilen(rest)
+                zeilen = [dict(z, platz=n) for n, z in enumerate(([jetzt] if jetzt else []) + rest)]
+                return {"gesamt": len(zeilen), "von": 0, "platz": 0 if jetzt else -1, "zeilen": zeilen, "v": self.version, "spotify": True}
+            elif b == "schlange_aendere":
+                raise spotify_modul().Fehler("Die Spotify-Warteschlange lässt sich hier nicht umsortieren.", "The Spotify queue cannot be reordered here.", "eingabe")
+            time.sleep(0.25)
+            return s.abfrage()
+        try:
+            o = await self.sp_async(tue)
+        except Fehler as f:
+            self.melde(f.de, f.en)
+            return f.als()
+        if b == "schlange":
+            return o
+        self.stand()
+        return {"ok": True}
+
+    def sp_wache_starten(self):
+        if not self.sp_wache_an:
+            self.sp_wache_an = True
+            asyncio.ensure_future(self.sp_wache())
+
+    async def sp_wache(self):
+        """Zustand von Spotify nachfragen – nur solange Spotify die Wiedergabe ist: alle 3 s mit offenem Fenster,
+        sonst alle 30 s. Lange pausiert ohne Fenster: spotifyd beenden (Speicher)."""
+        still = 0.0
+        try:
+            while self.sp_aktiv() and not self.ende.is_set():
+                warten = 3 if self.kunden else 30
+                await asyncio.sleep(warten)
+                if not self.sp_aktiv():
+                    break
+                alt = json.dumps(self._sp.stand().get("titel"), sort_keys=True), self.sp_spielt()
+                try:
+                    await self.sp_async(lambda s: s.abfrage())
+                except Fehler as f:
+                    if f.art == "spotify_anmeldung":
+                        self._sp.aktiv = False
+                        break
+                    await asyncio.sleep(min(120, zahl(f.mehr.get("warten"), 10)))
+                    continue
+                if self.kunden or alt != (json.dumps(self._sp.stand().get("titel"), sort_keys=True), self.sp_spielt()):
+                    self.stand()
+                still = 0 if self.sp_spielt() else still + warten
+                if still > 900 and not self.kunden and self._sp.geraet.laeuft():
+                    self._sp.geraet.stoppen()
+                    self._sp.eigen = ""
+        finally:
+            self.sp_wache_an = False
+
+    def b_sp_status(self, a):
+        s = self.spotify().status()
+        if s["verbunden"] and a.get("konto"):
+            with contextlib.suppress(Fehler):
+                s["konto"] = self.sp_ruf(lambda x: x.sp.ich())
+        return s
+
+    def b_sp_anmelden(self, a):
+        s = self.spotify()
+        if s.anmeldung:
+            raise Fehler("Die Anmeldung läuft schon – schau in den Browser.", "Sign-in is already running – check your browser.", "spotify_anmeldung")
+        cid = str(a.get("clientId") or spotify_modul().einstellungen()["clientId"])
+        s.anmeldung = "web"
+        self.aus_thread(self.sp_melden)
+        try:
+            self.sp_ruf(lambda x: spotify_modul().anmelden(cid, x.zugang))
+            konto = self.sp_ruf(lambda x: x.sp.ich())
+        finally:
+            s.anmeldung = ""
+            self.aus_thread(self.sp_melden)
+        self.melde("Spotify ist verbunden" + (" – " + konto["name"] if konto.get("name") else "") + ".",
+                   "Spotify is connected" + (" – " + konto["name"] if konto.get("name") else "") + ".", True)
+        return {"ok": True, "konto": konto}
+
+    def b_sp_geraet_anmelden(self, a):
+        s = self.spotify()
+        if s.anmeldung:
+            raise Fehler("Die Anmeldung läuft schon – schau in den Browser.", "Sign-in is already running – check your browser.", "spotify_anmeldung")
+        s.anmeldung = "geraet"
+        self.aus_thread(self.sp_melden)
+        try:
+            self.sp_ruf(lambda x: x.geraet.anmelden())
+        finally:
+            s.anmeldung = ""
+            self.aus_thread(self.sp_melden)
+        self.melde("Ton auf diesem Computer ist freigeschaltet.", "Audio on this computer is unlocked.", True)
+        return {"ok": True}
+
+    def b_sp_abmelden(self, a):
+        s = self.spotify()
+        s.pausieren()
+        s.beenden()
+        s.zugang.vergessen()
+        geheim("loesche", spotify_modul().GERAET)
+        self.aus_thread(self.sp_melden)
+        self.aus_thread(self.stand)
+        return {"ok": True}
+
+    def b_sp_suche(self, a):
+        if not spotify_modul().einstellungen()["suche"] or not self.spotify().zugang.da():
+            return {"aus": True, "titel": [], "alben": [], "kuenstler": [], "listen": [], "oben": None}
+        q = str(a.get("q", "")).strip()[:200]
+        p = self.katalog.get("sp:" + falte(q))
+        if p and time.time() - p[0] < 600:
+            return p[1]
+        o = self.sp_ruf(lambda s: s.sp.suche(q), merken="titel")
+        if o.get("oben") and o["oben"].get("art") == "titel":
+            self.spotify().merke_zeilen([o["oben"]])
+        self.katalog["sp:" + falte(q)] = (time.time(), o)
+        return o
+
+    def b_sp_bibliothek(self, a):
+        return self.sp_ruf(lambda s: s.sp.bibliothek(str(a.get("art", "")), zahl(a.get("von"))), merken="zeilen")
+
+    def b_sp_geraete(self, a):
+        s = self.spotify()
+        liste = self.sp_ruf(lambda x: x.sp.geraete())
+        name = spotify_modul().einstellungen()["geraetName"]
+        eigen = next((g for g in liste if g["id"] == s.eigen or g["name"] == name), None)
+        aus = [{"id": "dieser", "name": name, "art": "computer", "aktiv": bool(eigen and eigen["aktiv"]) or (s.aktiv and not s.ziel), "eigen": True}]
+        aus += [dict(g, eigen=False) for g in liste if g is not eigen]
+        return {"liste": aus}
+
+    def b_sp_geraet(self, a):
+        try:
+            self.sp_ruf(lambda s: s.waehle_geraet(str(a.get("id", ""))))
+        finally:
+            self.aus_thread(self.sp_melden)
+        self.spotify().aktiv = True
+        self.aus_thread(self.sp_wache_starten)
+        self.aus_thread(self.stand)
+        return {"ok": True}
+
     # ----- Befehle der Oberfläche zur Wiedergabe -----
 
     async def b_spiele(self, a):
+        ab_id = (a.get("titel") or [None])[max(0, min(zahl(a.get("ab")), len(a.get("titel") or [1]) - 1))] if a.get("titel") else None
+        if ist_spotify(a.get("id")) or ist_spotify(ab_id):
+            return await self.sp_spiele(a)
+        if self._sp and self._sp.aktiv:
+            await self.sp_async(lambda s: s.pausieren())
         ids = [str(x) for x in a.get("titel", [])][:20000]
         if not ids and a.get("art"):
             ids = await self.titel_von_a(a["art"], str(a.get("id", "")), a)
@@ -2566,6 +2835,8 @@ class Dienst:
         return {"ok": True}
 
     async def b_einreihen(self, a):
+        if ist_spotify(a.get("id")) or any(ist_spotify(x) for x in a.get("titel") or []):
+            return await self.sp_einreihen(a)
         ids = [str(x) for x in a.get("titel", [])] or await self.titel_von_a(a.get("art"), str(a.get("id", "")))
         if not ids:
             return {"ok": False}
@@ -2787,6 +3058,8 @@ class Dienst:
         "offline_loesche": "b_offline_loesche", "offline": "b_offline", "schlange": "b_schlange", "schlange_aendere": "b_schlange_aendere",
         "lautstaerke": "b_lautstaerke", "modus": "b_modus", "schlaf": "b_schlaf", "entdecken": "b_entdecken",
         "liste_aus_text": "b_liste_aus_text", "netzsuche": "b_netzsuche", "angaben": "b_angaben",
+        "sp_status": "b_sp_status", "sp_anmelden": "b_sp_anmelden", "sp_geraet_anmelden": "b_sp_geraet_anmelden", "sp_abmelden": "b_sp_abmelden",
+        "sp_suche": "b_sp_suche", "sp_bibliothek": "b_sp_bibliothek", "sp_geraete": "b_sp_geraete", "sp_geraet": "b_sp_geraet",
     }
     ASYNC = {"hallo": "b_hallo", "spiele": "b_spiele", "einreihen": "b_einreihen", "taste": "b_taste", "springe": "b_springe"}
     # Diese dürfen im Hintergrund laufen (Netz), alle anderen sind kurz.
@@ -2803,12 +3076,14 @@ class Dienst:
             self.merken()
             self.schleife.call_later(0.1, self.beenden)
             return {"ok": True}
+        if self.sp_aktiv() and b in self.SP_STEUERN:
+            return await self.sp_steuern(b, a)
         if b in self.ASYNC:
             return await getattr(self, self.ASYNC[b])(a)
         if b not in self.BEFEHLE:
             raise Fehler("Unbekannter Befehl.", "Unknown command.")
         f = getattr(self, self.BEFEHLE[b])
-        if b in self.LANGSAM or (b in ("album", "kuenstler") and str(a.get("id", "")).startswith("n")):
+        if b in self.LANGSAM or b.startswith("sp_") or ist_spotify(a.get("id")) or (b in ("album", "kuenstler") and str(a.get("id", "")).startswith("n")):
             return await self.schleife.run_in_executor(self.arbeit, f, a)
         return f(a)
 
@@ -2861,7 +3136,7 @@ class Dienst:
                 for q in self.quellen:
                     if q.get("art") == "server" and not self.online(q["id"]):
                         self.arbeit.submit(self._klopfe, q["id"])
-            if not self.kunden and not self.laeuft and not self.laden_jetzt and time.time() - self.letzter_kunde > 600:
+            if not self.kunden and not self.laeuft and not self.sp_spielt() and not self.laden_jetzt and time.time() - self.letzter_kunde > 600:
                 self.merken()
                 self.beenden()
                 return
@@ -2874,6 +3149,8 @@ class Dienst:
     def beenden(self):
         self.ende.set()
         self.laden_weckruf.set()
+        if self._sp:
+            self._sp.beenden()
         for p in (self.mpv, self.helfer):
             if p and p.returncode is None:
                 with contextlib.suppress(ProcessLookupError):

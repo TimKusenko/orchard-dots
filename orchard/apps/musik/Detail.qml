@@ -15,6 +15,7 @@ Item {
     readonly property int offline: titel.filter(t => t.offline === "da").length
     readonly property bool lokal: (d?.quelle ?? "") === "lokal"
     readonly property bool netz: kennung.startsWith("n")
+    readonly property bool spotify: kennung.startsWith("sp:") // kein Herunterladen (Kopierschutz, Nutzungsbedingungen)
     property var angaben: ({}) // Songwriter, Komponist, Produzent, Label (MusicBrainz), nur bei Alben aus dem Netz
     readonly property bool schmal: width < 700
     // Alben mit mehreren CDs bekommen eine Überschrift je CD, sonst fängt die Nummerierung scheinbar grundlos neu an
@@ -174,7 +175,7 @@ Item {
                         onGedrueckt: Bibliothek.spiele({ art: wurzel.art, id: wurzel.kennung, zufall: true })
                     }
                     Herz {
-                        visible: wurzel.art !== "liste" && !wurzel.netz
+                        visible: (wurzel.art !== "liste" || wurzel.spotify) && !wurzel.netz
                         width: 40
                         height: 40
                         ziel: wurzel.kennung
@@ -182,7 +183,7 @@ Item {
                         groesse: 20
                     }
                     Knopf {
-                        visible: !wurzel.lokal && wurzel.art !== "kuenstler"
+                        visible: !wurzel.lokal && !wurzel.spotify && wurzel.art !== "kuenstler"
                         height: 40
                         readonly property bool alle: wurzel.titel.length > 0 && wurzel.offline === wurzel.titel.length
                         symbol: alle ? "download_done" : wurzel.offline > 0 ? "downloading" : "download"
@@ -200,8 +201,8 @@ Item {
                         symbol: "more_horiz"
                         Accessible.name: Sprache.t("Mehr", "More")
                         onGedrueckt: {
-                            const p = [{ symbol: "playlist_play", text: Sprache.t("Als Nächstes", "Play next"), tun: () => Ansicht.einreihen(wurzel.art, wurzel.kennung, true) }, { symbol: "queue_music", text: Sprache.t("Hinten anhängen", "Add to queue"), tun: () => Ansicht.einreihen(wurzel.art, wurzel.kennung, false) }, { symbol: "playlist_add", text: Sprache.t("Zu einer Liste …", "Add to playlist …"), aus: wurzel.art === "liste", tun: () => Ansicht.listenWahl.zeige(wurzel.titel.map(t => t.id)) }];
-                            if (wurzel.art === "liste")
+                            const p = [{ symbol: "playlist_play", text: Sprache.t("Als Nächstes", "Play next"), tun: () => Ansicht.einreihen(wurzel.art, wurzel.kennung, true) }, { symbol: "queue_music", text: Sprache.t("Hinten anhängen", "Add to queue"), tun: () => Ansicht.einreihen(wurzel.art, wurzel.kennung, false) }, { symbol: "playlist_add", text: Sprache.t("Zu einer Liste …", "Add to playlist …"), aus: wurzel.art === "liste" || wurzel.spotify, tun: () => Ansicht.listenWahl.zeige(wurzel.titel.map(t => t.id)) }];
+                            if (wurzel.art === "liste" && !wurzel.spotify)
                                 p.push(null, { symbol: "edit", text: Sprache.t("Umbenennen", "Rename"), tun: () => Ansicht.listenWahl.umbenennen(wurzel.d) }, { symbol: "delete", text: Sprache.t("Liste löschen", "Delete playlist"), gefahr: true, tun: () => Ansicht.frage.frage(Sprache.t("Liste löschen?", "Delete playlist?"), Sprache.t("Die Liste wird auch auf dem Server gelöscht. Die Titel bleiben.", "The playlist is also deleted on the server. The songs stay."), Sprache.t("Löschen", "Delete"), true, () => Bibliothek.tue("liste_loesche", { id: wurzel.kennung }, () => Ansicht.zurueck())) });
                             Ansicht.menue.zeige(this, 0, height + 4, p);
                         }
@@ -243,7 +244,7 @@ Item {
                     nummer: wurzel.art === "album" ? (modelData.nr || index + 1) : 0
                     albumZeigen: wurzel.art !== "album"
                     onSpielen: Bibliothek.spiele({ titel: wurzel.titel.map(t => t.id), ab: index })
-                    onMenue: (x, y) => Ansicht.titelMenue(this, x, y, modelData, wurzel.art === "liste" ? [null, { symbol: "arrow_upward", text: Sprache.t("Nach oben", "Move up"), aus: index === 0, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, von: index, nach: index - 1 }) }, { symbol: "arrow_downward", text: Sprache.t("Nach unten", "Move down"), aus: index === wurzel.titel.length - 1, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, von: index, nach: index + 1 }) }, { symbol: "remove", text: Sprache.t("Aus der Liste nehmen", "Remove from playlist"), gefahr: true, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, weg: [index] }) }] : [])
+                    onMenue: (x, y) => Ansicht.titelMenue(this, x, y, modelData, wurzel.art === "liste" && !wurzel.spotify ? [null, { symbol: "arrow_upward", text: Sprache.t("Nach oben", "Move up"), aus: index === 0, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, von: index, nach: index - 1 }) }, { symbol: "arrow_downward", text: Sprache.t("Nach unten", "Move down"), aus: index === wurzel.titel.length - 1, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, von: index, nach: index + 1 }) }, { symbol: "remove", text: Sprache.t("Aus der Liste nehmen", "Remove from playlist"), gefahr: true, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, weg: [index] }) }] : [])
                 }
                 }
             }
@@ -333,6 +334,16 @@ Item {
                     }
                 }
             }
+        }
+        Schrift {
+            visible: wurzel.spotify && wurzel.d !== null
+            width: parent.width
+            text: (wurzel.art === "album" && (wurzel.d?.label ?? "") !== "" ? "℗ " + wurzel.d.label + " · " : "") + Sprache.t("Von Spotify · Herunterladen gibt es bei Spotify nicht (Kopierschutz, Nutzungsbedingungen).", "From Spotify · no downloading from Spotify (copy protection, terms of use).")
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            leise: true
+            groesse: Optik.klein
+            opacity: 0.7
         }
         Schrift {
             visible: wurzel.netz && (wurzel.d?.katalog ?? "") !== ""

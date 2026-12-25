@@ -57,7 +57,7 @@ YTDLP = os.environ.get("ORCHARD_YTDLP", "yt-dlp")
 # Gegenstellen mit großzügigerer Grenze (Deezer: 50 Anfragen je 5 s); alle anderen: TAKT.
 TAKTE = {"api.deezer.com": 0.15, "musicbrainz.org": 1.1}
 # Bilder kommen nur von diesen Rechnern (Cover, Künstlerbilder, Vorschaubilder).
-BILD_HOSTS = ("dzcdn.net", "coverartarchive.org", "archive.org", "ytimg.com")
+BILD_HOSTS = ("dzcdn.net", "coverartarchive.org", "archive.org", "ytimg.com", "scdn.co", "spotifycdn.com")  # scdn: Spotify-Cover
 AUDIO = (".mp3", ".ogg", ".oga", ".opus", ".flac", ".m4a")
 GRENZE_DATEI = 600 * 1024 * 1024
 FREI = ("creativecommons.org/", "publicdomain")
