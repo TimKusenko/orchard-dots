@@ -49,6 +49,25 @@ gleich("schnapp nach links", schnapp(t, ti, ta, 11, 10), 2);
 gleich("schnapp frei", schnapp(t, ti, ta, 11, 12), 12);
 // Unterschied und Rückgängig
 gleich("unterschied", unterschied("Hallo Welt", "Hallo schöne Welt"), { pos: 6, alt: "", neu: "schöne " });
+{
+    const be = (md, z, text, c) => {
+        const r = blockEinsetzen(md, anfaenge(md), z, text, c);
+        return [md.slice(0, r.von) + r.neu + md.slice(r.bis), r.a];
+    };
+    gleich("Block in leere Zeile nach Text", be("- a\n\n1. b", 1, "| x |"), ["- a\n\n| x |\n\n1. b", 10]);
+    gleich("Block in leere Zeile zwischen Leerzeilen", be("a\n\n\n\nb", 2, "T"), ["a\n\nT\n\nb", 4]);
+    gleich("Linie nach Text: nie Überschrift", be("Text", 0, "---\n", 4), ["Text\n\n---\n", 10]);
+    gleich("Block am Ende", be("a\n", 1, "T"), ["a\n\nT", 4]);
+    gleich("Block am Anfang einer leeren Notiz", be("", 0, "T", 0), ["T", 0]);
+}
+{
+    const v = neuerVerlauf();
+    merke(v, { pos: 1, alt: "/t", neu: "" }, 3, 1, 0, false);
+    merke(v, { pos: 1, alt: "", neu: "| x |" }, 1, 2, 10, false);
+    verbinde(v, 0, "a/tb", "a| x |b");
+    gleich("verbinde: ein Schritt", v.schritte.length, 1);
+    gleich("verbinde: zurück", zurueck(v), { von: 1, bis: 6, neu: "/t", cursor: 3 });
+}
 gleich("unterschied mit Hinweis", unterschied("x".repeat(200) + "ab", "x".repeat(200) + "aXb", 150), { pos: 201, alt: "", neu: "X" });
 gleich("unterschied falscher Hinweis", unterschied("a" + "x".repeat(200), "b" + "x".repeat(200), 150), { pos: 0, alt: "a", neu: "b" });
 gleich("zeileArt", [zeileArt("## x").art, zeileArt("- [x] y").an, zeileArt("text").art], ["titel", true, "absatz"]);

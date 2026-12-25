@@ -86,7 +86,7 @@ Item {
     readonly property var _dekoSicht: _deko.filter(d => d.bisZeile >= _von && d.zeile <= _bis)
     property int _lage: 0 // zählt Layout-Änderungen, damit die Deko nachrückt
 
-    readonly property var _farben: ({
+    readonly property var farbwerte: ({
             text: String(druck ? "#16171a" : Optik.text),
             leise: String(druck ? Qt.rgba(0.09, 0.09, 0.1, 0.6) : Optik.leise),
             akzent: String(Optik.akzent),
@@ -96,11 +96,11 @@ Item {
             groesse: flaeche.font.pixelSize,
             titel: [1.9, 1.5, 1.25, 1.1, 1, 1].map(x => Math.round(flaeche.font.pixelSize * x))
         })
-    on_FarbenChanged: Qt.callLater(ed.voll, undefined)
+    onFarbwerteChanged: Qt.callLater(ed.voll, undefined)
     Component.onCompleted: voll(0)
 
     function _f() {
-        return Object.assign({ bildH: _bildH }, _farben);
+        return Object.assign({ bildH: _bildH }, farbwerte);
     }
     // Aufgedeckt wird nur beim Schreiben: mit Fokus, nicht beim Lesen oder Drucken
     function _cur() {
@@ -165,9 +165,12 @@ Item {
         const f = _f(), k = _cur();
         const ende = altAnf[bAlt] + (bAlt + 1 < altAnf.length ? altAnf[bAlt + 1] - 1 - altAnf[bAlt] : altMd.length - altAnf[bAlt]) + 1;
         const s = _start(altAnf, a) - 1;
-        flaeche.remove(s, ende);
-        flaeche.insert(s, E.stueck(md, info, anf, a, b, k, f));
-        flaeche.remove(s, s + 1); // Platzhalter
+        // Erst ein Platzhalter ans Ende der Zeile davor: verschmilzt Qt einen leeren Absatz mit dem
+        // folgenden, übernimmt er dessen Format – die Leerzeile vor einem Bild bekäme sonst den Bildplatz.
+        flaeche.insert(s, "\u200b");
+        flaeche.remove(s + 1, ende + 1);
+        flaeche.insert(s + 1, E.stueck(md, info, anf, a, b, k, f));
+        flaeche.remove(s, s + 2); // beide Platzhalter
         const neu = E.blockSchluessel(md.slice(anf[a], b + 1 < anf.length ? anf[b + 1] - 1 : md.length), info.slice(a, b + 1), f);
         const g = _gesetzt.slice();
         g.splice(a, bAlt - a + 1, ...neu);
@@ -376,7 +379,7 @@ Item {
             return;
         abgleichJetzt();
         const p = cursor;
-        if (!hatAuswahl) {
+        if (!hatAuswahl && flaeche.activeFocus) {
             const q = E.schnapp(md, info, anf, _alt, p);
             if (q !== p) {
                 _alt = q;
@@ -385,7 +388,8 @@ Item {
             }
         }
         _alt = p;
-        if (hatAuswahl || nurLesen || druck)
+        // ohne Fokus werden die Marken auch bei bestehender Auswahl wieder versteckt
+        if ((hatAuswahl && flaeche.activeFocus) || nurLesen || druck)
             return;
         const z = E.zeileVon(anf, p);
         const key = E.zeileHtml(zeile(z), info[z], anf[z], _cur(), _f()).aktiv;
@@ -470,15 +474,13 @@ Item {
     }
     // Block in eigene Zeile setzen: ist die Zeile leer, ersetzt er sie, sonst kommt er darunter
     function block(text, cursorIn) {
-        const z = E.zeileVon(anf, cursor), s = zeile(z);
-        const leer = s.trim() === "";
-        const von = leer ? anf[z] : anf[z] + s.length;
-        const vor = leer ? "" : "\n";
-        ersetze(von, leer ? anf[z] + s.length : von, vor + text, von + vor.length + (cursorIn ?? text.length));
+        abgleichJetzt();
+        const r = E.blockEinsetzen(md, anf, E.zeileVon(anf, cursor), text, cursorIn);
+        ersetze(r.von, r.bis, r.neu, r.a);
         fokus();
     }
     function befehl(id) {
-        const de = Sprache.de;
+        const de = Sprache.deutsch;
         if (/^(absatz|titel\d|punkt|nummer|aufgabe|zitat)$/.test(id)) {
             // Aus dem Menü wird die Art gesetzt, nicht umgeschaltet
             const x = info[E.zeileVon(anf, cursor)] ?? { art: "leer" };
@@ -581,7 +583,7 @@ Item {
     readonly property string _menueFrage: _menueArt !== "" ? md.slice(_menueVon, cursor) : ""
     readonly property var _menuePunkte: {
         if (_menueArt === "befehl")
-            return E.filtere(E.befehle(), _menueFrage, Sprache.de).map(b => ({ id: b.id, symbol: b.symbol, text: Sprache.de ? b.de : b.en }));
+            return E.filtere(E.befehle(), _menueFrage, Sprache.deutsch).map(b => ({ id: b.id, symbol: b.symbol, text: Sprache.deutsch ? b.de : b.en }));
         if (_menueArt === "verweis") {
             const f = _menueFrage.toLowerCase();
             return titel.filter(t => t.toLowerCase().includes(f)).slice(0, 8).map(t => ({ id: t, symbol: "description", text: t }));
@@ -613,8 +615,11 @@ Item {
         const a = _menueArt, von = _menueVon;
         _schliesseMenue();
         if (a === "befehl") {
+            abgleichJetzt();
+            const vorher = md, ab = _verlauf.i;
             ersetze(von - 1, cursor, "");
             befehl(punkt.id);
+            E.verbinde(_verlauf, ab, vorher, md);
         } else if (a === "verweis") {
             const zu = md.slice(cursor, cursor + 2) === "]]" ? 2 : 0;
             ersetze(von, cursor + zu, punkt.id + "]]");
@@ -732,9 +737,9 @@ Item {
         textFormat: TextEdit.RichText
         wrapMode: TextEdit.Wrap
         renderType: TextEdit.QtRendering
-        color: ed._farben.text
+        color: ed.farbwerte.text
         selectionColor: Qt.alpha(Optik.akzent, 0.38)
-        selectedTextColor: ed._farben.text
+        selectedTextColor: ed.farbwerte.text
         font.family: Optik.schrift
         font.pixelSize: Optik.gross + 2
         selectByMouse: !ed.druck
@@ -820,10 +825,12 @@ Item {
                     e.accepted = false;
                     return;
                 }
-                if (w.weg > 0) // leerer Punkt beendet die Liste
-                    ed.ersetze(ed.anf[z], ed.anf[z] + s.length, "");
-                else
+                if (w.weg > 0) { // leerer Punkt beendet die Liste; die Leerzeile trennt den folgenden Absatz
+                    const liste = z > 0 && /^(punkt|nummer|aufgabe)$/.test(ed.info[z - 1]?.art ?? "") && !/^\s/.test(s);
+                    ed.ersetze(ed.anf[z], ed.anf[z] + s.length, liste ? "\n" : "");
+                } else {
                     ed.ersetze(ed.cursor, ed.cursor, w.neu);
+                }
                 // Tabelle beim Verlassen ordnen
             } else if (e.key === Qt.Key_Backspace && !ed.hatAuswahl) {
                 ed.abgleichJetzt();
@@ -934,9 +941,9 @@ Item {
                 width: [6, 6, 5][Math.min(2, dk.modelData.ebene)]
                 height: width
                 radius: width / 2
-                color: dk.modelData.ebene % 2 === 1 ? "transparent" : ed.druck ? ed._farben.text : Optik.akzent
+                color: dk.modelData.ebene % 2 === 1 ? "transparent" : ed.druck ? ed.farbwerte.text : Optik.akzent
                 border.width: dk.modelData.ebene % 2 === 1 ? 1.5 : 0
-                border.color: ed.druck ? ed._farben.text : Optik.akzent
+                border.color: ed.druck ? ed.farbwerte.text : Optik.akzent
             }
             // Nummer
             Text {
@@ -945,7 +952,7 @@ Item {
                 anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 text: dk.modelData.text
-                color: ed.druck ? ed._farben.text : Optik.akzent
+                color: ed.druck ? ed.farbwerte.text : Optik.akzent
                 font.family: Optik.schrift
                 font.pixelSize: flaeche.font.pixelSize
                 font.features: { "tnum": 1 }
@@ -958,9 +965,9 @@ Item {
                 width: 18
                 height: 18
                 radius: 9
-                color: dk.modelData.an ? (ed.druck ? ed._farben.text : Optik.akzent) : "transparent"
+                color: dk.modelData.an ? (ed.druck ? ed.farbwerte.text : Optik.akzent) : "transparent"
                 border.width: dk.modelData.an ? 0 : 1.6
-                border.color: kastenMaus.containsMouse ? Optik.akzent : ed.druck ? ed._farben.text : Optik.leise
+                border.color: kastenMaus.containsMouse ? Optik.akzent : ed.druck ? ed.farbwerte.text : Optik.leise
                 Symbol {
                     anchors.centerIn: parent
                     visible: dk.modelData.an
@@ -1071,7 +1078,7 @@ Item {
             else if (o.leer && !primaer)
                 ed._einfuegenSchlicht();
             if (o.meldung)
-                ed.meldung(Sprache.de ? o.meldung : (o.message ?? o.meldung));
+                ed.meldung(Sprache.deutsch ? o.meldung : (o.message ?? o.meldung));
         }
         onFertig: (code, m) => {
             if (code !== 0 && !primaer)

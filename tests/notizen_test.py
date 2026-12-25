@@ -166,6 +166,15 @@ class KonfliktBeimWechsel(unittest.TestCase):
         with open(os.path.join(HIER, "..", "orchard", "notizen.qml"), encoding="utf-8") as f:
             self.assertIn("notizen.sofort()", f.read())
 
+    def test_editor_nutzt_vorhandene_schnittstellen(self):
+        # Sprache kennt „deutsch“ (kein „de“); Eigenschaften mit Unterstrich bekommen keinen on…Changed-Handler
+        for name in ["Editor.qml", "Notizen.qml", "PdfDruck.qml", "Suchleiste.qml", "Gliederung.qml"]:
+            q = self.quelle(name)
+            self.assertIsNone(re.search(r"Sprache\.de\b", q), name)
+            self.assertIsNone(re.search(r"\bon_[A-Za-z]+Changed\s*:", q), name)
+        q = self.quelle("Editor.qml")
+        self.assertIn("Platzhalter", q[q.index("function _ersetzeZeilen("):q.index("function _setzeZeilen(")])
+
     def test_kopie_ueberschreibt_nichts(self):
         q = self.quelle("Datei.qml")
         k = q[q.index("function sichereKopie"):q.index("function aufPlatte")]

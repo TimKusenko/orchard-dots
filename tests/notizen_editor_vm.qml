@@ -181,10 +181,12 @@ ShellRoot {
             id: bildPruefung
             interval: 1200
             onTriggered: {
-                const r = ed.flaeche.positionToRectangle(ed.anf[2] + 1);
-                const n = ed.flaeche.positionToRectangle(ed.anf[4] + 1);
-                console.log("BILD zeile y=" + r.y + " h=" + r.height + " danach y=" + n.y + " reserviert=" + JSON.stringify(ed._bildH));
+                const y = i => ed.flaeche.positionToRectangle(ed.anf[i] + 1).y;
+                console.log("BILD y je Zeile: " + [0, 1, 2, 3, 4].map(y).join(", ") + " reserviert=" + JSON.stringify(ed._bildH));
                 pruefe.stimmt("Bild");
+                // Die leere Zeile vor dem Bild bleibt eine normale Zeile (bekommt nicht den Bildplatz)
+                pruefe.gleich("Leerzeile vor dem Bild normal hoch", y(2) - y(1) < 45, true);
+                pruefe.gleich("Bildplatz unter der Bildzeile", Math.abs(y(3) - y(2) - (ed._bildH["probe.png"] + 12)) < 8, true);
                 console.log(pruefe.fehler === 0 ? "ALLES GUT" : "FEHLER GESAMT " + pruefe.fehler);
                 Qt.quit();
             }

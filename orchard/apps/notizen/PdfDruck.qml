@@ -92,7 +92,7 @@ Item {
             if (o.pfad)
                 druck.fertig(o.pfad);
             else if (o.fehler)
-                druck.fehler(Sprache.de ? o.fehler : o.error);
+                druck.fehler(Sprache.deutsch ? o.fehler : o.error);
         }
         onFertig: (code, m) => {
             if (code !== 0 && druck.laeuft) {

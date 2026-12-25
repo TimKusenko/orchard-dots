@@ -163,7 +163,7 @@ FocusScope {
             wurzel.oeffne(o.pfad);
             editor.fokus();
             if (vorlage) {
-                const t = Ed.vorlage(vorlage, Sprache.de, new Date());
+                const t = Ed.vorlage(vorlage, Sprache.deutsch, new Date());
                 editor.ersetze(0, 0, t, t.length);
             }
             lies();
@@ -695,11 +695,14 @@ FocusScope {
             bottom: parent.bottom
             leftMargin: 10
         }
-        // Gliederung daneben, wenn Platz ist; sonst schwebt sie rechts über dem Text
-        readonly property bool gliederungDaneben: width - Math.min(width - 56, wurzel.spalteMax) >= 2 * 210
+        // Gliederung daneben (die Textspalte rückt zur Seite und wird bei Bedarf schmaler, aber nie unter
+        // 460 px); nur wenn auch das nicht passt, schwebt sie rechts über dem Text
+        readonly property real gliederungBreite: 200
+        readonly property bool gliederungDaneben: width - 56 - gliederungBreite - 24 >= 460
         readonly property bool gliederungSichtbar: wurzel.gliederungAn && wurzel.offen !== ""
-        readonly property real spalte: Math.min(width - 56, wurzel.spalteMax)
-        readonly property real spalteX: gliederungSichtbar && gliederungDaneben ? Math.max(28, (width - spalte) / 2 - 90) : (width - spalte) / 2
+        readonly property bool mitGliederung: gliederungSichtbar && gliederungDaneben
+        readonly property real spalte: Math.min(width - 56 - (mitGliederung ? gliederungBreite + 24 : 0), wurzel.spalteMax)
+        readonly property real spalteX: mitGliederung ? Math.max(28, (width - spalte - gliederungBreite - 24) / 2) : (width - spalte) / 2
 
         // Leer
         Leer {
@@ -1024,9 +1027,9 @@ FocusScope {
         // Gliederung: Überschriften der Notiz, Klick springt hin
         Gliederung {
             visible: rechts.gliederungSichtbar
-            x: rechts.gliederungDaneben ? rechts.spalteX + rechts.spalte + 32 : rechts.width - width - 14
+            x: rechts.gliederungDaneben ? rechts.spalteX + rechts.spalte + 24 : rechts.width - width - 14
             y: blatt.y + 8
-            width: rechts.gliederungDaneben ? Math.min(240, rechts.width - x - 14) : 230
+            width: rechts.gliederungDaneben ? rechts.gliederungBreite : 230
             height: Math.min(implicitHeight, blatt.height - 16)
             schwebt: !rechts.gliederungDaneben
             punkte: editor.gliederung

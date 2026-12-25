@@ -108,6 +108,19 @@ function aendereZeile(info, md, anf, i) {
     return l;
 }
 
+// Block (Tabelle, Linie, Vorlage …) an Zeile z einsetzen: eine leere Zeile wird ersetzt, sonst kommt der
+// Block danach. Davor und danach steht eine Leerzeile, damit andere Markdown-Programme ihn genauso lesen
+// (eine Linie direkt unter Text wäre sonst eine Überschrift). → { von, bis, neu, a } (a = Cursor)
+function blockEinsetzen(md, anf, z, text, cursorIn) {
+    const zl = i => md.slice(anf[i], i + 1 < anf.length ? anf[i + 1] - 1 : md.length);
+    const leer = zl(z).trim() === "";
+    const von = leer ? anf[z] : anf[z] + zl(z).length;
+    const bis = leer ? anf[z] + zl(z).length : von;
+    const vorne = leer ? (z > 0 && zl(z - 1).trim() !== "" ? "\n" : "") : "\n\n";
+    const danach = z + 1 < anf.length && zl(z + 1).trim() !== "" && !text.endsWith("\n") ? "\n" : "";
+    return { von: von, bis: bis, neu: vorne + text + danach, a: von + vorne.length + (cursorIn ?? text.length) };
+}
+
 // Anfang jeder Zeile im Text
 function anfaenge(md) {
     const l = [0];
@@ -479,6 +492,16 @@ function merke(v, d, vor, nach, zeit, zusammen) {
     if (v.schritte.length > 500)
         v.schritte.splice(0, v.schritte.length - 500);
     v.i = v.schritte.length;
+    return v;
+}
+// Alle Schritte ab Stelle ab zu einem einzigen machen (z. B. „/tab“ wählen = Text weg + Tabelle rein)
+function verbinde(v, ab, vorher, nachher) {
+    if (v.i - ab < 2)
+        return v;
+    const d = unterschied(vorher, nachher);
+    const s = { pos: d.pos, alt: d.alt, neu: d.neu, vor: v.schritte[ab].vor, nach: v.schritte[v.i - 1].nach, zeit: v.schritte[v.i - 1].zeit };
+    v.schritte.splice(ab, v.i - ab, s);
+    v.i = ab + 1;
     return v;
 }
 // → { von, bis, neu, cursor } oder null
