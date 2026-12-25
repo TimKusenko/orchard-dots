@@ -136,7 +136,7 @@ pruefe("Wortliste aus Gr.fst gelesen", "york 2\n" in lies(DATEN + "/vosk-model-s
 pruefe("Verweise sind relativ", not os.readlink(DATEN + "/vosk-model-small-de-0.15-wach/am").startswith("/"))
 pruefe("Download nicht ins Repo", not os.path.exists(os.path.join(ROOT, "vosk-model-small-de-0.15")))
 r, z = rufe("status", attrappe=False)
-pruefe("status nach Einrichtung", z and z[0]["status"]["eingerichtet"] is True and z[0]["status"]["name"] == "hey_orchard", r.stdout)
+pruefe("status nach Einrichtung", z and z[0]["status"]["eingerichtet"] is True and z[0]["status"]["name"] == "hey_computer", r.stdout)
 
 # ── Erkennen aus „Dateien“ (Attrappe): Weckwort als Wortfolge, Text danach ──
 proben = os.path.join(TMP, "proben")

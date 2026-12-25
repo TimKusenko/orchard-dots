@@ -18,7 +18,7 @@ Item {
     property bool abgebrochen: false
     readonly property bool da: stand?.eingerichtet ?? false
     readonly property bool beschaeftigt: schritt !== ""
-    readonly property string weckwort: ({ hey_orchard: "„Hey Orchard“", hallo_orchard: "„Hallo Orchard“", hey_computer: "„Hey Computer“", hallo_computer: "„Hallo Computer“", hey_jarvis: "„Hey Jarvis“" })[Einstellungen.wert("assistent.weckwortName", "hey_orchard")] ?? "„Hey Orchard“"
+    readonly property string weckwort: ({ hey_orchard: "„Hey Orchard“", hallo_orchard: "„Hallo Orchard“", hey_computer: "„Hey Computer“", hallo_computer: "„Hallo Computer“", hey_jarvis: "„Hey Jarvis“" })[Einstellungen.wert("assistent.weckwortName", "hey_computer")] ?? "„Hey Computer“"
 
     implicitHeight: karte.implicitHeight
     Component.onCompleted: lies()

@@ -145,8 +145,8 @@ class Einstellungen:
         return "de" if (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "de").startswith("de") else "en"
 
     def name(self):
-        n = self.wert("assistent.weckwortName", "hey_orchard")
-        return n if n in NAMEN else "hey_orchard"
+        n = self.wert("assistent.weckwortName", "hey_computer")
+        return n if n in NAMEN else "hey_computer"
 
     def schwelle(self):
         return SCHWELLE.get(self.wert("assistent.weckwortEmpfindlichkeit", "normal"), SCHWELLE["normal"])
