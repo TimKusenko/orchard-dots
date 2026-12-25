@@ -3,6 +3,7 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 import "Pfad.js" as Pfad
+import "Farbe.js" as Farbe
 
 // Seitenleiste: eigene Ordner, Lesezeichen, Geräte, Netzorte, Papierkorb.
 // Sieht aus wie die Seitenleiste aller Programme (LeistenGrund, LeistenZeile).
@@ -39,9 +40,10 @@ Item {
                 l.push(o);
         };
         // Wie gewohnt: Favoriten (eigene Ordner und selbst gemerkte), Laufwerke, Netzwerk, zuletzt der Papierkorb.
-        dazu(Sprache.t("Favoriten", "Favourites"), (abschnitte.persoenlich ?? []).map(o => ({ art: "ordner", symbol: o.symbol, name: Sprache.t(o.de, o.en), pfad: o.pfad })).concat((abschnitte.lesezeichen ?? []).map(o => ({ art: "lesezeichen", symbol: "folder_special", name: Pfad.zeige(o.name), pfad: o.pfad }))));
+        dazu(Sprache.t("Favoriten", "Favourites"), [{ symbol: "schedule", de: "Zuletzt benutzt", en: "Recents", pfad: "zuletzt:" }].concat(abschnitte.persoenlich ?? []).map(o => ({ art: "ordner", symbol: o.symbol, name: Sprache.t(o.de, o.en), pfad: o.pfad })).concat((abschnitte.lesezeichen ?? []).map(o => ({ art: "lesezeichen", symbol: "folder_special", name: Pfad.zeige(o.name), pfad: o.pfad }))));
         dazu(Sprache.t("Laufwerke", "Drives"), [{ art: "ordner", symbol: "computer", name: Sprache.t("Dieser Computer", "This computer"), pfad: "/" }].concat((abschnitte.geraete ?? []).map(o => ({ art: "geraet", symbol: o.wechsel ? "usb" : "hard_drive", name: Pfad.zeige(o.name) || Pfad.groesse(o.groesse, Sprache.gebiet), pfad: o.pfad, geraet: o.geraet }))));
         dazu(Sprache.t("Netzwerk", "Network"), (abschnitte.netz ?? []).map(o => ({ art: "netz", symbol: "lan", name: Pfad.zeige(o.name), pfad: o.pfad })));
+        dazu(Sprache.t("Markierungen", "Tags"), (abschnitte.tags ?? []).map(o => ({ art: "tag", symbol: "circle", farbe: o.farbe, name: Sprache.t(Farbe.de(o.farbe), Farbe.en(o.farbe)), zusatz: String(o.anzahl), pfad: "markiert:" + o.farbe })));
         dazu(" ", [{ art: "papierkorb", symbol: "delete", name: Sprache.t("Papierkorb", "Trash"), pfad: "papierkorb:" }]);
         return l;
     }
@@ -147,6 +149,7 @@ Item {
                 anchors.fill: parent
                 symbol: zeile.modelData.symbol ?? ""
                 text: zeile.modelData.name ?? ""
+                zusatz: zeile.modelData.zusatz ?? ""
                 an: !!zeile.modelData.pfad && wurzel.hier === zeile.modelData.pfad
                 opacity: wurzel.beschaeftigt !== "" && wurzel.beschaeftigt === zeile.modelData.geraet ? 0.5 : 1
                 onGewaehlt: {
@@ -155,6 +158,18 @@ Item {
                     else
                         wurzel.gehe(zeile.modelData.pfad);
                 }
+            }
+            Rectangle {
+                // Farbpunkt statt Symbol bei Markierungen
+                visible: zeile.modelData.art === "tag"
+                x: 11
+                anchors.verticalCenter: parent.verticalCenter
+                width: 18
+                height: 18
+                radius: 9
+                color: Farbe.farbe(zeile.modelData.farbe ?? "", Optik.akzent, Optik.dunkel)
+                border.width: 2
+                border.color: wurzel.hier === zeile.modelData.pfad ? Optik.akzent : "transparent"
             }
             MouseArea {
                 anchors.fill: parent

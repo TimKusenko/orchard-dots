@@ -283,6 +283,14 @@ FocusScope {
                     name: kachel.e.netz ? "lan" : "arrow_outward"
                     groesse: 15
                 }
+                Punkte {
+                    anchors {
+                        left: parent.left
+                        bottom: parent.bottom
+                        leftMargin: 4
+                    }
+                    tags: kachel.e.tags ?? []
+                }
             }
             Schrift {
                 anchors {
@@ -300,6 +308,25 @@ FocusScope {
                 groesse: Optik.gross - 1
                 lineHeight: 0.95
                 text: Pfad.zeige(kachel.e.name)
+            }
+        }
+    }
+
+    // Farbmarkierungen als kleine, überlappende Punkte – wie Etiketten am Rand.
+    component Punkte: Row {
+        property var tags: []
+        visible: tags.length > 0
+        spacing: -4
+        Repeater {
+            model: parent.tags
+            Rectangle {
+                required property string modelData
+                width: 11
+                height: 11
+                radius: 5.5
+                color: Farbe.farbe(modelData, Optik.akzent, Optik.dunkel)
+                border.width: 1.5
+                border.color: Optik.grund
             }
         }
     }
@@ -449,13 +476,20 @@ FocusScope {
                     Schrift {
                         id: name_
                         height: parent.height
-                        width: Math.min(implicitWidth, parent.width * (wo.text === "" ? 1 : 0.6))
+                        width: Math.min(implicitWidth, parent.width * (wo.text === "" ? 1 : 0.6) - (punkte.visible ? punkte.width + 8 : 0))
                         text: Pfad.zeige(zeile.e.name)
                         elide: Text.ElideMiddle
                     }
+                    Punkte {
+                        id: punkte
+                        anchors.left: name_.right
+                        anchors.leftMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        tags: zeile.e.tags ?? []
+                    }
                     Schrift {
                         id: wo
-                        anchors.left: name_.right
+                        anchors.left: punkte.visible ? punkte.right : name_.right
                         anchors.right: parent.right
                         anchors.leftMargin: 10
                         height: parent.height
@@ -463,7 +497,7 @@ FocusScope {
                         groesse: Optik.klein
                         elide: Text.ElideMiddle
                         // Im Papierkorb und bei Treffern aus Unterordnern: wo es lag oder liegt.
-                        text: zeile.e.ursprung ? Pfad.zeige(Pfad.eltern(zeile.e.ursprung)) : wurzel.ordner.sucht && zeile.e.pfad ? Pfad.zeige(Pfad.eltern(zeile.e.pfad).slice(wurzel.ordner.pfad.length).replace(/^\//, "")) : ""
+                        text: zeile.e.ursprung ? Pfad.zeige(Pfad.eltern(zeile.e.ursprung)) : wurzel.ordner.sucht && zeile.e.pfad ? Pfad.zeige(Pfad.eltern(zeile.e.pfad).slice(wurzel.ordner.pfad.length).replace(/^\//, "")) : wurzel.ordner.sammlung && zeile.e.pfad ? ((d, h) => h !== "" && (d === h || d.startsWith(h + "/")) ? "~" + d.slice(h.length) : d)(Pfad.zeige(Pfad.eltern(zeile.e.pfad)), Quickshell.env("HOME") || "") : ""
                     }
                 }
                 Schrift {
@@ -514,13 +548,20 @@ FocusScope {
         Schrift {
             anchors {
                 left: szBild.right
-                right: pfeil.left
+                right: szPunkte.visible ? szPunkte.left : pfeil.left
                 leftMargin: 8
                 rightMargin: 4
                 verticalCenter: parent.verticalCenter
             }
             text: Pfad.zeige(sz.e.name)
             elide: Text.ElideMiddle
+        }
+        Punkte {
+            id: szPunkte
+            anchors.right: pfeil.visible ? pfeil.left : parent.right
+            anchors.rightMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            tags: sz.e.tags ?? []
         }
         Symbol {
             id: pfeil

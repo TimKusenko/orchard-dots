@@ -321,7 +321,8 @@ Singleton {
             { w: "dateien.absteigend", art: "schalter", de: "Absteigend sortieren", en: "Sort descending" },
             { w: "dateien.versteckt", art: "schalter", de: "Versteckte Dateien zeigen", en: "Show hidden files" },
             { w: "dateien.archivAlsOrdner", art: "schalter", de: "Archive wie Ordner öffnen", en: "Open archives like folders", hde: "ZIP- und tar-Archive öffnen sich zum Ansehen, ohne sie zu entpacken.", hen: "ZIP and tar archives open for browsing without extracting them." },
-            { w: "dateien.vorschaubilder", art: "schalter", de: "Vorschaubilder", en: "Thumbnails", hde: "Kleine Bilder statt Symbolen.", hen: "Small pictures instead of icons." }] },
+            { w: "dateien.vorschaubilder", art: "schalter", de: "Vorschaubilder", en: "Thumbnails", hde: "Kleine Bilder statt Symbolen.", hen: "Small pictures instead of icons." },
+            { w: "dateien.leertaste", mehr: true, art: "wahl", werte: [["schnell", "Schnellansicht", "Quick look"], ["vorschau", "Vorschau-App", "Preview app"]], de: "Leertaste zeigt", en: "Space bar shows", hde: "Bilder und PDFs in der kurzen Schnellansicht oder gleich in der Vorschau-App zum Bearbeiten.", hen: "Images and PDFs in the quick look or straight in the Preview app for editing." }] },
         { id: "terminal", symbol: "terminal", de: "Terminal", en: "Terminal", gruppe: "terminal", punkte: [
             { w: "terminal.farben", art: "bau", datei: "TerminalVorschau", de: "Vorschau und Farben", en: "Preview and colours" },
             { w: "terminal.prompt", art: "wahl", werte: [["pillen", "Pillen", "Pills"], ["zeilen", "Zweizeilig", "Two lines"], ["schlicht", "Schlicht", "Plain"], ["eigen", "Eigener", "Your own"]], de: "Prompt", en: "Prompt", hde: "„Eigener“ lässt den Prompt aus ~/.zshrc oder ~/.bashrc stehen.", hen: "“Your own” keeps the prompt from ~/.zshrc or ~/.bashrc." },

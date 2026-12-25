@@ -563,7 +563,7 @@ def uebertrage(quellen, ziel_von, bei, stand, verschieben):
     """Gemeinsamer Weg für Kopieren, Verschieben und Wiederherstellen. ziel_von(q) nennt den Zielpfad."""
     if bei not in (None, "", "ersetzen", "beide", "ueberspringen"):
         raise Fehler("Unbekannte Antwort.", "Unknown answer.")
-    geklappt = []
+    geklappt, umgezogen = [], []
     for q in quellen:
         pruefe_abbruch()
 
@@ -615,6 +615,13 @@ def uebertrage(quellen, ziel_von, bei, stand, verschieben):
             geklappt.append(q)
             if isinstance(ergebnis[0], str):
                 sag(ergebnis={"quelle": q, "ziel": ergebnis[0]})
+                if verschieben:
+                    umgezogen.append((q, ergebnis[0]))
+    if umgezogen:
+        try:
+            tags_umziehen(umgezogen)
+        except (OSError, Fehler):
+            pass  # Markierungen sind nie wichtiger als die Dateien
     stand.melde(sofort=True)
     return geklappt
 
@@ -679,6 +686,7 @@ def benenne(a):
             umbenennen(p, z)  # nur Groß-/Kleinschreibung auf Laufwerken, die sie nicht unterscheiden
         else:
             umbenennen_neu(p, z)
+    tags_umziehen([(p, z)])
     sag(ergebnis={"ziel": z, "name": name})
 
 
@@ -1000,6 +1008,139 @@ def eintrag(e, netz):
     return o
 
 
+# --- Farbmarkierungen (Tags) ------------------------------------------------------------------
+# Am Eintrag selbst als erweitertes Attribut user.xdg.tags (reist beim Kopieren mit, andere Programme
+# kennen es), dazu ein Verzeichnis aller markierten Pfade für die Seitenleiste – und für Laufwerke ohne
+# erweiterte Attribute (FAT, manche Netzordner), dort gilt nur das Verzeichnis.
+TAGFARBEN = ("rot", "orange", "gelb", "gruen", "blau", "lila", "grau")
+TAGATTR = "user.xdg.tags"
+
+
+def tag_datei():
+    return os.path.join(konfig(), "markierungen.json")
+
+
+def tag_verzeichnis():
+    try:
+        with open(tag_datei(), encoding="utf-8", errors="surrogateescape") as f:
+            o = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(o, dict):
+        return {}
+    return {k: [t for t in v if t in TAGFARBEN] for k, v in o.items() if isinstance(k, str) and k.startswith("/") and isinstance(v, list)}
+
+
+def tag_attr(p):
+    """Farben aus dem Attribut; None, wenn das Laufwerk keine Attribute kennt oder keins da ist."""
+    try:
+        roh = os.getxattr(p, TAGATTR, follow_symlinks=False)
+    except (OSError, AttributeError):
+        return None
+    return [t for t in roh.decode("utf-8", "replace").split(",") if t in TAGFARBEN]
+
+
+def tags_von(p, verz):
+    t = tag_attr(p)
+    return t if t is not None else verz.get(p, [])
+
+
+def markiere(a):
+    """{pfade, farbe, an}: Farbe setzen oder wegnehmen. {pfade, farbe: ""} nimmt alle weg."""
+    farbe = a.get("farbe") or ""
+    if farbe and farbe not in TAGFARBEN:
+        raise Fehler("Diese Farbe gibt es nicht.", "This colour does not exist.")
+    verz = tag_verzeichnis()
+    for p in pfade(a):
+        if not os.path.lexists(p):
+            continue
+        alt = tags_von(p, verz)
+        neu = [] if not farbe else sorted(set(alt) | {farbe}, key=TAGFARBEN.index) if a.get("an", True) else [t for t in alt if t != farbe]
+        try:
+            if neu:
+                os.setxattr(p, TAGATTR, ",".join(neu).encode(), follow_symlinks=False)
+            else:
+                os.removexattr(p, TAGATTR, follow_symlinks=False)
+        except (OSError, AttributeError):
+            pass  # Laufwerk ohne Attribute: nur das Verzeichnis
+        verz.pop(p, None)
+        if neu:
+            verz[p] = neu
+        sag(ergebnis={"ziel": p, "tags": neu})
+    while len(verz) > 20000:
+        verz.pop(next(iter(verz)))
+    schreibe_privat(tag_datei(), (json.dumps(verz, indent=1, ensure_ascii=False) + "\n").encode("utf-8", "surrogateescape"))
+
+
+def tags_umziehen(paare):
+    """Nach Verschieben und Umbenennen: das Verzeichnis zeigt auf den neuen Ort (auch alles darunter)."""
+    verz = tag_verzeichnis()
+    if not verz or not paare:
+        return
+    neu, geaendert = {}, False
+    for k, v in verz.items():
+        for alt, ziel in paare:
+            if k == alt or k.startswith(alt + "/"):
+                k = ziel + k[len(alt):]
+                geaendert = True
+                break
+        neu[k] = v
+    if geaendert:
+        schreibe_privat(tag_datei(), (json.dumps(neu, indent=1, ensure_ascii=False) + "\n").encode("utf-8", "surrogateescape"))
+
+
+def sammlung(p, eintraege_von):
+    """Sonderorte ohne echten Ordner: markiert:<farbe>, zuletzt:. Nur lesen, Einträge mit vollem Pfad."""
+    sag(ordner=p, schreibbar=False)
+    netz = netzpunkte()
+    alle = []
+    for q in eintraege_von():
+        if not os.path.lexists(q) or im_netz(q, netz):
+            continue
+        name = os.path.basename(q) or q
+        try:
+            st = os.lstat(q)
+        except OSError:
+            continue
+        o = {"name": name, "pfad": q, "zeit": int(st.st_mtime), "groesse": 0, "art": "ordner"}
+        if stat.S_ISLNK(st.st_mode):
+            o["link"] = True
+            try:
+                st = os.stat(q)
+            except OSError:
+                o["art"] = "kaputt"
+        if o["art"] == "ordner" and not stat.S_ISDIR(st.st_mode):
+            o["groesse"] = st.st_size
+            o["art"] = art_von(name, st.st_mode) if stat.S_ISREG(st.st_mode) else "besonders"
+        alle.append(o)
+    return alle
+
+
+def zuletzt_benutzt(grenze=200):
+    """Pfade aus recently-used.xbel (das schreiben GTK- und Qt-Programme), neueste zuerst."""
+    import xml.etree.ElementTree as ET
+    d = os.environ.get("XDG_DATA_HOME") or os.path.join(heim(), ".local", "share")
+    try:
+        baum = ET.parse(os.path.join(d, "recently-used.xbel"))
+    except (OSError, ET.ParseError):
+        return []
+    l = []
+    for b in baum.getroot().iter("bookmark"):
+        href = b.get("href") or ""
+        if not href.startswith("file://"):
+            continue
+        l.append((b.get("visited") or b.get("modified") or "", aus_uri(href)))
+    l.sort(reverse=True)
+    gesehen, aus = set(), []
+    for _, q in l:
+        if q not in gesehen and os.path.isfile(q):
+            gesehen.add(q)
+            aus.append(q)
+        if len(aus) >= grenze:
+            break
+    return aus
+
+
 def schluessel(o):
     """Ordner zuerst, dann wie ein Mensch sortiert: Bild 2 vor Bild 10, ä bei a."""
     n = "".join(c for c in unicodedata.normalize("NFKD", o["name"]).casefold() if not unicodedata.combining(c))
@@ -1030,6 +1171,20 @@ def liste(a):
         schicke(alle)
         sag(fertig={"anzahl": len(alle)})
         return
+    if str(a.get("pfad", "")).startswith("markiert:") or a.get("pfad") == "zuletzt:":
+        ort = a["pfad"]
+        if ort == "zuletzt:":
+            alle = sammlung(ort, zuletzt_benutzt)
+        else:
+            farbe = ort[9:]
+            verz = tag_verzeichnis()
+            alle = sammlung(ort, lambda: [q for q, t in verz.items() if farbe in t and farbe in tags_von(q, verz)])
+            for o in alle:
+                o["tags"] = tags_von(o["pfad"], verz)
+            alle.sort(key=schluessel)
+        schicke(alle)
+        sag(fertig={"anzahl": len(alle)})
+        return
     p = pfad(a.get("pfad"))
     markiere = ""
     if not os.path.isdir(p):
@@ -1041,6 +1196,8 @@ def liste(a):
     versteckt = 0
     zuletzt = time.monotonic()
     anp = anpassungen()
+    verz = tag_verzeichnis()
+    im_netzordner = im_netz(p, netz)
     with os.scandir(p) as s:
         v = os.statvfs(p)
         sag(ordner=p, markiere=markiere, schreibbar=os.access(p, os.W_OK | os.X_OK), frei=v.f_bavail * v.f_frsize, netz=im_netz(p, netz), anpassung=anp.get(p, {}))
@@ -1052,6 +1209,10 @@ def liste(a):
             o = eintrag(e, netz)
             if o["art"] == "ordner" and e.path in anp:
                 o.update({k: v for k, v in anp[e.path].items() if k != "ansicht"})
+            if not o.get("netz"):
+                t = verz.get(e.path, []) if im_netzordner else tags_von(e.path, verz)
+                if t:
+                    o["tags"] = t
             alle.append(o)
             if time.monotonic() - zuletzt > 0.5:
                 zuletzt = time.monotonic()
@@ -1767,6 +1928,11 @@ def orte(_):
     except (OSError, ValueError, subprocess.TimeoutExpired):
         pass
     sag(abschnitt="persoenlich", orte=[{"symbol": "home", "de": "Persönlicher Ordner", "en": "Home", "pfad": heim()}, *standardordner()])
+    zahl = {}
+    for t in tag_verzeichnis().values():
+        for f in t:
+            zahl[f] = zahl.get(f, 0) + 1
+    sag(abschnitt="tags", orte=[{"farbe": f, "anzahl": zahl[f]} for f in TAGFARBEN if f in zahl])
 
 
 def lies_json_still(name):
@@ -2061,6 +2227,7 @@ BEFEHLE = {
     "aushaengen": (lambda a: udisks(a, "unmount"), ["geraet"], None),
     "standard": (standard, ["typ", "id"], 15),
     "anpassen": (anpassen, ["pfad"], None),
+    "markiere": (markiere, ["pfade…"], None),
     "vorschaubild": (vorschaubild, ["pfad"], 60),
     "archiv-hole": (archiv_hole, ["pfade…"], None),
     "aus-papierkorb": (aus_papierkorb, ["pfade…"], None),

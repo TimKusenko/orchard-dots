@@ -27,12 +27,44 @@ Rectangle {
         warten = warten.slice();
         _naechster();
     }
+    // Tempo über die letzten Sekunden geglättet, daraus die Restzeit – erst nach 2 s, damit nichts springt.
+    property real _t0: 0
+    property real _b0: 0
+    property real tempo: 0 // Bytes je Sekunde
+    function messe(b) {
+        const jetzt = Date.now();
+        if (_t0 === 0 || b < _b0) {
+            _t0 = jetzt;
+            _b0 = b;
+            tempo = 0;
+            _start = jetzt;
+            return;
+        }
+        const dt = (jetzt - _t0) / 1000;
+        if (dt >= 0.5) {
+            const neu = (b - _b0) / dt;
+            tempo = tempo === 0 ? neu : tempo * 0.7 + neu * 0.3;
+            _t0 = jetzt;
+            _b0 = b;
+        }
+    }
+    property real _start: 0
+    readonly property string restText: {
+        const s = stand;
+        if (!s || !(s.gesamt > 0) || tempo <= 0 || Date.now() - _start < 2000)
+            return "";
+        const rest = Math.max(0, (s.gesamt - s.bytes) / tempo);
+        const zeit = rest < 60 ? Sprache.t("noch %1 s", "%1 s left").arg(Math.max(1, Math.round(rest))) : rest < 3600 ? Sprache.t("noch etwa %1 Min.", "about %1 min left").arg(Math.round(rest / 60)) : Sprache.t("noch etwa %1 Std.", "about %1 h left").arg((rest / 3600).toLocaleString(Sprache.gebiet, "f", 1));
+        return Pfad.groesse(tempo, Sprache.gebiet) + "/s  ·  " + zeit;
+    }
     function _naechster() {
         if (jetzt !== null || warten.length === 0)
             return;
         jetzt = warten[0];
         warten = warten.slice(1);
         stand = null;
+        _t0 = 0;
+        tempo = 0;
         _konflikte = [];
         _probleme = [];
         _ergebnisse = [];
@@ -56,8 +88,10 @@ Rectangle {
     Ruf {
         id: ruf
         onZeile: o => {
-            if (o.fortschritt)
+            if (o.fortschritt) {
                 wurzel.stand = o.fortschritt;
+                wurzel.messe(o.fortschritt.bytes ?? 0);
+            }
             else if (o.konflikt)
                 wurzel._konflikte.push(o.konflikt);
             else if (o.problem)
@@ -123,7 +157,7 @@ Rectangle {
         visible: (wurzel.stand?.gesamt ?? 0) > 0
         leise: true
         groesse: Optik.klein - 1
-        text: Pfad.groesse(wurzel.stand?.bytes ?? 0, Sprache.gebiet) + " / " + Pfad.groesse(wurzel.stand?.gesamt ?? 0, Sprache.gebiet)
+        text: (wurzel.restText !== "" ? wurzel.restText + "  ·  " : "") + Pfad.groesse(wurzel.stand?.bytes ?? 0, Sprache.gebiet) + " / " + Pfad.groesse(wurzel.stand?.gesamt ?? 0, Sprache.gebiet)
     }
     Knopf {
         id: halt

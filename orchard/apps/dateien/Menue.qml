@@ -1,8 +1,10 @@
 import QtQuick
 import qs.dienste
 import qs.bausteine
+import "Farbe.js" as Farbe
 
 // Menü an der Maus. zeige(x, y, [{symbol, text, tun, gefahr, aus}, null, …]); null ist eine Trennlinie.
+// {farben: [{name, an}], waehle: name => …} ist eine Zeile mit Farbpunkten (Markierungen).
 FocusScope {
     id: wurzel
 
@@ -36,7 +38,7 @@ FocusScope {
         let i = stelle;
         do
             i = (i + um + punkte.length) % punkte.length;
-        while (punkte[i] === null);
+        while (punkte[i] === null || punkte[i].farben);
         stelle = i;
     }
     Keys.onPressed: e => {
@@ -47,7 +49,7 @@ FocusScope {
             weiter(1);
         else if (e.key === Qt.Key_Up)
             weiter(stelle < 0 ? 0 : -1);
-        else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && punkte[stelle])
+        else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && punkte[stelle] && punkte[stelle].tun)
             los(punkte[stelle]);
     }
 
@@ -84,8 +86,9 @@ FocusScope {
                         required property var modelData
                         required property int index
                         readonly property bool strich: modelData === null
+                        readonly property bool farbzeile: !strich && modelData.farben !== undefined
                         width: spalte.width
-                        height: strich ? 9 : 32
+                        height: strich ? 9 : farbzeile ? 34 : 32
                         Accessible.role: strich ? Accessible.Separator : Accessible.MenuItem
                         Accessible.name: modelData?.text ?? ""
                         Rectangle {
@@ -95,8 +98,48 @@ FocusScope {
                             height: 1
                             color: Optik.linie
                         }
+                        Row {
+                            visible: zeile.farbzeile
+                            x: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+                            Repeater {
+                                model: zeile.farbzeile ? zeile.modelData.farben : []
+                                Rectangle {
+                                    id: punkt
+                                    required property var modelData
+                                    width: 22
+                                    height: 22
+                                    radius: 11
+                                    color: Farbe.farbe(modelData.name, Optik.akzent, Optik.dunkel)
+                                    border.width: punktMaus.containsMouse ? 2 : 0
+                                    border.color: Optik.text
+                                    Accessible.role: Accessible.CheckBox
+                                    Accessible.checked: modelData.an
+                                    Accessible.name: Sprache.t(Farbe.de(modelData.name), Farbe.en(modelData.name))
+                                    Symbol {
+                                        anchors.centerIn: parent
+                                        visible: punkt.modelData.an
+                                        name: "check"
+                                        groesse: 15
+                                        color: "#ffffff"
+                                    }
+                                    MouseArea {
+                                        id: punktMaus
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            const z = zeile.modelData, f = punkt.modelData;
+                                            wurzel.zu();
+                                            z.waehle(f.name, !f.an);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Rectangle {
-                            visible: !zeile.strich && wurzel.stelle === zeile.index
+                            visible: !zeile.strich && !zeile.farbzeile && wurzel.stelle === zeile.index
                             anchors.fill: parent
                             radius: 8
                             color: Optik.beruehrt
@@ -105,6 +148,7 @@ FocusScope {
                             id: bild
                             x: 9
                             anchors.verticalCenter: parent.verticalCenter
+                            visible: !zeile.farbzeile
                             name: zeile.modelData?.symbol ?? ""
                             groesse: 17
                             color: zeile.modelData?.gefahr ? Optik.warnung : Optik.text
@@ -133,7 +177,7 @@ FocusScope {
                         MouseArea {
                             anchors.fill: parent
                             hoverEnabled: true
-                            enabled: !zeile.strich
+                            enabled: !zeile.strich && !zeile.farbzeile
                             onEntered: wurzel.stelle = zeile.index
                             onClicked: wurzel.los(zeile.modelData)
                         }
