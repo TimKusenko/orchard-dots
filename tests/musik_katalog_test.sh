@@ -19,7 +19,7 @@ grep -q '^yt-dlp' "$ROOT/packages/pacman.txt"
 assert_eq "yt-dlp in pacman.txt" "0" "$?"
 grep -q '^yt-dlp-ejs' "$ROOT/packages/pacman.txt" && grep -q '^deno' "$ROOT/packages/pacman.txt"
 assert_eq "yt-dlp-ejs und deno in pacman.txt" "0" "$?"
-# Keine fremden Marken in Bezeichnern unter orchard/apps/musik
-! grep -rniE 'apple|siri|spotify' "$ROOT/orchard/apps/musik" "$ROOT/orchard/module/musik" >/dev/null
+# Keine fremden Marken in Bezeichnern unter orchard/apps/musik (Spotify ist seit Welle 6 eine gewählte Quelle wie YouTube)
+! grep -rniE 'apple|siri' "$ROOT/orchard/apps/musik" "$ROOT/orchard/module/musik" >/dev/null
 assert_eq "keine fremden Namen" "0" "$?"
 finish
