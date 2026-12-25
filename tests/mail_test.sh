@@ -8,6 +8,14 @@ aus="$(python3 -W ignore "$ROOT/tests/mail_test.py" 2>&1)"
 code=$?
 assert_eq "mail_test.py" "0" "$code"
 if [ "$code" = 0 ]; then printf '%s\n' "$aus" | grep '^Ran '; else printf '%s\n' "$aus" | tail -60; fi
+if command -v node >/dev/null 2>&1; then
+  TMP="$(mktemp -d)"
+  { sed '/^\.pragma/d' "$ROOT/orchard/apps/mail/Zeit.js"; cat "$ROOT/tests/mail_zeit_test.js"; } >"$TMP/z.js"
+  assert_eq "Zeit.js: kurze Zeiten, Initialen, Größen" "gut" "$(node "$TMP/z.js" 2>&1)"
+  rm -rf "$TMP"
+else
+  echo "Hinweis: node fehlt – Zeit.js übersprungen"
+fi
 for f in orchard/mail.qml orchard/apps/mail/Mail.qml menue/orchard-mail.desktop menue/symbole/orchard-mail.svg systemd/orchard-mail.timer systemd/orchard-mail.service; do
   assert_file "$ROOT/$f"
 done

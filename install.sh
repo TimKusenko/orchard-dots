@@ -371,6 +371,10 @@ cp "$REPO"/menue/*.desktop "$HOME/.local/share/applications/"
 if command -v xdg-mime >/dev/null 2>&1 && [ -z "$(xdg-mime query default image/jpeg 2>/dev/null)" ]; then
   xdg-mime default orchard-fotos.desktop image/jpeg image/png image/webp image/gif image/bmp image/tiff image/heif image/avif || true
 fi
+# Mail öffnet mailto:-Verweise, solange der Nutzer kein anderes Mailprogramm gewählt hat.
+if command -v xdg-mime >/dev/null 2>&1 && [ -z "$(xdg-mime query default x-scheme-handler/mailto 2>/dev/null)" ]; then
+  xdg-mime default orchard-mail.desktop x-scheme-handler/mailto || true
+fi
 # Ersatz für fremde Einträge (Terminal-Symbol, doppelte Dateimanager): nie über einen eigenen des Nutzers.
 for f in "$REPO"/menue/ersatz/*.desktop; do
   z="$HOME/.local/share/applications/${f##*/}"

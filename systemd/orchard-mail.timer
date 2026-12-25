@@ -1,0 +1,13 @@
+# Holt neue Mails, solange die Mail-App zu ist (sonst hält sie selbst per IDLE Verbindung).
+# An und aus schaltet die App selbst (orchard-mail zeitgeber): an, sobald es ein Konto gibt und der Abruf an ist.
+# Der Abstand steht in den Einstellungen (Programme → Mail); der Dienst prüft ihn und endet sofort, wenn nichts fällig ist.
+[Unit]
+Description=Orchard: neue Mails regelmäßig abrufen
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
