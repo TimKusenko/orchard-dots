@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Kalender
+Name[en]=Calendar
+Comment=Termine und Erinnerungen
+Comment[en]=Events and reminders
+Exec=orchard-app kalender %f
+Icon=orchard-kalender
+Categories=Office;Calendar;
+Keywords=Termin;Erinnerung;Aufgabe;Ereignis;CalDAV;event;reminder;todo;
+MimeType=text/calendar;
+StartupWMClass=orchard-kalender

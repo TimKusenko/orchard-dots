@@ -22,6 +22,7 @@ import qs.module.terminal
 import qs.module.raender
 import qs.module.assistent
 import qs.module.musik
+import qs.module.uhr
 
 // Jede Fläche hängt an ihrem Schalter: aus heißt, sie wird gar nicht geladen.
 ShellRoot {
@@ -31,6 +32,7 @@ ShellRoot {
     readonly property var akku: Akku // warnt auch ohne Leiste
     readonly property bool klangregler: Klangregler.an // lädt den Dienst; ist er an, startet er den Filter
     readonly property var aktualisierung: Aktualisierung // sucht auch ohne Leiste
+    readonly property var wecker: Wecker // Wecker, Timer und Kalender-Erinnerungen klingeln auch ohne offene Uhr
     readonly property var ki: Ki // schaltet den Wächter, nimmt Timer des Assistenten an; der Helfer startet erst beim Öffnen
 
     Variants {
@@ -155,6 +157,11 @@ ShellRoot {
         Anzeige {}
     }
     Einblendungen {}
+    // Klingelt ein Wecker oder Timer: großer Hinweis über allem (in der Sperre zeigt ihn die Sperre selbst).
+    LazyLoader {
+        active: Wecker.klingelt.length > 0 && !Flaechen.gesperrt
+        KlingelFenster {}
+    }
     Sperre {}
     Polkit {}
     Terminal {}

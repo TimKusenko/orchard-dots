@@ -269,6 +269,23 @@ def z_terminal(b):
     return [("", schirm), (zeichen + zeiger, "")]
 
 
+def z_kalender(b):
+    blatt = kasten(26, 28, 76, 74, 14, b.weiss("#f1f1f4"))
+    band = pfad("M26 42a14 14 0 0 1 14-14h48a14 14 0 0 1 14 14v6H26z", b.lin((0, "#ff6b62"), (1, "#e5372c")))
+    ringe = "".join(kasten(x, 22, 6, 14, 3, b.lin((0, "#ffffff"), (1, "#c9ccd4"))) for x in (44, 78))
+    punkte = "".join(punkt(38 + 10.4 * (i % 6), 59 + 11 * (i // 6), 2.6, "#9aa0ac", .7) for i in range(18) if i != 9)
+    heute = punkt(38 + 10.4 * 3, 59 + 11, 6.2, "#e5372c") + punkt(38 + 10.4 * 3, 59 + 11, 2.4, W)
+    return [(blatt, band + punkte + heute), ("", ringe)]
+
+
+def z_uhr(b):
+    rand = punkt(64, 64, 40, b.weiss("#d9dce3"))
+    blatt = punkt(64, 64, 34, b.lin((0, "#2a2e37"), (1, "#14161b")))
+    striche = "".join(strich(f"M{z(64 + 28 * math.sin(math.radians(a)))} {z(64 - 28 * math.cos(math.radians(a)))}L{z(64 + (24 if a % 90 == 0 else 26) * math.sin(math.radians(a)))} {z(64 - (24 if a % 90 == 0 else 26) * math.cos(math.radians(a)))}", W, 2.6 if a % 90 == 0 else 1.6, .9 if a % 90 == 0 else .5) for a in range(0, 360, 30))
+    zeiger = strich("M64 64L64 44", W, 4.4) + strich("M64 64L80 72", W, 4.4) + strich("M64 70L64 34", "#ff9f0a", 2) + punkt(64, 64, 4.2, "#ff9f0a") + punkt(64, 64, 1.6, "#14161b")
+    return [(rand, ""), ("", blatt + striche + zeiger)]
+
+
 # name: (Verlauf oben, Verlauf unten, Schattenfarbe, Zeichen)
 SYMBOLE = {
     "orchard": ("#3b3f48", "#141519", "#000000", z_orchard),
@@ -285,6 +302,8 @@ SYMBOLE = {
     "orchard-rechner": ("#5c6370", "#1b1e25", "#000000", z_rechner),
     "orchard-monitor": ("#323d4c", "#0f1318", "#000000", z_monitor),
     "orchard-laden": ("#66b0ff", "#4a39e0", "#1f1680", z_laden),
+    "orchard-kalender": ("#ffffff", "#e9eaee", "#7a7f8c", z_kalender),
+    "orchard-uhr": ("#3a3f4a", "#101216", "#000000", z_uhr),
 }
 
 

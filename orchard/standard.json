@@ -12,6 +12,8 @@
   "musik": { "ansicht": "equalizer", "liedtextNetz": false, "liedtextVersatz": 0, "ordner": "", "qualitaet": "original", "qualitaetGetaktet": "128", "ladenQualitaet": "original", "normalisieren": "album", "ueberblenden": 0, "lueckenlos": true, "platz": 20, "favoritenOffline": false, "nurOffline": false, "scrobbeln": true, "weiterhoeren": true, "jamendoKennung": "", "netzSuche": true },
   "klangregler": { "an": false, "baender": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "balance": 0, "mono": false, "eigene": [] },
   "rechner": { "modus": "standard", "grad": true, "einheitArt": 0 },
+  "kalender": { "ansicht": "woche", "standard": "", "dauer": 60, "erinnerung": 15, "erinnerungGanztag": -540, "mitteilungen": true, "abgleichMinuten": 15, "stundenHoehe": 48 },
+  "uhr": { "ton": "sanft", "tonDatei": "", "lautstaerke": 70, "schlummerMinuten": 9, "klingelMinuten": 10, "zonen": ["America/New_York", "Asia/Tokyo"], "seite": "weltzeit", "sekunden": true },
   "notizen": { "ordner": "~/Documents/Notizen", "angeheftet": [], "gliederung": false, "breite": "mittel", "anhang": "", "exportOrdner": "" },
   "fotos": { "ordner": "~/Pictures" },
   "anzeige": { "an": true, "dauer": 1600, "art": "pille", "lage": "rechts", "prozent": true },

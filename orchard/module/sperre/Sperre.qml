@@ -129,6 +129,12 @@ Scope {
                     }
                 }
             }
+            // Klingelt ein Wecker oder Timer, liegt sein Hinweis über der Sperre (Stopp geht ohne Entsperren).
+            Loader {
+                anchors.fill: parent
+                active: Wecker.klingelt.length > 0
+                source: "../uhr/Klingeln.qml"
+            }
         }
     }
 

@@ -1,0 +1,1951 @@
+#!/usr/bin/env python3
+"""orchard-kalender <befehl> [-]
+
+Hilft Kalender, Uhr und Übersicht: Auftrag als JSON auf stdin (oder nichts), Antwort als eine JSON-Zeile.
+Termine und Erinnerungen liegen als .ics-Dateien (eine je Termin/Aufgabe, wie vdir) unter
+~/.local/share/orchard/kalender/<kalender>/ – lesbar für andere Programme, Abgleich über CalDAV.
+Passwörter nie hier: orchard-geheim (Name kalender-<konto>).
+
+  kalender                         alle Kalender und Listen
+  kalender_neu {name, farbe, art?: termine|aufgaben}
+  kalender_aendere {id, name?, farbe?, sichtbar?}
+  kalender_loesche {id}
+  termine {von, bis}               Termine im Bereich (Wiederholungen aufgelöst), Zeiten in Ortszeit
+  speichere {…termin, umfang?}     neu oder ändern; umfang: alle|dieses|folgende bei Wiederholungen
+  loesche {kalender, uid, instanz?, umfang?}
+  aufgaben {liste?, erledigte?}    Erinnerungen (VTODO)
+  aufgabe {…}                      Erinnerung anlegen oder ändern
+  erledigt {liste, uid, an}        abhaken
+  aufgabe_loesche {liste, uid}
+  suche {text}                     in Titel, Ort und Notiz
+  ueberblick {tage?}               nächste Termine und Tage mit Terminen (Übersicht, Widget)
+  import {datei, kalender?}        .ics einlesen ("" = neuer Kalender aus dem Namen der Datei)
+  export {kalender, datei}         Kalender als .ics schreiben, nie überschreiben
+  konten | konto_neu {art: caldav|abo, name, url, benutzer?, passwort?} | konto_loesche {id}
+  abgleich {konto?, leise?}        mit den Servern abgleichen
+  plane                            Erinnerungen der nächsten Tage für die Oberfläche ablegen
+  zonen {suche?} | versatz {zonen} Zeitzonen für die Weltzeit
+"""
+import base64
+import calendar as kal
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo, available_timezones
+
+DE = os.environ.get("ORCHARD_LANG", "de") == "de"
+DATEN = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "orchard", "kalender")
+ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "orchard")
+PLAN = os.path.join(ZUSTAND, "erinnerungen.json")
+PRODID = "-//Orchard//Kalender 1.0//DE"
+FARBEN = ["#3b82f6", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#8b5e3c"]
+GRENZE = 5000  # so viele Termine höchstens in einer Antwort
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def sag(**o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+# ───────────────────────── Zeit ─────────────────────────
+WINDOWS = {"W. Europe Standard Time": "Europe/Berlin", "Central Europe Standard Time": "Europe/Budapest",
+           "Romance Standard Time": "Europe/Paris", "GMT Standard Time": "Europe/London", "UTC": "UTC",
+           "Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
+           "Mountain Standard Time": "America/Denver", "Pacific Standard Time": "America/Los_Angeles",
+           "Tokyo Standard Time": "Asia/Tokyo", "China Standard Time": "Asia/Shanghai", "India Standard Time": "Asia/Kolkata",
+           "Russian Standard Time": "Europe/Moscow", "E. Europe Standard Time": "Europe/Bucharest", "Turkey Standard Time": "Europe/Istanbul",
+           "AUS Eastern Standard Time": "Australia/Sydney", "Central European Standard Time": "Europe/Warsaw"}
+
+
+def _zone_name():
+    for n in (os.environ.get("ORCHARD_ZEITZONE", ""), os.environ.get("TZ", "").lstrip(":")):
+        if n:
+            try:
+                ZoneInfo(n)
+                return n
+            except Exception:
+                pass
+    try:
+        p = os.path.realpath("/etc/localtime")
+        i = p.find("zoneinfo/")
+        if i >= 0:
+            ZoneInfo(p[i + 9:])
+            return p[i + 9:]
+    except Exception:
+        pass
+    return "UTC"
+
+
+ORT_NAME = _zone_name()
+ORT = ZoneInfo(ORT_NAME)
+
+
+def zone(tzid):
+    t = (tzid or "").strip().strip('"')
+    for k in (t, WINDOWS.get(t, ""), "/".join(t.split("/")[-2:]), t.split("/")[-1]):
+        if k:
+            try:
+                return ZoneInfo(k)
+            except Exception:
+                pass
+    return ORT
+
+
+def jetzt():
+    """Für Tests einstellbar (ORCHARD_JETZT=2026-12-24T10:00)."""
+    j = os.environ.get("ORCHARD_JETZT")
+    return dt.datetime.fromisoformat(j).replace(tzinfo=ORT) if j else dt.datetime.now(ORT)
+
+
+def lies_zeit(wert, params):
+    """→ date | datetime mit Zone | datetime ohne Zone (schwebend)."""
+    w = wert.strip()
+    if params.get("VALUE") == "DATE" or re.fullmatch(r"\d{8}", w):
+        return dt.date(int(w[:4]), int(w[4:6]), int(w[6:8]))
+    m = re.fullmatch(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z?)", w)
+    if not m:
+        raise ValueError("Zeit: " + w)
+    d = dt.datetime(int(m[1]), int(m[2]), int(m[3]), int(m[4]), int(m[5]), int(m[6] or 0))
+    if m[7]:
+        return d.replace(tzinfo=dt.timezone.utc)
+    if "TZID" in params:
+        return d.replace(tzinfo=zone(params["TZID"]))
+    return d
+
+
+def schreib_zeit(w):
+    """→ (params, wert)"""
+    if not isinstance(w, dt.datetime):
+        return {"VALUE": "DATE"}, w.strftime("%Y%m%d")
+    if w.tzinfo is None:
+        return {}, w.strftime("%Y%m%dT%H%M%S")
+    if w.utcoffset() == dt.timedelta(0) and not isinstance(w.tzinfo, ZoneInfo):
+        return {}, w.strftime("%Y%m%dT%H%M%SZ")
+    return {"TZID": w.tzinfo.key}, w.strftime("%Y%m%dT%H%M%S")
+
+
+def aus_iso(s):
+    """„2026-12-24“ → date, „2026-12-24T10:00“ → datetime in Ortszeit."""
+    s = (s or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return dt.date.fromisoformat(s)
+    try:
+        d = dt.datetime.fromisoformat(s)
+    except ValueError:
+        raise Fehler("Ungültige Zeit: " + s, "Invalid time: " + s) from None
+    return d.astimezone(ORT) if d.tzinfo else d.replace(tzinfo=ORT)
+
+
+def iso(w):
+    if not isinstance(w, dt.datetime):
+        return w.isoformat()
+    if w.tzinfo is not None:
+        w = w.astimezone(ORT)
+    return w.strftime("%Y-%m-%dT%H:%M")
+
+
+def ort(w):
+    """Beliebige Zeit → datetime in Ortszeit (Tage um Mitternacht)."""
+    if not isinstance(w, dt.datetime):
+        return dt.datetime(w.year, w.month, w.day, tzinfo=ORT)
+    return w.replace(tzinfo=ORT) if w.tzinfo is None else w.astimezone(ORT)
+
+
+def dauer_lesen(s):
+    """-PT15M, P1D, -P1DT2H … → timedelta"""
+    m = re.fullmatch(r"([+-]?)P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", s.strip())
+    if not m:
+        raise ValueError("Dauer: " + s)
+    d = dt.timedelta(weeks=int(m[2] or 0), days=int(m[3] or 0), hours=int(m[4] or 0), minutes=int(m[5] or 0), seconds=int(m[6] or 0))
+    return -d if m[1] == "-" else d
+
+
+def dauer_schreiben(minuten_vorher):
+    m = -int(minuten_vorher)
+    vz, m = ("-" if m < 0 else ""), abs(m)
+    if m == 0:
+        return "PT0S"
+    t, h = divmod(m, 1440)
+    h, mi = divmod(h, 60)
+    s = vz + "P" + (f"{t}D" if t else "")
+    if h or mi:
+        s += "T" + (f"{h}H" if h else "") + (f"{mi}M" if mi else "")
+    return s
+
+
+# ───────────────────────── iCalendar ─────────────────────────
+class Teil:
+    """Ein Baustein (VCALENDAR, VEVENT, VTODO, VALARM …) mit Eigenschaften in Reihenfolge."""
+
+    def __init__(self, name, props=None, teile=None):
+        self.name, self.props, self.teile = name, props or [], teile or []
+
+    def alle(self, n):
+        return [p for p in self.props if p[0] == n]
+
+    def hol(self, n, ersatz=None):
+        for p in self.props:
+            if p[0] == n:
+                return p
+        return ersatz
+
+    def wert(self, n, ersatz=""):
+        p = self.hol(n)
+        return p[2] if p else ersatz
+
+    def text(self, n):
+        return entschluessle(self.wert(n))
+
+    def weg(self, *namen):
+        self.props = [p for p in self.props if p[0] not in namen]
+
+    def setze(self, n, wert, params=None):
+        neu = (n, params or {}, wert)
+        for i, p in enumerate(self.props):
+            if p[0] == n:
+                self.props[i] = neu
+                self.props = [q for j, q in enumerate(self.props) if q[0] != n or j == i]
+                return
+        self.props.append(neu)
+
+    def setze_text(self, n, t):
+        if t:
+            self.setze(n, verschluessle(t))
+        else:
+            self.weg(n)
+
+    def setze_zeit(self, n, w):
+        p, v = schreib_zeit(w)
+        self.setze(n, v, p)
+
+    def zeit(self, n):
+        p = self.hol(n)
+        if not p:
+            return None
+        try:
+            return lies_zeit(p[2], p[1])
+        except ValueError:
+            return None
+
+    def kopie(self):
+        return Teil(self.name, [(a, dict(b), c) for a, b, c in self.props], [t.kopie() for t in self.teile])
+
+
+def entschluessle(t):
+    return re.sub(r"\\([\\;,nN])", lambda m: "\n" if m[1] in "nN" else m[1], t)
+
+
+def verschluessle(t):
+    return t.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\r\n", "\n").replace("\n", "\\n")
+
+
+def _zeile(z):
+    """NAME;P=1;Q="a:b":WERT → (NAME, {P: …}, WERT)"""
+    i, n, inq = 0, len(z), False
+    while i < n:
+        c = z[i]
+        if c == '"':
+            inq = not inq
+        elif c == ":" and not inq:
+            break
+        i += 1
+    kopf, wert = z[:i], z[i + 1:]
+    teile, aktuell, inq = [], "", False
+    for c in kopf:
+        if c == '"':
+            inq = not inq
+        if c == ";" and not inq:
+            teile.append(aktuell)
+            aktuell = ""
+        else:
+            aktuell += c
+    teile.append(aktuell)
+    params = {}
+    for p in teile[1:]:
+        if "=" in p:
+            k, v = p.split("=", 1)
+            params[k.upper()] = v.strip('"') if v.count('"') == 2 and v.startswith('"') else v
+    return teile[0].upper(), params, wert
+
+
+def lies_ics(text):
+    """Text → Liste der obersten Bausteine (meist ein VCALENDAR)."""
+    zeilen = []
+    for z in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if z[:1] in (" ", "\t") and zeilen:
+            zeilen[-1] += z[1:]
+        elif z.strip():
+            zeilen.append(z)
+    oben, stapel = [], []
+    for z in zeilen:
+        name, params, wert = _zeile(z)
+        if name == "BEGIN":
+            t = Teil(wert.strip().upper())
+            (stapel[-1].teile if stapel else oben).append(t)
+            stapel.append(t)
+        elif name == "END":
+            if stapel:
+                stapel.pop()
+        elif stapel:
+            stapel[-1].props.append((name, params, wert))
+    return oben
+
+
+def _falte(z):
+    b = z.encode("utf-8")
+    if len(b) <= 75:
+        return z
+    teile, rest, erste = [], z, True
+    while rest:
+        grenze = 75 if erste else 74
+        stueck = ""
+        for c in rest:
+            if len((stueck + c).encode("utf-8")) > grenze:
+                break
+            stueck += c
+        teile.append(stueck)
+        rest = rest[len(stueck):]
+        erste = False
+    return "\r\n ".join(teile)
+
+
+def _param(v):
+    return '"' + v + '"' if re.search(r'[:;,]', v) else v
+
+
+def schreib_ics(t):
+    z = ["BEGIN:" + t.name]
+    for n, p, w in t.props:
+        z.append(_falte(n + "".join(";" + k + "=" + _param(v) for k, v in p.items()) + ":" + w))
+    for u in t.teile:
+        z.append(schreib_ics(u).rstrip("\r\n"))
+    z.append("END:" + t.name)
+    return "\r\n".join(z) + "\r\n"
+
+
+def zonen_baustein(z):
+    """VTIMEZONE aus der Zonendatenbank: Wechsel des laufenden Jahres als jährliche Regel."""
+    jahr = jetzt().year
+    t = Teil("VTIMEZONE", [("TZID", {}, z.key)])
+    wechsel, vorher = [], None
+    s = dt.datetime(jahr, 1, 1, tzinfo=dt.timezone.utc)
+    while s.year == jahr:
+        o = s.astimezone(z).utcoffset()
+        if vorher is not None and o != vorher:
+            a = s - dt.timedelta(hours=1)
+            while a.astimezone(z).utcoffset() == vorher:
+                a += dt.timedelta(minutes=15)
+            wechsel.append((a, vorher, o))
+        vorher = o
+        s += dt.timedelta(hours=6)
+
+    def off(d):
+        m = int(d.total_seconds() // 60)
+        return ("+" if m >= 0 else "-") + f"{abs(m) // 60:02d}{abs(m) % 60:02d}"
+
+    if not wechsel:
+        o = dt.datetime(jahr, 1, 1, tzinfo=z).utcoffset()
+        t.teile.append(Teil("STANDARD", [("DTSTART", {}, "19700101T000000"), ("TZOFFSETFROM", {}, off(o)), ("TZOFFSETTO", {}, off(o))]))
+        return t
+    for a, von, nach in wechsel[:2]:
+        lokal = (a + von).replace(tzinfo=None)
+        n = (lokal.day - 1) // 7 + 1
+        if lokal.day + 7 > kal.monthrange(lokal.year, lokal.month)[1]:
+            n = -1
+        art = "DAYLIGHT" if nach > von else "STANDARD"
+        t.teile.append(Teil(art, [("DTSTART", {}, "1970" + lokal.strftime("%m%dT%H%M%S")), ("TZOFFSETFROM", {}, off(von)), ("TZOFFSETTO", {}, off(nach)),
+                                  ("RRULE", {}, f"FREQ=YEARLY;BYMONTH={lokal.month};BYDAY={n}{WT[lokal.weekday()]}")]))
+    return t
+
+
+# ───────────────────────── Wiederholungen (RRULE) ─────────────────────────
+WT = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+
+def lies_regel(text):
+    r = {}
+    for teil in (text or "").split(";"):
+        if "=" in teil:
+            k, v = teil.split("=", 1)
+            r[k.strip().upper()] = v.strip()
+    return r
+
+
+def schreib_regel(r):
+    reihe = ["FREQ", "INTERVAL", "COUNT", "UNTIL", "BYMONTH", "BYMONTHDAY", "BYDAY", "BYSETPOS", "WKST"]
+    return ";".join(f"{k}={r[k]}" for k in sorted(r, key=lambda k: reihe.index(k) if k in reihe else 99) if r[k] != "")
+
+
+def _tage(byday):
+    aus = []
+    for t in (byday or "").split(","):
+        m = re.fullmatch(r"([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)", t.strip().upper())
+        if m:
+            aus.append((int(m[1]) if m[1] else 0, WT.index(m[2])))
+    return aus
+
+
+def _zahlen(s):
+    return [int(x) for x in (s or "").split(",") if re.fullmatch(r"[+-]?\d+", x.strip())]
+
+
+def wiederholungen(regel, start, bis, bis_regel=None):
+    """Anfänge (naiv, Wanduhr der Zone des Termins) in Reihenfolge. start: datetime, bis: datetime (Ende des Bereichs).
+    bis_regel: UNTIL schon in Wanduhr umgerechnet. Der erste Termin zählt immer mit."""
+    freq = regel.get("FREQ", "").upper()
+    iv = max(1, int(regel.get("INTERVAL") or 1)) if str(regel.get("INTERVAL", "1")).isdigit() else 1
+    anzahl = int(regel["COUNT"]) if str(regel.get("COUNT", "")).isdigit() else None
+    byday, bymd, bym, bysp = _tage(regel.get("BYDAY")), _zahlen(regel.get("BYMONTHDAY")), _zahlen(regel.get("BYMONTH")), _zahlen(regel.get("BYSETPOS"))
+    wkst = WT.index(regel["WKST"].upper()) if regel.get("WKST", "").upper() in WT else 0
+    bis = min(bis, start + dt.timedelta(days=366 * 200))
+    zeit = start.time()
+    gezaehlt = [0]
+
+    def zulassen(d):
+        c = dt.datetime.combine(d, zeit)
+        if c < start:
+            return None
+        if bis_regel is not None and c > bis_regel:
+            return False
+        return c
+
+    def setpos(liste):
+        if not bysp:
+            return liste
+        aus = set()
+        for p in bysp:
+            i = p - 1 if p > 0 else len(liste) + p
+            if 0 <= i < len(liste):
+                aus.add(liste[i])
+        return sorted(aus)
+
+    def im_monat(y, m):
+        anz = kal.monthrange(y, m)[1]
+        kand = None
+        if bymd:
+            kand = {d if d > 0 else anz + 1 + d for d in bymd if 1 <= (d if d > 0 else anz + 1 + d) <= anz}
+        if byday:
+            s = set()
+            for n, wd in byday:
+                tage = [d for d in range(1, anz + 1) if dt.date(y, m, d).weekday() == wd]
+                if n:
+                    i = n - 1 if n > 0 else len(tage) + n
+                    if 0 <= i < len(tage):
+                        s.add(tage[i])
+                else:
+                    s.update(tage)
+            kand = s if kand is None else kand & s
+        if kand is None:
+            kand = {start.day} if start.day <= anz else set()
+        return [dt.date(y, m, d) for d in sorted(kand)]
+
+    def perioden():
+        if freq == "YEARLY":
+            y = start.year
+            while y <= bis.year and y <= 9999:
+                if bym or not byday or bymd:
+                    tage = [d for m in (bym or [start.month]) if 1 <= m <= 12 for d in im_monat(y, m)]
+                else:  # BYDAY über das ganze Jahr
+                    tage = []
+                    alle = [dt.date(y, 1, 1) + dt.timedelta(days=i) for i in range(366 if kal.isleap(y) else 365)]
+                    for n, wd in byday:
+                        passend = [d for d in alle if d.weekday() == wd]
+                        if n:
+                            i = n - 1 if n > 0 else len(passend) + n
+                            if 0 <= i < len(passend):
+                                tage.append(passend[i])
+                        else:
+                            tage += passend
+                    tage = sorted(set(tage))
+                yield setpos(tage)
+                y += iv
+        elif freq == "MONTHLY":
+            y, m = start.year, start.month
+            while (y, m) <= (bis.year, bis.month):
+                yield setpos(im_monat(y, m) if not bym or m in bym else [])
+                m += iv
+                y, m = y + (m - 1) // 12, (m - 1) % 12 + 1
+        elif freq == "WEEKLY":
+            w = start.date() - dt.timedelta(days=(start.weekday() - wkst) % 7)
+            tage = sorted({wd for _, wd in byday}) if byday else [start.weekday()]
+            while w <= bis.date():
+                woche = sorted(w + dt.timedelta(days=(wd - wkst) % 7) for wd in tage)
+                yield setpos([d for d in woche if not bym or d.month in bym])
+                w += dt.timedelta(days=7 * iv)
+        elif freq == "DAILY":
+            d = start.date()
+            wds = {wd for _, wd in byday}
+            while d <= bis.date():
+                if (not wds or d.weekday() in wds) and (not bym or d.month in bym) and (not bymd or d.day in bymd or d.day - kal.monthrange(d.year, d.month)[1] - 1 in bymd):
+                    yield [d]
+                else:
+                    yield []
+                d += dt.timedelta(days=iv)
+
+    yield start
+    gezaehlt[0] = 1
+    if freq not in ("YEARLY", "MONTHLY", "WEEKLY", "DAILY"):
+        return
+    for tage in perioden():
+        for d in tage:
+            c = zulassen(d)
+            if c is None or c == start:
+                continue
+            if c is False or c > bis:
+                return
+            if anzahl is not None and gezaehlt[0] >= anzahl:
+                return
+            gezaehlt[0] += 1
+            yield c
+
+
+# ───────────────────────── Ablage ─────────────────────────
+def pfad(*teile):
+    return os.path.join(DATEN, *teile)
+
+
+def lies_json(p, ersatz):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return ersatz
+
+
+def schreib_atomar(p, text, modus=0o644):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    neu = p + ".neu"
+    with open(neu, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    os.chmod(neu, modus)
+    os.replace(neu, p)
+
+
+def schreib_json(p, o):
+    schreib_atomar(p, json.dumps(o, ensure_ascii=False, indent=1) + "\n")
+
+
+class Sperre:
+    def __enter__(self):
+        os.makedirs(DATEN, exist_ok=True)
+        self.f = open(pfad(".sperre"), "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def kalender_liste():
+    os.makedirs(DATEN, exist_ok=True)
+    aus = []
+    for n in sorted(os.listdir(DATEN)):
+        info = lies_json(pfad(n, "info.json"), None)
+        if isinstance(info, dict) and os.path.isdir(pfad(n)):
+            info["id"] = n
+            aus.append(info)
+    if not aus and not os.path.exists(pfad(".angelegt")):
+        # Ab Werk: ein Kalender und eine Liste für Erinnerungen, ohne Konto.
+        schreib_json(pfad("privat", "info.json"), {"name": "Privat" if DE else "Personal", "farbe": FARBEN[0], "art": "lokal", "termine": True, "aufgaben": False, "sichtbar": True})
+        schreib_json(pfad("erinnerungen", "info.json"), {"name": "Erinnerungen" if DE else "Reminders", "farbe": FARBEN[3], "art": "lokal", "termine": False, "aufgaben": True, "sichtbar": True})
+        schreib_atomar(pfad(".angelegt"), "1\n")
+        return kalender_liste()
+    aus.sort(key=lambda k: (k.get("konto", ""), k.get("reihe", 0), k.get("name", "").lower()))
+    return aus
+
+
+def kalender_info(kid):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", kid or "") or kid.startswith("."):
+        raise Fehler("Diesen Kalender gibt es nicht.", "This calendar does not exist.")
+    if not os.path.exists(pfad(".angelegt")):
+        kalender_liste()
+    info = lies_json(pfad(kid, "info.json"), None)
+    if not isinstance(info, dict):
+        raise Fehler("Diesen Kalender gibt es nicht.", "This calendar does not exist.")
+    info["id"] = kid
+    return info
+
+
+def nur_lesen(info):
+    return info.get("art") == "abo" or info.get("nurLesen", False)
+
+
+def dateiname(uid):
+    s = re.sub(r"[^A-Za-z0-9@._-]", "_", uid)[:120] or "termin"
+    return s + ".ics"
+
+
+def lies_datei(kid, name):
+    try:
+        with open(pfad(kid, name), encoding="utf-8", errors="replace") as f:
+            oben = lies_ics(f.read())
+    except OSError:
+        return None
+    return next((t for t in oben if t.name == "VCALENDAR"), None)
+
+
+_CACHE = {}
+
+
+def dateien(kid):
+    """Alle .ics eines Kalenders als (name, VCALENDAR)."""
+    try:
+        namen = sorted(n for n in os.listdir(pfad(kid)) if n.endswith(".ics"))
+    except OSError:
+        return []
+    aus = []
+    for n in namen:
+        c = lies_datei(kid, n)
+        if c is not None:
+            aus.append((n, c))
+    return aus
+
+
+def abgleich_status(kid):
+    st = lies_json(pfad(kid, ".abgleich.json"), {})
+    st.setdefault("dateien", {})
+    st.setdefault("schmutzig", [])
+    st.setdefault("weg", [])
+    return st
+
+
+def schreib_kalender_datei(info, name, vcal):
+    schreib_atomar(pfad(info["id"], name), schreib_ics(vcal))
+    if info.get("art") == "caldav":
+        st = abgleich_status(info["id"])
+        if name not in st["schmutzig"]:
+            st["schmutzig"].append(name)
+        schreib_json(pfad(info["id"], ".abgleich.json"), st)
+
+
+def loesche_kalender_datei(info, name):
+    try:
+        os.remove(pfad(info["id"], name))
+    except FileNotFoundError:
+        pass
+    if info.get("art") == "caldav":
+        st = abgleich_status(info["id"])
+        rec = st["dateien"].pop(name, None)
+        if rec and rec.get("href"):
+            st["weg"].append(rec)
+        st["schmutzig"] = [n for n in st["schmutzig"] if n != name]
+        schreib_json(pfad(info["id"], ".abgleich.json"), st)
+
+
+def finde(kid, uid):
+    """→ (name, VCALENDAR) der Datei mit dieser UID."""
+    n = dateiname(uid)
+    c = lies_datei(kid, n)
+    if c is not None and any(t.wert("UID") == uid for t in c.teile):
+        return n, c
+    for n, c in dateien(kid):
+        if any(t.wert("UID") == uid for t in c.teile):
+            return n, c
+    return None, None
+
+
+def neuer_vcal():
+    return Teil("VCALENDAR", [("VERSION", {}, "2.0"), ("PRODID", {}, PRODID), ("CALSCALE", {}, "GREGORIAN")])
+
+
+def mit_zonen(vcal):
+    """Fehlende VTIMEZONE für benutzte Zonen ergänzen (Server wollen sie)."""
+    da = {t.wert("TZID") for t in vcal.teile if t.name == "VTIMEZONE"}
+    noetig = set()
+    for t in vcal.teile:
+        for p in t.props:
+            if "TZID" in p[1]:
+                noetig.add(p[1]["TZID"])
+    for n in sorted(noetig - da):
+        try:
+            vcal.teile.insert(0, zonen_baustein(ZoneInfo(n)))
+        except Exception:
+            pass
+    return vcal
+
+
+def stempel(t):
+    jetzt_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    t.setze("DTSTAMP", jetzt_utc)
+    t.setze("LAST-MODIFIED", jetzt_utc)
+    if not t.hol("CREATED"):
+        t.setze("CREATED", jetzt_utc)
+    s = t.wert("SEQUENCE", "0")
+    t.setze("SEQUENCE", str(int(s) + 1 if s.isdigit() else 1))
+
+
+# ───────────────────────── Termine ─────────────────────────
+def erinnerungen_von(t):
+    """VALARM → Minuten vor dem Beginn (negativ = danach)."""
+    aus = []
+    for a in t.teile:
+        if a.name != "VALARM":
+            continue
+        p = a.hol("TRIGGER")
+        if not p:
+            continue
+        try:
+            if p[1].get("VALUE") == "DATE-TIME":
+                s = t.zeit("DTSTART")
+                if s is None:
+                    continue
+                aus.append(int((ort(s) - ort(lies_zeit(p[2], {}))).total_seconds() // 60))
+            else:
+                aus.append(int(-dauer_lesen(p[2]).total_seconds() // 60))
+        except (ValueError, TypeError):
+            continue
+    return sorted(set(aus))
+
+
+def setze_erinnerungen(t, minuten):
+    t.teile = [a for a in t.teile if a.name != "VALARM"]
+    for m in sorted(set(int(x) for x in minuten or [])):
+        t.teile.append(Teil("VALARM", [("ACTION", {}, "DISPLAY"), ("DESCRIPTION", {}, verschluessle(t.text("SUMMARY") or "Erinnerung")), ("TRIGGER", {}, dauer_schreiben(m))]))
+
+
+def ende_von(t, s):
+    e = t.zeit("DTEND") or t.zeit("DUE")
+    if e is not None:
+        if isinstance(s, dt.datetime) and not isinstance(e, dt.datetime):
+            e = dt.datetime.combine(e, dt.time(), s.tzinfo)
+        return e
+    d = t.wert("DURATION")
+    if d:
+        try:
+            return s + dauer_lesen(d)
+        except ValueError:
+            pass
+    return s + dt.timedelta(days=1) if not isinstance(s, dt.datetime) else s
+
+
+def regel_json(t):
+    r = t.wert("RRULE")
+    if not r:
+        return None
+    rr = lies_regel(r)
+    bis = ""
+    if rr.get("UNTIL"):
+        try:
+            u = lies_zeit(rr["UNTIL"], {})
+            bis = (ort(u) if isinstance(u, dt.datetime) else u).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    tage = [WT[wd] for n, wd in _tage(rr.get("BYDAY"))] if not any(n for n, _ in _tage(rr.get("BYDAY"))) else []
+    einfach = set(rr) <= {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST"} and not any(n for n, _ in _tage(rr.get("BYDAY")))
+    return {"freq": rr.get("FREQ", ""), "intervall": int(rr.get("INTERVAL") or 1) if str(rr.get("INTERVAL", "1")).isdigit() else 1,
+            "tage": tage, "bis": bis, "anzahl": int(rr["COUNT"]) if str(rr.get("COUNT", "")).isdigit() else 0, "einfach": einfach, "roh": r}
+
+
+def _schluessel(w):
+    return w.strftime("%Y%m%dT%H%M%S") if isinstance(w, dt.datetime) else w.strftime("%Y%m%d")
+
+
+def _wand(w, tz, ganztag):
+    """Zeitwert → Wanduhr (naiv) in der Zone des Termins; ganztägig → date."""
+    if ganztag:
+        return w if not isinstance(w, dt.datetime) else ort(w).date()
+    if not isinstance(w, dt.datetime):
+        return dt.datetime.combine(w, dt.time())
+    if w.tzinfo is None:
+        return w
+    return w.astimezone(tz).replace(tzinfo=None) if tz is not None else ort(w).replace(tzinfo=None)
+
+
+def termin_json(info, name, t, s, e, master, instanz=""):
+    ganztag = not isinstance(s, dt.datetime)
+    return {"uid": t.wert("UID"), "kalender": info["id"], "datei": name, "titel": t.text("SUMMARY"), "ort": t.text("LOCATION"),
+            "notiz": t.text("DESCRIPTION"), "url": t.wert("URL"), "beginn": iso(s), "ende": iso(e), "ganztag": ganztag,
+            "farbe": info.get("farbe", FARBEN[0]), "wiederholt": bool(master.wert("RRULE") or master.hol("RDATE")),
+            "instanz": instanz, "regel": regel_json(master), "erinnerung": erinnerungen_von(t), "status": t.wert("STATUS"),
+            "nurLesen": nur_lesen(info), "eigen": bool(t.wert("RECURRENCE-ID"))}
+
+
+def instanzen(info, name, vcal, von, bis):
+    """Termine einer Datei, die [von, bis) berühren (von/bis: datetime in Ortszeit)."""
+    evs = [t for t in vcal.teile if t.name == "VEVENT"]
+    master = next((t for t in evs if not t.hol("RECURRENCE-ID")), None)
+    eigene = [t for t in evs if t.hol("RECURRENCE-ID")]
+    aus = []
+
+    def passt(s, e):
+        so, eo = ort(s), ort(e)
+        return so < bis and (eo > von or (eo == so and so >= von))
+
+    if master is None:
+        for t in eigene:
+            s = t.zeit("DTSTART")
+            if s is not None and t.wert("STATUS") != "CANCELLED":
+                e = ende_von(t, s)
+                if passt(s, e):
+                    aus.append(termin_json(info, name, t, s, e, t))
+        return aus
+    s0 = master.zeit("DTSTART")
+    if s0 is None:
+        return aus
+    e0 = ende_von(master, s0)
+    dauer = (e0 - s0) if isinstance(s0, dt.datetime) == isinstance(e0, dt.datetime) else dt.timedelta(0)
+    ganztag = not isinstance(s0, dt.datetime)
+    tz = s0.tzinfo if isinstance(s0, dt.datetime) else None
+    if isinstance(s0, dt.datetime) and tz is None:
+        tz = None  # schwebend: Ortszeit
+    regel = lies_regel(master.wert("RRULE"))
+    if not regel and not master.hol("RDATE"):
+        if master.wert("STATUS") != "CANCELLED" and passt(s0, e0):
+            aus.append(termin_json(info, name, master, s0, e0, master))
+        return aus
+
+    def aware(w):
+        if ganztag:
+            return w if not isinstance(w, dt.datetime) else w.date()
+        return w.replace(tzinfo=tz) if tz is not None else w.replace(tzinfo=ORT)
+
+    start_wand = dt.datetime.combine(s0, dt.time()) if ganztag else _wand(s0, tz, False)
+    bis_wand = dt.datetime.combine(_wand(bis, tz, True), dt.time()) + dt.timedelta(days=1) if ganztag else _wand(bis, tz, False)
+    bis_regel = None
+    if regel.get("UNTIL"):
+        try:
+            u = lies_zeit(regel["UNTIL"], {})
+            bis_regel = dt.datetime.combine(_wand(u, tz, True), dt.time(23, 59, 59)) if ganztag else _wand(u, tz, False)
+        except ValueError:
+            pass
+    ausnahmen = set()
+    for p in master.alle("EXDATE"):
+        for w in p[2].split(","):
+            try:
+                ausnahmen.add(_schluessel(_wand(lies_zeit(w, p[1]), tz, ganztag)))
+            except ValueError:
+                pass
+    zusatz = []
+    for p in master.alle("RDATE"):
+        for w in p[2].split(","):
+            try:
+                x = _wand(lies_zeit(w.split("/")[0], p[1]), tz, ganztag)
+                zusatz.append(dt.datetime.combine(x, dt.time()) if ganztag else x)
+            except ValueError:
+                pass
+    ersetzt = {}
+    for t in eigene:
+        p = t.hol("RECURRENCE-ID")
+        try:
+            ersetzt[_schluessel(_wand(lies_zeit(p[2], p[1]), tz, ganztag))] = t
+        except ValueError:
+            pass
+    gesehen = set()
+    reihe = wiederholungen(regel, start_wand, bis_wand, bis_regel) if regel else iter([start_wand])
+    zusatz_rest = sorted(x for x in zusatz if x >= start_wand)
+
+    def alle():
+        zs = list(zusatz_rest)
+        for w in reihe:
+            while zs and zs[0] < w:
+                yield zs.pop(0)
+            yield w
+        yield from zs
+
+    for w in alle():
+        if len(aus) >= GRENZE:
+            break
+        wd = w.date() if ganztag else w
+        k = _schluessel(wd)
+        if k in gesehen:
+            continue
+        gesehen.add(k)
+        if k in ausnahmen:
+            continue
+        s = aware(wd)
+        if k in ersetzt:
+            continue
+        e = s + dauer
+        if ort(s) >= bis:
+            break
+        if master.wert("STATUS") != "CANCELLED" and passt(s, e):
+            aus.append(termin_json(info, name, master, s, e, master, k))
+    for k, t in ersetzt.items():
+        if k in ausnahmen or t.wert("STATUS") == "CANCELLED":
+            continue
+        s = t.zeit("DTSTART")
+        if s is None:
+            continue
+        e = ende_von(t, s)
+        if passt(s, e):
+            aus.append(termin_json(info, name, t, s, e, master, k))
+    return aus
+
+
+def termine_im_bereich(von, bis, nur=None):
+    aus = []
+    for info in kalender_liste():
+        if not info.get("termine", True) or (nur is not None and info["id"] not in nur):
+            continue
+        for name, vcal in dateien(info["id"]):
+            aus += instanzen(info, name, vcal, von, bis)
+    aus.sort(key=lambda t: (t["beginn"][:10], not t["ganztag"], t["beginn"], t["titel"].lower()))
+    return aus[:GRENZE]
+
+
+def bereich(a):
+    von = ort(aus_iso(a.get("von") or jetzt().date().isoformat()))
+    bis = ort(aus_iso(a.get("bis") or (von + dt.timedelta(days=7)).date().isoformat()))
+    if bis <= von:
+        raise Fehler("Der Bereich ist leer.", "The range is empty.")
+    if (bis - von).days > 400:
+        raise Fehler("Höchstens ein Jahr auf einmal.", "At most one year at a time.")
+    return von, bis
+
+
+def b_termine(a):
+    von, bis = bereich(a)
+    sag(termine=termine_im_bereich(von, bis))
+
+
+def _beginn_ende(a):
+    ganztag = bool(a.get("ganztag"))
+    s, e = aus_iso(a.get("beginn")), aus_iso(a.get("ende") or a.get("beginn"))
+    if ganztag:
+        s = s if not isinstance(s, dt.datetime) else s.date()
+        e = e if not isinstance(e, dt.datetime) else e.date()
+        if e <= s:
+            e = s + dt.timedelta(days=1)
+    else:
+        if not isinstance(s, dt.datetime):
+            s = dt.datetime.combine(s, dt.time(9), ORT)
+        if not isinstance(e, dt.datetime):
+            e = dt.datetime.combine(e, dt.time(10), ORT)
+        if e < s:
+            e = s + dt.timedelta(hours=1)
+        s, e = s.replace(second=0, microsecond=0), e.replace(second=0, microsecond=0)
+    return s, e
+
+
+def regel_text(r, start):
+    """JSON-Regel aus dem Editor → RRULE-Text."""
+    if not r:
+        return ""
+    if r.get("roh") and r.get("unveraendert"):
+        return r["roh"]
+    freq = (r.get("freq") or "").upper()
+    if freq not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+        return ""
+    rr = {"FREQ": freq}
+    if int(r.get("intervall") or 1) > 1:
+        rr["INTERVAL"] = str(int(r["intervall"]))
+    tage = [t for t in r.get("tage") or [] if t in WT]
+    if freq == "WEEKLY" and tage:
+        rr["BYDAY"] = ",".join(sorted(set(tage), key=WT.index))
+    if freq == "DAILY" and tage:
+        rr["BYDAY"] = ",".join(sorted(set(tage), key=WT.index))
+    if int(r.get("anzahl") or 0) > 0:
+        rr["COUNT"] = str(int(r["anzahl"]))
+    elif r.get("bis"):
+        b = dt.date.fromisoformat(r["bis"])
+        if isinstance(start, dt.datetime):
+            rr["UNTIL"] = dt.datetime.combine(b, dt.time(23, 59, 59), ORT).astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        else:
+            rr["UNTIL"] = b.strftime("%Y%m%d")
+    return schreib_regel(rr)
+
+
+def _fuelle(t, a, s, e):
+    t.setze_text("SUMMARY", (a.get("titel") or "").strip() or ("Neuer Termin" if DE else "New event"))
+    t.setze_text("LOCATION", (a.get("ort") or "").strip())
+    t.setze_text("DESCRIPTION", (a.get("notiz") or "").rstrip())
+    if a.get("url"):
+        t.setze("URL", a["url"].strip())
+    else:
+        t.weg("URL")
+    t.setze_zeit("DTSTART", s)
+    t.weg("DURATION")
+    t.setze_zeit("DTEND", e)
+    if "erinnerung" in a:
+        setze_erinnerungen(t, a.get("erinnerung"))
+    stempel(t)
+
+
+def b_speichere(a):
+    with Sperre():
+        info = kalender_info(a.get("kalender", ""))
+        if nur_lesen(info):
+            raise Fehler("Dieser Kalender ist nur zum Lesen.", "This calendar is read-only.")
+        s, e = _beginn_ende(a)
+        uid = a.get("uid") or ""
+        umfang = a.get("umfang") or "alle"
+        instanz = a.get("instanz") or ""
+        vorher = a.get("vonKalender") or info["id"]
+        if uid and vorher != info["id"]:
+            # In einen anderen Kalender: Datei umziehen (die ganze Reihe).
+            alt = kalender_info(vorher)
+            n, vc = finde(alt["id"], uid)
+            if n is None:
+                raise Fehler("Den Termin gibt es nicht mehr.", "The event no longer exists.")
+            if nur_lesen(alt):
+                raise Fehler("Dieser Kalender ist nur zum Lesen.", "This calendar is read-only.")
+            loesche_kalender_datei(alt, n)
+            schreib_kalender_datei(info, dateiname(uid), vc)
+        if not uid:
+            uid = str(uuid.uuid4()).upper()
+            vcal = neuer_vcal()
+            t = Teil("VEVENT", [("UID", {}, uid)])
+            vcal.teile.append(t)
+            _fuelle(t, a, s, e)
+            r = regel_text(a.get("regel"), s)
+            if r:
+                t.setze("RRULE", r)
+            name = dateiname(uid)
+        else:
+            name, vcal = finde(info["id"], uid)
+            if name is None:
+                raise Fehler("Den Termin gibt es nicht mehr.", "The event no longer exists.")
+            evs = [t for t in vcal.teile if t.name == "VEVENT"]
+            master = next((t for t in evs if not t.hol("RECURRENCE-ID")), evs[0] if evs else None)
+            if master is None:
+                raise Fehler("Den Termin gibt es nicht mehr.", "The event no longer exists.")
+            wiederholt = bool(master.wert("RRULE") or master.hol("RDATE"))
+            if not wiederholt or not instanz:
+                umfang = "alle"
+            s0 = master.zeit("DTSTART")
+            if umfang == "alle" and instanz and s0 is not None and wiederholt:
+                # Verschoben über ein Vorkommen: die ganze Reihe um denselben Abstand.
+                orig = _aus_schluessel(instanz, s0)
+                ns, ne = s, e
+                if isinstance(orig, dt.datetime) == isinstance(s, dt.datetime):
+                    versatz = (ort(s) - ort(orig)) if isinstance(s, dt.datetime) else (s - orig)
+                    ns = (ort(s0) + versatz) if isinstance(s, dt.datetime) else (s0 + versatz if not isinstance(s0, dt.datetime) else s0.date() + versatz)
+                    ne = ns + (e - s)
+                    rr = lies_regel(master.wert("RRULE"))
+                    if versatz.days and rr.get("FREQ") == "WEEKLY" and len(_tage(rr.get("BYDAY"))) == 1:
+                        rr["BYDAY"] = WT[(ns.weekday())]
+                        master.setze("RRULE", schreib_regel(rr))
+                _fuelle(master, a, ns, ne)
+                if "regel" in a:
+                    r = regel_text(a.get("regel"), ns)
+                    master.weg("RRULE") if not r else master.setze("RRULE", r)
+                    if not r:
+                        vcal.teile = [t for t in vcal.teile if not (t.name == "VEVENT" and t.hol("RECURRENCE-ID"))]
+            elif umfang == "alle":
+                _fuelle(master, a, s, e)
+                if "regel" in a:
+                    r = regel_text(a.get("regel"), s)
+                    if r:
+                        master.setze("RRULE", r)
+                    else:
+                        master.weg("RRULE", "RDATE", "EXDATE")
+                        vcal.teile = [t for t in vcal.teile if not (t.name == "VEVENT" and t.hol("RECURRENCE-ID"))]
+            elif umfang == "dieses":
+                orig = _aus_schluessel(instanz, s0)
+                alt = next((t for t in evs if t.hol("RECURRENCE-ID") and _schluessel(_wand(t.zeit("RECURRENCE-ID"), s0.tzinfo if isinstance(s0, dt.datetime) else None, not isinstance(s0, dt.datetime))) == instanz), None)
+                t = alt or master.kopie()
+                if alt is None:
+                    t.weg("RRULE", "RDATE", "EXDATE", "RECURRENCE-ID", "SEQUENCE")
+                    p, v = schreib_zeit(orig)
+                    t.props.append(("RECURRENCE-ID", p, v))
+                    vcal.teile.append(t)
+                _fuelle(t, a, s, e)
+            else:  # folgende: Reihe hier teilen
+                orig = _aus_schluessel(instanz, s0)
+                if _schluessel(_wand(s0, s0.tzinfo if isinstance(s0, dt.datetime) else None, not isinstance(s0, dt.datetime))) == instanz:
+                    _fuelle(master, a, s, e)
+                    if "regel" in a:
+                        r = regel_text(a.get("regel"), s)
+                        master.setze("RRULE", r) if r else master.weg("RRULE")
+                else:
+                    neu_uid = str(uuid.uuid4()).upper()
+                    neu = neuer_vcal()
+                    nt = master.kopie()
+                    nt.weg("RRULE", "EXDATE", "RDATE", "UID", "CREATED", "SEQUENCE")
+                    nt.props.insert(0, ("UID", {}, neu_uid))
+                    neu.teile.append(nt)
+                    rr = lies_regel(master.wert("RRULE"))
+                    if "regel" in a:
+                        r = regel_text(a.get("regel"), s)
+                    else:
+                        if rr.get("COUNT", "").isdigit():
+                            schon = sum(1 for _ in wiederholungen(rr, _wand(s0, s0.tzinfo, False) if isinstance(s0, dt.datetime) else dt.datetime.combine(s0, dt.time()),
+                                                                 orig.replace(tzinfo=None) - dt.timedelta(seconds=1) if isinstance(orig, dt.datetime) else dt.datetime.combine(orig, dt.time()) - dt.timedelta(seconds=1)))
+                            rr["COUNT"] = str(max(1, int(rr["COUNT"]) - schon))
+                        r = schreib_regel(rr)
+                    if r:
+                        nt.setze("RRULE", r)
+                    _fuelle(nt, a, s, e)
+                    _ende_vor(master, orig)
+                    vcal.teile = [t for t in vcal.teile if not (t.name == "VEVENT" and t.hol("RECURRENCE-ID") and _schluessel(_wand(t.zeit("RECURRENCE-ID"), s0.tzinfo if isinstance(s0, dt.datetime) else None, not isinstance(s0, dt.datetime))) >= instanz)]
+                    stempel(master)
+                    schreib_kalender_datei(info, dateiname(neu_uid), mit_zonen(neu))
+        schreib_kalender_datei(info, name, mit_zonen(vcal))
+        plane_still()
+    sag(ok=True, uid=uid, kalender=info["id"])
+
+
+def _aus_schluessel(k, s0):
+    if len(k) == 8:
+        return dt.date(int(k[:4]), int(k[4:6]), int(k[6:8]))
+    w = dt.datetime.strptime(k, "%Y%m%dT%H%M%S")
+    if isinstance(s0, dt.datetime) and s0.tzinfo is not None:
+        return w.replace(tzinfo=s0.tzinfo)
+    return w
+
+
+def _ende_vor(master, orig):
+    rr = lies_regel(master.wert("RRULE"))
+    rr.pop("COUNT", None)
+    if isinstance(orig, dt.datetime):
+        u = (orig.replace(tzinfo=orig.tzinfo or ORT) - dt.timedelta(seconds=1)).astimezone(dt.timezone.utc)
+        rr["UNTIL"] = u.strftime("%Y%m%dT%H%M%SZ")
+    else:
+        rr["UNTIL"] = (orig - dt.timedelta(days=1)).strftime("%Y%m%d")
+    master.setze("RRULE", schreib_regel(rr))
+
+
+def b_loesche(a):
+    with Sperre():
+        info = kalender_info(a.get("kalender", ""))
+        if nur_lesen(info):
+            raise Fehler("Dieser Kalender ist nur zum Lesen.", "This calendar is read-only.")
+        name, vcal = finde(info["id"], a.get("uid", ""))
+        if name is None:
+            sag(ok=True)
+            return
+        umfang, instanz = a.get("umfang") or "alle", a.get("instanz") or ""
+        evs = [t for t in vcal.teile if t.name == "VEVENT"]
+        master = next((t for t in evs if not t.hol("RECURRENCE-ID")), None)
+        if master is None or not instanz or umfang == "alle" or not (master.wert("RRULE") or master.hol("RDATE")):
+            loesche_kalender_datei(info, name)
+        else:
+            s0 = master.zeit("DTSTART")
+            tz = s0.tzinfo if isinstance(s0, dt.datetime) else None
+            ganz = not isinstance(s0, dt.datetime)
+            orig = _aus_schluessel(instanz, s0)
+            if umfang == "folgende" and _schluessel(_wand(s0, tz, ganz)) == instanz:
+                loesche_kalender_datei(info, name)
+                plane_still()
+                sag(ok=True)
+                return
+            vcal.teile = [t for t in vcal.teile if not (t.name == "VEVENT" and t.hol("RECURRENCE-ID") and
+                                                        (_schluessel(_wand(t.zeit("RECURRENCE-ID"), tz, ganz)) == instanz or (umfang == "folgende" and _schluessel(_wand(t.zeit("RECURRENCE-ID"), tz, ganz)) >= instanz)))]
+            if umfang == "folgende":
+                _ende_vor(master, orig)
+            else:
+                p, v = schreib_zeit(orig)
+                master.props.append(("EXDATE", p, v))
+            stempel(master)
+            schreib_kalender_datei(info, name, mit_zonen(vcal))
+        plane_still()
+    sag(ok=True)
+
+
+# ───────────────────────── Erinnerungen (VTODO) ─────────────────────────
+PRIO = {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 5, 6: 9, 7: 9, 8: 9, 9: 9}
+
+
+def aufgabe_json(info, name, t):
+    f = t.zeit("DUE")
+    erl = t.wert("STATUS") == "COMPLETED" or bool(t.hol("COMPLETED"))
+    c = t.zeit("COMPLETED")
+    e = t.zeit("CREATED") or t.zeit("DTSTAMP")
+    p = t.wert("PRIORITY", "0")
+    return {"uid": t.wert("UID"), "liste": info["id"], "datei": name, "titel": t.text("SUMMARY"), "notiz": t.text("DESCRIPTION"),
+            "faellig": iso(f) if f is not None else "", "prioritaet": PRIO.get(int(p) if p.isdigit() else 0, 0), "erledigt": erl,
+            "erledigtAm": iso(c) if c is not None else "", "erstellt": iso(e) if e is not None else "", "url": t.wert("URL"),
+            "farbe": info.get("farbe", FARBEN[3]), "nurLesen": nur_lesen(info), "markiert": t.wert("X-ORCHARD-MARKIERT") == "1"}
+
+
+def alle_aufgaben(nur=None):
+    aus = []
+    for info in kalender_liste():
+        if not info.get("aufgaben") or (nur and info["id"] not in nur):
+            continue
+        for name, vcal in dateien(info["id"]):
+            for t in vcal.teile:
+                if t.name == "VTODO" and not t.hol("RECURRENCE-ID"):
+                    aus.append(aufgabe_json(info, name, t))
+    return aus
+
+
+def b_aufgaben(a):
+    nur = [a["liste"]] if a.get("liste") else None
+    l = alle_aufgaben(nur)
+    if not a.get("erledigte", True):
+        l = [x for x in l if not x["erledigt"]]
+    # Offene zuerst: fällige nach Datum, dann ohne Datum in Anlage-Reihenfolge; erledigte zuletzt, neueste oben.
+    l.sort(key=lambda x: (x["erledigt"], x["faellig"] == "", x["faellig"] or x["erstellt"]) if not x["erledigt"] else (True, False, "~" + str(10 ** 12 - int(re.sub(r"\D", "", x["erledigtAm"] or "0")[:12] or 0)).zfill(13)))
+    sag(aufgaben=l)
+
+
+def b_aufgabe(a):
+    with Sperre():
+        info = kalender_info(a.get("liste", ""))
+        if nur_lesen(info):
+            raise Fehler("Diese Liste ist nur zum Lesen.", "This list is read-only.")
+        if not info.get("aufgaben"):
+            raise Fehler("Das ist keine Liste für Erinnerungen.", "This is not a reminders list.")
+        uid = a.get("uid") or ""
+        if uid and a.get("vonListe") and a["vonListe"] != info["id"]:
+            alt = kalender_info(a["vonListe"])
+            n, vc = finde(alt["id"], uid)
+            if n is not None:
+                loesche_kalender_datei(alt, n)
+                schreib_kalender_datei(info, dateiname(uid), vc)
+        if uid:
+            name, vcal = finde(info["id"], uid)
+            if name is None:
+                raise Fehler("Die Erinnerung gibt es nicht mehr.", "The reminder no longer exists.")
+            t = next(x for x in vcal.teile if x.name == "VTODO")
+        else:
+            uid = str(uuid.uuid4()).upper()
+            name, vcal = dateiname(uid), neuer_vcal()
+            t = Teil("VTODO", [("UID", {}, uid)])
+            vcal.teile.append(t)
+        if "titel" in a:
+            t.setze_text("SUMMARY", (a.get("titel") or "").strip() or ("Neue Erinnerung" if DE else "New reminder"))
+        if "notiz" in a:
+            t.setze_text("DESCRIPTION", (a.get("notiz") or "").rstrip())
+        if "faellig" in a:
+            if a.get("faellig"):
+                t.setze_zeit("DUE", aus_iso(a["faellig"]))
+            else:
+                t.weg("DUE")
+        if "prioritaet" in a:
+            p = int(a.get("prioritaet") or 0)
+            t.setze("PRIORITY", str(p)) if p else t.weg("PRIORITY")
+        if "markiert" in a:
+            t.setze("X-ORCHARD-MARKIERT", "1") if a.get("markiert") else t.weg("X-ORCHARD-MARKIERT")
+        if "erledigt" in a:
+            _erledige(t, bool(a["erledigt"]))
+        stempel(t)
+        schreib_kalender_datei(info, name, mit_zonen(vcal))
+        plane_still()
+    sag(ok=True, uid=uid, liste=info["id"])
+
+
+def _erledige(t, an):
+    if an:
+        t.setze("STATUS", "COMPLETED")
+        t.setze("COMPLETED", dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+        t.setze("PERCENT-COMPLETE", "100")
+    else:
+        t.setze("STATUS", "NEEDS-ACTION")
+        t.weg("COMPLETED", "PERCENT-COMPLETE")
+
+
+def b_erledigt(a):
+    with Sperre():
+        info = kalender_info(a.get("liste", ""))
+        name, vcal = finde(info["id"], a.get("uid", ""))
+        if name is None:
+            raise Fehler("Die Erinnerung gibt es nicht mehr.", "The reminder no longer exists.")
+        if nur_lesen(info):
+            raise Fehler("Diese Liste ist nur zum Lesen.", "This list is read-only.")
+        t = next(x for x in vcal.teile if x.name == "VTODO")
+        _erledige(t, a.get("an", True))
+        stempel(t)
+        schreib_kalender_datei(info, name, vcal)
+        plane_still()
+    sag(ok=True)
+
+
+def b_aufgabe_loesche(a):
+    with Sperre():
+        info = kalender_info(a.get("liste", ""))
+        if nur_lesen(info):
+            raise Fehler("Diese Liste ist nur zum Lesen.", "This list is read-only.")
+        name, _ = finde(info["id"], a.get("uid", ""))
+        if name:
+            loesche_kalender_datei(info, name)
+        plane_still()
+    sag(ok=True)
+
+
+# ───────────────────────── Kalender verwalten ─────────────────────────
+def b_kalender(a):
+    l = kalender_liste()
+    konten = {k["id"]: k for k in lies_json(pfad("konten.json"), [])}
+    for k in l:
+        k["kontoName"] = konten.get(k.get("konto", ""), {}).get("name", "")
+        k["nurLesen"] = nur_lesen(k)
+    sag(kalender=l, zone=ORT_NAME)
+
+
+def _neue_id(name):
+    basis = re.sub(r"[^a-z0-9]+", "-", name.lower().translate(str.maketrans("äöüß", "aous"))).strip("-")[:40] or "kalender"
+    i, kid = 1, basis
+    while os.path.exists(pfad(kid)):
+        i += 1
+        kid = f"{basis}-{i}"
+    return kid
+
+
+def b_kalender_neu(a):
+    name = (a.get("name") or "").strip()
+    if not name:
+        raise Fehler("Der Kalender braucht einen Namen.", "The calendar needs a name.")
+    with Sperre():
+        kid = _neue_id(name)
+        art = a.get("art", "termine")
+        n = len(kalender_liste())
+        schreib_json(pfad(kid, "info.json"), {"name": name, "farbe": a.get("farbe") or FARBEN[n % len(FARBEN)], "art": "lokal",
+                                              "termine": art != "aufgaben", "aufgaben": art == "aufgaben", "sichtbar": True})
+    sag(ok=True, id=kid)
+
+
+def b_kalender_aendere(a):
+    with Sperre():
+        info = kalender_info(a.get("id", ""))
+        for k in ("name", "farbe", "sichtbar", "reihe"):
+            if k in a:
+                info[k] = a[k]
+        kid = info.pop("id")
+        info.pop("kontoName", None)
+        info.pop("nurLesen", None)
+        schreib_json(pfad(kid, "info.json"), info)
+        plane_still()
+    sag(ok=True)
+
+
+def b_kalender_loesche(a):
+    import shutil
+    with Sperre():
+        info = kalender_info(a.get("id", ""))
+        if info.get("konto"):
+            raise Fehler("Kalender eines Kontos verschwinden mit dem Konto.", "Calendars of an account go away with the account.")
+        shutil.rmtree(pfad(info["id"]))
+        plane_still()
+    sag(ok=True)
+
+
+# ───────────────────────── Suche, Überblick ─────────────────────────
+def b_suche(a):
+    frage = (a.get("text") or "").strip().lower()
+    if len(frage) < 2:
+        sag(termine=[], aufgaben=[])
+        return
+    heute = ort(jetzt().date())
+    treffer = []
+    for info in kalender_liste():
+        if not info.get("termine", True):
+            continue
+        for name, vcal in dateien(info["id"]):
+            evs = [t for t in vcal.teile if t.name == "VEVENT"]
+            if not any(frage in (t.text("SUMMARY") + " " + t.text("LOCATION") + " " + t.text("DESCRIPTION")).lower() for t in evs):
+                continue
+            # Nächstes Vorkommen ab heute, sonst das letzte im Jahr davor, sonst der Anfang.
+            l = instanzen(info, name, vcal, heute, heute + dt.timedelta(days=366))
+            l = [t for t in l if frage in (t["titel"] + " " + t["ort"] + " " + t["notiz"]).lower()]
+            if not l:
+                l = instanzen(info, name, vcal, heute - dt.timedelta(days=366), heute)
+                l = [t for t in l if frage in (t["titel"] + " " + t["ort"] + " " + t["notiz"]).lower()][-1:]
+            if not l:
+                m = next((t for t in evs if not t.hol("RECURRENCE-ID")), evs[0])
+                s = m.zeit("DTSTART")
+                if s is not None:
+                    l = [termin_json(info, name, m, s, ende_von(m, s), m)]
+            if l:
+                treffer.append(l[0])
+    zukunft = sorted([t for t in treffer if t["beginn"] >= iso(heute)[:10]], key=lambda t: t["beginn"])
+    vergangen = sorted([t for t in treffer if t["beginn"] < iso(heute)[:10]], key=lambda t: t["beginn"], reverse=True)
+    aufg = [x for x in alle_aufgaben() if frage in (x["titel"] + " " + x["notiz"]).lower()]
+    sag(termine=(zukunft + vergangen)[:200], aufgaben=aufg[:100])
+
+
+def b_ueberblick(a):
+    tage = max(1, min(60, int(a.get("tage") or 14)))
+    j = jetzt()
+    heute = ort(j.date())
+    l = termine_im_bereich(heute, heute + dt.timedelta(days=tage))
+    naechste = [t for t in l if t["ganztag"] or ort(aus_iso(t["ende"])) > j][:int(a.get("anzahl") or 12)]
+    erster = dt.date(heute.year, heute.month, 1)
+    von = ort(erster - dt.timedelta(days=40))
+    bis = ort(dt.date(erster.year + (erster.month + 1) // 12, (erster.month + 1) % 12 + 1, 1) + dt.timedelta(days=45))
+    tage_mit = {}
+    for t in termine_im_bereich(von, bis):
+        s, e = aus_iso(t["beginn"]), aus_iso(t["ende"])
+        d = s if not isinstance(s, dt.datetime) else s.date()
+        ende = e if not isinstance(e, dt.datetime) else (e - dt.timedelta(seconds=1)).date()
+        if t["ganztag"]:
+            ende = ende - dt.timedelta(days=1)
+        while d <= max(d, ende):
+            farben = tage_mit.setdefault(d.isoformat(), [])
+            if t["farbe"] not in farben and len(farben) < 3:
+                farben.append(t["farbe"])
+            d += dt.timedelta(days=1)
+            if d > ende:
+                break
+    offen = [x for x in alle_aufgaben() if not x["erledigt"]]
+    heute_faellig = [x for x in offen if x["faellig"] and x["faellig"][:10] <= heute.date().isoformat()]
+    sag(termine=naechste, tage=tage_mit, aufgabenHeute=len(heute_faellig), aufgabenOffen=len(offen), zone=ORT_NAME)
+
+
+# ───────────────────────── Plan für Erinnerungen ─────────────────────────
+def plane_still():
+    try:
+        _plane()
+    except Exception as e:  # Planen darf Speichern nie verhindern
+        print("plane:", e, file=sys.stderr)
+
+
+def _plane():
+    j = jetzt()
+    bis = j + dt.timedelta(days=8)
+    liste = []
+    for t in termine_im_bereich(j - dt.timedelta(days=2), bis):
+        if not t["erinnerung"] or t["status"] == "CANCELLED":
+            continue
+        s = ort(aus_iso(t["beginn"]))
+        for m in t["erinnerung"]:
+            z = s - dt.timedelta(minutes=m)
+            if j - dt.timedelta(minutes=5) <= z < bis:
+                wann = (s.strftime("%H:%M") if not t["ganztag"] else ("Ganztägig" if DE else "All day"))
+                liste.append({"zeit": int(z.timestamp() * 1000), "art": "termin", "titel": t["titel"], "text": wann + (" · " + t["ort"] if t["ort"] else ""),
+                              "uid": t["uid"], "kalender": t["kalender"], "datum": t["beginn"][:10], "beginn": int(s.timestamp() * 1000)})
+    for x in alle_aufgaben():
+        if x["erledigt"] or "T" not in x["faellig"]:
+            continue
+        z = ort(aus_iso(x["faellig"]))
+        if j - dt.timedelta(minutes=5) <= z < bis:
+            liste.append({"zeit": int(z.timestamp() * 1000), "art": "aufgabe", "titel": x["titel"], "text": x["notiz"].split("\n")[0][:120],
+                          "uid": x["uid"], "kalender": x["liste"], "datum": x["faellig"][:10], "beginn": int(z.timestamp() * 1000)})
+    liste.sort(key=lambda x: x["zeit"])
+    konten = len(lies_json(pfad("konten.json"), []))
+    os.makedirs(ZUSTAND, exist_ok=True)
+    schreib_atomar(PLAN, json.dumps({"erstellt": int(time.time() * 1000), "bis": int(bis.timestamp() * 1000), "konten": konten, "liste": liste[:300]}, ensure_ascii=False) + "\n")
+
+
+def b_plane(a):
+    with Sperre():
+        _plane()
+    sag(ok=True)
+
+
+# ───────────────────────── Import, Export ─────────────────────────
+def b_import(a):
+    p = os.path.expanduser(a.get("datei") or "")
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            text = f.read(50 * 1024 * 1024)
+    except OSError:
+        raise Fehler("Die Datei lässt sich nicht lesen.", "The file cannot be read.") from None
+    vcal = next((t for t in lies_ics(text) if t.name == "VCALENDAR"), None)
+    if vcal is None:
+        raise Fehler("Das ist keine Kalenderdatei (.ics).", "This is not a calendar file (.ics).")
+    with Sperre():
+        kid = a.get("kalender") or ""
+        if not kid:
+            name = entschluessle(vcal.wert("X-WR-CALNAME")) or os.path.splitext(os.path.basename(p))[0] or ("Importiert" if DE else "Imported")
+            hat_aufgaben = any(t.name == "VTODO" for t in vcal.teile)
+            hat_termine = any(t.name == "VEVENT" for t in vcal.teile)
+            kid = _neue_id(name)
+            n = len(kalender_liste())
+            schreib_json(pfad(kid, "info.json"), {"name": name, "farbe": vcal.wert("X-APPLE-CALENDAR-COLOR")[:7] or FARBEN[n % len(FARBEN)], "art": "lokal",
+                                                  "termine": hat_termine or not hat_aufgaben, "aufgaben": hat_aufgaben, "sichtbar": True})
+        info = kalender_info(kid)
+        if nur_lesen(info):
+            raise Fehler("Dieser Kalender ist nur zum Lesen.", "This calendar is read-only.")
+        zonen = [t for t in vcal.teile if t.name == "VTIMEZONE"]
+        gruppen = {}
+        for t in vcal.teile:
+            if t.name in ("VEVENT", "VTODO"):
+                uid = t.wert("UID") or str(uuid.uuid4()).upper()
+                if not t.wert("UID"):
+                    t.props.insert(0, ("UID", {}, uid))
+                gruppen.setdefault(uid, []).append(t)
+        for uid, teile in gruppen.items():
+            neu = neuer_vcal()
+            benutzt = {p[1].get("TZID") for t in teile for p in t.props if "TZID" in p[1]}
+            neu.teile = [z for z in zonen if z.wert("TZID") in benutzt] + teile
+            schreib_kalender_datei(info, dateiname(uid), mit_zonen(neu))
+        plane_still()
+    sag(ok=True, kalender=kid, anzahl=len(gruppen))
+
+
+def _downloads():
+    """Download-Ordner nach xdg-user-dirs, sonst ~/Downloads, sonst der Persönliche Ordner."""
+    try:
+        for z in open(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "user-dirs.dirs"), encoding="utf-8"):
+            if z.startswith("XDG_DOWNLOAD_DIR="):
+                d = os.path.expandvars(z.split("=", 1)[1].strip().strip('"'))
+                if os.path.isdir(d):
+                    return d
+    except OSError:
+        pass
+    d = os.path.expanduser("~/Downloads")
+    return d if os.path.isdir(d) else os.path.expanduser("~")
+
+
+def b_export(a):
+    info = kalender_info(a.get("kalender", ""))
+    ziel = os.path.expanduser(a.get("datei") or "") or _downloads()
+    if os.path.isdir(ziel):
+        ziel = os.path.join(ziel, re.sub(r"[/\\]", "-", info.get("name", "Kalender")) + ".ics")
+    if os.path.exists(ziel):
+        basis, endung = os.path.splitext(ziel)
+        i = 2
+        while os.path.exists(f"{basis} {i}{endung}"):
+            i += 1
+        ziel = f"{basis} {i}{endung}"
+    gesamt = neuer_vcal()
+    gesamt.props.append(("X-WR-CALNAME", {}, verschluessle(info.get("name", ""))))
+    zonen = {}
+    for _, vcal in dateien(info["id"]):
+        for t in vcal.teile:
+            if t.name == "VTIMEZONE":
+                zonen.setdefault(t.wert("TZID"), t)
+            else:
+                gesamt.teile.append(t)
+    gesamt.teile = list(zonen.values()) + gesamt.teile
+    schreib_atomar(ziel, schreib_ics(gesamt))
+    sag(ok=True, datei=ziel)
+
+
+# ───────────────────────── Konten und CalDAV ─────────────────────────
+NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "cs": "http://calendarserver.org/ns/", "a": "http://apple.com/ns/ical/"}
+LOKAL = ("127.0.0.1", "localhost", "::1")
+
+
+def geheim(tat, name, wert=None):
+    try:
+        r = subprocess.run(["orchard-geheim", tat, name], input=wert, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        raise Fehler("orchard-geheim fehlt. Bitte install.sh erneut ausführen.", "orchard-geheim is missing. Please run install.sh again.") from None
+    return r.returncode, r.stdout
+
+
+class OhneUmleitung(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+_OEFFNER = urllib.request.build_opener(OhneUmleitung)
+
+
+def _pruefe_adresse(url):
+    u = urllib.parse.urlsplit(url)
+    if u.scheme == "https" or (u.scheme == "http" and u.hostname in LOKAL):
+        return u
+    raise Fehler("Nur verschlüsselte Adressen (https://) gehen.", "Only encrypted addresses (https://) are allowed.")
+
+
+def _domain(h):
+    return ".".join((h or "").split(".")[-2:])
+
+
+def http(methode, url, konto=None, daten=None, kopf=None):
+    """→ (status, kopfzeilen, inhalt). Folgt Umleitungen; Anmeldung nur zur selben Domain."""
+    u0 = _pruefe_adresse(url)
+    h = {"User-Agent": "Orchard-Kalender/1.0"}
+    h.update(kopf or {})
+    if konto and konto.get("benutzer"):
+        h["Authorization"] = "Basic " + base64.b64encode((konto["benutzer"] + ":" + konto.get("_passwort", "")).encode()).decode()
+    if isinstance(daten, str):
+        daten = daten.encode("utf-8")
+    for _ in range(6):
+        req = urllib.request.Request(url, data=daten, method=methode, headers=h)
+        try:
+            with _OEFFNER.open(req, timeout=25) as r:
+                return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read(30 * 1024 * 1024)
+        except urllib.error.HTTPError as e:
+            ort_ = e.headers.get("Location")
+            if e.code in (301, 302, 303, 307, 308) and ort_:
+                neu = urllib.parse.urljoin(url, ort_)
+                u = _pruefe_adresse(neu)
+                if _domain(u.hostname) != _domain(u0.hostname):
+                    h.pop("Authorization", None)
+                url = neu
+                if e.code == 303:
+                    methode, daten = "GET", None
+                continue
+            return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+        except (urllib.error.URLError, OSError) as e:
+            raise Fehler("Der Server ist nicht erreichbar: " + str(getattr(e, "reason", e)), "The server cannot be reached: " + str(getattr(e, "reason", e))) from None
+    raise Fehler("Zu viele Umleitungen.", "Too many redirects.")
+
+
+def _propfind(url, konto, props, tiefe="0"):
+    teile = "".join(f"<{p}/>" for p in props)
+    body = f'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop>{teile}</d:prop></d:propfind>'
+    code, _, inhalt = http("PROPFIND", url, konto, body, {"Depth": tiefe, "Content-Type": "application/xml; charset=utf-8"})
+    if code == 401:
+        raise Fehler("Benutzername oder Passwort stimmt nicht.", "User name or password is wrong.")
+    if code not in (207, 200):
+        return []
+    return _antworten(url, inhalt)
+
+
+def _antworten(basis, inhalt):
+    try:
+        w = ET.fromstring(inhalt)
+    except ET.ParseError:
+        return []
+    aus = []
+    for r in w.findall("d:response", NS):
+        href = (r.findtext("d:href", "", NS) or "").strip()
+        props = {}
+        for ps in r.findall("d:propstat", NS):
+            if " 200" not in (ps.findtext("d:status", "", NS) or " 200"):
+                continue
+            for p in ps.find("d:prop", NS) or []:
+                props[p.tag] = p
+        aus.append((urllib.parse.urljoin(basis, href), props))
+    return aus
+
+
+def _href_in(p):
+    if p is None:
+        return ""
+    return (p.findtext("d:href", "", NS) or "").strip()
+
+
+T_D, T_C, T_CS, T_A = "{DAV:}", "{urn:ietf:params:xml:ns:caldav}", "{http://calendarserver.org/ns/}", "{http://apple.com/ns/ical/}"
+
+
+def entdecke(konto):
+    url = konto["url"]
+    principal = ""
+    for versuch in (url, urllib.parse.urljoin(url, "/.well-known/caldav")):
+        r = _propfind(versuch, konto, ["d:current-user-principal", "d:resourcetype"])
+        for href, props in r[:1]:
+            principal = _href_in(props.get(T_D + "current-user-principal"))
+            if principal:
+                principal = urllib.parse.urljoin(href, principal)
+                break
+        if principal:
+            break
+    home = url
+    if principal:
+        for href, props in _propfind(principal, konto, ["c:calendar-home-set"])[:1]:
+            h = _href_in(props.get(T_C + "calendar-home-set"))
+            if h:
+                home = urllib.parse.urljoin(href, h)
+    kal_ = []
+    for href, props in _propfind(home, konto, ["d:resourcetype", "d:displayname", "a:calendar-color", "c:supported-calendar-component-set", "cs:getctag"], "1"):
+        rt = props.get(T_D + "resourcetype")
+        if rt is None or rt.find("c:calendar", NS) is None:
+            continue
+        menge = props.get(T_C + "supported-calendar-component-set")
+        arten = {c.get("name") for c in menge.findall("c:comp", NS)} if menge is not None else {"VEVENT", "VTODO"}
+        farbe = (props.get(T_A + "calendar-color").text or "").strip()[:7] if props.get(T_A + "calendar-color") is not None else ""
+        name = (props.get(T_D + "displayname").text or "").strip() if props.get(T_D + "displayname") is not None else ""
+        kal_.append({"url": href if href.endswith("/") else href + "/", "name": name or urllib.parse.unquote(href.rstrip("/").split("/")[-1]),
+                     "farbe": farbe if re.fullmatch(r"#[0-9a-fA-F]{6}", farbe or "") else "", "termine": "VEVENT" in arten, "aufgaben": "VTODO" in arten})
+    return kal_
+
+
+def _konto_mit_passwort(k):
+    k = dict(k)
+    if k.get("benutzer"):
+        code, w = geheim("lies", "kalender-" + k["id"])
+        if code != 0:
+            raise Fehler("Das Passwort für „%s“ fehlt. Bitte das Konto neu anlegen." % k.get("name", ""), "The password for “%s” is missing. Please add the account again." % k.get("name", ""))
+        k["_passwort"] = w.rstrip("\n")
+    return k
+
+
+def b_konten(a):
+    sag(konten=[{x: k.get(x, "") for x in ("id", "name", "art", "url", "benutzer", "anbieter", "zuletzt", "fehler")} for k in lies_json(pfad("konten.json"), [])])
+
+
+def b_konto_neu(a):
+    art = a.get("art") or "caldav"
+    url = (a.get("url") or "").strip()
+    if url.startswith("webcal://"):
+        url = "https://" + url[9:]
+    if not url:
+        raise Fehler("Die Adresse fehlt.", "The address is missing.")
+    if "://" not in url:
+        url = "https://" + url
+    _pruefe_adresse(url)
+    konten = lies_json(pfad("konten.json"), [])
+    kid = "k" + uuid.uuid4().hex[:8]
+    konto = {"id": kid, "name": (a.get("name") or "").strip() or urllib.parse.urlsplit(url).hostname, "art": art, "url": url,
+             "benutzer": (a.get("benutzer") or "").strip(), "anbieter": a.get("anbieter", "")}
+    k = dict(konto, _passwort=a.get("passwort") or "")
+    if art == "abo":
+        code, _, inhalt = http("GET", url, k if konto["benutzer"] else None)
+        if code != 200 or b"BEGIN:VCALENDAR" not in inhalt[:4096].upper():
+            raise Fehler("Unter dieser Adresse liegt kein Kalender.", "There is no calendar at this address.")
+        gefunden = [{"url": url, "name": konto["name"], "farbe": "", "termine": True, "aufgaben": False}]
+    else:
+        gefunden = entdecke(k)
+        if not gefunden:
+            raise Fehler("Auf dem Server wurden keine Kalender gefunden.", "No calendars were found on the server.")
+    if konto["benutzer"]:
+        code, _ = geheim("setze", "kalender-" + kid, a.get("passwort") or "")
+        if code != 0:
+            raise Fehler("Das Passwort ließ sich nicht sicher ablegen.", "The password could not be stored securely.")
+    with Sperre():
+        n = len(kalender_liste())
+        for i, g in enumerate(gefunden):
+            cid = _neue_id(konto["name"] + "-" + g["name"])
+            schreib_json(pfad(cid, "info.json"), {"name": g["name"], "farbe": g["farbe"] or FARBEN[(n + i) % len(FARBEN)], "art": art, "konto": kid,
+                                                  "url": g["url"], "termine": g["termine"], "aufgaben": g["aufgaben"], "sichtbar": True, "reihe": i})
+        konten.append(konto)
+        schreib_json(pfad("konten.json"), konten)
+    ergebnis = _abgleich([konto])
+    sag(ok=True, id=kid, kalender=len(gefunden), **ergebnis)
+
+
+def b_konto_loesche(a):
+    import shutil
+    kid = a.get("id", "")
+    with Sperre():
+        konten = lies_json(pfad("konten.json"), [])
+        for info in kalender_liste():
+            if info.get("konto") == kid:
+                shutil.rmtree(pfad(info["id"]), ignore_errors=True)
+        schreib_json(pfad("konten.json"), [k for k in konten if k.get("id") != kid])
+        if re.fullmatch(r"k[0-9a-f]{8}", kid):
+            geheim("loesche", "kalender-" + kid)
+        plane_still()
+    sag(ok=True)
+
+
+def _name_fuer(href, st):
+    for n, rec in st["dateien"].items():
+        if rec.get("href") == href:
+            return n
+    basis = re.sub(r"[^A-Za-z0-9@._-]", "_", urllib.parse.unquote(href.rstrip("/").split("/")[-1]))[:120] or "termin"
+    if not basis.endswith(".ics"):
+        basis += ".ics"
+    n, i = basis, 1
+    while n in st["dateien"]:
+        i += 1
+        n = basis[:-4] + f"-{i}.ics"
+    return n
+
+
+def _gleiche_kalender(info, konto):
+    kid, url = info["id"], info["url"]
+    st = abgleich_status(kid)
+    geholt = gesendet = 0
+    # 1. Hier gelöscht → dort löschen
+    rest = []
+    for rec in st["weg"]:
+        code, _, _ = http("DELETE", rec["href"], konto, None, {"If-Match": rec["etag"]} if rec.get("etag") else {})
+        if code not in (200, 202, 204, 404, 410, 412):
+            rest.append(rec)
+        else:
+            gesendet += 1
+    st["weg"] = rest
+    # 2. Was liegt dort?
+    dort = {}
+    for href, props in _propfind(url, konto, ["d:getetag", "d:resourcetype"], "1"):
+        rt = props.get(T_D + "resourcetype")
+        if href.rstrip("/") == url.rstrip("/") or (rt is not None and rt.find("d:collection", NS) is not None):
+            continue
+        e = props.get(T_D + "getetag")
+        dort[href] = (e.text or "").strip() if e is not None else ""
+    # 3. Hier geändert → dort speichern
+    for name in list(st["schmutzig"]):
+        try:
+            with open(pfad(kid, name), encoding="utf-8") as f:
+                inhalt = f.read()
+        except OSError:
+            st["schmutzig"].remove(name)
+            continue
+        rec = st["dateien"].get(name)
+        if rec and rec.get("href") in dort:
+            href, bed = rec["href"], {"If-Match": rec.get("etag") or dort[rec["href"]]}
+        else:
+            href, bed = url + urllib.parse.quote(name), {"If-None-Match": "*"}
+        code, kopf, _ = http("PUT", href, konto, inhalt, dict(bed, **{"Content-Type": "text/calendar; charset=utf-8"}))
+        if code in (200, 201, 204):
+            etag = kopf.get("etag", "")
+            if not etag:
+                for h, p in _propfind(href, konto, ["d:getetag"]):
+                    e = p.get(T_D + "getetag")
+                    etag = (e.text or "").strip() if e is not None else ""
+            st["dateien"][name] = {"href": href, "etag": etag}
+            dort[href] = etag
+            gesendet += 1
+            st["schmutzig"].remove(name)
+        elif code == 412:
+            # Dort zwischendurch geändert: der Server gewinnt, unten neu holen.
+            st["schmutzig"].remove(name)
+            st["dateien"][name] = {"href": href, "etag": "geaendert"}
+        else:
+            print(f"PUT {code} {name}", file=sys.stderr)
+    # 4. Dort neu oder geändert → holen (in Bündeln)
+    fehlt = [h for h, e in dort.items() if not any(r.get("href") == h and r.get("etag") == e and e for r in st["dateien"].values())]
+    for i in range(0, len(fehlt), 40):
+        teil = fehlt[i:i + 40]
+        body = ('<?xml version="1.0" encoding="utf-8"?><c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop>'
+                + "".join(f"<d:href>{urllib.parse.urlsplit(h).path}</d:href>" for h in teil) + "</c:calendar-multiget>")
+        code, _, inhalt = http("REPORT", url, konto, body, {"Depth": "1", "Content-Type": "application/xml; charset=utf-8"})
+        if code != 207:
+            continue
+        for href, props in _antworten(url, inhalt):
+            daten = props.get(T_C + "calendar-data")
+            if daten is None or not (daten.text or "").strip():
+                continue
+            name = _name_fuer(href, st)
+            schreib_atomar(pfad(kid, name), daten.text)
+            e = props.get(T_D + "getetag")
+            st["dateien"][name] = {"href": href, "etag": (e.text or "").strip() if e is not None else dort.get(href, "")}
+            geholt += 1
+    # 5. Dort gelöscht → hier löschen
+    for name, rec in list(st["dateien"].items()):
+        if rec.get("href") not in dort and name not in st["schmutzig"]:
+            try:
+                os.remove(pfad(kid, name))
+            except FileNotFoundError:
+                pass
+            del st["dateien"][name]
+    schreib_json(pfad(kid, ".abgleich.json"), st)
+    return geholt, gesendet
+
+
+def _gleiche_abo(info, konto):
+    code, _, inhalt = http("GET", info["url"], konto if konto.get("benutzer") else None)
+    if code != 200:
+        raise Fehler(f"Das Abo antwortet nicht ({code}).", f"The subscription does not answer ({code}).")
+    vcal = next((t for t in lies_ics(inhalt.decode("utf-8", "replace")) if t.name == "VCALENDAR"), None)
+    if vcal is None:
+        raise Fehler("Das Abo liefert keinen Kalender.", "The subscription delivers no calendar.")
+    zonen = [t for t in vcal.teile if t.name == "VTIMEZONE"]
+    gruppen = {}
+    for t in vcal.teile:
+        if t.name in ("VEVENT", "VTODO"):
+            gruppen.setdefault(t.wert("UID") or str(uuid.uuid4()), []).append(t)
+    neu = set()
+    for uid, teile in gruppen.items():
+        v = neuer_vcal()
+        v.teile = zonen + teile
+        n = dateiname(uid)
+        neu.add(n)
+        schreib_atomar(pfad(info["id"], n), schreib_ics(v))
+    for n in os.listdir(pfad(info["id"])):
+        if n.endswith(".ics") and n not in neu:
+            os.remove(pfad(info["id"], n))
+    return len(gruppen), 0
+
+
+def _abgleich(konten):
+    geholt = gesendet = 0
+    fehler = []
+    alle = lies_json(pfad("konten.json"), [])
+    for konto in konten:
+        try:
+            k = _konto_mit_passwort(konto)
+            with Sperre():
+                for info in kalender_liste():
+                    if info.get("konto") != konto["id"]:
+                        continue
+                    g, s = (_gleiche_abo if info.get("art") == "abo" else _gleiche_kalender)(info, k)
+                    geholt += g
+                    gesendet += s
+            stand = {"zuletzt": int(time.time() * 1000), "fehler": ""}
+        except Fehler as e:
+            fehler.append({"konto": konto.get("name", ""), "fehler": e.de if DE else e.en})
+            stand = {"fehler": e.de if DE else e.en}
+        for x in alle:
+            if x.get("id") == konto["id"]:
+                x.update(stand)
+    with Sperre():
+        frisch = lies_json(pfad("konten.json"), [])
+        for x in frisch:
+            for y in alle:
+                if x.get("id") == y.get("id"):
+                    x.update({k: y[k] for k in ("zuletzt", "fehler") if k in y})
+        schreib_json(pfad("konten.json"), frisch)
+        plane_still()
+    return {"geholt": geholt, "gesendet": gesendet, "fehlerListe": fehler}
+
+
+def b_abgleich(a):
+    konten = lies_json(pfad("konten.json"), [])
+    if a.get("konto"):
+        konten = [k for k in konten if k.get("id") == a["konto"]]
+    if not konten:
+        sag(ok=True, geholt=0, gesendet=0, fehlerListe=[])
+        return
+    sag(ok=True, **_abgleich(konten))
+
+
+# ───────────────────────── Zeitzonen ─────────────────────────
+def _versatz(z, j):
+    o = j.astimezone(z).utcoffset()
+    return int(o.total_seconds() // 60)
+
+
+def _wechsel(z, j):
+    """Nächster Wechsel des Versatzes innerhalb eines Jahres (ms) oder 0."""
+    o = j.astimezone(z).utcoffset()
+    t = j
+    for _ in range(370):
+        n = t + dt.timedelta(days=1)
+        if n.astimezone(z).utcoffset() != o:
+            while t.astimezone(z).utcoffset() == o:
+                t += dt.timedelta(minutes=15)
+            return int(t.timestamp() * 1000)
+        t = n
+    return 0
+
+
+def b_zonen(a):
+    frage = (a.get("suche") or "").strip().lower()
+    j = dt.datetime.now(dt.timezone.utc)
+    aus = []
+    for n in sorted(available_timezones()):
+        if "/" not in n or n.startswith(("Etc/", "SystemV/", "posix/", "right/")):
+            continue
+        stadt = n.split("/")[-1].replace("_", " ")
+        if frage and frage not in n.lower().replace("_", " "):
+            continue
+        aus.append({"zone": n, "stadt": stadt, "region": n.split("/")[0], "versatz": _versatz(ZoneInfo(n), j)})
+    sag(zonen=aus[:800], ort=ORT_NAME)
+
+
+def b_versatz(a):
+    j = dt.datetime.now(dt.timezone.utc)
+    aus = {}
+    for n in (a.get("zonen") or [])[:60]:
+        try:
+            z = ZoneInfo(n)
+        except Exception:
+            continue
+        aus[n] = {"versatz": _versatz(z, j), "kurz": j.astimezone(z).tzname() or "", "wechsel": _wechsel(z, j)}
+    sag(zonen=aus, ort=ORT_NAME, ortVersatz=_versatz(ORT, j))
+
+
+BEFEHLE = {"kalender": b_kalender, "kalender_neu": b_kalender_neu, "kalender_aendere": b_kalender_aendere, "kalender_loesche": b_kalender_loesche,
+           "termine": b_termine, "speichere": b_speichere, "loesche": b_loesche, "aufgaben": b_aufgaben, "aufgabe": b_aufgabe,
+           "erledigt": b_erledigt, "aufgabe_loesche": b_aufgabe_loesche, "suche": b_suche, "ueberblick": b_ueberblick,
+           "import": b_import, "export": b_export, "konten": b_konten, "konto_neu": b_konto_neu, "konto_loesche": b_konto_loesche,
+           "abgleich": b_abgleich, "plane": b_plane, "zonen": b_zonen, "versatz": b_versatz}
+
+
+def main():
+    if len(sys.argv) not in (2, 3) or sys.argv[1] not in BEFEHLE or (len(sys.argv) == 3 and sys.argv[2] != "-"):
+        print("orchard-kalender " + "|".join(BEFEHLE) + " [-]", file=sys.stderr)
+        return 64
+    try:
+        roh = sys.stdin.buffer.read() if len(sys.argv) == 3 else b""
+        a = json.loads(roh or b"{}")
+        if not isinstance(a, dict):
+            raise ValueError
+        BEFEHLE[sys.argv[1]](a)
+        return 0
+    except Fehler as e:
+        sag(fehler=e.de, error=e.en)
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+    except OSError as e:
+        sag(fehler=f"Das ging nicht: {e.strerror or e}", error=f"That did not work: {e.strerror or e}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
