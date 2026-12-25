@@ -1,8 +1,10 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import Quickshell.Hyprland
 import qs.dienste
 import qs.bausteine
+import "dock.js" as DockJs
 
 // Dock am unteren, linken oder rechten Rand. Alle Orte werden aus der Ruhelage gerechnet:
 // „laengs" läuft an der Kante entlang, „quer" von der Kante weg.
@@ -26,7 +28,27 @@ PanelWindow {
     readonly property bool namen: Einstellungen.wert("dock.namen", true)
     readonly property bool strich: Einstellungen.wert("dock.anzeigeArt", "punkt") === "strich"
     readonly property bool versteckt: Einstellungen.wert("dock.automatischAusblenden", false)
-    readonly property bool gezeigt: !versteckt || maus.hovered || menue.visible || zieht !== ""
+    // Auslösezone: ganze Kante (Vorgabe) oder nur unter dem Dock, Tiefe einstellbar.
+    readonly property string zoneArt: Einstellungen.wert("dock.zone", "breit") === "dock" ? "dock" : "breit"
+    readonly property real zoneTiefe: Math.max(2, Math.min(48, Einstellungen.wert("dock.zoneTiefe", 10)))
+    // Nach dem Verlassen bleibt das Dock noch kurz stehen, damit es nicht flackert.
+    property bool haelt: false
+    Timer {
+        id: nachlauf
+        interval: Math.max(0, Math.min(2000, Einstellungen.wert("dock.ausblendVerzoegerung", 450)))
+        onTriggered: fenster.haelt = false
+    }
+    Connections {
+        target: maus
+        function onHoveredChanged() {
+            if (maus.hovered) {
+                nachlauf.stop();
+                fenster.haelt = true;
+            } else
+                nachlauf.restart();
+        }
+    }
+    readonly property bool gezeigt: !versteckt || maus.hovered || haelt || menue.visible || zieht !== ""
     // Platz für vergrößerte Symbole und die Namen daneben.
     readonly property real ueberstand: Math.ceil(groesse * (faktor - 1)) + (namen ? (hoch ? 200 : 44) : 10)
 
@@ -43,12 +65,20 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "orchard-dock"
     color: "transparent"
-    // Nur das Dock selbst nimmt die Maus; ausgeblendet bleibt ein schmaler Streifen am Rand.
+    // Nur das Dock selbst nimmt die Maus, dazu beim Ausblenden die Auslösezone an der Kante
+    // (Vorgabe: ganze Breite). Solange das Dock zu sehen ist, zählt beides, sonst flackert es.
+    readonly property var zone: DockJs.zone(lage, zoneArt, zoneTiefe, width, height, { x: boden.x, y: boden.y, width: boden.width, height: boden.height })
     mask: Region {
-        x: fenster.lage === "rechts" ? (fenster.gezeigt ? boden.x : fenster.width - 3) : fenster.hoch ? 0 : boden.x
-        y: fenster.hoch ? boden.y : fenster.gezeigt ? boden.y : fenster.height - 3
-        width: !fenster.hoch ? boden.width : !fenster.gezeigt ? 3 : fenster.dicke + fenster.abstand
-        height: fenster.hoch ? boden.height : fenster.height - y
+        x: !fenster.gezeigt ? 0 : fenster.lage === "rechts" ? boden.x : fenster.hoch ? 0 : boden.x
+        y: !fenster.gezeigt ? 0 : fenster.hoch ? boden.y : boden.y
+        width: !fenster.gezeigt ? 0 : !fenster.hoch ? boden.width : fenster.dicke + fenster.abstand
+        height: !fenster.gezeigt ? 0 : fenster.hoch ? boden.height : fenster.height - y
+        Region {
+            x: fenster.versteckt ? fenster.zone.x : 0
+            y: fenster.versteckt ? fenster.zone.y : 0
+            width: fenster.versteckt ? fenster.zone.width : 0
+            height: fenster.versteckt ? fenster.zone.height : 0
+        }
     }
 
     // Knöpfe, Angeheftetes, dann laufende Programme, die nicht angeheftet sind, dann der Papierkorb.
@@ -73,8 +103,17 @@ PanelWindow {
                 gesehen.add(k);
                 liste.push({ schluessel: k, eintrag: e, angeheftet: false, appId: f.appId, gruppe: 2, name: e?.name ?? f.appId });
             }
+        // Minimierte Fenster einzeln ganz rechts, wie abgelegte Blätter.
+        if (Einstellungen.wert("dock.minimierteEinzeln", true))
+            for (const f of Programme.fenster) {
+                const h = hyprVon(f);
+                if (!h || !istMinimiert(f))
+                    continue;
+                const e = Programme.eintrag(f.appId);
+                liste.push({ schluessel: "#min:" + h.address, fenster: f, minimiert: true, eintrag: e, appId: f.appId, gruppe: 3, name: f.title || (e?.name ?? f.appId) });
+            }
         if (Einstellungen.wert("dock.papierkorb", false))
-            liste.push({ schluessel: "#papierkorb", knopf: "delete", gruppe: 3, name: Sprache.t("Papierkorb", "Trash") });
+            liste.push({ schluessel: "#papierkorb", knopf: "delete", gruppe: 4, name: Sprache.t("Papierkorb", "Trash") });
         return liste;
     }
     readonly property int trennBreite: 13
@@ -98,7 +137,10 @@ PanelWindow {
     property real ort: 0
     onZeigerChanged: if (maus.hovered)
         ort = Math.max(0, Math.min(laenge, zeiger))
-    readonly property bool gross: faktor > 1 && maus.hovered && gezeigt && zieht === "" && !menue.visible
+    // Nur nahe am Dock vergrößern – die breite Auslösezone allein zählt nicht.
+    readonly property real querAbstand: !maus.hovered ? 1e9 : lage === "unten" ? height - maus.point.position.y : lage === "links" ? maus.point.position.x : width - maus.point.position.x
+    readonly property bool naheDran: maus.hovered && zeiger >= -groesse && zeiger <= laenge + groesse && querAbstand <= abstand + dicke + groesse * (faktor - 1) + 6
+    readonly property bool gross: faktor > 1 && naheDran && gezeigt && zieht === "" && !menue.visible
     property real staerke: gross ? 1 : 0
     Behavior on staerke {
         NumberAnimation {
@@ -117,7 +159,49 @@ PanelWindow {
     }
 
     function fensterVon(m) {
-        return m.knopf ? [] : m.eintrag ? Programme.fensterVon(m.eintrag) : Programme.fenster.filter(f => f.appId === m.appId);
+        return m.knopf || m.minimiert ? [] : m.eintrag ? Programme.fensterVon(m.eintrag) : Programme.fenster.filter(f => f.appId === m.appId);
+    }
+
+    // Minimieren = Hyprland-Sonderfläche „minimiert" (dieselbe wie die gelben Fensterknöpfe).
+    readonly property var hyprFenster: Hyprland.toplevels?.values ?? []
+    function hyprVon(f) {
+        return hyprFenster.find(t => t.wayland === f) ?? null;
+    }
+    function istMinimiert(f) {
+        return (hyprVon(f)?.workspace?.name ?? "") === "special:minimiert";
+    }
+    function befehl(t) {
+        Hyprland.dispatch(t);
+        auffrischen.restart();
+    }
+    Timer {
+        id: auffrischen
+        interval: 150
+        onTriggered: Hyprland.refreshToplevels()
+    }
+    function blendeAus(liste) {
+        for (const f of liste) {
+            const h = hyprVon(f);
+            if (h && !istMinimiert(f))
+                befehl(DockJs.wegLegen(Hyprland.usingLua, h.address));
+        }
+    }
+    function hole(f) {
+        const h = hyprVon(f);
+        if (h && istMinimiert(f)) {
+            befehl(DockJs.zurueckHolen(Hyprland.usingLua, h.address, Hyprland.focusedWorkspace?.id ?? ""));
+            befehl(DockJs.fokus(Hyprland.usingLua, h.address));
+        } else
+            f.activate();
+    }
+    function zeigeAlle(liste) {
+        for (const f of liste)
+            if (istMinimiert(f))
+                hole(f);
+    }
+    function beende(liste) {
+        for (const f of liste)
+            f.close();
     }
     function oeffne(m, neu) {
         menue.visible = false;
@@ -129,14 +213,24 @@ PanelWindow {
             Quickshell.execDetached(["orchard-app", "dateien", "papierkorb:"]);
             return;
         }
+        if (m.minimiert) {
+            hole(m.fenster);
+            return;
+        }
         const l = fensterVon(m);
+        const sichtbar = l.filter(f => !istMinimiert(f));
         if (neu || l.length === 0)
             Programme.starte(m.eintrag);
+        else if (sichtbar.length === 0)
+            // Alles minimiert: das zuletzt abgelegte Fenster zurückholen.
+            hole(l[l.length - 1]);
         else
             // Mehrere Fenster: der Reihe nach.
-            l[(l.findIndex(f => f.activated) + 1) % l.length].activate();
+            sichtbar[(sichtbar.findIndex(f => f.activated) + 1) % sichtbar.length].activate();
     }
     function hefte(m) {
+        if (!m.eintrag)
+            return;
         const l = Einstellungen.wert("dock.angeheftet", []).filter(i => i !== m.eintrag.id);
         if (!m.angeheftet)
             l.push(m.eintrag.id);
@@ -240,7 +334,7 @@ PanelWindow {
             DockSymbol {
                 dock: fenster
                 verschoben: boden.vorn
-                onMenueGewuenscht: if (modelData.eintrag || laufend.length > 0)
+                onMenueGewuenscht: if (modelData.eintrag || modelData.minimiert || laufend.length > 0)
                     menue.zeige(this)
             }
         }
@@ -248,7 +342,7 @@ PanelWindow {
 
     // Name des Programms unter der Maus, als kleine Glas-Pille.
     readonly property int gemeint: {
-        if (!maus.hovered || !gezeigt || zieht !== "" || menue.visible)
+        if (!naheDran || !gezeigt || zieht !== "" || menue.visible)
             return -1;
         let best = -1, weite = (groesse + luecke) / 2 + 2;
         for (let i = 0; i < plaetze.length; i++) {

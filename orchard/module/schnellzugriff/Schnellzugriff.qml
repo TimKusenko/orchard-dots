@@ -19,7 +19,8 @@ Klappe {
     property real weg: ansicht === "" ? 0 : 1
 
     name: "schnellzugriff"
-    lage: seite === "links" ? "links" : seite === "mitte" ? "oben" : "rechts"
+    // Fällt immer von oben unter der Leiste heraus, nie seitlich vom Rand.
+    lage: seite === "links" ? "obenlinks" : seite === "mitte" ? "oben" : "obenrechts"
     haftet: Einstellungen.wert("schnellzugriff.haftet", false)
     breite: Math.max(320, Math.min(560, Einstellungen.wert("schnellzugriff.breite", 384)))
     hoehe: (ansicht !== "" && unter.item ? unter.item.implicitHeight : haupt.item?.implicitHeight ?? 300) + 2 * rand

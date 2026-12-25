@@ -9,6 +9,9 @@ Item {
     property string symbol: ""
     property string text: ""
     property bool warnt: false
+    property bool leise: false // z. B. minimierte Fenster
+    property string rechts: "" // Symbol am rechten Rand (Haken, Pfeil)
+    property real drehung: 0
     signal gedrueckt
 
     implicitHeight: 34
@@ -31,18 +34,35 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         name: zeile.symbol
         groesse: 17
-        color: zeile.warnt ? Optik.warnung : Optik.text
+        color: zeile.warnt ? Optik.warnung : zeile.leise ? Optik.leise : Optik.text
     }
     Schrift {
         anchors {
             left: bild.right
             right: parent.right
             leftMargin: 10
-            rightMargin: 12
+            rightMargin: zeile.rechts !== "" ? 34 : 12
             verticalCenter: parent.verticalCenter
         }
         text: zeile.text
-        color: zeile.warnt ? Optik.warnung : Optik.text
+        elide: Text.ElideRight
+        color: zeile.warnt ? Optik.warnung : zeile.leise ? Optik.leise : Optik.text
+    }
+    Symbol {
+        visible: zeile.rechts !== ""
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        anchors.verticalCenter: parent.verticalCenter
+        name: zeile.rechts
+        groesse: 16
+        color: Optik.leise
+        rotation: zeile.drehung
+        Behavior on rotation {
+            NumberAnimation {
+                duration: Bewegung.effekt
+                easing.type: Easing.OutCubic
+            }
+        }
     }
     MouseArea {
         id: maus
