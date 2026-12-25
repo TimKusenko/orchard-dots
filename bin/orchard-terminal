@@ -3,6 +3,8 @@
 # Mit „Schneller Start“ (Einstellung, Vorgabe an) teilen sich alle Fenster einen kitty-Prozess: ein neues Fenster ist
 # sofort da und braucht kaum zusätzlichen Speicher. Der Prozess endet mit dem letzten Fenster.
 # orchard-terminal schnellbefehle – die eigenen Schnellbefehle im Editor bearbeiten.
+# orchard-terminal profil <nummer> – ein Terminal-Profil (Einstellungen → Terminal → Profile) öffnen: eigenes Fenster mit
+# dessen Farben, Schrift, Startordner und Startbefehl; Fenster eines Profils teilen sich einen eigenen kitty-Prozess.
 konf="${XDG_CONFIG_HOME:-$HOME/.config}"
 if [ "${1:-}" = schnellbefehle ]; then
   # Installiert liegt die Oberfläche unter ~/.config/quickshell/orchard, aus dem Repo gestartet neben bin/.
@@ -17,6 +19,18 @@ command -v kitty >/dev/null 2>&1 || {
   exit 1
 }
 [ -n "${KITTY_CONFIG_DIRECTORY:-}" ] || [ ! -r "$konf/orchard/kitty/kitty.conf" ] || export KITTY_CONFIG_DIRECTORY="$konf/orchard/kitty"
+if [ "${1:-}" = profil ]; then
+  n="${2:-}"
+  case "$n" in '' | *[!0-9]*) echo "orchard-terminal profil <nummer>" >&2; exit 64 ;; esac
+  datei="$konf/orchard/kitty/profil-$n.conf"
+  if [ ! -r "$datei" ]; then
+    command -v notify-send >/dev/null 2>&1 && notify-send "Orchard" "Terminal-Profil $n fehlt / is missing"
+    exit 1
+  fi
+  ordner="$(sed -n 's/^# ordner=//p' "$datei" | head -n 1)"
+  [ -n "$ordner" ] && [ -d "$ordner" ] || ordner="$HOME"
+  exec kitty --single-instance --instance-group "orchard-profil-$n" --config "$datei" --directory "$ordner"
+fi
 einprozess=1
 if [ -r "$konf/orchard/terminal/werte" ]; then
   while IFS='=' read -r k v; do [ "$k" = einprozess ] && einprozess="$v"; done <"$konf/orchard/terminal/werte"
