@@ -14,6 +14,8 @@ Flickable {
     signal waehleSchlagwort(string s)
     signal neuerOrdner
     signal ordnerMenue(string o, real x, real y)
+    property bool papierkorbAn: false
+    signal waehlePapierkorb
 
     // Anzahl je Ordner (mit Unterordnern) und je Schlagwort
     readonly property var zahlen: {
@@ -75,7 +77,7 @@ Flickable {
             symbol: "sticky_note_2"
             text: Sprache.t("Alle Notizen", "All notes")
             zusatz: String(wurzel.alle.length)
-            an: wurzel.filter === "" && wurzel.schlagwort === ""
+            an: wurzel.filter === "" && wurzel.schlagwort === "" && !wurzel.papierkorbAn
             onGewaehlt: wurzel.waehleOrdner("")
         }
         Kopf {
@@ -93,7 +95,7 @@ Flickable {
                 symbol: "folder"
                 text: modelData.split("/").pop()
                 zusatz: String(wurzel.zahlen.ordner[modelData] ?? 0)
-                an: wurzel.filter === modelData && wurzel.schlagwort === ""
+                an: wurzel.filter === modelData && wurzel.schlagwort === "" && !wurzel.papierkorbAn
                 onGewaehlt: wurzel.waehleOrdner(modelData)
                 onRechts: (x, y) => {
                     const p = mapToItem(wurzel, x, y);
@@ -122,9 +124,20 @@ Flickable {
                 symbol: "tag"
                 text: modelData
                 zusatz: String(wurzel.zahlen.tags[modelData] ?? 0)
-                an: wurzel.schlagwort === modelData
+                an: wurzel.schlagwort === modelData && !wurzel.papierkorbAn
                 onGewaehlt: wurzel.waehleSchlagwort(wurzel.schlagwort === modelData ? "" : modelData)
             }
+        }
+        Item {
+            width: 1
+            height: 10
+        }
+        LeistenZeile {
+            width: spalte.width
+            symbol: "delete"
+            text: Sprache.t("Zuletzt gelöscht", "Recently deleted")
+            an: wurzel.papierkorbAn
+            onGewaehlt: wurzel.waehlePapierkorb()
         }
     }
 }

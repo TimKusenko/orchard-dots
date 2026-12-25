@@ -20,6 +20,11 @@ nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atom
   rueckverweise {ordner, pfad}         Notizen, die mit [[Name]] oder (Name.md) auf diese zeigen
   export_md  {notiz, ziel}             Notiz samt Bildern in einen Ordner kopieren, nie überschreiben
   pdf        {seiten, ziel, name}      Seitenbilder (JPEG) zu einer PDF zusammenfügen
+  ordner_benennen {ordner, pfad, name} Unterordner umbenennen, nie überschreiben
+  ordner_weg {ordner, pfad}            Unterordner samt Notizen in den Papierkorb
+  geloescht  {ordner}                  Notizen aus diesem Ordner, die im Papierkorb liegen (neueste zuerst)
+  zurueck    {ordner, tonne}           eine gelöschte Notiz an ihren Ort zurück (orchard-dateien)
+  vernichte  {ordner, tonne}           eine gelöschte Notiz endgültig löschen (orchard-dateien)
 """
 import html.parser
 import json
@@ -292,15 +297,11 @@ def sichere(a):
     sag(pfad=os.path.relpath(ziel, w))
 
 
-def papierkorb(a):
-    w = wurzel(a)
-    p = innen(w, a.get("pfad"))
-    if p == w or not os.path.isfile(p):
-        raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+def dateien_helfer(befehl, auftrag, de, en):
     helfer = shutil.which("orchard-dateien")
     if not helfer:
-        raise Fehler("orchard-dateien fehlt, deshalb nichts gelöscht.", "orchard-dateien is missing, so nothing was deleted.")
-    r = subprocess.run([helfer, "papierkorb", "-"], input=json.dumps({"pfade": [p]}).encode(), capture_output=True, timeout=60)
+        raise Fehler("orchard-dateien fehlt, deshalb nichts geändert.", "orchard-dateien is missing, so nothing was changed.")
+    r = subprocess.run([helfer, befehl, "-"], input=json.dumps(auftrag).encode(), capture_output=True, timeout=120)
     for z in r.stdout.decode("utf-8", "replace").splitlines():
         try:
             o = json.loads(z)
@@ -308,8 +309,107 @@ def papierkorb(a):
             continue
         if "fehler" in o:
             raise Fehler(o["fehler"], o.get("error", o["fehler"]))
-    if r.returncode != 0 or os.path.lexists(p):
+        if "konflikt" in o:
+            raise Fehler("Am alten Ort liegt schon eine Notiz mit diesem Namen.", "A note with this name already exists at the old place.")
+    if r.returncode != 0:
+        raise Fehler(de, en)
+
+
+def papierkorb(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    if p == w or not os.path.isfile(p):
+        raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+    dateien_helfer("papierkorb", {"pfade": [p]}, "Die Notiz ließ sich nicht in den Papierkorb legen.", "The note could not be moved to the trash.")
+    if os.path.lexists(p):
         raise Fehler("Die Notiz ließ sich nicht in den Papierkorb legen.", "The note could not be moved to the trash.")
+    sag(ok=True)
+
+
+def ordner_benennen(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    if p == w or not os.path.isdir(p):
+        raise Fehler("Den Ordner gibt es nicht mehr.", "The folder no longer exists.")
+    name = sauberer_name(a.get("name"))
+    if not name or name.startswith("."):
+        raise Fehler("Der Name ist leer.", "The name is empty.")
+    ziel = os.path.join(os.path.dirname(p), name)
+    if os.path.lexists(ziel):
+        raise Fehler("Diesen Ordner gibt es schon.", "This folder already exists.")
+    os.rename(p, ziel)
+    sag(ordner=os.path.relpath(ziel, w))
+
+
+def ordner_weg(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    if p == w or not os.path.isdir(p) or os.path.islink(p):
+        raise Fehler("Den Ordner gibt es nicht mehr.", "The folder no longer exists.")
+    dateien_helfer("papierkorb", {"pfade": [p]}, "Der Ordner ließ sich nicht in den Papierkorb legen.", "The folder could not be moved to the trash.")
+    sag(ok=True)
+
+
+def tonne():
+    d = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.join(d, "Trash")
+
+
+def geloescht(a):
+    """Liest nur die eigene Tonne (~/.local/share/Trash): Notizordner liegen im persönlichen Ordner."""
+    from datetime import datetime
+    from urllib.parse import unquote
+    w = wurzel(a)
+    t, l = tonne(), []
+    try:
+        namen = os.listdir(os.path.join(t, "info"))
+    except OSError:
+        namen = []
+    for n in namen:
+        if not n.endswith(".trashinfo"):
+            continue
+        ursprung, zeit = "", 0
+        try:
+            with open(os.path.join(t, "info", n), encoding="utf-8", errors="replace") as f:
+                for z in f.read(65536).splitlines():
+                    if z.startswith("Path=") and not ursprung:
+                        ursprung = unquote(z[5:])
+                    elif z.startswith("DeletionDate=") and not zeit:
+                        try:
+                            zeit = int(datetime.fromisoformat(z[13:].strip()).timestamp())
+                        except ValueError:
+                            pass
+        except OSError:
+            continue
+        datei = os.path.join(t, "files", n[: -len(".trashinfo")])
+        if not ursprung.startswith(w + os.sep) or not ist_notiz(os.path.basename(ursprung)) or not os.path.isfile(datei):
+            continue
+        text = lies(datei)
+        l.append({"tonne": datei, "pfad": os.path.relpath(ursprung, w), "titel": os.path.splitext(os.path.basename(ursprung))[0], "zeit": zeit, "anfang": anfang(text)})
+    l.sort(key=lambda e: -e["zeit"])
+    sag(geloescht=l[:500])
+
+
+def in_tonne(a):
+    p = os.path.realpath(str(a.get("tonne") or ""))
+    if os.path.dirname(p) != os.path.realpath(os.path.join(tonne(), "files")) or not os.path.isfile(p):
+        raise Fehler("Diese Notiz liegt nicht mehr im Papierkorb.", "This note is no longer in the trash.")
+    return p
+
+
+def zurueck(a):
+    wurzel(a)
+    p = in_tonne(a)
+    dateien_helfer("wiederherstelle", {"pfade": [p]}, "Die Notiz ließ sich nicht zurückholen.", "The note could not be restored.")
+    if os.path.lexists(p):
+        raise Fehler("Die Notiz ließ sich nicht zurückholen.", "The note could not be restored.")
+    sag(ok=True)
+
+
+def vernichte(a):
+    wurzel(a)
+    p = in_tonne(a)
+    dateien_helfer("loesche", {"pfade": [p]}, "Die Notiz ließ sich nicht löschen.", "The note could not be deleted.")
     sag(ok=True)
 
 
@@ -734,7 +834,8 @@ def pdf(a):
     sag(pfad=aus)
 
 
-BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf}
+BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf,
+            "ordner_benennen": ordner_benennen, "ordner_weg": ordner_weg, "geloescht": geloescht, "zurueck": zurueck, "vernichte": vernichte}
 
 
 def main():

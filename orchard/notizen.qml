@@ -21,7 +21,13 @@ ShellRoot {
                     { strich: true },
                     { id: "pdf", de: "Als PDF exportieren …", en: "Export as PDF …", taste: "Strg+P" },
                     { id: "md", de: "Als Markdown exportieren …", en: "Export as Markdown …" }] },
-            { id: "darstellung", punkte: [{ id: "gliederung", de: "Gliederung", en: "Outline", haken: Einstellungen.wert("notizen.gliederung", false) === true }] }
+            { id: "darstellung", punkte: [
+                    { id: "gliederung", de: "Gliederung", en: "Outline", haken: Einstellungen.wert("notizen.gliederung", false) === true },
+                    { strich: true },
+                    { id: "nachZeit", de: "Nach Änderung sortieren", en: "Sort by Date Edited", haken: Einstellungen.wert("notizen.sortierung", "geaendert") !== "titel" },
+                    { id: "nachTitel", de: "Nach Titel sortieren", en: "Sort by Title", haken: Einstellungen.wert("notizen.sortierung", "geaendert") === "titel" },
+                    { strich: true },
+                    { id: "geloescht", de: "Zuletzt gelöscht", en: "Recently Deleted" }] }
         ]
         onMenuePunkt: id => {
             if (id === "neu")
@@ -30,6 +36,10 @@ ShellRoot {
                 notizen.neuerOrdner(null);
             else if (id === "pdf" || id === "md")
                 notizen.exportiere(id);
+            else if (id === "nachZeit" || id === "nachTitel")
+                Einstellungen.setze("notizen.sortierung", id === "nachTitel" ? "titel" : "geaendert");
+            else if (id === "geloescht")
+                notizen.zeigePapierkorb();
             else if (id === "gliederung")
                 Einstellungen.setze("notizen.gliederung", Einstellungen.wert("notizen.gliederung", false) !== true);
         }
