@@ -10,6 +10,8 @@ Item {
 
     readonly property var erster: Wecker.klingelt.length > 0 ? Wecker.klingelt[0] : null
     readonly property bool weckt: erster?.art === "wecker"
+    // Schlummern nur, wenn der Wecker es erlaubt
+    readonly property bool darfSchlummern: weckt && (Wecker.wecker.find(w => w.id === erster.id)?.schlummern ?? true) !== false
     property real auf: 0
     Component.onCompleted: auf = 1
     Behavior on auf {
@@ -20,7 +22,7 @@ Item {
     }
     focus: true
     Keys.onEscapePressed: erster && Wecker.ausschalten(erster.id)
-    Keys.onSpacePressed: erster && (weckt ? Wecker.schlummern(erster.id) : Wecker.ausschalten(erster.id))
+    Keys.onSpacePressed: erster && (darfSchlummern ? Wecker.schlummern(erster.id) : Wecker.ausschalten(erster.id))
 
     SystemClock {
         id: uhr
@@ -111,7 +113,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 14
             Gross {
-                visible: wurzel.weckt
+                visible: wurzel.darfSchlummern
                 text: Sprache.t("Schlummern", "Snooze")
                 hell: false
                 onGedrueckt: Wecker.schlummern(wurzel.erster.id)

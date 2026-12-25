@@ -126,7 +126,7 @@ FocusScope {
             else if (f)
                 f(antwort);
             antwort = null;
-            if (!schreiber.laeuft)
+            if (wurzel._danach.length === 0)
                 wurzel.lade();
         }
     }
