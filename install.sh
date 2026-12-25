@@ -28,7 +28,7 @@ fehler() {
   exit 1
 }
 
-DRY=0 JA=0 BILDER=1 LOGIN=1 APPS="" APPS_ART=menue naechstes=""
+DRY=0 JA=0 BILDER=1 LOGIN=1 AGENT=frage APPS="" APPS_ART=menue naechstes=""
 for arg in "$@"; do
   if [ -n "$naechstes" ]; then
     case "$arg" in "" | -*) break ;; esac
@@ -40,6 +40,8 @@ for arg in "$@"; do
     --ja | --yes) JA=1 ;;
     --ohne-bilder | --no-wallpapers) BILDER=0 ;;
     --ohne-login | --no-login) LOGIN=0 ;;
+    --agent) AGENT=1 ;;
+    --ohne-agent | --no-agent) AGENT=0 ;;
     --apps) naechstes=apps ;;
     --keine-apps | --no-apps) APPS_ART=keine ;;
     -h | --help)
@@ -49,6 +51,8 @@ for arg in "$@"; do
   --ja           nicht nachfragen
   --ohne-bilder  die Bildersammlung (190 MB) nicht laden
   --ohne-login   den Login-Bildschirm nicht einrichten
+  --agent        den Agenten für Aufgaben im Assistenten laden (11 MB, sonst Frage)
+  --ohne-agent   den Agenten nicht laden und nicht fragen
   --apps LISTE   diese Programme mitinstallieren, z. B. --apps firefox,chrome
   --keine-apps   keine Programme anbieten" \
         "Usage: install.sh [options]
@@ -57,6 +61,8 @@ for arg in "$@"; do
   --yes            do not ask
   --no-wallpapers  do not download the wallpaper collection (190 MB)
   --no-login       do not set up the login screen
+  --agent          download the agent for tasks in the assistant (11 MB, else asked)
+  --no-agent       do not download the agent and do not ask
   --apps LIST      also install these apps, e.g. --apps firefox,chrome
   --no-apps        do not offer any apps"
       exit 0
@@ -522,6 +528,17 @@ if [ "$BILDER" -eq 1 ]; then
   bash "$REPO/bin/orchard-bilder" ||
     msg "Hinweis: Die Bilder ließen sich nicht laden. Später: orchard-bilder, oder in der Bildauswahl der Knopf zum Laden." \
       "Note: the wallpapers could not be downloaded. Later: orchard-bilder, or use the button in the wallpaper picker."
+fi
+# Agent für Aufgaben im Assistenten: nur auf Wunsch, mit --ja nur zusammen mit --agent.
+if [ "$AGENT" = frage ]; then
+  AGENT=0
+  if [ "$JA" -eq 0 ] && frage "Agent für Aufgaben im Assistenten laden (11 MB, läuft nur bei Bedarf)? Geht auch später in Einstellungen → Assistent." \
+    "Download the agent for tasks in the assistant (11 MB, runs only when needed)? Also possible later in Settings → Assistant."; then AGENT=1; fi
+fi
+if [ "$AGENT" -eq 1 ]; then
+  msg "Agent wird geladen und geprüft …" "Downloading and verifying the agent …"
+  python3 "$REPO/bin/orchard-agent" installiere >/dev/null ||
+    msg "Hinweis: Der Agent ließ sich nicht laden. Später: Einstellungen → Assistent." "Note: the agent could not be downloaded. Later: Settings → Assistant."
 fi
 # Beim ersten Mal gleich ein Bild aus der Sammlung nehmen.
 if [ ! -e "$KONF/orchard/einstellungen.json" ]; then

@@ -16,4 +16,8 @@ assert_eq "Dienst nicht beim Anmelden" "0" "$(grep -c 'default.target' "$ROOT/sy
 assert_eq "Nennung in CREDITS.md" "1" "$(grep -c 'goose' "$ROOT/CREDITS.md")"
 # Keine fremde Marke in der Oberfläche.
 assert_eq "keine fremde Marke in der Oberfläche" "" "$(grep -ril --include='*.qml' --include='*.js' 'goose' "$ROOT/orchard" || true)"
+# Installer: nur auf Wunsch; Deinstallation räumt Sockel und Motor ab.
+assert_eq "Installer fragt, --ja lädt nur mit --agent" "1" "$(grep -c 'if \[ "\$JA" -eq 0 \] && frage "Agent' "$ROOT/install.sh")"
+assert_eq "Deinstallation schaltet den Sockel aus" "1" "$(grep -c 'orchard-agent.socket' "$ROOT/uninstall.sh")"
+assert_eq "Deinstallation löscht den Motor" "1" "$(grep -c '.local/share/orchard/agent' "$ROOT/uninstall.sh")"
 finish
