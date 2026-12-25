@@ -147,6 +147,8 @@ ShellRoot {
             name: "schnellzugriff"
         }
     }
+    // Heiße Ecken unten links/rechts (und wahlweise oben links), dazu die Fensterübersicht.
+    Ecken {}
     LazyLoader {
         active: Einstellungen.wert("widgets.an", true) && Einstellungen.wert("widgets.liste", []).length > 0
         Widgets {}

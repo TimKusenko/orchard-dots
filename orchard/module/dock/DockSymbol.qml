@@ -86,6 +86,25 @@ Item {
         }
     }
 
+    // Minimiertes Fenster: kleines Abzeichen unten rechts, Klick holt es zurück.
+    Rectangle {
+        visible: !!teil.modelData.minimiert
+        width: Math.round(teil.dock.groesse * 0.4)
+        height: width
+        radius: width / 2
+        x: teil.width - width * 0.8
+        y: teil.height - height * 0.8 - teil.heben
+        color: Optik.glasGrund
+        border.width: 1
+        border.color: Optik.linie
+        Symbol {
+            anchors.centerIn: parent
+            name: "minimize"
+            groesse: Math.round(parent.width * 0.62)
+            color: Optik.text
+        }
+    }
+
     // Läuft: Punkt oder Strich an der Kante, das aktive Programm in der Akzentfarbe.
     Rectangle {
         readonly property bool vorn: teil.laufend.some(f => f.activated)
@@ -124,7 +143,7 @@ Item {
             war = false;
         }
         onPositionChanged: e => {
-            if (!(e.buttons & Qt.LeftButton) || !teil.modelData.eintrag)
+            if (!(e.buttons & Qt.LeftButton) || !teil.modelData.eintrag || teil.modelData.minimiert)
                 return;
             if (!teil.gezogen && Math.hypot(e.x - start.x, e.y - start.y) < 8)
                 return;
