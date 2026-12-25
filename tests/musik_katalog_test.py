@@ -21,7 +21,7 @@ WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NETZ = WURZEL + "/bin/orchard-musik-netz"
 REL = "12345678-1234-1234-1234-1234567890ab"
 REC = "abcdef01-2345-6789-abcd-ef0123456789"
-TON = b"\x1aE\xdf\xa3" + bytes(range(256)) * 40  # sieht aus wie WebM, ist erfunden
+TON = b"\x1aE\xdf\xa3" + bytes(range(256)) * 12000  # sieht aus wie WebM, ist erfunden; größer als zwei Stücke (je 1 MiB)
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 300
 
 
@@ -36,6 +36,8 @@ class Attrappe(http.server.BaseHTTPRequestHandler):
     basis = ""
     deezer_kaputt = False
     anfragen = []
+    stuecke = 0
+    sperre_einmal = False  # nächstes Stück ab 1 MiB einmal mit 403 abweisen (abgelaufene Adresse)
 
     def log_message(self, *a):
         pass
@@ -123,13 +125,16 @@ class Attrappe(http.server.BaseHTTPRequestHandler):
         if u.path.startswith("/bild/"):
             return self.antworte(JPEG, "image/jpeg")
         if u.path.startswith("/ton/"):
-            if self.headers.get("X-Probe") != "ja":
+            # Wie YouTube: nur mit passenden Kopfzeilen und nur begrenzte Stücke (Range mit Ende)
+            r = (self.headers.get("Range") or "").split("=")[-1].split("-")
+            if self.headers.get("X-Probe") != "ja" or len(r) != 2 or not r[1]:
                 return self.antworte(b"verboten", "text/plain", 403)
-            start = 0
-            if self.headers.get("Range"):
-                start = int(self.headers["Range"].split("=")[1].split("-")[0])
-            return self.antworte(TON[start:], "audio/webm", 206 if start else 200,
-                                 {"Accept-Ranges": "bytes", **({"Content-Range": f"bytes {start}-{len(TON) - 1}/{len(TON)}"} if start else {})})
+            a, b = int(r[0]), min(int(r[1]), len(TON) - 1)
+            if a >= 1024 * 1024 and Attrappe.sperre_einmal:
+                Attrappe.sperre_einmal = False
+                return self.antworte(b"abgelaufen", "text/plain", 403)
+            Attrappe.stuecke += 1
+            return self.antworte(TON[a:b + 1], "audio/webm", 206, {"Accept-Ranges": "bytes", "Content-Range": f"bytes {a}-{b}/{len(TON)}"})
         self.antworte({"error": "unbekannt"}, code=404)
 
 
@@ -319,9 +324,19 @@ class Probe(unittest.TestCase):
         self.assertEqual(url, "orchard://n/n%3Adz%3A1")
         d.weitergabe()
         echt = d.echte_adresse(url)
-        self.assertEqual(urllib.request.urlopen(echt, timeout=15).read(), TON)
+        Attrappe.stuecke = 0
+        r = urllib.request.urlopen(echt, timeout=15)
+        self.assertEqual((r.status, r.headers["Content-Length"]), (200, str(len(TON))))
+        self.assertEqual(r.read(), TON)
+        self.assertEqual(Attrappe.stuecke, 3)  # in Stücken zu 1 MiB geholt
         r = urllib.request.urlopen(urllib.request.Request(echt, headers={"Range": "bytes=100-"}), timeout=15)
-        self.assertEqual((r.status, r.read()), (206, TON[100:]))
+        self.assertEqual((r.status, r.headers["Content-Range"], r.read()), (206, f"bytes 100-{len(TON) - 1}/{len(TON)}", TON[100:]))
+        r = urllib.request.urlopen(urllib.request.Request(echt, headers={"Range": "bytes=10-19"}), timeout=15)
+        self.assertEqual(r.read(), TON[10:20])
+        # Läuft die Adresse mitten im Lied ab, wird sie einmal neu aufgelöst und es geht nahtlos weiter
+        Attrappe.sperre_einmal = True
+        self.assertEqual(urllib.request.urlopen(echt, timeout=15).read(), TON)
+        self.assertFalse(Attrappe.sperre_einmal)
         # Das Video wurde einmal gesucht und gemerkt
         self.assertEqual(d.m.eins("SELECT video FROM netz WHERE id='n:dz:1'")["video"], "TOPICTOPIC1")
         with open(self.tmp + "/yt.log") as f:

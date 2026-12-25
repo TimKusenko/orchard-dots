@@ -17,6 +17,8 @@ grep -q '"musikWelle": true' "$ROOT/orchard/standard.json" && grep -q '"netzSuch
 assert_eq "Vorgaben in standard.json" "0" "$?"
 grep -q '^yt-dlp' "$ROOT/packages/pacman.txt"
 assert_eq "yt-dlp in pacman.txt" "0" "$?"
+grep -q '^yt-dlp-ejs' "$ROOT/packages/pacman.txt" && grep -q '^deno' "$ROOT/packages/pacman.txt"
+assert_eq "yt-dlp-ejs und deno in pacman.txt" "0" "$?"
 # Keine fremden Marken in Bezeichnern unter orchard/apps/musik
 ! grep -rniE 'apple|siri|spotify' "$ROOT/orchard/apps/musik" "$ROOT/orchard/module/musik" >/dev/null
 assert_eq "keine fremden Namen" "0" "$?"

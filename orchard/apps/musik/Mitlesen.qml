@@ -28,7 +28,7 @@ Item {
         sucht = true;
         const k = kennung;
         Bibliothek.rufe("liedtext", { id: k }, o => {
-            if (k !== wurzel.kennung)
+            if (!wurzel || k !== wurzel.kennung) // Ansicht inzwischen geschlossen oder anderer Titel
                 return;
             sucht = false;
             if (o.fehler === undefined)

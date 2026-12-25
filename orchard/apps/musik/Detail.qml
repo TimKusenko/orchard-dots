@@ -17,11 +17,13 @@ Item {
     readonly property bool netz: kennung.startsWith("n")
     property var angaben: ({}) // Songwriter, Komponist, Produzent, Label (MusicBrainz), nur bei Alben aus dem Netz
     readonly property bool schmal: width < 700
+    // Alben mit mehreren CDs bekommen eine Überschrift je CD, sonst fängt die Nummerierung scheinbar grundlos neu an
+    readonly property bool mehrereCds: art === "album" && titel.some(t => (t.scheibe || 1) > 1)
 
     function lade() {
         const k = kennung;
         Bibliothek.rufe(art === "liste" ? "listeninhalt" : art, { id: kennung }, o => {
-            if (k !== wurzel.kennung)
+            if (!wurzel || k !== wurzel.kennung)
                 return;
             if (o.fehler === undefined)
                 d = o;
@@ -37,7 +39,7 @@ Item {
             return;
         const k = kennung;
         Bibliothek.rufe("angaben", { art: "album", id: kennung }, o => {
-            if (k === wurzel.kennung && o.fehler === undefined)
+            if (wurzel && k === wurzel.kennung && o.fehler === undefined)
                 wurzel.angaben = o.album ?? {};
         });
     }
@@ -219,15 +221,30 @@ Item {
             spacing: 2
             Repeater {
                 model: wurzel.titel
-                TitelZeile {
+                Column {
+                    id: eintrag
                     required property var modelData
                     required property int index
+                    width: parent.width
+                    Schrift {
+                        visible: wurzel.mehrereCds && (eintrag.index === 0 || (wurzel.titel[eintrag.index - 1].scheibe || 1) !== (eintrag.modelData.scheibe || 1))
+                        x: 8
+                        topPadding: eintrag.index === 0 ? 0 : 14
+                        bottomPadding: 6
+                        text: Sprache.t("CD %1", "Disc %1").arg(eintrag.modelData.scheibe || 1)
+                        font.weight: Font.DemiBold
+                        leise: true
+                    }
+                TitelZeile {
+                    readonly property var modelData: eintrag.modelData
+                    readonly property int index: eintrag.index
                     width: parent.width
                     titel: modelData
                     nummer: wurzel.art === "album" ? (modelData.nr || index + 1) : 0
                     albumZeigen: wurzel.art !== "album"
                     onSpielen: Bibliothek.spiele({ titel: wurzel.titel.map(t => t.id), ab: index })
                     onMenue: (x, y) => Ansicht.titelMenue(this, x, y, modelData, wurzel.art === "liste" ? [null, { symbol: "arrow_upward", text: Sprache.t("Nach oben", "Move up"), aus: index === 0, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, von: index, nach: index - 1 }) }, { symbol: "arrow_downward", text: Sprache.t("Nach unten", "Move down"), aus: index === wurzel.titel.length - 1, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, von: index, nach: index + 1 }) }, { symbol: "remove", text: Sprache.t("Aus der Liste nehmen", "Remove from playlist"), gefahr: true, tun: () => Bibliothek.tue("liste_aendere", { id: wurzel.kennung, weg: [index] }) }] : [])
+                }
                 }
             }
         }

@@ -8,7 +8,8 @@ FocusScope {
     id: wurzel
 
     readonly property bool zurueckGeht: Ansicht.laeuftOffen || Ansicht.weg.length > 0 || Ansicht.suche !== ""
-    readonly property string seite: Ansicht.suche !== "" ? "suche" : Ansicht.oben ? "detail" : Ansicht.seite
+    // Aus der Suche geöffnete Alben und Künstler liegen über der Suche; Zurück führt wieder zu ihr.
+    readonly property string seite: Ansicht.oben ? "detail" : Ansicht.suche !== "" ? "suche" : Ansicht.seite
     // Suche und Seiten aus dem Netz gehen auch ohne eigene Quellen.
     readonly property bool ohneQuellenOk: seite === "einrichten" || seite === "suche" || seite === "detail"
 

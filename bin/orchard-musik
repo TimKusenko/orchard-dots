@@ -1817,39 +1817,74 @@ class Dienst:
                         self.wfile.write(b)
 
             def _netzstrom(self, tid):
-                """Ton von YouTube durchreichen: die Adresse braucht passende Kopfzeilen, die mpv nicht kennt."""
+                """Ton von YouTube durchreichen: die Adresse braucht passende Kopfzeilen und gibt nur begrenzte
+                Stücke heraus (Range mit Ende) – mpv bekommt trotzdem eine ganz normale, springbare Datei."""
                 import urllib.error
                 import urllib.request
+                m = re.fullmatch(r"bytes=(\d+)-(\d*)", (self.headers.get("Range") or "").strip())
+                von, bis = (int(m.group(1)), int(m.group(2)) if m.group(2) else None) if m else (0, None)
+                stueck = 1024 * 1024  # größere Stücke weist YouTube ab (403)
+
+                def hole(s, a, b):
+                    return urllib.request.urlopen(urllib.request.Request(s["url"], headers={**s["kopf"], "Range": f"bytes={a}-{b}"}), timeout=20)
+                erstes = None
                 for versuch in (0, 1):
                     try:
                         s = d.netz_strom(tid, neu=versuch == 1)
-                    except Fehler:
-                        return self.send_error(502)
-                    kopf = dict(s["kopf"])
-                    if self.headers.get("Range"):
-                        kopf["Range"] = self.headers["Range"]
-                    try:
-                        a = urllib.request.urlopen(urllib.request.Request(s["url"], headers=kopf), timeout=20)
+                        erstes = hole(s, von, von + stueck - 1 if bis is None else min(bis, von + stueck - 1))
+                        break
                     except urllib.error.HTTPError as e:
-                        if e.code in (403, 410) and versuch == 0:
-                            continue  # Adresse abgelaufen: einmal neu holen
+                        if e.code == 416:
+                            return self.send_error(416)
+                        if e.code not in (403, 410) or versuch == 1:
+                            return self.send_error(502)
+                    except (Fehler, urllib.error.URLError, OSError):
                         return self.send_error(502)
+                with erstes:
+                    gesamt = re.search(r"/(\d+)$", erstes.headers.get("Content-Range") or "")
+                    gesamt = int(gesamt.group(1)) if gesamt else von + int(erstes.headers.get("Content-Length") or 0)
+                    bis = gesamt - 1 if bis is None else min(bis, gesamt - 1)
+                    self.close_connection = True
+                    self.send_response(206 if m else 200)
+                    self.send_header("Content-Type", erstes.headers.get("Content-Type") or "audio/webm")
+                    self.send_header("Content-Length", str(bis - von + 1))
+                    self.send_header("Accept-Ranges", "bytes")
+                    if m:
+                        self.send_header("Content-Range", f"bytes {von}-{bis}/{gesamt}")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    ort = von
+                    while True:
+                        b = erstes.read(65536)
+                        if not b:
+                            break
+                        self.wfile.write(b)
+                        ort += len(b)
+                neu_geholt = False
+                while ort <= bis:
+                    vorher = ort
+                    try:
+                        with hole(s, ort, min(bis, ort + stueck - 1)) as a:
+                            while True:
+                                b = a.read(65536)
+                                if not b:
+                                    break
+                                self.wfile.write(b)
+                                ort += len(b)
+                    except urllib.error.HTTPError as e:
+                        # Adresse abgelaufen oder gesperrt: einmal neu auflösen, dann weiter ab derselben Stelle
+                        if e.code not in (403, 410) or neu_geholt:
+                            return
+                        neu_geholt = True
+                        try:
+                            s = d.netz_strom(tid, neu=True)
+                        except Fehler:
+                            return
+                        continue
                     except (urllib.error.URLError, OSError):
-                        return self.send_error(502)
-                    with a:
-                        self.close_connection = True
-                        self.send_response(a.status)
-                        for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
-                            if a.headers.get(k):
-                                self.send_header(k, a.headers[k])
-                        self.send_header("Connection", "close")
-                        self.end_headers()
-                        while True:
-                            b = a.read(65536)
-                            if not b:
-                                break
-                            self.wfile.write(b)
-                    return
+                        return  # mpv fragt bei Bedarf ab dieser Stelle neu
+                    if ort == vorher:
+                        return
 
         class Bediener(http.server.ThreadingHTTPServer):
             daemon_threads = True

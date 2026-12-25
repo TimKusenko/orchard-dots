@@ -25,7 +25,7 @@ Flickable {
         return (n.titel ?? []).filter(t => !da.has(t.id));
     }
     readonly property var obenTitel: breit ? netzTitel.filter(t => t.id !== n.oben?.id).slice(0, 4) : []
-    readonly property var restTitel: netzTitel.filter(t => !obenTitel.some(o => o.id === t.id)).slice(0, alleTitel ? 30 : (breit ? 6 : 8))
+    readonly property var restTitel: netzTitel.filter(t => t.id !== n.oben?.id && !obenTitel.some(o => o.id === t.id)).slice(0, alleTitel ? 30 : (breit ? 6 : 8))
     readonly property int netzZahl: netzTitel.length + (n.alben ?? []).length + (n.kuenstler ?? []).length
 
     onTextChanged: {

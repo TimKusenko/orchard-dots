@@ -24,7 +24,7 @@ Flickable {
         if (netz) {
             sucht = true;
             Bibliothek.rufe("angaben", { id: k }, o => {
-                if (k !== wurzel.kennung)
+                if (!wurzel || k !== wurzel.kennung)
                     return;
                 wurzel.sucht = false;
                 if (o.fehler === undefined)
@@ -34,7 +34,7 @@ Flickable {
         const kid = t?.kuenstler_id ?? "";
         if (kid !== "")
             Bibliothek.rufe("kuenstler", { id: kid }, o => {
-                if (k === wurzel.kennung && o.fehler === undefined)
+                if (wurzel && k === wurzel.kennung && o.fehler === undefined)
                     wurzel.kuenstler = o;
             });
     }

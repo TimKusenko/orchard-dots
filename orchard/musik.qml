@@ -23,7 +23,7 @@ ShellRoot {
         titel: Sprache.t("Musik", "Music")
         leisteAus: Ansicht.laeuftOffen
         // Werkzeugleiste wie überall: Zurück und Titel links, Hinweis ohne Netz und Suche rechts.
-        seitenTitel: Ansicht.laeuftOffen ? Sprache.t("Läuft gerade", "Now playing") : Ansicht.suche !== "" ? Sprache.t("Suche", "Search") : Ansicht.oben ? "" : (seiten.find(s => s.id === Ansicht.seite) ? Sprache.t(seiten.find(s => s.id === Ansicht.seite).de, seiten.find(s => s.id === Ansicht.seite).en) : "")
+        seitenTitel: Ansicht.laeuftOffen ? Sprache.t("Läuft gerade", "Now playing") : Ansicht.oben ? "" : Ansicht.suche !== "" ? Sprache.t("Suche", "Search") : (seiten.find(s => s.id === Ansicht.seite) ? Sprache.t(seiten.find(s => s.id === Ansicht.seite).de, seiten.find(s => s.id === Ansicht.seite).en) : "")
         suche: true
         suchHinweis: Sprache.t("Suchen  (Strg+F)", "Search  (Ctrl+F)")
         onSuchTextChanged: if (suchText !== Ansicht.suche) {
