@@ -41,6 +41,7 @@ ShellRoot {
             titel: Sprache.t("Passwörter", "Passwords")
             einstellungsSeite: "passwoerter"
             leisteAus: !Tresor.offen
+            werkzeugleiste: Tresor.offen
             implicitWidth: 980
             implicitHeight: 640
             minimumSize: Qt.size(720, 460)

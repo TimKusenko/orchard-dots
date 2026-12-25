@@ -221,13 +221,16 @@ Item {
     // ── Mitteilungen unter der Uhr (nur Sperre) ──
     SperrMitteilungen {
         id: mitteilungen
-        readonly property real oben: kopf.y + kopf.height + 26 * wurzel.mass
-        readonly property real platz: anmeldung.y - oben - 24
+        readonly property real untenDran: woche.visible ? woche.y + woche.height + 14 : kopf.y + kopf.height + 26 * wurzel.mass
+        // Reicht der Platz unter der Uhr nicht für eine Karte, rücken die Mitteilungen rechts an den Rand.
+        readonly property bool seitlich: anmeldung.y - untenDran - 24 < 70 && !wurzel.uhrRechts
+        readonly property real oben: seitlich ? energie.y + energie.height + 24 : untenDran
+        readonly property real platz: seitlich ? (musik.visible ? musik.y : wurzel.height - 26) - oben - 24 : anmeldung.y - oben - 24
         ansicht: wurzel
         echtesGlas: wurzel.echtesGlas
-        links: wurzel.uhrLinks
+        links: wurzel.uhrLinks && !seitlich
         width: Math.min(380, wurzel.width * 0.4)
-        x: wurzel.uhrLinks ? wurzel.width * 0.07 : wurzel.uhrRechts ? wurzel.width * 0.93 - width : (wurzel.width - width) / 2
+        x: seitlich ? wurzel.width - width - 22 : wurzel.uhrLinks ? wurzel.width * 0.07 : wurzel.uhrRechts ? wurzel.width * 0.93 - width : (wurzel.width - width) / 2
         y: oben + 20 * (1 - wurzel.auf) + wurzel.hoch
         opacity: wurzel.sicht
         hoechstens: Math.max(1, Math.min(3, Math.floor(platz / 74)))
@@ -463,7 +466,7 @@ Item {
         font.weight: Font.Medium
     }
 
-    // ── Woche (Kalender-Widget) über den Infos links unten ──
+    // ── Woche (Kalender-Widget) unter der Uhr, gleich ausgerichtet ──
     Item {
         id: woche
         readonly property date heute: uhr.date
@@ -471,8 +474,8 @@ Item {
         visible: Einstellungen.wert("sperre.kalender", false)
         width: 7 * 36 + 20
         height: 62
-        x: 26
-        y: (infos.height > 0 ? infos.y - 10 : wurzel.height - 26 + 20 * (1 - wurzel.auf)) - height
+        x: wurzel.uhrLinks ? wurzel.width * 0.07 : wurzel.uhrRechts ? wurzel.width * 0.93 - width : (wurzel.width - width) / 2
+        y: kopf.y + kopf.height + 22 * wurzel.mass + 10 * (1 - wurzel.auf)
         opacity: wurzel.sicht
         SperrGlas {
             ansicht: wurzel

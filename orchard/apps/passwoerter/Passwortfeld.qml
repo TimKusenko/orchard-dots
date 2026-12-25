@@ -119,14 +119,6 @@ Item {
                 name: wurzel.beschaeftigt ? "hourglass_empty" : "arrow_forward"
                 groesse: 19
                 color: parent.bereit ? Optik.aufAkzent : Optik.leise
-                RotationAnimation on rotation {
-                    running: wurzel.beschaeftigt
-                    from: 0
-                    to: 360
-                    duration: 1400
-                    loops: Animation.Infinite
-                    onStopped: parent.rotation = 0
-                }
             }
             MouseArea {
                 anchors.fill: parent
