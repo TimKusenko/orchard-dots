@@ -33,7 +33,7 @@ Singleton {
     // Anzeigename eines Players: mpv heißt bei Orchard „Musik".
     function name(s) {
         const n = s?.identity || s?.dbusName || "";
-        return /^mpv$/i.test(n) ? Sprache.t("Musik", "Music") : n.replace(/^org\.mpris\.MediaPlayer2\./, "");
+        return /^mpv$/i.test(n) ? Sprache.t("Musik", "Music") : /^spotifyd/i.test(n) ? "Spotify" : n.replace(/^org\.mpris\.MediaPlayer2\./, "");
     }
     // Nächster Player in der Liste (Pille „Player").
     function naechster() {
