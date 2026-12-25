@@ -15,6 +15,7 @@ FocusScope {
     id: wurzel
 
     property string argument: ""
+    property int knopfTiefe: 0 // Platz oben links für die Fensterknöpfe (AppFenster.knoepfeTiefe)
     // Leer oder die alte Vorgabe heißt: „Notizen" im Dokumente-Ordner (bin/orchard-ordner, deutsch zuerst);
     // welcher Ordner das ist, sagt orchard-notizen beim Lesen (wurzelPfad).
     readonly property string ordner: {
@@ -516,7 +517,7 @@ FocusScope {
         Schrift {
             id: leistenKopf
             x: 20
-            y: 16
+            y: 16 + wurzel.knopfTiefe
             height: 28
             text: Sprache.t("Notizen", "Notes")
             groesse: Optik.gross + 7
@@ -585,7 +586,7 @@ FocusScope {
         Schrift {
             id: kopf
             x: 20
-            y: 16
+            y: 16 + wurzel.knopfTiefe
             width: parent.width - 96
             height: 28
             text: wurzel.breit ? wurzel.filterName : Sprache.t("Notizen", "Notes")

@@ -4,6 +4,7 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import qs.dienste
 import qs.bausteine
+import "belegt.js" as Belegt
 
 // Die Leiste. Was darin steht, sagen leiste.links, leiste.mitte und leiste.rechts (Katalog: Teile.qml).
 // form: voll (ganze Breite), schwebend, inseln (drei Teile), pillen (jeder Baustein einzeln).
@@ -40,7 +41,11 @@ PanelWindow {
     // Ein laufender Fernzugriff ist immer zu sehen.
     readonly property bool fernFehlt: Geraete.fern !== null && !Teile.seiten.some(s => Teile.wert(s[0]).indexOf("fern") >= 0)
 
-    readonly property bool versteckt: Teile.wert("automatischAusblenden") && Geraete.fern === null
+    // leiste.ausblenden: automatisch = nur, solange ein Fenster bis an die Leiste reicht (gekachelt, maximiert oder
+    // hineingeschoben); dann bekommt es den Platz, und die Maus am Rand holt die Leiste über das Fenster zurück.
+    readonly property string ausblenden: Belegt.modus(Teile.wert("ausblenden"))
+    readonly property bool belegt: ausblenden === "automatisch" && Hypr.belegt(modelData.name, unten ? "unten" : "oben", hoehe + abstand + 6)
+    readonly property bool versteckt: Geraete.fern === null && (ausblenden === "immer" || belegt)
     property bool nachlauf: false
     readonly property bool gezeigt: !versteckt || zeiger.hovered || nachlauf || aufklapper.offen || Flaechen.offen !== "" && Flaechen.offen !== "einstellungen" && Flaechen.bildschirm === modelData.name
 
@@ -65,9 +70,11 @@ PanelWindow {
         width: gruppe.width
         height: fenster.gezeigt ? fenster.height : 0
     }
+    // Ausgeblendet und hervorgeholt nimmt sie die ganze Breite: sonst verschwände der Streifen unter der Maus,
+    // sobald sie aufgeht, und Wayland meldet erst bei der nächsten Bewegung, dass die Maus noch da ist.
     mask: Region {
         y: fenster.gezeigt || !fenster.unten ? 0 : fenster.height - 4
-        width: fenster.gezeigt && fenster.geteilt ? 0 : fenster.width
+        width: fenster.gezeigt && fenster.geteilt && !fenster.versteckt ? 0 : fenster.width
         height: fenster.gezeigt ? fenster.height : 4
         regions: fenster.geteilt ? [feldL, feldM, feldR] : []
     }
@@ -158,8 +165,9 @@ PanelWindow {
             const da = fenster.unten ? 0 : fenster.abstand;
             return fenster.gezeigt ? da : fenster.unten ? fenster.height + 2 : -height - 2;
         }
+        // Auch beim Wechsel von „steht“ zu „versteckt“ (ein Fenster geht auf) gleitet sie, statt zu springen.
         Behavior on y {
-            enabled: fenster.versteckt && Bewegung.an
+            enabled: Bewegung.an
             NumberAnimation {
                 duration: fenster.gezeigt ? Bewegung.oeffnen * 0.7 : Bewegung.schliessen
                 easing.type: Easing.BezierSpline
@@ -210,6 +218,15 @@ PanelWindow {
                     easing.bezierCurve: Bewegung.weich
                 }
             }
+        }
+        // Ein Klick auf freie Leiste rechts von der Mitte öffnet den Schnellzugriff (das Kontrollzentrum).
+        MouseArea {
+            z: -1
+            x: mitte.x + mitte.width
+            width: Math.max(0, fenster.width - x)
+            height: fenster.hoehe
+            enabled: Einstellungen.wert("schnellzugriff.an", true)
+            onClicked: fenster.geh("schnellzugriff")
         }
         Gruppe {
             id: rechts

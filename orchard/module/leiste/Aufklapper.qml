@@ -14,6 +14,11 @@ PopupWindow {
     property var naechster: null
     property string art: ""
     property var menue: null // Menü eines Programmsymbols
+    // Menü der Menüleiste (Ablage, Bearbeiten …): Punkte, was ein Klick tut, und wer es offen hält.
+    property var liste: []
+    property var listeTun: null
+    property var halter: null // Baustein, der das Menü offen hält, solange die Maus auf ihm ist
+    property real linksX: -1 // Menüs der Menüleiste stehen bündig unter ihrem Titel statt mittig
     property bool offen: false
     readonly property bool an: Teile.wert("aufklapper")
     readonly property bool unten: leiste.unten
@@ -21,8 +26,10 @@ PopupWindow {
     readonly property bool haengt: leiste.form === "voll" && leiste.grund
     readonly property real spalt: haengt ? 0 : 8
     property real auf: offen ? 1 : 0
-    readonly property real breite: (inhalt.item?.implicitWidth ?? 240) + 32
-    readonly property real hoehe: (inhalt.item?.implicitHeight ?? 60) + 30
+    // Menüs der Menüleiste sitzen enger am Rand als die Infos.
+    readonly property real innen: art === "Liste" ? 6 : 16
+    readonly property real breite: (inhalt.item?.implicitWidth ?? 240) + 2 * innen
+    readonly property real hoehe: (inhalt.item?.implicitHeight ?? 60) + 2 * innen - 2
 
     function rein(b) {
         if (!an || b.info === "" || Flaechen.offen !== "" && !Flaechen.perMaus) {
@@ -61,6 +68,26 @@ PopupWindow {
                 wechsel.restart();
         }
         mitteX = b.mapToItem(null, b.width / 2, 0).x;
+        linksX = -1;
+        offen = true;
+        panel.gleitet = Qt.binding(() => fenster.offen && fenster.auf > 0.5);
+    }
+    // Ein Menü der Menüleiste. Ist schon eines offen, gleitet es zum neuen Titel hinüber.
+    function zeigeListe(b, punkte, tun, halt) {
+        if (Flaechen.offen !== "")
+            Flaechen.schliesse();
+        warten.stop();
+        schluss.stop();
+        naechster = null;
+        const war = offen && auf > 0.5 && art === "Liste";
+        panel.gleitet = war;
+        liste = punkte;
+        listeTun = tun;
+        halter = halt ?? null;
+        fuer = b;
+        art = "Liste";
+        linksX = b.mapToItem(null, 0, 0).x;
+        mitteX = linksX + b.width / 2;
         offen = true;
         panel.gleitet = Qt.binding(() => fenster.offen && fenster.auf > 0.5);
     }
@@ -76,6 +103,7 @@ PopupWindow {
         fuer = b;
         art = "Menue";
         mitteX = b.mapToItem(null, b.width / 2, 0).x;
+        linksX = -1;
         offen = true;
     }
     property real mitteX: 0
@@ -86,8 +114,12 @@ PopupWindow {
     }
     Timer {
         id: schluss
-        interval: fenster.art === "Menue" ? 900 : 260
-        onTriggered: fenster.zu()
+        interval: fenster.art === "Menue" || fenster.art === "Liste" ? 900 : 260
+        onTriggered: {
+            if (fenster.art === "Liste" && fenster.halter?.haelt)
+                return;
+            fenster.zu();
+        }
     }
     Connections {
         target: Flaechen
@@ -96,7 +128,9 @@ PopupWindow {
                 fenster.zu();
         }
     }
+    // Hängt am Schalter „Flächen klappen auf“ (Einstellungen → Bewegung).
     Behavior on auf {
+        enabled: Bewegung.flaechen !== false
         NumberAnimation {
             duration: fenster.offen ? Bewegung.oeffnen * 0.75 : Bewegung.schliessen
             easing.type: Easing.BezierSpline
@@ -139,7 +173,7 @@ PopupWindow {
         readonly property real seite: fenster.haengt ? Optik.rundung + 4 : 8
         width: fenster.breite
         height: fenster.hoehe
-        x: Math.round(Math.max(seite, Math.min(fenster.width - width - seite, fenster.mitteX - width / 2)))
+        x: Math.round(Math.max(seite, Math.min(fenster.width - width - seite, fenster.linksX >= 0 ? fenster.linksX - 6 : fenster.mitteX - width / 2)))
         y: fenster.unten ? fenster.height - height - fenster.spalt : fenster.spalt
         opacity: fenster.haengt ? 1 : Math.min(1, fenster.auf * 1.4)
         scale: fenster.haengt ? 1 : 0.92 + 0.08 * fenster.auf
@@ -179,11 +213,19 @@ PopupWindow {
                     id: inhalt
                     active: fenster.visible && fenster.art !== ""
                     source: fenster.art === "" ? "" : Qt.resolvedUrl("info/Info" + fenster.art + ".qml")
-                    x: 16
-                    y: fenster.unten ? 15 : 15 - (panel.height - sichtbar.height)
+                    x: fenster.innen
+                    y: fenster.unten ? fenster.innen - 1 : fenster.innen - 1 - (panel.height - sichtbar.height)
                     onLoaded: if (fenster.art === "Menue") {
                         item.menue = fenster.menue;
                         item.fertig.connect(fenster.zu);
+                    } else if (fenster.art === "Liste") {
+                        item.punkte = Qt.binding(() => fenster.liste);
+                        item.gewaehlt.connect(id => {
+                            const tun = fenster.listeTun;
+                            fenster.zu();
+                            if (tun)
+                                tun(id);
+                        });
                     }
                     width: item?.implicitWidth ?? 0
                     height: item?.implicitHeight ?? 0

@@ -3,6 +3,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
+import "../module/leiste/belegt.js" as Belegt
 
 // Schreibt die Werte, die Hyprland selbst braucht, nach ~/.config/orchard/*.lua und lädt Hyprland
 // nur neu, wenn sich wirklich etwas geändert hat.
@@ -26,6 +28,11 @@ Singleton {
             ["abstand_innen", Math.round(f("abstand", 10) / 2)],
             ["schatten", f("schatten", false) === true],
             ["natuerlich_scrollen", f("natuerlichScrollen", true) === true],
+            ["knoepfe_fremd", f("knoepfeFremd", true) === true],
+            ["knoepfe_seite", f("knoepfeSeite", "links") === "rechts" ? '"rechts"' : '"links"'],
+            ["knoepfe_leiste", '"rgba(' + h(Optik.grund.r) + h(Optik.grund.g) + h(Optik.grund.b) + 'f0)"'],
+            ["knoepfe_text", '"rgba(' + h(Optik.text.r) + h(Optik.text.g) + h(Optik.text.b) + 'cc)"'],
+            ["knoepfe_schrift", JSON.stringify(Optik.schrift)],
             ...wurzel.eingabe,
             ["rand_aktiv", '"rgba(' + h(a.r) + h(a.g) + h(a.b) + 'aa)"']
         ].map(p => "    " + p[0] + " = " + p[1] + ",").join("\n") + "\n}\n";
@@ -61,6 +68,59 @@ Singleton {
         return "-- Von Orchard erzeugt (Einstellungen → Tasten).\nreturn {\n" + z.join("\n") + "\n}\n";
     }
     onWerteChanged: verzug.restart()
+
+    // Fensterknöpfe fremder Programme: beim Einschalten das Zusatzmodul gleich laden (beim Start lädt es hyprland.lua).
+    readonly property bool knoepfeFremd: Einstellungen.wert("fenster.knoepfeFremd", true) === true
+    onKnoepfeFremdChanged: if (knoepfeFremd && Einstellungen.bereit)
+        Quickshell.execDetached(["orchard-fenster", "laden"])
+
+    // Welche Fenster stoßen an die Leiste? Hyprland meldet Änderungen als Ereignis; erst dann wird nachgefragt
+    // (kurz gesammelt), nie im Takt. belegt() ist eine Bindung: die Leiste blendet sich danach aus und ein.
+    property int fensterStand: 0
+    function belegt(bildschirm, rand, reserve) {
+        fensterStand;
+        const m = Hyprland.monitors.values.find(x => x.name === bildschirm);
+        if (!m)
+            return false;
+        const j = m.lastIpcObject ?? {};
+        const s = m.scale > 0 ? m.scale : 1;
+        const quer = (j.transform ?? 0) % 2 === 1;
+        return Belegt.belegt(Hyprland.toplevels.values.map(t => t.lastIpcObject), {
+            x: m.x,
+            y: m.y,
+            width: (quer ? m.height : m.width) / s,
+            height: (quer ? m.width : m.height) / s,
+            arbeitsflaeche: m.activeWorkspace?.id ?? 0,
+            besondere: j.specialWorkspace?.id ?? 0
+        }, rand, reserve);
+    }
+    readonly property var _ereignisse: ["openwindow", "closewindow", "movewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspace", "workspacev2", "activespecial", "activespecialv2", "focusedmon", "focusedmonv2", "monitoradded", "monitoraddedv2", "monitorremoved", "activewindowv2"]
+    Connections {
+        target: Hyprland
+        function onRawEvent(e) {
+            if (wurzel._ereignisse.indexOf(e.name) >= 0)
+                nachfragen.restart();
+        }
+    }
+    Timer {
+        id: nachfragen
+        interval: 90
+        running: true
+        onTriggered: {
+            // Ohne Hyprland (etwa in der Test-VM) gibt es nichts zu fragen.
+            if (Hyprland.monitors.values.length === 0)
+                return;
+            Hyprland.refreshToplevels();
+            Hyprland.refreshMonitors();
+            gemeldet.restart();
+        }
+    }
+    // Die Antworten kommen gleich danach: dann noch einmal rechnen.
+    Timer {
+        id: gemeldet
+        interval: 160
+        onTriggered: wurzel.fensterStand++
+    }
     onTastenChanged: verzug.restart()
 
     // Andere Programme (GTK, Browser, Qt über das Portal) folgen hell und dunkel.

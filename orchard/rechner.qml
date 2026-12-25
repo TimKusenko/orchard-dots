@@ -18,6 +18,15 @@ ShellRoot {
         implicitHeight: modus === "einheiten" ? 600 : 560
         minimumSize: Qt.size(320, 480)
         werkzeugleiste: false // der Rechner hat oben seine eigene Umschaltleiste
+        knoepfeMitte: 32 // auf der Höhe der Umschaltleiste
+        menues: [{ id: "darstellung", punkte: [
+                    { id: "modus.standard", de: "Standard", en: "Basic", taste: "Strg+1", haken: modus === "standard" },
+                    { id: "modus.wissenschaft", de: "Wissenschaftlich", en: "Scientific", taste: "Strg+2", haken: modus === "wissenschaft" },
+                    { id: "modus.einheiten", de: "Einheiten", en: "Units", taste: "Strg+3", haken: modus === "einheiten" }] }]
+        onMenuePunkt: id => {
+            if (id.startsWith("modus."))
+                Einstellungen.setze("rechner.modus", id.slice(6));
+        }
         Rechner {
             anchors.fill: parent
         }

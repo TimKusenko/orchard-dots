@@ -558,6 +558,14 @@ case "$APPS_ART" in
   menue) ORCHARD_REPO="$REPO" ORCHARD_TTY="$TTY" bash "$REPO/bin/orchard-programme" || true ;;
 esac
 
+# Fensterknöpfe für fremde Programme (hyprbars): Bauen dauert 1–3 Minuten; ein Fehler hält nichts auf.
+if [ "$(jq -r '.fenster.knoepfeFremd // true' "$KONF/orchard/einstellungen.json" 2>/dev/null || echo true)" != false ] &&
+  command -v hyprpm >/dev/null 2>&1 && ! grep -q hyprbars <<<"$(hyprpm list 2>/dev/null)"; then
+  "$HOME/.local/bin/orchard-fenster" einrichten ||
+    msg "Hinweis: Die Fensterknöpfe für fremde Programme ließen sich nicht einrichten. Später: Einstellungen → Fenster, oder orchard-fenster einrichten" \
+      "Note: the window buttons for other apps could not be set up. Later: Settings → Window, or orchard-fenster einrichten"
+fi
+
 # Orchards Terminal nutzt zsh. Die Anmelde-Shell (Konsole, Notfall-Login) bleibt, außer du willst es.
 shell="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true)"
 if [ "$JA" -eq 0 ] && [ "${shell##*/}" = fish ] && [ -x "$W/usr/bin/zsh" ] &&

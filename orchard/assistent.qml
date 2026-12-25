@@ -11,6 +11,7 @@ import qs.apps.assistent
 ShellRoot {
     AppFenster {
         id: fenster
+        einstellungsSeite: "assistent" // „Einstellungen …“ im Programmmenü
 
         // Neben einem anderen Fenster ist es eng: dann klappt die Seitenleiste nur auf Knopfdruck auf.
         readonly property bool schmal: an && width < 600

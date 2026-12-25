@@ -11,6 +11,7 @@ FocusScope {
 
     property bool sichtbar: true
     property string argument: ""
+    property int knopfTiefe: 0 // Platz oben links für die Fensterknöpfe (AppFenster.knoepfeTiefe)
     property var geschnitten: ({})
     readonly property var pfade: ordner.gewaehlt.map(e => ordner.ganz(e))
     readonly property bool hierRein: ordner.schreibbar && !ordner.sucht && !ordner.papierkorb && !ordner.archiv
@@ -391,6 +392,7 @@ FocusScope {
         height: parent.height - 16
         schirmB: wurzel.width
         schirmH: wurzel.height
+        tiefe: wurzel.knopfTiefe
         pfad: ordner.pfad
         onGehe: p => {
             ordner.gehe(p);

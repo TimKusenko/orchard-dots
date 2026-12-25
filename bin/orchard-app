@@ -20,5 +20,6 @@ mkdir -p "$zustand"
 # Symbol-Thema wie die Oberfläche (Einstellungen → Symbole), statt eines fest eingetragenen.
 QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null)" || QS_ICON_THEME=""
 export QS_ICON_THEME="${QS_ICON_THEME:-Papirus-Dark}"
-export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1 ORCHARD_ARGUMENT="$arg"
+# ORCHARD_APP: unter diesem Namen legt das Fenster seine Menüs für die Menüleiste ab.
+export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1 ORCHARD_ARGUMENT="$arg" ORCHARD_APP="$name"
 exec qs -p "$datei" >"$zustand/$name.log" 2>&1
