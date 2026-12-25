@@ -13,9 +13,11 @@ Singleton {
     readonly property var aktuell: liste.find(x => x.id === Einstellungen.wert("terminal.farben", "orchard")) ?? liste[0] ?? null
     readonly property var farben: aktuell ? seite(aktuell) : null
 
-    // Hell oder dunkel nach der Oberfläche; manche Schemata haben nur eine Seite.
+    // Hell oder dunkel wie die Oberfläche oder fest gewählt; manche Schemata haben nur eine Seite.
+    readonly property string helligkeit: Einstellungen.wert("terminal.helligkeit", "system")
+    readonly property bool dunkel: helligkeit === "dunkel" || (helligkeit !== "hell" && Optik.dunkel)
     function seite(s) {
-        const f = (Optik.dunkel ? s.dunkel : s.hell) ?? s.dunkel ?? s.hell;
+        const f = (dunkel ? s.dunkel : s.hell) ?? s.dunkel ?? s.hell;
         const akzent = hex(lesbar(s.id === "orchard" ? Optik.akzent : Qt.color(f.farben[4]), f));
         return {
             grund: f.grund,

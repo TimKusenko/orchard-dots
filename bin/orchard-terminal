@@ -1,0 +1,26 @@
+#!/bin/sh
+# orchard-terminal [kitty-Schalter …] – öffnet das Orchard-Terminal.
+# Mit „Schneller Start“ (Einstellung, Vorgabe an) teilen sich alle Fenster einen kitty-Prozess: ein neues Fenster ist
+# sofort da und braucht kaum zusätzlichen Speicher. Der Prozess endet mit dem letzten Fenster.
+# orchard-terminal schnellbefehle – die eigenen Schnellbefehle im Editor bearbeiten.
+konf="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [ "${1:-}" = schnellbefehle ]; then
+  # Installiert liegt die Oberfläche unter ~/.config/quickshell/orchard, aus dem Repo gestartet neben bin/.
+  for d in "$konf/quickshell/orchard/terminal" "$(dirname "$(dirname "$(readlink -f "$0")")")/orchard/terminal"; do
+    [ -r "$d/palette.sh" ] && exec sh "$d/palette.sh" 0 editor
+  done
+  echo "orchard-terminal: palette.sh fehlt / is missing" >&2
+  exit 1
+fi
+command -v kitty >/dev/null 2>&1 || {
+  command -v notify-send >/dev/null 2>&1 && notify-send "Orchard" "kitty fehlt / is missing: sudo pacman -S kitty"
+  exit 1
+}
+[ -n "${KITTY_CONFIG_DIRECTORY:-}" ] || [ ! -r "$konf/orchard/kitty/kitty.conf" ] || export KITTY_CONFIG_DIRECTORY="$konf/orchard/kitty"
+einprozess=1
+if [ -r "$konf/orchard/terminal/werte" ]; then
+  while IFS='=' read -r k v; do [ "$k" = einprozess ] && einprozess="$v"; done <"$konf/orchard/terminal/werte"
+fi
+# Eine eigene Gruppe: Fenster mit anderer Klasse (Updates, Vorschläge des Assistenten) bleiben für sich.
+[ "$einprozess" = 1 ] && exec kitty --single-instance --instance-group orchard "$@"
+exec kitty "$@"

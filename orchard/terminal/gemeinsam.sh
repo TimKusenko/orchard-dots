@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2154 # _orchard_terminal und _orchard_wert setzen .zshrc und bashrc
+# shellcheck shell=bash disable=SC2154,SC2086,SC2139 # _orchard_terminal und _orchard_wert setzen .zshrc und bashrc; $_orchard_link ist leer oder ein Wort und gilt fest ab dem Start
 # Für zsh und bash: Farben, Abkürzungen, Hilfe. Alle Farben sind Nummern der kitty-Palette,
 # darum folgen sie einem neuen Farbschema sofort. 17 Akzent, 18 Schrift darauf, 19 ruhige Fläche.
 
@@ -25,6 +25,10 @@ if command -v bat >/dev/null 2>&1; then
   export MANPAGER="${MANPAGER:-sh -c 'col -bx | bat -l man -p'}" MANROFFOPT='-c'
 fi
 
+# Dateinamen in der Liste sind Links: ein Klick öffnet Ordner als Reiter, Text im Editor (kitty/open-actions.conf).
+# „auto“ heißt nur am Bildschirm; in Pipes und Dateien bleibt die Ausgabe sauber.
+_orchard_link=
+[ "${_orchard_wert[links]:-1}" = 1 ] && _orchard_link=--hyperlink=auto
 if command -v eza >/dev/null 2>&1; then
   # Nur am Bildschirm und ohne Schalter eza; sonst das echte ls, damit „ls -ltr“ und Skripte gleich bleiben.
   unalias ls ll la lt 2>/dev/null
@@ -32,15 +36,15 @@ if command -v eza >/dev/null 2>&1; then
     local a
     if [ ! -t 1 ]; then command ls "$@"; return; fi
     for a in "$@"; do
-      case "$a" in -*) command ls --color=auto "$@"; return ;; esac
+      case "$a" in -*) command ls --color=auto $_orchard_link "$@"; return ;; esac
     done
-    eza --icons=auto --group-directories-first "$@"
+    eza --icons=auto --group-directories-first $_orchard_link "$@"
   }
-  alias ll='eza -l --icons=auto --group-directories-first --git --no-user'
-  alias la='eza -la --icons=auto --group-directories-first --git --no-user'
-  alias lt='eza --tree --level=2 --icons=auto --group-directories-first'
+  alias ll="eza -l --icons=auto --group-directories-first --git --no-user $_orchard_link"
+  alias la="eza -la --icons=auto --group-directories-first --git --no-user $_orchard_link"
+  alias lt="eza --tree --level=2 --icons=auto --group-directories-first $_orchard_link"
 else
-  alias ls='ls --color=auto' ll='ls -lh --color=auto' la='ls -lAh --color=auto'
+  alias ls="ls --color=auto $_orchard_link" ll="ls -lh --color=auto $_orchard_link" la="ls -lAh --color=auto $_orchard_link"
 fi
 alias grep='grep --color=auto' diff='diff --color=auto' ip='ip --color=auto'
 alias ..='cd ..' ...='cd ../..'

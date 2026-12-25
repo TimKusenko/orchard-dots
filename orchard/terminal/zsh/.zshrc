@@ -75,6 +75,28 @@ bindkey '^[[3~' delete-char '^[[1;5C' forward-word '^[[1;5D' backward-word '^[[3
 _orchard_lade fzf --zsh
 _orchard_lade zoxide init zsh
 
+# Eingefügtes läuft nie von selbst los. Bei mehreren Zeilen sagt ein Hinweis, was jetzt in der Zeile steht.
+if [[ ${_orchard_wert[einfuegen]:-1} = 1 ]]; then
+  _orchard_einfuegen() {
+    setopt local_options extended_glob
+    local text
+    zle .bracketed-paste text || return
+    LBUFFER+=$text
+    local -a z=("${(@f)${text%$'\n'}}")
+    (( ${#z} > 1 )) || return 0
+    local en=0 h
+    [[ ${_orchard_wert[sprache]} = en ]] && en=1
+    if (( en )); then h="${#z} lines pasted – nothing runs until you press Enter. Ctrl+C discards them."
+    else h="${#z} Zeilen eingefügt – nichts läuft, bevor du Enter drückst. Strg+C verwirft sie."; fi
+    if [[ $text == (#i)*(sudo |su -|rm -r|rm -f|mkfs|dd if=|'| sh'|'|sh'|'| bash'|'|bash'|curl *'|'|wget *'|')* ]]; then
+      (( en )) && h+=$'\n'"Careful: contains sudo, rm, a download or a pipe into a shell." ||
+        h+=$'\n'"Vorsicht: enthält sudo, rm, einen Download oder eine Weitergabe an eine Shell."
+    fi
+    zle -M "$h"
+  }
+  zle -N bracketed-paste _orchard_einfuegen
+fi
+
 if [[ ${_orchard_wert[hilfen]:-1} = 1 ]]; then
   ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
   ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=60

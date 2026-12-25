@@ -1,0 +1,41 @@
+# Befehlspalette des Terminals (Strg+Umschalt+P). Spalten durch Tabulatoren getrennt:
+# Gruppe-de	Gruppe-en	Name-de	Name-en	Taste (deutsch geschrieben, leer: keine)	Art	Wert
+# Art: aktion = kitty-Aktion auf dem Fenster darunter, titel/hilfe/schnell/bearbeiten = erledigt palette.sh selbst.
+Reiter	Tabs	Neuer Reiter	New tab	Strg+Umschalt+T	aktion	new_tab_with_cwd
+Reiter	Tabs	Reiter umbenennen	Rename tab	Strg+Umschalt+Alt+T	titel
+Reiter	Tabs	Reiter auswählen	Choose a tab		aktion	select_tab
+Reiter	Tabs	Reiter nach links	Move tab left	Strg+Umschalt+,	aktion	move_tab_backward
+Reiter	Tabs	Reiter nach rechts	Move tab right	Strg+Umschalt+.	aktion	move_tab_forward
+Reiter	Tabs	Reiter schließen	Close tab	Strg+Umschalt+Q	aktion	close_tab
+Teilen	Split	Daneben teilen	Split to the side	Strg+Umschalt+D	aktion	launch --location=vsplit --cwd=current
+Teilen	Split	Darunter teilen	Split below	Strg+Umschalt+B	aktion	launch --location=hsplit --cwd=current
+Teilen	Split	Teil groß machen und zurück	Enlarge one part and back	Strg+Umschalt+M	aktion	toggle_layout stack
+Teilen	Split	Größe der Teile ändern	Resize the parts	Strg+Umschalt+R	aktion	start_resizing_window
+Teilen	Split	Teile wieder gleich groß	Make parts equal again		aktion	reset_window_sizes
+Teilen	Split	Teile tauschen	Swap parts		aktion	swap_with_window
+Teilen	Split	Teil in eigenen Reiter lösen	Move part to its own tab		aktion	detach_window new-tab
+Teilen	Split	Teil schließen	Close this part	Strg+Umschalt+W	aktion	close_window
+Fenster	Window	Neues Fenster hier	New window here	Strg+Umschalt+N	aktion	new_os_window_with_cwd
+Fenster	Window	Vollbild	Full screen	F11	aktion	toggle_fullscreen
+Ausgabe	Output	Im Verlauf suchen	Search the scrollback	Strg+Umschalt+F	aktion	search_scrollback
+Ausgabe	Output	Letzte Ausgabe ansehen	View the last output	Strg+Umschalt+G	aktion	show_last_command_output
+Ausgabe	Output	Letzte Ausgabe kopieren	Copy the last output		aktion	copy_last_command_output
+Ausgabe	Output	Zum vorigen Befehl	Previous command	Strg+Umschalt+Z	aktion	scroll_to_prompt -1
+Ausgabe	Output	Zum nächsten Befehl	Next command	Strg+Umschalt+X	aktion	scroll_to_prompt 1
+Ausgabe	Output	Bildschirm leeren	Clear the screen	Strg+Umschalt+L	aktion	clear_terminal to_cursor_scroll active
+Ausgabe	Output	Letzte Ausgabe entfernen	Remove the last output		aktion	clear_terminal last_command active
+Öffnen	Open	Link öffnen	Open a link	Strg+Umschalt+E	aktion	open_url_with_hints
+Öffnen	Open	Datei oder Ordner öffnen	Open a file or folder	Strg+Umschalt+O	aktion	kitten hints --type path
+Öffnen	Open	Pfad aus der Ausgabe einsetzen	Insert a path from the output		aktion	kitten hints --type path --program -
+Öffnen	Open	Zeile aus der Ausgabe kopieren	Copy a line from the output		aktion	kitten hints --type line --program @
+Öffnen	Open	Datei auswählen und einsetzen	Choose a file and insert it		aktion	kitten choose-files
+Schrift	Text	Schrift größer	Larger text	Strg + +	aktion	change_font_size all +1.0
+Schrift	Text	Schrift kleiner	Smaller text	Strg + -	aktion	change_font_size all -1.0
+Schrift	Text	Schriftgröße zurücksetzen	Reset text size	Strg+0	aktion	change_font_size all 0
+Schrift	Text	Sonderzeichen und Emoji	Symbols and emoji	Strg+Umschalt+U	aktion	input_unicode_character
+Schrift	Text	Weniger durchsichtig	Less transparent		aktion	set_background_opacity +0.1
+Schrift	Text	Durchsichtiger	More transparent		aktion	set_background_opacity -0.1
+Mehr	More	Schnellbefehle	Quick commands	Strg+Umschalt+S	schnell
+Mehr	More	Schnellbefehle bearbeiten	Edit quick commands		bearbeiten
+Mehr	More	Tasten und Abkürzungen	Keys and shortcuts		hilfe
+Mehr	More	Alle Aktionen von kitty (englisch)	All kitty actions		aktion	command_palette
