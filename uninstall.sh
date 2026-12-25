@@ -79,11 +79,11 @@ fi
 # Dienste der Infrastruktur anhalten, solange der Helfer noch da ist: Er hängt Netzordner sauber aus.
 EINHEITEN="$HOME/.config/systemd/user"
 if command -v systemctl >/dev/null 2>&1; then
-  for e in orchard-waechter.timer orchard-fernzugriff.service "$EINHEITEN"/default.target.wants/orchard-netzordner@*.service; do
+  for e in orchard-waechter.timer orchard-fernzugriff.service orchard-agent.socket "$EINHEITEN"/default.target.wants/orchard-netzordner@*.service; do
     systemctl --user disable --now "${e##*/}" >/dev/null 2>&1 || true
   done
 fi
-rm -f "$EINHEITEN"/orchard-*.service "$EINHEITEN"/orchard-*.timer "$EINHEITEN"/*.wants/orchard-*
+rm -f "$EINHEITEN"/orchard-*.service "$EINHEITEN"/orchard-*.timer "$EINHEITEN"/orchard-*.socket "$EINHEITEN"/*.wants/orchard-*
 rm -rf "$EINHEITEN/orchard-waechter.timer.d"
 if command -v systemctl >/dev/null 2>&1; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
 (umask 077 && mkdir -p "$WEG/.config/quickshell")
@@ -95,7 +95,7 @@ if [ -f "$W/etc/orchard-start/aktiv" ]; then
   bash "$HOME/.local/bin/orchard-startmenue" zurueck --ja ||
     msg "Hinweis: Die Start-Auswahl ließ sich nicht zurückstellen. Siehe docs/startmenue.md." "Note: the boot menu could not be restored. See docs/startmenue.md."
 fi
-rm -rf "$HOME/.cache/orchard/geschaeft" "$HOME/.cache/orchard/terminal"
+rm -rf "$HOME/.cache/orchard/geschaeft" "$HOME/.cache/orchard/terminal" "$HOME/.local/share/orchard/agent"
 if [ -d "$HOME/.local/share/orchard/gespraeche" ]; then
   msg "Gespräche mit dem Assistenten bleiben in ~/.local/share/orchard/gespraeche." "Conversations with the assistant stay in ~/.local/share/orchard/gespraeche."
 fi

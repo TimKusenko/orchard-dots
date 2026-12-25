@@ -9,6 +9,7 @@
   orchard-ki chat (erste Zeile: Auftrag als JSON, danach {"antwort": {"id", "ja"}} oder {"stopp": true})
   orchard-ki lage | protokoll | terminal <id> [gespräch]
   orchard-ki auskunft speicher|platz|prozesse|ip|warnungen [nummer] (fester Text, ohne KI und ohne Netz)
+  Aufgaben (Werkzeuge) laufen über orchard-agent, wenn er installiert und erlaubt ist, sonst über die eingebaute Schleife.
   orchard-ki mac <id> (Zustand des Mac-Servers: Modelle, geladen, Warteschlange) | mac-tunnel <id> an|aus
 
 Sicherheit hängt nie am Modell: Was etwas ändert, läuft nur nach einem „ja" auf die gezeigte Rückfrage.
@@ -1218,6 +1219,7 @@ SCHALEN = {"sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "ash", "tcsh", "c
 HUELLEN = {"env", "nohup", "setsid", "timeout", "nice", "ionice", "xargs", "time", "stdbuf", "setpriv", "unshare", "systemd-run", "find", "parallel", "script", "watch", "sudo", "doas", "run0", "pkexec"}
 # Damit liefe ein Befehl außerhalb der Abschirmung weiter: Ein anderer Dienst startet ihn dann.
 AUSBRUCH = {"systemd-run", "busctl", "gdbus", "dbus-send", "dbus-run-session", "dbus-launch", "hyprctl", "qs", "quickshell", "crontab", "at", "batch"}
+ROOT_PROGRAMME = {"sudo", "doas", "run0", "pkexec", "su"}
 GEHEIM_PROGRAMME = {"orchard-geheim", "orchard-ki", "systemd-creds", "secret-tool", "pass", "gpg", "gpg2", "ssh-add", "ssh-keygen", "kwallet-query", "kwalletcli", "op", "bw", "age", "sops"}
 
 
@@ -1240,6 +1242,9 @@ def v_befehl(e):
         raise Gesperrt(t("Dieses Programm kann Befehle an der Abschirmung vorbei starten und ist gesperrt.", "This program can start commands outside the sandbox and is blocked."))
     if namen & GEHEIM_PROGRAMME:
         raise Gesperrt(t("Programme, die Schlüssel verwalten, sind gesperrt.", "Programs that manage keys are blocked."))
+    paket_regeln(" ".join(argv))
+    if namen & ROOT_PROGRAMME:
+        raise Gesperrt(t("Rechte als Administrator gibt es nur im sichtbaren Terminal: dafür befehl_vorschlagen benutzen.", "Administrator rights only in the visible terminal: use befehl_vorschlagen for that."))
     frei = freigaben()
     ordner = loese_auf(e["ordner"]) if e.get("ordner") else (frei[0] if frei else HEIM)
     if not os.path.isdir(ordner):
@@ -1714,6 +1719,16 @@ def w_timer(e):
 ROOT_WORT = re.compile(r"(^|[\s;&|(])(sudo|doas|run0|pkexec|su)(\s|$)")
 
 
+def paket_regeln(b):
+    """Gilt für jeden Befehl, egal ob von der eingebauten Schleife oder vom Agenten."""
+    if re.search(r"\b(sudo|doas|run0)\s+(yay|paru)\b", b):
+        raise Gesperrt(t("yay und paru laufen nie mit sudo.", "yay and paru never run with sudo."))
+    if re.search(r"(^|\s)-R\w*\b", b) and "--noconfirm" in b:
+        raise Gesperrt(t("Entfernen nur mit Rückfrage, ohne --noconfirm.", "Removing only with confirmation, without --noconfirm."))
+    if re.search(r"(^|\s)-Sy(\s|$)", b):
+        raise Gesperrt(t("Keine Teil-Updates: bitte -Syu statt -Sy.", "No partial upgrades: please use -Syu instead of -Sy."))
+
+
 def v_terminal(e):
     b = e.get("befehl")
     if not isinstance(b, str) or not b.strip() or len(b) > 1000:
@@ -1721,12 +1736,7 @@ def v_terminal(e):
     b = b.strip()
     if sichtbar(b) != b:
         raise Gesperrt(t("Steuerzeichen und Zeilenumbrüche sind nicht erlaubt.", "Control characters and line breaks are not allowed."))
-    if re.search(r"\b(sudo|doas|run0)\s+(yay|paru)\b", b):
-        raise Gesperrt(t("yay und paru laufen nie mit sudo.", "yay and paru never run with sudo."))
-    if re.search(r"(^|\s)-R\w*\b", b) and "--noconfirm" in b:
-        raise Gesperrt(t("Entfernen nur mit Rückfrage, ohne --noconfirm.", "Removing only with confirmation, without --noconfirm."))
-    if re.search(r"(^|\s)-Sy(\s|$)", b):
-        raise Gesperrt(t("Keine Teil-Updates: bitte -Syu statt -Sy.", "No partial upgrades: please use -Syu instead of -Sy."))
+    paket_regeln(b)
     if not shutil.which("kitty"):
         raise Gesperrt(t("Das Terminal fehlt: sudo pacman -S kitty", "The terminal is missing: sudo pacman -S kitty"))
     e["_befehl"] = b
@@ -2030,6 +2040,126 @@ def antworte(a, modell, g):
             g["nachrichten"].append(w)
             speichere_gespraech(g)
             gib({"nachrichten": g["nachrichten"]})
+
+
+# ── Agent als Motor (orchard-agent) ──────────────────────────────────────────
+AGENT_SOCKEL = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp/orchard-%d" % os.getuid(), "orchard", "agent.sock")
+AGENT_MOTOR = os.path.join(DATEN, "agent", "aktuell", "motor")
+AGENT_VORSILBE = "orchard__"
+
+
+def agent_moeglich(a, g):
+    """Nur für Aufgaben (Werkzeuge), nur mit OpenAI-artigen Anbietern ohne eigenen Tunnel, nur wenn installiert und erlaubt."""
+    return (g.get("agent") is True and a["art"] in ("openai", "ollama", "eigen", "mac") and not a.get("tunnel")
+            and einstellung("assistent.agent", True) and os.access(AGENT_MOTOR, os.X_OK) and shutil.which("orchard-agent") is not None)
+
+
+def agent_verbinde():
+    """Verbindung zum Dienst. Läuft er nicht, wird er gestartet und beendet sich später selbst."""
+    def versuch():
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(AGENT_SOCKEL)
+            return s
+        except OSError:
+            s.close()
+            return None
+    s = versuch()
+    if s:
+        return s
+    subprocess.Popen(["orchard-agent", "dienst"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, umask=UMASK)
+    for _ in range(50):
+        time.sleep(0.1)
+        s = versuch()
+        if s:
+            return s
+    raise Fehler("Der Agent ließ sich nicht starten.", "The agent could not be started.")
+
+
+def antworte_agent(a, modell, g):
+    """Der Agent plant und ruft Werkzeuge auf; ausgeführt wird jedes Werkzeug hier, mit allen Prüfungen und Rückfragen."""
+    schluessel = hole_schluessel(a)
+    alt = [(t("Nutzer", "User") if m["rolle"] == "nutzer" else t("Assistent", "Assistant")) + ": " + m["text"] for m in g["nachrichten"][:-1] if m["rolle"] in ("nutzer", "assistent") and m.get("text")]
+    auftrag = {"adresse": a["adresse"], "modell": modell, "schluessel": schluessel, "gespraech": g["id"], "frage": g["nachrichten"][-1]["text"],
+               "verlauf": (t("Bisheriges Gespräch:\n", "Conversation so far:\n") + "\n\n".join(alt)[-60_000:]) if alt else "",
+               "systemtext": systemtext(g), "werkzeuge": werkzeug_liste()}
+    try:
+        s = agent_verbinde()
+    except Fehler:
+        return antworte(a, modell, g)  # Rückfall: die eingebaute Schleife kann dasselbe, nur einfacher
+    k = merke(lambda: s.close())
+    datei = s.makefile("rb")
+    sende = lambda o: s.sendall((json.dumps(o, ensure_ascii=False) + "\n").encode("utf-8", "replace"))
+    m = {"rolle": "assistent", "text": "", "zeit": int(time.time()), "anbieter": a["name"], "modell": modell, "lokal": ist_lokal(a, modell), "motor": "agent"}
+    g["nachrichten"].append(m)
+    stopp = threading.Thread(target=lambda: (HALT.wait(), sende_still({"stopp": True})), daemon=True)
+
+    def sende_still(o):
+        try:
+            sende(o)
+        except OSError:
+            pass
+    stopp.start()
+    fertig, meldung = False, None
+    try:
+        sende({"auftrag": auftrag})
+        for z in datei:
+            try:
+                o = json.loads(z)
+            except ValueError:
+                continue
+            if not isinstance(o, dict):
+                continue
+            if isinstance(o.get("text"), str):
+                if not g["nachrichten"][-1] is m:
+                    # nach einem Werkzeug beginnt eine neue Antwort, wie bei der eingebauten Schleife
+                    m = {"rolle": "assistent", "text": "", "zeit": int(time.time()), "anbieter": a["name"], "modell": modell, "lokal": ist_lokal(a, modell), "motor": "agent"}
+                    g["nachrichten"].append(m)
+                m["text"] += o["text"]
+                if len(m["text"]) > ANTWORT_MAX:
+                    raise Fehler("Die Antwort ist zu groß.", "The answer is too large.")
+                gib({"text": o["text"]})
+            elif o.get("denkt"):
+                gib({"denkt": True})
+            elif isinstance(o.get("werkzeug"), dict):
+                w = o["werkzeug"]
+                name = str(w.get("name", ""))
+                name = name[len(AGENT_VORSILBE):] if name.startswith(AGENT_VORSILBE) else name
+                argumente = json.dumps(w.get("argumente") if isinstance(w.get("argumente"), dict) else {}, ensure_ascii=False)
+                if not g["nachrichten"][-1] is m:
+                    m = {"rolle": "assistent", "text": "", "zeit": int(time.time()), "anbieter": a["name"], "modell": modell, "lokal": ist_lokal(a, modell), "motor": "agent"}
+                    g["nachrichten"].append(m)
+                aufruf = {"id": "ruf" + secrets.token_hex(6), "name": sichtbar(name)[:60], "argumente": argumente}
+                m.setdefault("aufrufe", []).append(aufruf)
+                text, was, stand = benutze(name, argumente, g, a, modell)
+                g["nachrichten"].append({"rolle": "werkzeug", "id": aufruf["id"], "name": aufruf["name"], "text": text, "was": was, "stand": stand, "zeit": int(time.time())})
+                speichere_gespraech(g)
+                gib({"nachrichten": g["nachrichten"]})
+                sende({"ergebnis": {"nr": w.get("nr"), "text": text, "stand": stand}})
+            elif isinstance(o.get("fertig"), dict):
+                fertig = not o["fertig"].get("abgebrochen")
+                break
+            elif o.get("fehler"):
+                meldung = Fehler(str(o.get("fehler"))[:300], str(o.get("error") or o.get("fehler"))[:300])
+                break
+    except OSError:
+        if not HALT.is_set():
+            raise Fehler("Die Verbindung zum Agenten ist abgebrochen.", "The connection to the agent broke.") from None
+    finally:
+        vergiss(k)
+        s.close()
+    if HALT.is_set():
+        raise Abgebrochen
+    if meldung:
+        raise meldung
+    if not fertig:
+        raise Fehler("Der Agent hat die Antwort nicht beendet.", "The agent did not finish the answer.")
+    if not m["text"] and not m.get("aufrufe"):
+        raise Fehler("%s hat eine leere Antwort geschickt." % a["name"], "%s sent an empty answer." % a["name"])
+    for n in reversed(g["nachrichten"]):
+        if n["rolle"] == "nutzer" or n.get("stand") in ("ok", "fehler"):
+            break
+    m["ohneWerkzeug"] = n["rolle"] == "nutzer"
 
 
 # ── Claude Code und Codex ────────────────────────────────────────────────────
@@ -2401,6 +2531,8 @@ def cmd_chat():
     try:
         if a["art"] in ("claude", "codex"):
             antworte_programm(a, modell, g)
+        elif agent_moeglich(a, g):
+            antworte_agent(a, modell, g)
         else:
             antworte(a, modell, g)
     except Abgebrochen:

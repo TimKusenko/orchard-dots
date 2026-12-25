@@ -1,0 +1,743 @@
+#!/usr/bin/env python3
+"""Motor des Assistenten für Aufgaben: ein Agent, der nur läuft, solange es etwas zu tun gibt.
+
+  orchard-agent zustand              installiert? welche Fassung? läuft er gerade? (JSON)
+  orchard-agent installiere          feste Fassung laden, SHA-256 prüfen, ablegen (Fortschritt als JSON-Zeilen)
+  orchard-agent entferne             anhalten und löschen
+  orchard-agent stopp                einen laufenden Dienst sofort beenden
+  orchard-agent dienst               der Dienst selbst; startet von allein bei der ersten Aufgabe
+  orchard-agent bruecke              Werkzeug-Brücke, die der Motor startet (MCP über stdin/stdout)
+
+Der Motor ist ein Open-Source-Agent (siehe CREDITS.md). Er bekommt keine eigenen Werkzeuge:
+jede Aktion geht über die Brücke zurück an orchard-ki und dort durch dieselben Prüfungen und
+Rückfragen wie ohne Motor. Was der Motor sonst anfragt, wird abgelehnt.
+"""
+import json
+import os
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import urlsplit
+
+# tarfile, tempfile, urllib.request, platform und hashlib erst bei Bedarf: Dienst und Brücke bleiben klein.
+
+DEUTSCH = (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").startswith("de")
+HEIM = os.path.expanduser("~")
+KONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "orchard")
+DATEN = os.path.join(os.environ.get("XDG_DATA_HOME") or HEIM + "/.local/share", "orchard")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or HEIM + "/.cache", "orchard")
+LAUFZEIT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp/orchard-%d" % os.getuid(), "orchard")
+ORDNER = os.path.join(DATEN, "agent")
+SOCKEL = os.path.join(LAUFZEIT, "agent.sock")
+SCHLOSS = os.path.join(LAUFZEIT, "agent.lock")
+MOTOR_NAME = "motor"
+
+# Feste Fassung. Neue Fassung = neue Zeilen hier, geprüft gegen die Prüfsummen des Releases.
+FASSUNG = "1.64.0"
+QUELLE = "https://github.com/aaif-goose/goose/releases/download/v%s/" % FASSUNG
+PAKETE = {
+    "x86_64": ("goose-acp-x86_64-unknown-linux-gnu.tar.gz", 10831275, "982f0781e641b9b8acfce6e5678f3089ed86d19e45b9c3dd1445f599fd3ff0e3"),
+    "aarch64": ("goose-acp-aarch64-unknown-linux-gnu.tar.gz", 10274213, "bc6a4ffadc8e332612cd7aa199cf8a961c3445d388a822a4e15939e67e0e310f"),
+}
+IM_PAKET = "goose-acp"
+GROESSE_MAX = 64 * 1024 * 1024
+WERKZEUG_VORSILBE = "orchard__"
+UMASK = os.umask(0o077)
+
+
+def t(de, en):
+    return de if DEUTSCH else en
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def gib(o):
+    try:
+        sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except (BrokenPipeError, OSError):
+        os._exit(1)
+
+
+def lies_json(pfad, ersatz):
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            o = json.load(f)
+        return o if isinstance(o, type(ersatz)) else ersatz
+    except (OSError, ValueError):
+        return ersatz
+
+
+def einstellung(name, ersatz):
+    o = lies_json(os.path.join(KONFIG, "einstellungen.json"), {})
+    for teil in name.split("."):
+        if not isinstance(o, dict) or teil not in o:
+            return ersatz
+        o = o[teil]
+    return o if type(o) is type(ersatz) else ersatz  # bool zählt nicht als Zahl
+
+
+def leerlauf_s():
+    """Wie lange der Dienst nach der letzten Aufgabe wartet, bevor er sich beendet."""
+    roh = os.environ.get("ORCHARD_AGENT_LEERLAUF_S")
+    if roh:
+        try:
+            return max(1.0, min(3600.0, float(roh)))
+        except ValueError:
+            pass
+    minuten = einstellung("assistent.agentLeerlauf", 2)
+    return 60.0 * (minuten if isinstance(minuten, int) and 1 <= minuten <= 60 else 2)
+
+
+# ── Ablage ───────────────────────────────────────────────────────────────────
+def paket():
+    """(Datei, Größe, SHA-256) für diesen Rechner. ORCHARD_AGENT_PAKET=url|größe|sha nur für Tests."""
+    import platform
+    test = os.environ.get("ORCHARD_AGENT_PAKET")
+    if test:
+        url, groesse, sha = test.split("|")
+        return url, int(groesse), sha
+    teil = PAKETE.get(platform.machine())
+    if not teil:
+        raise Fehler("Für diesen Prozessor (%s) gibt es keinen Agenten." % platform.machine(), "There is no agent for this processor (%s)." % platform.machine())
+    return QUELLE + teil[0], teil[1], teil[2]
+
+
+def motor_pfad(fassung=None):
+    if fassung:
+        return os.path.join(ORDNER, fassung, MOTOR_NAME)
+    return os.path.join(ORDNER, "aktuell", MOTOR_NAME)
+
+
+def installiert():
+    p = os.path.realpath(motor_pfad())
+    if not (os.path.isfile(p) and os.access(p, os.X_OK)):
+        return ""
+    return os.path.basename(os.path.dirname(p))
+
+
+def sha256(pfad):
+    import hashlib
+    h = hashlib.sha256()
+    with open(pfad, "rb") as f:
+        for stueck in iter(lambda: f.read(1 << 20), b""):
+            h.update(stueck)
+    return h.hexdigest()
+
+
+def lade(url, ziel, groesse):
+    import urllib.request
+    u = urlsplit(url)
+    if u.scheme not in ("https", "file"):
+        raise Fehler("Nur https-Adressen sind erlaubt.", "Only https addresses are allowed.")
+    anfrage = urllib.request.Request(url, headers={"User-Agent": "orchard-agent"})
+    geladen, zuletzt = 0, -1
+    try:
+        with urllib.request.urlopen(anfrage, timeout=30) as r, open(ziel, "wb") as f:
+            while True:
+                stueck = r.read(1 << 16)
+                if not stueck:
+                    break
+                geladen += len(stueck)
+                if geladen > GROESSE_MAX:
+                    raise Fehler("Die Datei ist größer als erwartet.", "The file is larger than expected.")
+                f.write(stueck)
+                prozent = min(99, geladen * 100 // max(1, groesse))
+                if prozent != zuletzt:
+                    zuletzt = prozent
+                    gib({"schritt": "laden", "anteil": prozent / 100})
+    except OSError as x:
+        raise Fehler("Laden fehlgeschlagen. Ist das Internet da? (%s)" % type(x).__name__, "Download failed. Are you online? (%s)" % type(x).__name__) from None
+
+
+def packe_aus(archiv, ziel):
+    """Nur die eine Programmdatei, nie Pfade nach außen oder Verknüpfungen."""
+    import tarfile
+    with tarfile.open(archiv, "r:gz") as tar:
+        for m in tar.getmembers():
+            if m.name.lstrip("./") == IM_PAKET:
+                if not m.isfile() or m.size > GROESSE_MAX:
+                    break
+                quelle = tar.extractfile(m)
+                with open(ziel, "wb") as f:
+                    shutil.copyfileobj(quelle, f)
+                os.chmod(ziel, 0o755)
+                return
+    raise Fehler("Im Paket fehlt das Programm.", "The program is missing in the package.")
+
+
+def systemctl(*arg):
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        return subprocess.run(["systemctl", "--user"] + list(arg), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def cmd_installiere():
+    import tempfile
+    if os.getuid() == 0:
+        raise Fehler("Bitte nicht als root ausführen.", "Please do not run this as root.")
+    url, groesse, soll = paket()
+    os.makedirs(CACHE, mode=0o700, exist_ok=True)
+    arbeit = tempfile.mkdtemp(prefix="agent.", dir=CACHE)
+    try:
+        archiv = os.path.join(arbeit, "paket.tar.gz")
+        gib({"schritt": "laden", "anteil": 0})
+        lade(url, archiv, groesse)
+        gib({"schritt": "pruefen"})
+        ist = sha256(archiv)
+        if ist != soll:
+            raise Fehler("Die Prüfsumme stimmt nicht. Nichts installiert.", "The checksum does not match. Nothing installed.")
+        fassung = os.environ.get("ORCHARD_AGENT_FASSUNG") or FASSUNG
+        ziel = os.path.join(ORDNER, fassung)
+        os.makedirs(ORDNER, mode=0o700, exist_ok=True)
+        neu = tempfile.mkdtemp(prefix=".neu-", dir=ORDNER)
+        packe_aus(archiv, os.path.join(neu, MOTOR_NAME))
+        os.chmod(neu, 0o755)
+        if os.path.isdir(ziel):
+            shutil.rmtree(ziel)
+        os.replace(neu, ziel)
+        verweis = os.path.join(ORDNER, ".aktuell-neu")
+        if os.path.lexists(verweis):
+            os.unlink(verweis)
+        os.symlink(fassung, verweis)
+        os.replace(verweis, os.path.join(ORDNER, "aktuell"))
+        for alt in os.listdir(ORDNER):
+            p = os.path.join(ORDNER, alt)
+            if alt not in (fassung, "aktuell", "daten", "arbeit") and os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p, ignore_errors=True)
+    finally:
+        shutil.rmtree(arbeit, ignore_errors=True)
+    stoppe_dienst()  # ein laufender Dienst nimmt beim nächsten Start die neue Fassung
+    systemctl("enable", "--now", "orchard-agent.socket")
+    gib({"fertig": {"fassung": fassung}})
+
+
+def cmd_entferne():
+    stoppe_dienst()
+    systemctl("disable", "--now", "orchard-agent.socket")
+    shutil.rmtree(ORDNER, ignore_errors=True)
+    gib({"fertig": {"entfernt": True}})
+
+
+def rss_kb(pid):
+    try:
+        with open("/proc/%d/status" % pid) as f:
+            for z in f:
+                if z.startswith("VmRSS:"):
+                    return int(z.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def frage_dienst(o, warte=3.0):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(warte)
+    try:
+        s.connect(SOCKEL)
+        s.sendall((json.dumps(o) + "\n").encode())
+        return json.loads(s.makefile("rb").readline(100_000) or b"null")
+    except (OSError, ValueError):
+        return None
+    finally:
+        s.close()
+
+
+def cmd_zustand():
+    import platform
+    da = installiert()
+    z = frage_dienst({"zustand": True}, 1.0) if os.path.exists(SOCKEL) else None
+    gib({"zustand": {"installiert": da, "fassung": FASSUNG, "aktuell": da == FASSUNG, "passt": platform.machine() in PAKETE,
+                     "laeuft": bool(z and z.get("laeuft")), "motor": bool(z and z.get("motor")), "speicherKb": (z or {}).get("speicherKb", 0)}})
+
+
+def stoppe_dienst():
+    if os.path.exists(SOCKEL):
+        frage_dienst({"beenden": True}, 2.0)
+
+
+# ── Dienst ───────────────────────────────────────────────────────────────────
+class Motor:
+    """Der Agent als Kindprozess, angesprochen über das Agent Client Protocol (JSON-RPC je Zeile)."""
+
+    def __init__(self, kennung, umgebung):
+        self.kennung = kennung
+        # Kein pdeathsig: das hinge am startenden Faden, nicht am Dienst. Der Motor endet, wenn sein stdin zugeht.
+        self.p = subprocess.Popen([motor_pfad()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=umgebung,
+                                  cwd=os.path.join(ORDNER, "arbeit"), start_new_session=True, umask=UMASK)
+        self.nr = 0
+        self.warte = {}
+        self.schloss = threading.Lock()
+        self.hoerer = None  # bekommt Meldungen und Rückfragen des Motors
+        self.sitzungen = {}  # Gespräch → Sitzung
+        self.werkzeug_namen = {}  # Aufruf → Werkzeugname
+        threading.Thread(target=self._lies, daemon=True).start()
+        self.rufe("initialize", {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}, 30)
+
+    def lebt(self):
+        return self.p.poll() is None
+
+    def _schicke(self, o):
+        with self.schloss:
+            self.p.stdin.write((json.dumps(o) + "\n").encode())
+            self.p.stdin.flush()
+
+    def rufe(self, methode, werte, zeit=60):
+        with self.schloss:
+            self.nr += 1
+            nr = self.nr
+        fertig = threading.Event()
+        self.warte[nr] = [fertig, None]
+        self._schicke({"jsonrpc": "2.0", "id": nr, "method": methode, "params": werte})
+        while not fertig.wait(0.5 if zeit is None else min(zeit, 0.5)):
+            if not self.lebt():
+                break
+            if zeit is not None:
+                zeit -= 0.5
+                if zeit <= 0:
+                    break
+        o = self.warte.pop(nr, [None, None])[1]
+        if not o or "result" not in o:
+            raise Fehler("Der Agent antwortet nicht.", "The agent does not respond.")
+        return o["result"]
+
+    def melde(self, methode, werte):
+        self._schicke({"jsonrpc": "2.0", "method": methode, "params": werte})
+
+    def _lies(self):
+        for z in self.p.stdout:
+            try:
+                o = json.loads(z)
+            except ValueError:
+                continue
+            if not isinstance(o, dict):
+                continue
+            if "method" in o and "id" in o:
+                self._anfrage(o)
+            elif "method" in o:
+                if o["method"] == "session/update":
+                    self._neuigkeit((o.get("params") or {}).get("update") or {})
+            elif o.get("id") in self.warte:
+                self.warte[o["id"]][1] = o
+                self.warte[o["id"]][0].set()
+        for w in list(self.warte.values()):
+            w[0].set()
+
+    def _anfrage(self, o):
+        if o["method"] == "session/request_permission":
+            aufruf = ((o.get("params") or {}).get("toolCall") or {}).get("toolCallId")
+            name = self.werkzeug_namen.get(aufruf, "")
+            # Nur unsere Brücke. Sie fragt selbst den Nutzer, bevor etwas geändert wird.
+            wahl = "allow_once" if name.startswith(WERKZEUG_VORSILBE) else "reject_once"
+            self._schicke({"jsonrpc": "2.0", "id": o["id"], "result": {"outcome": {"outcome": "selected", "optionId": wahl}}})
+        else:
+            self._schicke({"jsonrpc": "2.0", "id": o["id"], "error": {"code": -32601, "message": "not supported"}})
+
+    def _neuigkeit(self, u):
+        art = u.get("sessionUpdate")
+        if art in ("tool_call", "tool_call_update"):
+            meta = ((u.get("_meta") or {}).get("goose") or {}).get("toolCall") or {}
+            if meta.get("toolName"):
+                self.werkzeug_namen[u.get("toolCallId")] = str(meta["toolName"])
+        h = self.hoerer
+        if h is None:
+            return
+        if art == "agent_message_chunk":
+            inhalt = u.get("content") or {}
+            if inhalt.get("type") == "text" and isinstance(inhalt.get("text"), str):
+                h({"text": inhalt["text"]})
+        elif art == "agent_thought_chunk":
+            h({"denkt": True})
+
+    def beende(self):
+        try:
+            os.killpg(self.p.pid, signal.SIGTERM)
+            self.p.wait(3)
+        except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(self.p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        self.p.wait()
+
+
+def zerlege_adresse(adresse):
+    u = urlsplit(adresse)
+    if u.scheme not in ("http", "https") or not u.hostname or "@" in u.netloc:
+        raise Fehler("Ungültige Adresse des Anbieters.", "Invalid provider address.")
+    return "%s://%s" % (u.scheme, u.netloc), (u.path.strip("/") + "/chat/completions").lstrip("/")
+
+
+def motor_umgebung(auftrag):
+    host, pfad = zerlege_adresse(auftrag["adresse"])
+    wurzel = os.path.join(ORDNER, "daten")
+    u = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "TZ") if k in os.environ}
+    u.update({
+        "HOME": HEIM, "GOOSE_PATH_ROOT": wurzel, "GOOSE_DISABLE_KEYRING": "1", "GOOSE_TELEMETRY_ENABLED": "false", "OTEL_SDK_DISABLED": "true",
+        "GOOSE_MODE": "approve", "GOOSE_PROVIDER": "openai", "GOOSE_MODEL": auftrag["modell"],
+        "OPENAI_HOST": host, "OPENAI_BASE_PATH": pfad, "OPENAI_API_KEY": auftrag.get("schluessel") or "keiner", "OPENAI_TIMEOUT": "600",
+    })
+    return u
+
+
+def schreibe_systemtext(text):
+    """Eigener Systemtext statt des mitgelieferten: der Motor stellt sich als Assistent von Orchard vor."""
+    ordner = os.path.join(ORDNER, "daten", "config", "prompts")
+    os.makedirs(ordner, mode=0o700, exist_ok=True)
+    text = (text or "").replace("{{", "{ {").replace("{%", "{ %")  # Vorlagen-Zeichen entschärfen
+    for name in ("system.md", "tiny_model_system.md", "subagent_system.md"):
+        with open(os.path.join(ordner, name), "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+
+class Dienst:
+    def __init__(self, hoerer_sockel):
+        self.s = hoerer_sockel
+        self.motor = None
+        self.auftrag = None  # die gerade laufende Verbindung von orchard-ki
+        self.werkzeuge = []
+        self.zuletzt = time.monotonic()
+        self.schloss = threading.Lock()
+        self.ende = threading.Event()
+        self.rufe = {}  # Nummer → [Ereignis, Ergebnis]
+        self.nr = 0
+
+    def laeuft(self):
+        while not self.ende.is_set():
+            rest = leerlauf_s() - (time.monotonic() - self.zuletzt)
+            if self.auftrag is None and rest <= 0:
+                break
+            # Während eines Auftrags gibt es nichts zu zählen; an seinem Ende weckt stups() die Schleife.
+            self.s.settimeout(leerlauf_s() if self.auftrag is not None else max(1.0, rest))
+            try:
+                v, _ = self.s.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if self.ende.is_set():
+                v.close()
+                break
+            if not self.gleicher_nutzer(v):
+                v.close()
+                continue
+            threading.Thread(target=self.bediene, args=(v,), daemon=True).start()
+        self.raeume_auf()
+
+    @staticmethod
+    def gleicher_nutzer(v):
+        if not hasattr(socket, "SO_PEERCRED"):
+            return True
+        try:
+            _, uid, _ = struct.unpack("3i", v.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        except OSError:
+            return False
+        return uid == os.getuid()
+
+    def wecke(self):
+        """accept() wacht von close() aus einem anderen Faden nicht auf: darum eine kurze Verbindung zu sich selbst."""
+        self.ende.set()
+        self.stups()
+
+    def stups(self):
+        w = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            w.connect(self.s.getsockname())
+        except OSError:
+            pass
+        finally:
+            w.close()
+
+    def raeume_auf(self):
+        if self.motor:
+            self.motor.beende()
+            self.motor = None
+
+    def bediene(self, v):
+        datei = v.makefile("rb")
+        arbeit = False  # nur Arbeit verlängert die Ruhezeit, ein Blick auf den Zustand nicht
+        try:
+            z = datei.readline(4_000_000)
+            o = json.loads(z) if z else None
+            if not isinstance(o, dict):
+                return
+            if o.get("zustand"):
+                m = self.motor
+                self.sende(v, {"laeuft": True, "motor": bool(m and m.lebt()), "speicherKb": rss_kb(m.p.pid) if m and m.lebt() else 0, "dienstKb": rss_kb(os.getpid())})
+            elif o.get("beenden"):
+                self.sende(v, {"ok": True})
+                self.wecke()
+            elif o.get("bruecke") or isinstance(o.get("auftrag"), dict):
+                arbeit = True
+            if o.get("bruecke") == "werkzeuge":
+                self.sende(v, {"werkzeuge": self.werkzeuge})
+            elif o.get("bruecke") == "rufe":
+                self.sende(v, self.leite_weiter(o))
+            elif isinstance(o.get("auftrag"), dict):
+                self.erledige(v, datei, o["auftrag"])
+        except (OSError, ValueError):
+            pass
+        finally:
+            if arbeit:
+                self.zuletzt = time.monotonic()
+            try:
+                v.close()
+            except OSError:
+                pass
+
+    @staticmethod
+    def sende(v, o):
+        v.sendall((json.dumps(o, ensure_ascii=False) + "\n").encode("utf-8", "replace"))
+
+    def leite_weiter(self, o):
+        """Werkzeugaufruf der Brücke → orchard-ki, das prüft, fragt und ausführt."""
+        ziel = self.auftrag
+        if ziel is None:
+            return {"text": "Kein Auftrag aktiv.", "fehler": True}
+        with self.schloss:
+            self.nr += 1
+            nr = self.nr
+        fertig = threading.Event()
+        self.rufe[nr] = [fertig, None]
+        try:
+            self.sende(ziel, {"werkzeug": {"nr": nr, "name": str(o.get("name", ""))[:80], "argumente": o.get("argumente") if isinstance(o.get("argumente"), dict) else {}}})
+        except OSError:
+            return {"text": "Abgebrochen.", "fehler": True}
+        fertig.wait(900)
+        erg = self.rufe.pop(nr, [None, None])[1]
+        if not isinstance(erg, dict):
+            return {"text": "Abgebrochen.", "fehler": True}
+        return {"text": str(erg.get("text", "")), "fehler": erg.get("stand") in ("gesperrt", "fehler")}
+
+    def motor_fuer(self, auftrag):
+        import hashlib
+        kennung = hashlib.sha256(json.dumps([auftrag["adresse"], auftrag["modell"], auftrag.get("schluessel") or ""]).encode()).hexdigest()
+        if self.motor and (self.motor.kennung != kennung or not self.motor.lebt()):
+            self.motor.beende()
+            self.motor = None
+        if self.motor is None:
+            if not installiert():
+                raise Fehler("Der Agent ist nicht installiert.", "The agent is not installed.")
+            os.makedirs(os.path.join(ORDNER, "arbeit"), mode=0o700, exist_ok=True)
+            self.motor = Motor(kennung, motor_umgebung(auftrag))
+        return self.motor
+
+    def sitzung(self, motor, gespraech):
+        if gespraech in motor.sitzungen:
+            return motor.sitzungen[gespraech], False
+        # Eine Sitzung zur Zeit: ältere schließen, damit ihre Brücke endet. Kommt ein altes Gespräch zurück, bekommt es den Verlauf als Text.
+        for alt, sid in list(motor.sitzungen.items()):
+            try:
+                motor.rufe("session/close", {"sessionId": sid}, 10)
+            except Fehler:
+                pass
+            del motor.sitzungen[alt]
+        bruecke = {"name": "orchard", "command": sys.executable, "args": ["-I", os.path.abspath(__file__), "bruecke"], "env": []}
+        r = motor.rufe("session/new", {"cwd": os.path.join(ORDNER, "arbeit"), "mcpServers": [],
+                                       "_meta": {"enabledExtensions": [{"type": "mcp", "server": bruecke, "timeout": 900}]}}, 60)
+        sid = r.get("sessionId")
+        if not isinstance(sid, str):
+            raise Fehler("Der Agent hat keine Sitzung angelegt.", "The agent did not create a session.")
+        motor.sitzungen[gespraech] = sid
+        return sid, True
+
+    def erledige(self, v, datei, auftrag):
+        with self.schloss:
+            if self.auftrag is not None:
+                self.sende(v, {"fehler": "Der Agent ist gerade beschäftigt.", "error": "The agent is busy right now."})
+                return
+            self.auftrag = v
+        sid = None
+        motor = None
+        try:
+            for k in ("adresse", "modell", "frage"):
+                if not isinstance(auftrag.get(k), str) or not auftrag[k]:
+                    raise Fehler("Unvollständiger Auftrag.", "Incomplete request.")
+            self.werkzeuge = auftrag.get("werkzeuge") if isinstance(auftrag.get("werkzeuge"), list) else []
+            schreibe_systemtext(auftrag.get("systemtext") or "")
+            motor = self.motor_fuer(auftrag)
+            sid, neu = self.sitzung(motor, str(auftrag.get("gespraech") or "ohne"))
+            text = auftrag["frage"]
+            if neu and auftrag.get("verlauf"):
+                text = str(auftrag["verlauf"]) + "\n\n" + text
+            motor.hoerer = lambda o: self.sende(v, o)
+            ergebnis = {}
+            fertig = threading.Event()
+
+            def frage():
+                try:
+                    ergebnis["r"] = motor.rufe("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]}, None)
+                except Fehler as x:
+                    ergebnis["x"] = x
+                fertig.set()
+            threading.Thread(target=frage, daemon=True).start()
+            # Nebenher liest der Dienst die Antworten von orchard-ki: Ergebnisse und Stopp.
+            stopp = threading.Event()
+
+            def lausche():
+                for z in datei:
+                    try:
+                        o = json.loads(z)
+                    except ValueError:
+                        continue
+                    if not isinstance(o, dict):
+                        continue
+                    if o.get("stopp"):
+                        break
+                    e = o.get("ergebnis")
+                    if isinstance(e, dict) and e.get("nr") in self.rufe:
+                        self.rufe[e["nr"]][1] = e
+                        self.rufe[e["nr"]][0].set()
+                stopp.set()
+                fertig.set()
+            threading.Thread(target=lausche, daemon=True).start()
+            fertig.wait()
+            if stopp.is_set() and "r" not in ergebnis:
+                motor.melde("session/cancel", {"sessionId": sid})
+                for w in list(self.rufe.values()):
+                    w[0].set()
+                fertig.clear()
+                fertig.wait(5)
+                self.sende(v, {"fertig": {"abgebrochen": True}})
+                return
+            if "x" in ergebnis:
+                raise ergebnis["x"]
+            self.sende(v, {"fertig": {"grund": str(ergebnis["r"].get("stopReason", ""))}})
+        except Fehler as x:
+            try:
+                self.sende(v, {"fehler": x.de, "error": x.en})
+            except OSError:
+                pass
+        except OSError:
+            if motor and sid:
+                motor.melde("session/cancel", {"sessionId": sid})
+        finally:
+            if motor:
+                motor.hoerer = None
+            for w in list(self.rufe.values()):
+                w[0].set()
+            self.auftrag = None
+            self.zuletzt = time.monotonic()
+            self.stups()
+
+
+def oeffne_sockel():
+    """Von systemd übergeben (Socket-Aktivierung) oder selbst angelegt. Nur ein Dienst zur Zeit."""
+    if os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid()):
+        return socket.socket(fileno=3), None
+    os.makedirs(LAUFZEIT, mode=0o700, exist_ok=True)
+    import fcntl
+    schloss = open(SCHLOSS, "w")
+    try:
+        fcntl.flock(schloss, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(0)  # läuft schon
+    if os.path.exists(SOCKEL):
+        os.unlink(SOCKEL)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind(SOCKEL)
+    os.chmod(SOCKEL, 0o600)
+    s.listen(8)
+    return s, schloss
+
+
+def cmd_dienst():
+    s, schloss = oeffne_sockel()
+    d = Dienst(s)
+    def halt(*_):
+        d.ende.set()
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, halt)
+    try:
+        d.laeuft()
+    except SystemExit:
+        pass
+    finally:
+        d.raeume_auf()
+        if schloss is not None:
+            try:
+                if os.path.exists(SOCKEL):
+                    os.unlink(SOCKEL)
+            except OSError:
+                pass
+
+
+# ── Brücke: MCP-Server für den Motor ─────────────────────────────────────────
+MCP_FASSUNGEN = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def als_mcp(werkzeuge):
+    aus = []
+    for w in werkzeuge:
+        f = (w or {}).get("function") if isinstance(w, dict) else None
+        if isinstance(f, dict) and isinstance(f.get("name"), str):
+            aus.append({"name": f["name"], "description": str(f.get("description", "")), "inputSchema": f.get("parameters") or {"type": "object", "properties": {}}})
+    return aus
+
+
+def mcp_antwort(nachricht, frage=frage_dienst):
+    """Eine MCP-Nachricht beantworten. None = keine Antwort (Mitteilung)."""
+    nr, methode, werte = nachricht.get("id"), nachricht.get("method"), nachricht.get("params") or {}
+    if nr is None:
+        return None
+    if methode == "initialize":
+        gewuenscht = werte.get("protocolVersion")
+        return {"jsonrpc": "2.0", "id": nr, "result": {"protocolVersion": gewuenscht if gewuenscht in MCP_FASSUNGEN else MCP_FASSUNGEN[1],
+                                                       "capabilities": {"tools": {}}, "serverInfo": {"name": "orchard", "version": "1"}}}
+    if methode == "ping":
+        return {"jsonrpc": "2.0", "id": nr, "result": {}}
+    if methode == "tools/list":
+        o = frage({"bruecke": "werkzeuge"}) or {}
+        return {"jsonrpc": "2.0", "id": nr, "result": {"tools": als_mcp(o.get("werkzeuge") or [])}}
+    if methode == "tools/call":
+        o = frage({"bruecke": "rufe", "name": werte.get("name"), "argumente": werte.get("arguments") or {}}, 900) or {"text": "Keine Verbindung zu Orchard.", "fehler": True}
+        return {"jsonrpc": "2.0", "id": nr, "result": {"content": [{"type": "text", "text": str(o.get("text", ""))}], "isError": bool(o.get("fehler"))}}
+    return {"jsonrpc": "2.0", "id": nr, "error": {"code": -32601, "message": "Method not found"}}
+
+
+def cmd_bruecke():
+    for z in sys.stdin.buffer:
+        try:
+            o = json.loads(z)
+        except ValueError:
+            continue
+        if isinstance(o, dict):
+            a = mcp_antwort(o)
+            if a is not None:
+                sys.stdout.write(json.dumps(a, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+
+
+BEFEHLE = {"zustand": cmd_zustand, "installiere": cmd_installiere, "entferne": cmd_entferne, "stopp": lambda: (stoppe_dienst(), gib({"ok": True})),
+           "dienst": cmd_dienst, "bruecke": cmd_bruecke}
+
+
+def main():
+    f = BEFEHLE.get(sys.argv[1] if len(sys.argv) == 2 else "")
+    if not f:
+        print((__doc__ or "").strip(), file=sys.stderr)
+        return 64
+    try:
+        f()
+        return 0
+    except Fehler as x:
+        gib({"fehler": x.de, "error": x.en})
+    except KeyboardInterrupt:
+        return 130
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

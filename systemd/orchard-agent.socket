@@ -1,0 +1,10 @@
+[Unit]
+Description=Orchard Assistent: Motor für Aufgaben, startet erst bei der ersten Aufgabe
+
+[Socket]
+ListenStream=%t/orchard/agent.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target
