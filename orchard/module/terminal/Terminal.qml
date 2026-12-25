@@ -4,7 +4,7 @@ import Quickshell.Io
 import qs.dienste
 
 // Legt die Einrichtung des Terminals in ~/.config/orchard ab und lässt offene Terminals sie sofort übernehmen:
-// kitty/kitty.conf und kitty/tab_bar.py, terminal/starship.toml (Prompt) und terminal/werte (für zsh und bash).
+// kitty/kitty.conf, kitty/tab_bar.py und kitty/open-actions.conf (Klick auf Dateien), terminal/starship.toml (Prompt) und terminal/werte (für zsh und bash).
 // Eigene Zeilen in ~/.config/kitty/kitty.conf, ~/.zshrc und ~/.bashrc gewinnen.
 Scope {
     id: wurzel
@@ -35,6 +35,7 @@ Scope {
             if (vorlage)
                 prompt.lege(vorlage.text());
             werte.lege(vorgaben.werte);
+            oeffnen.lege(vorgaben.oeffnen);
             kitty.lege(vorgaben.inhalt);
         }
     }
@@ -66,6 +67,9 @@ Scope {
     }
     Ablage {
         id: werte
+    }
+    Ablage {
+        id: oeffnen
     }
     Ablage {
         id: kitty
@@ -101,6 +105,7 @@ Scope {
                 reiterleiste.path = o + "/kitty/tab_bar.py";
                 prompt.path = o + "/terminal/starship.toml";
                 werte.path = o + "/terminal/werte";
+                oeffnen.path = o + "/kitty/open-actions.conf";
                 kitty.path = o + "/kitty/kitty.conf";
                 wurzel._bereit = true;
                 spaeter.restart();

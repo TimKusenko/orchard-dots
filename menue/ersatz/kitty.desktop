@@ -6,8 +6,14 @@ GenericName=Terminal
 Comment=Befehle eingeben
 Comment[en]=Enter commands
 TryExec=kitty
-Exec=kitty
+Exec=orchard-terminal
 Icon=orchard-terminal
 Categories=System;TerminalEmulator;
 Keywords=shell;prompt;command;commandline;cmd;terminal;kitty;
 X-Orchard=true
+Actions=neues-fenster;
+
+[Desktop Action neues-fenster]
+Name=Neues Fenster
+Name[en]=New window
+Exec=orchard-terminal

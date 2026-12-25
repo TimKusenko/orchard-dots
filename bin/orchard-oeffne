@@ -3,7 +3,7 @@
 set -uo pipefail
 [ "${1:-}" = dateien ] && command -v orchard-app >/dev/null 2>&1 && exec orchard-app dateien
 case "${1:-}" in
-  terminal) liste="${TERMINAL:-} kitty foot ghostty alacritty konsole gnome-terminal xterm" ;;
+  terminal) liste="${TERMINAL:-} orchard-terminal kitty foot ghostty alacritty konsole gnome-terminal xterm" ;;
   dateien) liste="dolphin nautilus thunar nemo pcmanfm-qt" ;;
   browser)
     if command -v xdg-settings >/dev/null 2>&1; then

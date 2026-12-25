@@ -6,7 +6,8 @@ from kitty.boss import get_boss
 from kitty.fast_data_types import truncate_point_for_length, wcswidth
 from kitty.tab_bar import TabAccessor, as_rgb
 
-SHELLS = {"zsh", "bash", "fish", "sh", "dash", "nu"}
+# Shells und der Prompt (läuft kurz bei jedem Prompt): dann zählt der Ordner.
+SHELLS = {"zsh", "bash", "fish", "sh", "dash", "nu", "starship"}
 
 
 def titel(tab):

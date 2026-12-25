@@ -1,0 +1,14 @@
+# Vorgegebene Schnellbefehle: Name-de, Name-en, Befehl (Tabulatoren dazwischen).
+# Sobald es ~/.config/orchard/terminal/schnellbefehle gibt („Schnellbefehle bearbeiten“), gilt nur noch diese Datei.
+Orchard aktualisieren	Update Orchard	orchard-aktualisieren
+Speicher und Auslastung	Memory and load	free -h && uptime
+Platz auf den Laufwerken	Disk space	df -h -x tmpfs -x devtmpfs -x efivarfs
+Größte Ordner hier	Largest folders here	du -h -d 1 2>/dev/null | sort -h | tail -n 15
+Neueste Dateien hier	Newest files here	ls -lt --color=auto | head -n 15
+Programme mit viel Speicher	Programs using most memory	ps -eo pid,rss,comm --sort=-rss | head -n 12
+IP-Adressen	IP addresses	ip -br address
+Offene Ports	Open ports	ss -tulpn
+Dienste mit Fehlern	Failed services	systemctl --failed; systemctl --user --failed
+Fehler seit dem Start	Errors since boot	journalctl -b -p err --no-pager | tail -n 40
+Paket suchen	Search packages	pacman -Ss 
+Git: Stand und letzte Änderungen	Git: status and recent changes	git status -sb && git log --oneline -n 10
