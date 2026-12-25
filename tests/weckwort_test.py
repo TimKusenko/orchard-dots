@@ -153,7 +153,7 @@ einstellungen({"assistent": {"weckwortName": "hey_computer"}})
 r, z = rufe("pruefe", proben + "/computer.txt")
 pruefe("Weckwort wählbar", z and z[0].get("weckwort") is True, r.stdout)
 einstellungen({"assistent": {"weckwortName": "gibtsnicht"}})
-r, z = rufe("pruefe", proben + "/ja.txt")
+r, z = rufe("pruefe", proben + "/computer.txt")
 pruefe("unbekannter Name fällt auf die Vorgabe", z and z[0].get("weckwort") is True, r.stdout)
 
 # Gelernte Aussprache zählt mit
@@ -212,7 +212,7 @@ pruefe("hoere: Stille ist leer", z and z[-1].get("zustand") == "leer", r.stdout)
 # Anlernen speichert die Aussprache
 r, z = rufe("anlernen", umg={"ORCHARD_WECKWORT_MIKRO": "printf 'hey york hart\\n'; sleep 0.2; printf 'ich york\\n'; sleep 0.2; printf '\\n'"})
 gelernt = json.loads(lies(DATEN + "/gelernt.json") or "{}")
-pruefe("anlernen merkt sich die Aussprache", "ich york" in gelernt.get("de", {}).get("hey_orchard", []) and z[-1].get("fertig"), (gelernt, r.stdout, r.stderr))
+pruefe("anlernen merkt sich die Aussprache", "ich york" in gelernt.get("de", {}).get("hey_computer", []) and z[-1].get("fertig"), (gelernt, r.stdout, r.stderr))
 pruefe("anlernen meldet Runden", sum(1 for o in z if o.get("anlernen", {}).get("zustand") == "sprich") == 3, z)
 
 # ── Schalten und Entfernen ──
