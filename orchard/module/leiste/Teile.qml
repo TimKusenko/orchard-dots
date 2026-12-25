@@ -16,6 +16,7 @@ Singleton {
         { id: "suche", symbol: "search", de: "Suche", en: "Search", flaeche: "suche", braucht: "suche.an", rang: 52 },
         { id: "assistent", symbol: "auto_awesome", de: "Assistent", en: "Assistant", flaeche: "assistent", braucht: "assistent.an", rang: 30, hde: "Erscheint, sobald der Assistent eingeschaltet ist.", hen: "Appears once the assistant is turned on." },
         { id: "arbeitsflaechen", symbol: "view_carousel", de: "Arbeitsflächen", en: "Workspaces", datei: "Arbeitsflaechen", rang: 80 },
+        { id: "appmenue", symbol: "menu", de: "Menüleiste des Programms", en: "App menu bar", datei: "Appmenue", rang: 85, hde: "Name des Programms im Vordergrund und seine Menüs (Ablage, Bearbeiten, Darstellung, Fenster, Hilfe).", hen: "Name of the app in front and its menus (File, Edit, View, Window, Help)." },
         { id: "titel", symbol: "web_asset", de: "Aktuelles Programm", en: "Current app", datei: "Titel", rang: 5 },
         { id: "medien", symbol: "music_note", de: "Musik", en: "Music", datei: "Medien", rang: 25, hde: "Erscheint, sobald etwas läuft.", hen: "Appears once something is playing." },
         { id: "uhr", symbol: "schedule", de: "Uhr", en: "Clock", datei: "Uhr", rang: 95 },
@@ -46,14 +47,14 @@ Singleton {
 
     // Vorgaben, falls standard.json einen Wert nicht kennt.
     readonly property var vorgabe: ({
-            links: ["menue", "suche", "assistent", "programme", "arbeitsflaechen", "medien", "titel"],
+            links: ["menue", "appmenue", "arbeitsflaechen", "medien"],
             mitte: ["uhr", "datum", "timer", "wetter"],
-            rechts: ["tray", "aktualisierung", "geraete", "fern", "auslastung", "netz", "bluetooth", "ton", "akku", "mitteilungen"],
+            rechts: ["tray", "aktualisierung", "geraete", "fern", "auslastung", "netz", "bluetooth", "ton", "akku", "suche", "assistent", "mitteilungen"],
             form: "inseln",
             lage: "oben",
             abstand: 8,
             lueckeBausteine: 5,
-            automatischAusblenden: false,
+            ausblenden: "automatisch",
             grund: true,
             farbig: true,
             beschriftung: true,
@@ -70,8 +71,8 @@ Singleton {
     // Fertige Zusammenstellungen. Was eine Vorlage nicht nennt, bleibt, wie es ist.
     readonly property var vorlagen: [
         { id: "inseln", de: "Inseln", en: "Islands", werte: { form: "inseln", links: vorgabe.links, mitte: vorgabe.mitte, rechts: vorgabe.rechts, farbig: true, beschriftung: true, grund: true, arbeitsflaechenStil: "punkte", uhrStil: "zeile", datumFormat: "kurz" } },
-        { id: "alles", de: "Alles im Blick", en: "Everything", werte: { form: "voll", links: ["menue", "suche", "einstellungen", "arbeitsflaechen", "medien", "titel"], mitte: ["uhr", "datum", "timer", "wetter"], rechts: ["tray", "geraete", "fern", "auslastung", "tastatur", "netz", "bluetooth", "ton", "helligkeit", "akku", "mitteilungen"], farbig: true, beschriftung: true, grund: true, arbeitsflaechenStil: "zahlen", uhrStil: "gestapelt", datumFormat: "kurz" } },
-        { id: "schlicht", de: "Schlicht", en: "Simple", werte: { form: "voll", links: ["menue", "arbeitsflaechen", "titel"], mitte: ["datum", "uhr"], rechts: ["tray", "geraete", "fern", "timer", "suche", "schnellzugriff"], farbig: false, beschriftung: false, grund: true, arbeitsflaechenStil: "striche", uhrStil: "zeile", datumFormat: "kurz" } },
+        { id: "alles", de: "Alles im Blick", en: "Everything", werte: { form: "voll", links: ["menue", "appmenue", "arbeitsflaechen", "medien"], mitte: ["uhr", "datum", "timer", "wetter"], rechts: ["tray", "geraete", "fern", "auslastung", "tastatur", "netz", "bluetooth", "ton", "helligkeit", "akku", "suche", "einstellungen", "mitteilungen"], farbig: true, beschriftung: true, grund: true, arbeitsflaechenStil: "zahlen", uhrStil: "gestapelt", datumFormat: "kurz" } },
+        { id: "schlicht", de: "Schlicht", en: "Simple", werte: { form: "voll", links: ["menue", "appmenue"], mitte: ["datum", "uhr"], rechts: ["tray", "geraete", "fern", "timer", "suche", "schnellzugriff"], farbig: false, beschriftung: false, grund: true, arbeitsflaechenStil: "striche", uhrStil: "zeile", datumFormat: "kurz" } },
         { id: "ruhig", de: "Konzentriert", en: "Focused", werte: { form: "pillen", links: ["arbeitsflaechen"], mitte: ["uhr"], rechts: ["geraete", "fern", "timer", "ruhe", "schnellzugriff"], farbig: false, beschriftung: false, grund: true, arbeitsflaechenStil: "striche", uhrStil: "gross", datumFormat: "kurz" } }
     ]
 

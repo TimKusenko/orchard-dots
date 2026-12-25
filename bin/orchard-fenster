@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# orchard-fenster – Fenster bedienen und die Fensterknöpfe fremder Programme einrichten.
+#   orchard-fenster schliessen|ausblenden|vollbild|maximieren|schweben|links|rechts [address:0x…]
+#                                       wirkt auf das aktive Fenster oder das genannte
+#   orchard-fenster ausgeblendete       ausgeblendete Fenster zeigen bzw. wieder verstecken
+#   orchard-fenster laden               Fensterknöpfe (hyprbars) laden, still; Fehler stören nie
+#   orchard-fenster einrichten          hyprbars holen, bauen und einschalten (sichtbar im Terminal)
+#   orchard-fenster nachbauen           nach einem Hyprland-Update neu bauen (hyprpm update)
+# Läuft nie als root: hyprpm fragt selbst nach dem Passwort, wenn es Kopfdateien ablegen muss.
+# Ausblenden heißt unter Hyprland: auf die besondere Arbeitsfläche „minimiert“, das Dock holt es zurück.
+set -uo pipefail
+
+PLUGINS="https://github.com/hyprwm/hyprland-plugins"
+de() { case "${ORCHARD_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in de*) return 0 ;; *) return 1 ;; esac; }
+msg() { if de; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+
+was="${1:-}"
+ziel="${2:-}"
+# Nur eine Fensteradresse, nie freier Text: er landet in einem Lua-Ausdruck.
+if [ -n "$ziel" ] && ! [[ "$ziel" =~ ^address:0x[0-9a-fA-F]{1,16}$ ]]; then
+  msg "Ungültiges Fenster: $ziel" "Invalid window: $ziel" >&2
+  exit 64
+fi
+
+hypr() { [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; }
+# hl.dsp.window.<tat>({ <werte>, window = "…" }); versteht Hyprland noch kein Lua, gilt die alte Schreibweise.
+fenster() {
+  local tat="$1" werte="${2:-}" alt="${3:-}" antwort
+  if [ -n "$ziel" ]; then werte="${werte:+$werte, }window = \"$ziel\""; fi
+  antwort="$(hyprctl dispatch "hl.dsp.window.$tat({ $werte })" 2>&1)"
+  if [ -n "$alt" ] && [ -n "$antwort" ] && [ "$antwort" != ok ]; then
+    # shellcheck disable=SC2086 # alt sind mehrere Wörter, aus dem festen Text oben
+    hyprctl dispatch $alt${ziel:+,$ziel} >/dev/null
+  fi
+}
+# Ersatz für sway (Test-VM): dieselben Handgriffe, so gut es dort geht.
+sway() { command -v swaymsg >/dev/null 2>&1 && [ -n "${SWAYSOCK:-}" ] && swaymsg "$@" >/dev/null; }
+
+bedienen() {
+  if hypr; then
+    case "$was" in
+      schliessen) fenster close '' closewindow ;;
+      # Dieselbe Sonderfläche wie im Dock: von dort holt es das Fenster zurück.
+      ausblenden) fenster move 'workspace = "special:minimiert", follow = false' "movetoworkspacesilent special:minimiert" ;;
+      vollbild) fenster fullscreen 'mode = "fullscreen", action = "toggle"' "fullscreen 0" ;;
+      maximieren) fenster fullscreen 'mode = "maximized", action = "toggle"' "fullscreen 1" ;;
+      schweben) fenster float 'action = "toggle"' togglefloating ;;
+      links) fenster move 'direction = "left"' "movewindow l" ;;
+      rechts) fenster move 'direction = "right"' "movewindow r" ;;
+      ausgeblendete) hyprctl dispatch 'hl.dsp.workspace.toggle_special("minimiert")' >/dev/null ;;
+    esac
+  else
+    case "$was" in
+      schliessen) sway kill ;;
+      ausblenden) sway move scratchpad ;;
+      vollbild | maximieren) sway fullscreen toggle ;;
+      schweben) sway floating toggle ;;
+      links) sway move left ;;
+      rechts) sway move right ;;
+      ausgeblendete) sway scratchpad show ;;
+    esac
+  fi
+}
+
+kein_root() {
+  if [ "$(id -u)" -eq 0 ]; then
+    msg "Bitte nicht als root starten – hyprpm fragt selbst nach dem Passwort." "Please do not run this as root – hyprpm asks for the password itself."
+    exit 1
+  fi
+}
+hat_hyprpm() {
+  command -v hyprpm >/dev/null 2>&1 && return 0
+  msg "hyprpm fehlt (gehört zu Hyprland)." "hyprpm is missing (part of Hyprland)."
+  return 1
+}
+
+case "$was" in
+  schliessen | ausblenden | vollbild | maximieren | schweben | links | rechts | ausgeblendete) bedienen ;;
+  laden)
+    # Beim Start und wenn die Einstellung angeht. Nie warten, nie eine Fehlermeldung ins Gesicht.
+    hypr && command -v hyprpm >/dev/null 2>&1 || exit 0
+    timeout 30 hyprpm reload >/dev/null 2>&1 || true
+    ;;
+  einrichten)
+    kein_root
+    hat_hyprpm || exit 1
+    msg "Fensterknöpfe für fremde Programme: hyprbars wird geholt und gebaut (1–3 Minuten)." \
+      "Window buttons for other apps: hyprbars is downloaded and built (1–3 minutes)."
+    hyprpm update || {
+      msg "hyprpm update ging nicht. Später noch einmal: orchard-fenster einrichten" "hyprpm update failed. Try again later: orchard-fenster einrichten"
+      exit 1
+    }
+    if ! grep -q "hyprland-plugins" <<<"$(hyprpm list 2>/dev/null)"; then
+      # hyprpm fragt, ob es die Quelle hinzufügen darf; die Antwort steht schon fest.
+      { yes || true; } | hyprpm add "$PLUGINS" || {
+        msg "hyprland-plugins ließ sich nicht hinzufügen." "hyprland-plugins could not be added."
+        exit 1
+      }
+    fi
+    hyprpm enable hyprbars || exit 1
+    if hypr; then hyprpm reload >/dev/null 2>&1 || true; fi
+    msg "Fertig: fremde Programme haben jetzt die drei Fensterknöpfe." "Done: other apps now have the three window buttons."
+    ;;
+  nachbauen)
+    kein_root
+    command -v hyprpm >/dev/null 2>&1 || exit 0
+    # Nur wenn hyprbars schon eingerichtet ist; sonst gibt es nichts nachzubauen.
+    grep -q "hyprbars" <<<"$(hyprpm list 2>/dev/null)" || exit 0
+    hyprpm update
+    ;;
+  *)
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    exit 64
+    ;;
+esac

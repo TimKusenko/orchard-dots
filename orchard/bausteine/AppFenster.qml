@@ -2,12 +2,16 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.dienste
+import qs.apps.gemeinsam
+import "../apps/gemeinsam/menues.js" as Menues
 
 // Gemeinsamer Rahmen aller Orchard-Programme:
 // links eine schwebende, leicht durchscheinende Seitenleiste (220 px), rechts eine deckende Inhaltsfläche
 // mit Werkzeugleiste (52 px: Titel links, Aktionen und Suche rechts). Der Inhalt beginnt direkt unter
 // der Werkzeugleiste neben der Leiste; Seiten halten selbst `rand` (24 px) Abstand.
 // Schließen beendet das Programm. Ein zweiter Aufruf (orchard-app) landet über gerufen(argument) im laufenden Fenster.
+// Oben links sitzen die drei Fensterknöpfe (apps/gemeinsam/Fensterknoepfe.qml); die Menüs für die Menüleiste oben
+// (Ablage, Bearbeiten, Darstellung, Fenster, Hilfe) legt das Fenster als JSON ab, die Leiste ruft Punkte per IPC zurück.
 FloatingWindow {
     id: fenster
 
@@ -45,6 +49,71 @@ FloatingWindow {
     readonly property var bild: Bild // lädt die Akzentfarbe aus dem Hintergrundbild
     signal gerufen(string arg)
 
+    // Fensterknöpfe. Ohne Seiten- und Werkzeugleiste hält das Programm selbst links oben `knoepfeBreite` frei.
+    property bool knoepfe: true
+    readonly property real knoepfeBreite: knoepfe ? knopfReihe.width + 34 : 0
+    // Seitenleiste: so viel tiefer beginnt ihr Inhalt, damit die Knöpfe darüber Platz haben.
+    readonly property int knoepfeTiefe: knoepfe ? 30 : 0
+    // Höhe ihrer Mitte; Programme mit eigener Kopfzeile richten sie daran aus.
+    property real knoepfeMitte: Rahmen.werkzeug / 2
+    // Name des Programms (orchard-app setzt ORCHARD_APP), nötig für die Menüleiste.
+    property string app: Quickshell.env("ORCHARD_APP") || ""
+    // Eigene Menüpunkte: [{ id: "ablage"|"bearbeiten"|"darstellung"|"fenster"|"hilfe"|<eigenes Menü>, de, en, punkte: […] }]
+    // Ein Punkt: { id, de, en, taste?, aus?, haken? }. Gewählt → menuePunkt(id).
+    property var menues: []
+    // Seite in den Einstellungen für „Einstellungen …“ im Programmmenü; leer = ohne.
+    property string einstellungsSeite: ""
+    signal menuePunkt(string id)
+    // Die Seiten der Seitenleiste stehen von selbst unter Darstellung (mit Haken an der offenen), die Suche unter Bearbeiten.
+    readonly property var menueListe: {
+        const seitenPunkte = mitLeiste ? seiten.map(s => ({ id: "seite." + s.id, de: s.de, en: s.en, haken: s.id === seite })) : [];
+        const dazu = [{ id: "darstellung", punkte: seitenPunkte }];
+        if (suche)
+            dazu.push({ id: "bearbeiten", punkte: [{ id: "suchen", de: "Suchen", en: "Find", taste: "Strg+F" }] });
+        return Menues.sauber(Menues.orchard(titel, menues.concat(dazu), einstellungsSeite !== ""));
+    }
+
+    // Ein Menüpunkt aus der Leiste. Bearbeiten wirkt auf das Feld mit dem Fokus, der Rest geht an das Programm.
+    function waehle(id) {
+        if (id === "app.beenden") {
+            fenster.visible = false;
+            return;
+        }
+        if (id.startsWith("seite.")) {
+            fenster.seite = id.slice(6);
+            return;
+        }
+        if (id === "suchen" && suche) {
+            suchFeld.feld.forceActiveFocus();
+            return;
+        }
+        if (id.startsWith("bearbeiten.")) {
+            const feld = flaeche.Window.activeFocusItem;
+            const tat = id.slice(11);
+            if (feld && typeof feld[tat] === "function")
+                feld[tat]();
+            else
+                fenster.menuePunkt(id);
+            return;
+        }
+        fenster.menuePunkt(id);
+    }
+    readonly property string menueDatei: app === "" ? "" : (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/orchard-menue-" + app + ".json"
+    onMenueListeChanged: menueSchreiben.restart()
+    Timer {
+        id: menueSchreiben
+        interval: 300
+        running: fenster.menueDatei !== ""
+        onTriggered: menueAblage.setText(JSON.stringify({ einstellungen: fenster.einstellungsSeite, menues: fenster.menueListe }))
+    }
+    FileView {
+        id: menueAblage
+        path: fenster.menueDatei
+        blockLoading: true
+        atomicWrites: true
+        printErrors: false
+    }
+
     title: titel
     implicitWidth: 1040
     implicitHeight: 680
@@ -57,6 +126,9 @@ FloatingWindow {
         target: "fenster"
         function zeige(arg: string): void {
             fenster.gerufen(arg);
+        }
+        function menue(id: string): void {
+            fenster.waehle(id);
         }
     }
 
@@ -87,7 +159,7 @@ FloatingWindow {
             id: kopf
             visible: !fenster.eigeneLeiste
             x: 20
-            y: 16
+            y: 16 + fenster.knoepfeTiefe
             width: parent.width - 40
             height: 28
             text: fenster.titel
@@ -123,6 +195,7 @@ FloatingWindow {
         Item {
             id: eigen
             anchors.fill: parent
+            anchors.topMargin: fenster.knoepfeTiefe
             visible: fenster.eigeneLeiste
         }
         Item {
@@ -153,7 +226,7 @@ FloatingWindow {
             height: visible ? Rahmen.werkzeug : 0
             Row {
                 id: linksReihe
-                x: fenster.rand - (children.length > 0 ? 8 : 0)
+                x: (fenster.mitLeiste && !fenster.leisteUeber || !fenster.knoepfe ? fenster.rand : fenster.knoepfeBreite) - (children.length > 0 ? 8 : 0)
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
             }
@@ -201,5 +274,16 @@ FloatingWindow {
                 bottom: parent.bottom
             }
         }
+    }
+
+    // Über allem, damit sie auch über eigenen Kopfzeilen der Programme liegen: in der Seitenleiste oben links,
+    // sonst mittig in der Höhe der Werkzeugleiste.
+    Fensterknoepfe {
+        id: knopfReihe
+        visible: fenster.knoepfe
+        z: 100
+        ziel: fenster
+        x: (rand_.visible ? rand_.x : 8) + 18
+        y: Math.round(fenster.knoepfeMitte - height / 2)
     }
 }

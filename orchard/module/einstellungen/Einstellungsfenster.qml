@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import qs.dienste
 import qs.bausteine
+import qs.apps.gemeinsam
 
 FloatingWindow {
     id: fenster
@@ -100,10 +101,17 @@ FloatingWindow {
         width: 226
         height: parent.height - 24
         radius: Optik.kartenRundung + 2
+        // Fensterknöpfe wie in jedem Orchard-Programm; Schließen schließt die Einstellungen.
+        Fensterknoepfe {
+            x: 14
+            y: 14
+            eigenesSchliessen: true
+            onSchliessen: Flaechen.schliesse()
+        }
         Suchfeld {
             id: suche
             x: 10
-            y: 10
+            y: 38
             width: parent.width - 20
             hinweis: Sprache.t("Suchen", "Search")
             feld.Keys.onEscapePressed: text === "" ? Flaechen.schliesse() : text = ""
@@ -114,7 +122,7 @@ FloatingWindow {
             id: seitenListe
             anchors {
                 fill: parent
-                topMargin: 54
+                topMargin: 82
                 leftMargin: 8
                 rightMargin: 8
                 bottomMargin: 8

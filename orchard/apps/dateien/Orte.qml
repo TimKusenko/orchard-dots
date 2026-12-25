@@ -12,6 +12,7 @@ Item {
     property real schirmB: 1040 // Fenstergröße, für den Bildausschnitt des Glases
     property real schirmH: 680
     property string pfad: ""
+    property int tiefe: 0 // Platz oben für die Fensterknöpfe
     property var abschnitte: ({})
     property string beschaeftigt: "" // Gerät, das gerade ein- oder ausgehängt wird
     signal gehe(string pfad)
@@ -107,7 +108,7 @@ Item {
     Schrift {
         id: kopf
         x: 20
-        y: 16
+        y: 16 + wurzel.tiefe
         height: 28
         text: Sprache.t("Dateien", "Files")
         groesse: Optik.gross + 7
@@ -116,7 +117,7 @@ Item {
     ListView {
         anchors {
             fill: parent
-            topMargin: 58
+            topMargin: 58 + wurzel.tiefe
             leftMargin: 10
             rightMargin: 10
             bottomMargin: 10

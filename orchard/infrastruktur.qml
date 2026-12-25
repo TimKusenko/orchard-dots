@@ -13,6 +13,7 @@ import qs.apps.geschaeft as G
 ShellRoot {
     AppFenster {
         id: fenster
+        einstellungsSeite: "infrastruktur" // „Einstellungen …“ im Programmmenü
 
         function gehe(arg) {
             if (arg === "")

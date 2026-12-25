@@ -274,6 +274,26 @@ def einstellung(name, ersatz):
         return ersatz
 
 
+def hyprland_stand():
+    """Installierte Fassung von Hyprland, leer wenn unbekannt."""
+    rc, raus, _ = frage_ab(["pacman", "-Q", "hyprland"], 10)
+    return raus.strip() if rc == 0 else ""
+
+
+def knoepfe_nachbauen(vorher):
+    """Befehl, der nach einem Hyprland-Update die Fensterknöpfe fremder Programme neu baut (hyprpm update),
+    oder None: Hyprland blieb gleich, hyprpm fehlt oder die Knöpfe sind aus. Ein Fehler dabei hält nichts auf."""
+    if not vorher or hyprland_stand() in ("", vorher) or not shutil.which("hyprpm"):
+        return None
+    try:
+        an = json.loads(lies(KONF + "/orchard/einstellungen.json") or "{}").get("fenster", {}).get("knoepfeFremd", True)
+    except (ValueError, AttributeError):
+        an = True
+    if an is False:
+        return None
+    return ["timeout", "900", shutil.which("orchard-fenster") or HEIM + "/.local/bin/orchard-fenster", "nachbauen"]
+
+
 def suche(teile=("arch", "aur", "flatpak", "orchard")):
     quellen = {"arch": suche_arch, "aur": suche_aur, "flatpak": suche_flatpak, "orchard": suche_orchard}
     with ThreadPoolExecutor() as pool:
@@ -383,7 +403,14 @@ class Lauf:
                 sag(f"pacman ist gesperrt, wahrscheinlich nach einem Absturz. Läuft sicher keine Installation mehr, hilft:\n  sudo rm {sperre}",
                     f"pacman is locked, probably after a crash. If no installation is running, this helps:\n  sudo rm {sperre}", "33")
             return False
-        return self.fuehre(["sudo", "pacman", "-Syu"])
+        vorher = hyprland_stand()
+        gut = self.fuehre(["sudo", "pacman", "-Syu"])
+        nach = knoepfe_nachbauen(vorher) if gut else None
+        if nach:
+            sag("\nHyprland ist neu: die Fensterknöpfe fremder Programme werden neu gebaut …",
+                "\nHyprland is new: the window buttons of other apps are being rebuilt …", "2")
+            self.fuehre(nach)
+        return gut
 
     def aur(self):
         return self.fuehre([aur_helfer(), "-Sua"])
@@ -692,10 +719,15 @@ class Hintergrund:
         if extra:
             befehl += ["--needed", "--", *extra]
         self.zeige(prozent=0)
+        hypr_vorher = hyprland_stand()
         rc, aus = self.fuehre(befehl, fort, dict(os.environ, LC_ALL="C", LANG="C"))
         if rc != 0:
             self.schritt("arch", "fehler")
             return self.ende("abgebrochen" if rc == 126 else "fehler", pacman_meldung(rc, aus))
+        # Neues Hyprland: die Fensterknöpfe (hyprbars) passen erst nach dem Neubau. Klappt er nicht, fehlen sie nur.
+        nach = knoepfe_nachbauen(hypr_vorher)
+        if nach:
+            self.fuehre(nach)
         self.schritt("arch", "fertig")
 
         # 5. Flatpak, als Nutzer

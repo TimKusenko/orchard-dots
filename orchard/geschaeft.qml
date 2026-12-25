@@ -12,6 +12,7 @@ import qs.apps.geschaeft
 ShellRoot {
     AppFenster {
         id: fenster
+        einstellungsSeite: "geschaeft" // „Einstellungen …“ im Programmmenü
 
         titel: Sprache.t("Geschäft", "Business")
         // Während der ersten Einrichtung ohne Seitenleiste: ein Schritt nach dem anderen.

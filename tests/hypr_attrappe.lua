@@ -29,6 +29,10 @@ hl = {
     exec_cmd = function(c) print("exec " .. c) end,
     dsp = kette("dsp"),
 }
+-- Mit ATTRAPPE_HYPRBARS gibt es das Zusatzmodul hyprbars (Fensterknöpfe fremder Programme).
+if os.getenv("ATTRAPPE_HYPRBARS") then
+    hl.plugin = { hyprbars = { add_button = function(t) print("knopf " .. t.icon .. " " .. t.bg_color .. " " .. t.action) end } }
+end
 for _, n in ipairs({ "env", "monitor", "gesture", "layer_rule", "window_rule" }) do hl[n] = function() end end
 hl.curve = function(name, t)
     local p = t.points

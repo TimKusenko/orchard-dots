@@ -13,6 +13,7 @@ import qs.apps.musik
 ShellRoot {
     AppFenster {
         id: fenster
+        einstellungsSeite: "musik" // „Einstellungen …“ im Programmmenü
 
         function gehe(arg) {
             if (arg === "laeuft")

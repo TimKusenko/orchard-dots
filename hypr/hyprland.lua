@@ -133,6 +133,43 @@ hl.window_rule({ match = { title = "^(Picture.in.[Pp]icture|Bild.im.Bild)$" }, f
 hl.window_rule({ match = { class = "^org.quickshell$" }, float = true, center = true })
 hl.window_rule({ match = { class = "^orchard-(rechner|laden-terminal)$" }, float = true, center = true })
 
+-- Fensterknöpfe für fremde Programme (Einstellungen → Fenster): Schließen, Ausblenden, Vollbild als drei runde
+-- Knöpfe oben, wie in Orchards eigenen Programmen. Das Zusatzmodul hyprbars baut „orchard-fenster einrichten“;
+-- fehlt es oder passt es nach einem Update nicht, gibt es hl.plugin.hyprbars nicht, und alles läuft ohne.
+local knoepfe = wert("knoepfe_fremd", true)
+local leisten = hl.plugin and hl.plugin.hyprbars
+if leisten then
+    local links = wert("knoepfe_seite", "links") ~= "rechts"
+    pcall(hl.config, { plugin = { hyprbars = {
+        enabled = knoepfe,
+        bar_height = 28,
+        bar_color = wert("knoepfe_leiste", "rgba(17181cf0)"),
+        ["col.text"] = wert("knoepfe_text", "rgba(f6f6f8cc)"),
+        bar_text_font = wert("knoepfe_schrift", "Inter"),
+        bar_text_size = 10,
+        bar_text_weight = 600,
+        bar_text_align = "center",
+        bar_buttons_alignment = links and "left" or "right",
+        bar_padding = 12,
+        bar_button_padding = 8,
+        bar_precedence_over_border = true,
+        bar_part_of_window = true,
+        icon_on_hover = true,
+        inactive_button_color = "rgba(80808059)",
+        on_double_click = "orchard-fenster maximieren",
+    } } })
+    -- Von der Kante her: Schließen außen, dann Ausblenden, dann Vollbild.
+    for _, k in ipairs({
+        { "rgb(ff5f57)", "×", "orchard-fenster schliessen" },
+        { "rgb(febc2e)", "–", "orchard-fenster ausblenden" },
+        { "rgb(28c840)", "+", "orchard-fenster vollbild" },
+    }) do
+        pcall(leisten.add_button, { bg_color = k[1], fg_color = "rgba(4d0000cc)", size = 12, icon = k[2], action = k[3] })
+    end
+    -- Orchards eigene Fenster zeichnen ihre Knöpfe selbst.
+    pcall(hl.window_rule, { match = { class = "^(orchard-.*|org.quickshell)$" }, ["hyprbars:no_bar"] = "1" })
+end
+
 -- Tasten: Vorgaben aus tasten.json (eine Zeile je Taste), geändert in ~/.config/orchard/tasten.lua.
 local geaendert = lade(orchard .. "/tasten.lua")
 if type(geaendert) ~= "table" then geaendert = {} end
@@ -141,6 +178,7 @@ local fenster = {
     vollbild = hl.dsp.window.fullscreen(),
     schweben = hl.dsp.window.float({ action = "toggle" }),
     teilung = hl.dsp.layout("togglesplit"),
+    ausblenden = hl.dsp.window.move({ workspace = "special:minimiert", follow = false }),
 }
 local gefunden = false
 for zeile in (lies(ordner .. "/quickshell/orchard/tasten.json") or ""):gmatch("[^\n]+") do
@@ -193,6 +231,8 @@ hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = tr
 
 hl.on("hyprland.start", function()
     hl.exec_cmd("orchard-start")
+    -- Lädt die Fensterknöpfe im Hintergrund; danach liest Hyprland diese Datei von selbst noch einmal.
+    if knoepfe then hl.exec_cmd("orchard-fenster laden") end
 end)
 
 lade(orchard .. "/eigene.lua")
