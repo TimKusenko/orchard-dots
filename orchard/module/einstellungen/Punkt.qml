@@ -16,7 +16,9 @@ Item {
     property bool gesucht: false // aus der Suche angesprungen
     readonly property bool eigen: p.w !== undefined && JSON.stringify(wert) !== JSON.stringify(Einstellungen._hole(Einstellungen.vorgaben, p.w.split(".")))
 
-    visible: !p.wenn || p.wenn.slice(1).indexOf(Einstellungen.wert(p.wenn[0])) >= 0
+    // wenn: eine Bedingung ["name", wert, …] oder mehrere [["name", …], ["name", …]], die alle gelten müssen.
+    visible: !p.wenn || (typeof p.wenn[0] === "string" ? [p.wenn] : p.wenn).every(b => b.slice(1).indexOf(Einstellungen.wert(b[0])) >= 0)
+    property bool farbeOffen: false // Farbwähler aufgeklappt
     implicitHeight: spalte.implicitHeight + 26
 
     // Aus der Suche angesprungen: leuchtet kurz in der Akzentfarbe auf.
@@ -83,6 +85,20 @@ Item {
             groesse: Optik.klein
             text: Sprache.t(wurzel.p.hde ?? "", wurzel.p.hen ?? "")
         }
+        // Farbwähler unter der Zeile; erst beim Aufklappen geladen.
+        Loader {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            active: wurzel.p.art === "farbe" && wurzel.farbeOffen
+            visible: active
+            sourceComponent: Farbwaehler {
+                farbe: wurzel.wert ?? "#5b8def"
+                Component.onCompleted: if (wurzel.p.vorschlaege)
+                    vorschlaege = wurzel.p.vorschlaege
+                lesbar: wurzel.p.lesbar ?? ""
+                onGewaehlt: f => Einstellungen.setze(wurzel.p.w, f)
+            }
+        }
         Loader {
             Layout.fillWidth: true
             active: ["wahl", "tasten", "info", "karten", "widgets", "bau", "reihe", "schrift"].indexOf(wurzel.p.art) >= 0
@@ -140,19 +156,57 @@ Item {
         id: feld
         RowLayout {
             spacing: 8
+            // Farbtupfer: Klick klappt den Farbwähler auf und zu.
             Rectangle {
+                id: tupfer
                 visible: wurzel.p.art === "farbe"
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
-                radius: 14
-                color: wurzel.p.art === "farbe" ? wurzel.wert : "transparent"
-                border.width: 1
-                border.color: Optik.linie
+                Layout.preferredWidth: 46
+                Layout.preferredHeight: 30
+                radius: 15
+                color: tupferMaus.containsMouse || wurzel.farbeOffen ? Optik.beruehrt : Optik.erhoben
+                border.width: wurzel.farbeOffen || tupfer.activeFocus ? 2 : 1
+                border.color: wurzel.farbeOffen || tupfer.activeFocus ? Optik.akzent : Optik.linie
+                activeFocusOnTab: visible
+                Keys.onReturnPressed: wurzel.farbeOffen = !wurzel.farbeOffen
+                Keys.onSpacePressed: wurzel.farbeOffen = !wurzel.farbeOffen
+                Accessible.role: Accessible.Button
+                Accessible.name: Sprache.t("Farbe wählen", "Choose colour")
+                Rectangle {
+                    x: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 22
+                    height: 22
+                    radius: 11
+                    color: wurzel.p.art === "farbe" ? wurzel.wert : "transparent"
+                    border.width: 1
+                    border.color: Qt.rgba(0, 0, 0, 0.18)
+                }
+                Symbol {
+                    x: 27
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "expand_more"
+                    groesse: 16
+                    color: Optik.leise
+                    rotation: wurzel.farbeOffen ? 180 : 0
+                    Behavior on rotation {
+                        NumberAnimation {
+                            duration: Bewegung.effekt
+                        }
+                    }
+                }
+                MouseArea {
+                    id: tupferMaus
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: wurzel.farbeOffen = !wurzel.farbeOffen
+                }
             }
             Suchfeld {
                 id: eingabe
                 Layout.preferredWidth: wurzel.p.art === "farbe" ? 130 : 270
                 symbol: wurzel.p.art === "farbe" ? "colorize" : "edit"
+                loeschbar: wurzel.p.art !== "farbe"
                 hinweis: wurzel.titel
                 text: wurzel.wert ?? ""
                 function nimm() {
@@ -162,7 +216,7 @@ Item {
                     if (t === "" && !wurzel.p.leer || wurzel.p.art === "farbe" && !/^#[0-9a-fA-F]{6}$/.test(t))
                         text = Qt.binding(() => wurzel.wert ?? "");
                     else
-                        Einstellungen.setze(wurzel.p.w, t);
+                        Einstellungen.setze(wurzel.p.w, wurzel.p.art === "farbe" ? t.toLowerCase() : t);
                 }
                 onAngenommen: nimm()
                 feld.onActiveFocusChanged: if (!feld.activeFocus)
