@@ -11,9 +11,11 @@ if [ "$code" = 0 ]; then printf '%s\n' "$aus" | grep '^Ran '; else printf '%s\n'
 if command -v node >/dev/null 2>&1; then
   TMP="$(mktemp -d)"
   { sed '/^\.pragma/d' "$ROOT/orchard/apps/notizen/Schreiben.js"; cat "$ROOT/tests/notizen_schreiben_test.js"; } >"$TMP/t.js"
-  assert_eq "Schreiben: Färbung, Formatknöpfe, Titel aus erster Zeile" "gut" "$(node "$TMP/t.js" 2>&1)"
+  assert_eq "Schreiben: Titel aus erster Zeile, Verweise, Vorschau" "gut" "$(node "$TMP/t.js" 2>&1)"
+  { sed '/^\.pragma/d' "$ROOT/orchard/apps/notizen/Editor.js"; cat "$ROOT/tests/notizen_editor_test.js"; } >"$TMP/e.js"
+  assert_eq "Editor: Formatierung ohne Zeichenverlust, Cursor, Rückgängig, Befehle" "gut" "$(node "$TMP/e.js" 2>&1)"
   rm -rf "$TMP"
 else
-  echo "Hinweis: node fehlt – Schreiben.js übersprungen"
+  echo "Hinweis: node fehlt – Schreiben.js und Editor.js übersprungen"
 fi
 finish

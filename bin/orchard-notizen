@@ -15,7 +15,13 @@ nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atom
   dupliziere {ordner, pfad}            Kopie „Name Kopie.md“ daneben, nie überschreiben
   verschiebe {ordner, pfad, nach}      in einen Unterordner („“ = oberste Ebene), nie überschreiben
   neuer_ordner {ordner, name}          Unterordner anlegen
+  einfuegen  {notiz, primaer?, anhang?} Zwischenablage als Markdown: Bild → Anhang-Ordner, HTML → Markdown
+  anhang     {notiz, pfade, anhang?}   abgelegte Dateien: Bilder in den Anhang-Ordner kopieren → Markdown
+  rueckverweise {ordner, pfad}         Notizen, die mit [[Name]] oder (Name.md) auf diese zeigen
+  export_md  {notiz, ziel}             Notiz samt Bildern in einen Ordner kopieren, nie überschreiben
+  pdf        {seiten, ziel, name}      Seitenbilder (JPEG) zu einer PDF zusammenfügen
 """
+import html.parser
 import json
 import os
 import re
@@ -28,6 +34,8 @@ DE = os.environ.get("ORCHARD_LANG", "de") == "de"
 ENDUNGEN = (".md", ".markdown")
 AUSLASSEN = {".obsidian", ".trash", ".git", ".stfolder", "node_modules"}
 GRENZE = 20000  # so viele Notizen höchstens
+ANHANG = "Anhänge" if DE else "Attachments"
+BILDER = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif")
 
 
 class Fehler(Exception):
@@ -180,7 +188,8 @@ def liste(a):
             l.append(eintrag(w, p))
         except OSError:
             continue
-    ordner = sorted({e["ordner"] for e in l if e["ordner"]} | {os.path.relpath(os.path.join(o, n), w) for o, ns, _ in [next(os.walk(w))] for n in ns if n not in AUSLASSEN and not n.startswith(".")})
+    anhang = {"Anhänge", "Attachments", "attachments"}
+    ordner = sorted({e["ordner"] for e in l if e["ordner"]} | {os.path.relpath(os.path.join(o, n), w) for o, ns, _ in [next(os.walk(w))] for n in ns if n not in AUSLASSEN and n not in anhang and not n.startswith(".")})
     for i in range(0, len(l), 400):
         sag(teil=l[i : i + 400])
     sag(fertig=True, anzahl=len(l), ordner=ordner, wurzel=w)
@@ -363,7 +372,369 @@ def neuer_ordner(a):
     sag(ordner=os.path.relpath(p, w))
 
 
-BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb}
+def notizdatei(a):
+    p = os.path.realpath(os.path.expanduser(str(a.get("notiz") or "")))
+    if not os.path.isabs(p) or not os.path.isfile(p):
+        raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+    return p
+
+
+def anhangordner(notiz, a):
+    name = sauberer_name(a.get("anhang")) or ANHANG
+    return name, os.path.join(os.path.dirname(notiz), name)
+
+
+def link_ziel(rel):
+    """Pfad für einen Markdown-Link: Leerzeichen und Klammern kodiert, Umlaute bleiben lesbar."""
+    return rel.replace("%", "%25").replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+
+
+def wl_paste(typ, primaer):
+    befehl = ["wl-paste", "--no-newline", "--type", typ] + (["--primary"] if primaer else [])
+    r = subprocess.run(befehl, capture_output=True, timeout=10)
+    return r.stdout if r.returncode == 0 else None
+
+
+class ZuMarkdown(html.parser.HTMLParser):
+    """Einfaches HTML aus Webseiten oder Textprogrammen → Markdown (Überschriften, Fett, Listen, Links, Tabellen)."""
+    BLOCK = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "pre", "tr", "table", "ul", "ol", "hr", "section", "article"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.zeilen, self.jetzt, self.listen, self.link, self.pre, self.zitat = [], "", [], None, False, 0
+        self.zelle, self.reihe, self.tabelle, self.weg = None, None, None, 0
+
+    def umbruch(self):
+        t = self.jetzt.rstrip()
+        if t.strip():
+            art = "zitat" if self.zitat else "liste" if re.match(r"^\s*([-*+]|\d+\.)\s", t) else "block"
+            self.zeilen.append((("> " * self.zitat) + t, art))
+        self.jetzt = ""
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in ("script", "style", "head"):
+            self.weg += 1
+        elif tag in self.BLOCK and tag not in ("li", "tr", "table") and self.zelle is None:
+            self.umbruch()
+        if tag in ("h1", "h2", "h3", "h4", "h5", "h6") and self.zelle is None:
+            self.jetzt = "#" * int(tag[1]) + " "
+        elif tag in ("b", "strong"):
+            self.jetzt += "**"
+        elif tag in ("i", "em"):
+            self.jetzt += "*"
+        elif tag in ("s", "del", "strike"):
+            self.jetzt += "~~"
+        elif tag == "code" and not self.pre:
+            self.jetzt += "`"
+        elif tag == "pre":
+            self.umbruch()
+            self.zeilen.append(("```", "code"))
+            self.pre = True
+        elif tag == "br":
+            if self.pre:
+                self.zeilen.append((self.jetzt, "code"))
+                self.jetzt = ""
+            else:
+                self.umbruch()
+        elif tag == "hr":
+            self.zeilen.append(("---", "block"))
+        elif tag == "blockquote":
+            self.zitat += 1
+        elif tag in ("ul", "ol"):
+            self.listen.append([tag, 0])
+        elif tag == "li":
+            self.umbruch()
+            if self.listen:
+                self.listen[-1][1] += 1
+                art, n = self.listen[-1]
+                self.jetzt = "  " * (len(self.listen) - 1) + (f"{n}. " if art == "ol" else "- ")
+            else:
+                self.jetzt = "- "
+        elif tag == "a" and a.get("href", "").startswith(("http://", "https://", "mailto:")):
+            self.link = (a["href"], len(self.jetzt))
+            self.jetzt += "["
+        elif tag == "img" and a.get("src", "").startswith(("http://", "https://")):
+            self.jetzt += f"![{a.get('alt', '')}]({a['src']})"
+        elif tag == "input" and a.get("type") == "checkbox":
+            self.jetzt = re.sub(r"(- )$", r"\1[x] " if "checked" in a else r"\1[ ] ", self.jetzt)
+        elif tag == "table":
+            self.umbruch()
+            self.tabelle = []
+        elif tag == "tr" and self.tabelle is not None:
+            self.reihe = []
+        elif tag in ("td", "th") and self.reihe is not None:
+            self.zelle = ""
+            self.jetzt = ""
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "head"):
+            self.weg = max(0, self.weg - 1)
+        elif tag in ("b", "strong"):
+            self.jetzt += "**"
+        elif tag in ("i", "em"):
+            self.jetzt += "*"
+        elif tag in ("s", "del", "strike"):
+            self.jetzt += "~~"
+        elif tag == "code" and not self.pre:
+            self.jetzt += "`"
+        elif tag == "pre":
+            if self.jetzt:
+                self.zeilen.append((self.jetzt, "code"))
+            self.jetzt = ""
+            self.zeilen.append(("```", "code"))
+            self.pre = False
+        elif tag == "a" and self.link:
+            self.jetzt += f"]({self.link[0]})"
+            self.link = None
+        elif tag == "blockquote":
+            self.umbruch()
+            self.zitat = max(0, self.zitat - 1)
+        elif tag in ("ul", "ol"):
+            self.umbruch()
+            if self.listen:
+                self.listen.pop()
+        elif tag in ("td", "th") and self.reihe is not None and self.zelle is not None:
+            self.reihe.append(re.sub(r"\s+", " ", self.jetzt).strip().replace("|", "\\|"))
+            self.zelle, self.jetzt = None, ""
+        elif tag == "tr" and self.tabelle is not None and self.reihe is not None:
+            self.tabelle.append(self.reihe)
+            self.reihe = None
+        elif tag == "table" and self.tabelle is not None:
+            if self.tabelle:
+                n = max(len(r) for r in self.tabelle)
+                for i, r in enumerate(self.tabelle):
+                    self.zeilen.append(("| " + " | ".join(r + [""] * (n - len(r))) + " |", "tabelle"))
+                    if i == 0:
+                        self.zeilen.append(("|" + " --- |" * n, "tabelle"))
+            self.tabelle = None
+        elif tag in self.BLOCK:
+            self.umbruch()
+
+    def handle_data(self, d):
+        if self.weg:
+            return
+        if self.pre:
+            teile = d.split("\n")
+            self.jetzt += teile[0]
+            for t in teile[1:]:
+                self.zeilen.append((self.jetzt, "code"))
+                self.jetzt = t
+            return
+        d = re.sub(r"\s+", " ", d)
+        if not self.jetzt.strip() and d.strip() == "":
+            return
+        if self.jetzt.endswith(" ") or not self.jetzt.strip():
+            d = d.lstrip() if not self.jetzt or self.jetzt.endswith((" ", "#", "[")) else d
+        self.jetzt += d
+
+    def ergebnis(self):
+        self.umbruch()
+        aus, vorher = [], None
+        for z, art in self.zeilen:
+            if aus and (art != vorher or art == "block"):
+                aus.append("")
+            aus.append(z)
+            vorher = art
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(aus)).strip("\n")
+
+
+def html_zu_markdown(t):
+    p = ZuMarkdown()
+    p.feed(t)
+    p.close()
+    return p.ergebnis()
+
+
+def bild_speichern(notiz, a, daten, endung):
+    name, ordner = anhangordner(notiz, a)
+    os.makedirs(ordner, exist_ok=True)
+    stamm = time.strftime("bild-%Y%m%d-%H%M%S")
+    for _ in range(5):
+        ziel = freier_pfad(ordner, stamm, endung)
+        try:
+            fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            break
+        except FileExistsError:
+            continue
+    with os.fdopen(fd, "wb") as f:
+        f.write(daten)
+    return f"![]({link_ziel(name + '/' + os.path.basename(ziel))})"
+
+
+def einfuegen(a):
+    primaer = bool(a.get("primaer"))
+    if not shutil.which("wl-paste"):
+        sag(leer=True)
+        return
+    r = subprocess.run(["wl-paste", "--list-types"] + (["--primary"] if primaer else []), capture_output=True, text=True, timeout=10)
+    typen = r.stdout.split() if r.returncode == 0 else []
+    bild = next((t for t in ("image/png", "image/jpeg", "image/webp", "image/gif") if t in typen), None)
+    if bild and not primaer and not any(t.startswith("text/") for t in typen if t != "text/html"):
+        daten = wl_paste(bild, False)
+        if daten:
+            notiz = notizdatei(a)
+            sag(markdown=bild_speichern(notiz, a, daten, "." + bild.split("/")[1].replace("jpeg", "jpg")), meldung="Bild im Anhang-Ordner gespeichert", message="Image saved in the attachments folder")
+            return
+    if "text/html" in typen:
+        roh = wl_paste("text/html", primaer)
+        if roh and re.search(rb"<(b|strong|em|i|h[1-6]|li|a |table|pre|blockquote)\b", roh, re.I):
+            md = html_zu_markdown(roh.decode("utf-8", "replace"))
+            if md.strip():
+                sag(markdown=md)
+                return
+    for t in ("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"):
+        if t in typen:
+            roh = wl_paste(t, primaer)
+            if roh is not None:
+                sag(markdown=roh.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n"))
+                return
+    sag(leer=True)
+
+
+def anhang(a):
+    notiz = notizdatei(a)
+    teile = []
+    for q in a.get("pfade") or []:
+        q = os.path.realpath(str(q))
+        if not os.path.isfile(q):
+            continue
+        name, endung = os.path.splitext(os.path.basename(q))
+        if endung.lower() in BILDER:
+            with open(q, "rb") as f:
+                daten = f.read()
+            anh, ordner = anhangordner(notiz, a)
+            os.makedirs(ordner, exist_ok=True)
+            ziel = freier_pfad(ordner, sauberer_name(name) or "bild", endung.lower())
+            neu_anlegen_bytes(ziel, daten)
+            teile.append(f"![{name}]({link_ziel(anh + '/' + os.path.basename(ziel))})")
+        elif endung.lower() in ENDUNGEN:
+            teile.append(f"[[{name}]]")
+        else:
+            teile.append(f"[{os.path.basename(q)}](<file://{q}>)")
+    sag(markdown="\n".join(teile))
+
+
+def neu_anlegen_bytes(p, daten):
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(daten)
+
+
+def rueckverweise(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    titel = os.path.splitext(os.path.basename(p))[0]
+    rel = os.path.relpath(p, w)
+    muster = re.compile(r"\[\[\s*(?:[^\]|]*/)?" + re.escape(titel) + r"(?:\.md)?\s*(?:[|#][^\]]*)?\]\]|\]\((?:[^)]*/)?" + re.escape(link_ziel(os.path.basename(p))) + r"\)", re.I)
+    aus = []
+    for q in notizen(w):
+        if q == p:
+            continue
+        try:
+            text = lies(q, 2_000_000)
+        except OSError:
+            continue
+        m = muster.search(text)
+        if m:
+            zeile = text[text.rfind("\n", 0, m.start()) + 1 : text.find("\n", m.end()) if text.find("\n", m.end()) >= 0 else len(text)]
+            aus.append({"pfad": os.path.relpath(q, w), "titel": os.path.splitext(os.path.basename(q))[0], "stelle": anfang(zeile)[:140]})
+        if len(aus) >= 200:
+            break
+    sag(verweise=aus, pfad=rel)
+
+
+def export_md(a):
+    notiz = notizdatei(a)
+    ziel = os.path.realpath(os.path.expanduser(str(a.get("ziel") or "")))
+    if not os.path.isdir(ziel):
+        raise Fehler("Diesen Ordner gibt es nicht.", "This folder does not exist.")
+    with open(notiz, "rb") as f:
+        inhalt = f.read()
+    stamm, endung = os.path.splitext(os.path.basename(notiz))
+    aus = freier_pfad(ziel, stamm, endung or ".md")
+    neu_anlegen_bytes(aus, inhalt)
+    # Bilder mit relativem Pfad mitnehmen (nur, was in der Nähe der Notiz liegt)
+    text = inhalt.decode("utf-8", "replace")
+    oben = os.path.dirname(notiz)
+    for m in re.finditer(r"!\[[^\]]*\]\(<?([^)<>]+?)>?(?:\s+\"[^\"]*\")?\)", text):
+        rel = m.group(1)
+        if re.match(r"^[a-z]+:", rel) or rel.startswith("/"):
+            continue
+        import urllib.parse
+        rel = urllib.parse.unquote(rel)
+        q = os.path.realpath(os.path.join(oben, rel))
+        z = os.path.realpath(os.path.join(ziel, rel))
+        if not q.startswith(oben + os.sep) or not z.startswith(ziel + os.sep) or not os.path.isfile(q) or os.path.lexists(z):
+            continue
+        os.makedirs(os.path.dirname(z), exist_ok=True)
+        shutil.copyfile(q, z)
+    sag(pfad=aus)
+
+
+def jpeg_groesse(d):
+    i = 2
+    while i < len(d) - 9:
+        if d[i] != 0xFF:
+            i += 1
+            continue
+        art = d[i + 1]
+        laenge = int.from_bytes(d[i + 2 : i + 4], "big")
+        if art in (0xC0, 0xC1, 0xC2):
+            return int.from_bytes(d[i + 7 : i + 9], "big"), int.from_bytes(d[i + 5 : i + 7], "big"), d[i + 9]
+        i += 2 + laenge
+    raise Fehler("Ein Seitenbild ist kaputt.", "A page image is broken.")
+
+
+def pdf_bauen(seiten):
+    """Je Seite ein JPEG über die ganze A4-Seite (595×842 pt). Nur Standardbibliothek."""
+    teile, lagen = [], []
+    def obj(inhalt):
+        teile.append(inhalt)
+        return len(teile)
+    seiten_ids = []
+    katalog, wurzel_id = obj(b""), obj(b"")
+    for d in seiten:
+        b, h, farben = jpeg_groesse(d)
+        bild = obj(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /%s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n" % (b, h, b"DeviceGray" if farben == 1 else b"DeviceRGB", len(d)) + d + b"\nendstream")
+        zeichnen = b"q 595 0 0 842 0 0 cm /B Do Q"
+        inhalt = obj(b"<< /Length %d >>\nstream\n" % len(zeichnen) + zeichnen + b"\nendstream")
+        seiten_ids.append(obj(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /B %d 0 R >> >> /Contents %d 0 R >>" % (wurzel_id, bild, inhalt)))
+    teile[katalog - 1] = b"<< /Type /Catalog /Pages %d 0 R >>" % wurzel_id
+    teile[wurzel_id - 1] = b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % i for i in seiten_ids) + b"] /Count %d >>" % len(seiten_ids)
+    aus = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    for i, t in enumerate(teile, 1):
+        lagen.append(len(aus))
+        aus += b"%d 0 obj\n" % i + t + b"\nendobj\n"
+    xref = len(aus)
+    aus += b"xref\n0 %d\n0000000000 65535 f \n" % (len(teile) + 1)
+    for l in lagen:
+        aus += b"%010d 00000 n \n" % l
+    aus += b"trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(teile) + 1, katalog, xref)
+    return bytes(aus)
+
+
+def pdf(a):
+    ziel = os.path.realpath(os.path.expanduser(str(a.get("ziel") or "")))
+    if not os.path.isdir(ziel):
+        raise Fehler("Diesen Ordner gibt es nicht.", "This folder does not exist.")
+    seiten = []
+    for q in a.get("seiten") or []:
+        with open(str(q), "rb") as f:
+            seiten.append(f.read())
+    if not seiten:
+        raise Fehler("Keine Seiten zum Drucken.", "No pages to print.")
+    aus = freier_pfad(ziel, sauberer_name(a.get("name")) or "Notiz", ".pdf")
+    neu_anlegen_bytes(aus, pdf_bauen(seiten))
+    for q in a.get("seiten") or []:  # Seitenbilder liegen nur vorübergehend da
+        try:
+            os.unlink(str(q))
+        except OSError:
+            pass
+    sag(pfad=aus)
+
+
+BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf}
 
 
 def main():
