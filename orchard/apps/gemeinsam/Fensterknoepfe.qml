@@ -75,7 +75,7 @@ Row {
                 name: knopf.modelData.zeichen
                 groesse: knopf.modelData.id === "vollbild" ? wurzel.groesse - 4 : wurzel.groesse - 2
                 color: Qt.rgba(0.25, 0.08, 0.04, 0.82)
-                font.variableAxes: ({ FILL: 1, wght: 700, GRAD: 0, opsz: 20 })
+                voll: true
                 opacity: wurzel.zeigt ? 1 : 0
                 Behavior on opacity {
                     NumberAnimation {
