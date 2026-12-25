@@ -7,7 +7,7 @@
 // gezeigt, wenn der Cursor im Element steht. So stimmen Cursor, Auswahl und Kopieren immer, und die
 // Datei bleibt genau die Datei.
 
-const VERSTECKT = "font-size:1px;color:transparent;";
+const VERSTECKT = "font-size:0.1pt;color:transparent;"; // 0.1 pt: wirklich ohne Breite
 
 function weg(t) {
     return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -48,31 +48,64 @@ function analysiere(md) {
             aus.push({ art: "zaun", sprache: m[2].trim() });
             continue;
         }
-        if (s.trim() === "")
-            aus.push({ art: "leer" });
-        else if ((m = /^(\s{0,3})(#{1,6})(\s+)/.exec(s)))
-            aus.push({ art: "titel", ebene: m[2].length, marke: m[0].length });
-        else if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(s))
-            aus.push({ art: "linie" });
-        else if ((m = /^\s*!\[[^\]]*\]\(<?([^)<>]+?)>?(?:\s+"[^"]*")?\)\s*$/.exec(s)) || (m = /^\s*!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]\s*$/.exec(s)))
-            aus.push({ art: "bild", ziel: m[1].trim() });
-        else if ((m = /^(\s*)([-*+])(\s+)\[([ xX])\](\s+|$)/.exec(s)))
-            aus.push({ art: "aufgabe", ebene: tiefe(m[1]), marke: m[0].length, an: m[4] !== " ", stelle: m[1].length + m[2].length + m[3].length + 1 });
-        else if ((m = /^(\s*)([-*+])(\s+)/.exec(s)))
-            aus.push({ art: "punkt", ebene: tiefe(m[1]), marke: m[0].length });
-        else if ((m = /^(\s*)(\d{1,9}[.)])(\s+)/.exec(s)))
-            aus.push({ art: "nummer", ebene: tiefe(m[1]), marke: m[0].length, nummer: m[2] });
-        else if ((m = /^\s{0,3}>\s?/.exec(s)))
-            aus.push({ art: "zitat", marke: m[0].length });
-        else if (/^\s*\|/.test(s))
-            aus.push({ art: /^\s*\|?(\s*:?-+:?\s*\|)+\s*(:?-+:?\s*)?$/.test(s) ? "trenn" : "tabelle" });
-        else
-            aus.push({ art: "absatz" });
+        aus.push(zeileArt(s));
     }
     for (let i = 0; i + 1 < aus.length; i++)
         if (aus[i].art === "tabelle" && aus[i + 1].art === "trenn")
             aus[i].kopf = true;
     return aus;
+}
+
+// Art einer einzelnen Zeile ohne Zusammenhang (Codezaun und Kopfdaten kennt analysiere)
+function zeileArt(s) {
+    let m;
+    if (s.trim() === "")
+        return { art: "leer" };
+    if ((m = /^(\s{0,3})(#{1,6})(\s+)/.exec(s)))
+        return { art: "titel", ebene: m[2].length, marke: m[0].length };
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(s))
+        return { art: "linie" };
+    if ((m = /^\s*!\[[^\]]*\]\(<?([^)<>]+?)>?(?:\s+"[^"]*")?\)\s*$/.exec(s)) || (m = /^\s*!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]\s*$/.exec(s)))
+        return { art: "bild", ziel: m[1].trim() };
+    if ((m = /^(\s*)([-*+])(\s+)\[([ xX])\](\s+|$)/.exec(s)))
+        return { art: "aufgabe", ebene: tiefe(m[1]), marke: m[0].length, an: m[4] !== " ", stelle: m[1].length + m[2].length + m[3].length + 1 };
+    if ((m = /^(\s*)([-*+])(\s+)/.exec(s)))
+        return { art: "punkt", ebene: tiefe(m[1]), marke: m[0].length };
+    if ((m = /^(\s*)(\d{1,9}[.)])(\s+)/.exec(s)))
+        return { art: "nummer", ebene: tiefe(m[1]), marke: m[0].length, nummer: m[2] };
+    if ((m = /^\s{0,3}>\s?/.exec(s)))
+        return { art: "zitat", marke: m[0].length };
+    if (/^\s*\|/.test(s)) {
+        const rohr = [];
+        for (let k = s.indexOf("|"); k >= 0; k = s.indexOf("|", k + 1))
+            if (s[k - 1] !== "\\")
+                rohr.push(k);
+        return { art: /^\s*\|?(\s*:?-+:?\s*\|)+\s*(:?-+:?\s*)?$/.test(s) ? "trenn" : "tabelle", rohr: rohr };
+    }
+    return { art: "absatz" };
+}
+
+// Nach einer Änderung innerhalb von Zeile i: nur diese Zeile neu erkennen, wenn kein Zusammenhang
+// betroffen ist (Codezaun, Kopfdaten). → neue Liste oder null (dann alles neu erkennen)
+function aendereZeile(info, md, anf, i) {
+    const alt = info[i];
+    if (!alt || alt.art === "code" || alt.art === "zaun" || alt.art === "kopf")
+        return null;
+    const ende = i + 1 < anf.length ? anf[i + 1] - 1 : md.length;
+    const s = md.slice(anf[i], ende);
+    if (/^\s{0,3}(`{3,}|~{3,})/.test(s) || (i === 0 && s === "---"))
+        return null;
+    const l = info.slice();
+    l[i] = zeileArt(s);
+    for (const k of [i - 1, i])
+        if (l[k] && l[k].art === "tabelle") {
+            l[k] = Object.assign({}, l[k]);
+            if (l[k + 1] && l[k + 1].art === "trenn")
+                l[k].kopf = true;
+            else
+                delete l[k].kopf;
+        }
+    return l;
 }
 
 // Anfang jeder Zeile im Text
@@ -101,6 +134,7 @@ function zeileVon(anf, pos) {
 function blockStil(info, f) {
     let s = "margin-top:0px;margin-bottom:0px;margin-right:0px;margin-left:0px;white-space:pre-wrap;";
     const a = info.art;
+    s += "line-height:" + (a === "titel" ? 115 : a === "code" || a === "zaun" || a === "tabelle" || a === "trenn" || a === "kopf" ? 125 : 132) + "%;";
     if (a === "titel")
         s += "margin-top:" + [0, 18, 14, 10, 8, 6, 6][info.ebene] + "px;margin-bottom:" + [0, 6, 4, 2, 2, 2, 2][info.ebene] + "px;";
     else if (a === "punkt" || a === "aufgabe" || a === "nummer")
@@ -304,19 +338,25 @@ function zeileHtml(s, info, abs, cursor, f) {
     case "aufgabe":
         h = span(VERSTECKT, s.slice(0, info.marke)) + innen(s, info.marke, s.length, abs, cursor, info.an ? "color:" + f.leise + ";text-decoration:line-through;" : "", f, aktiv);
         break;
-    case "tabelle":
     case "trenn":
+        // Trennzeile unter dem Kopf: nur am Cursor zu sehen, sonst ein schmaler Abstand
+        if (hier)
+            aktiv.push("r");
+        h = span(hier ? fest + "color:" + f.leise + ";" : fest + "font-size:5px;color:transparent;", s);
+        break;
+    case "tabelle":
         {
+            // Die Striche zeichnet die Deko als Raster; in der Zeile mit dem Cursor sind sie zu sehen.
+            if (hier)
+                aktiv.push("r");
             const grund = fest + (info.kopf ? "font-weight:700;" : "");
+            const strich = span.bind(null, fest + (hier ? "color:" + f.leise + ";" : "color:transparent;"));
             let i = 0;
-            const re = /\|/g;
-            let m;
-            while ((m = re.exec(s)) !== null) {
-                h += info.art === "trenn" ? "" : innen(s, i, m.index, abs, cursor, grund, f, aktiv);
-                h += info.art === "trenn" ? span(fest + "color:" + f.leise + ";", s.slice(i, m.index + 1)) : span(fest + "color:" + f.leise + ";", "|");
-                i = m.index + 1;
+            for (const k of info.rohr || []) {
+                h += innen(s, i, k, abs, cursor, grund, f, aktiv) + strich("|");
+                i = k + 1;
             }
-            h += info.art === "trenn" ? span(fest + "color:" + f.leise + ";", s.slice(i)) : innen(s, i, s.length, abs, cursor, grund, f, aktiv);
+            h += innen(s, i, s.length, abs, cursor, grund, f, aktiv);
         }
         break;
     case "linie":
@@ -388,9 +428,12 @@ function schnapp(md, info, anf, alt, neu) {
 }
 
 // --- Änderungen erkennen ---
-function unterschied(a, b) {
+function unterschied(a, b, hinweis) {
     const n = Math.min(a.length, b.length);
     let p = 0;
+    // Hinweis (Cursorstelle): der Anfang davor ist meist gleich – nativ vergleichen statt Zeichen für Zeichen
+    if (hinweis > 64 && hinweis < n && a.slice(0, hinweis - 32) === b.slice(0, hinweis - 32))
+        p = hinweis - 32;
     while (p < n && a.charCodeAt(p) === b.charCodeAt(p))
         p++;
     let s = 0;
@@ -410,7 +453,7 @@ function merke(v, d, vor, nach, zeit, zusammen) {
     const tippt = d.alt === "" && d.neu.length === 1 && d.neu !== "\n";
     const loescht = d.neu === "" && d.alt.length === 1;
     if (l && zusammen !== false && zeit - l.zeit < 1500) {
-        if (tippt && l.alt === "" && l.neu !== "" && d.pos === l.pos + l.neu.length && !(/\s$/.test(l.neu) && !/\s/.test(d.neu)) && l.neu.indexOf("\n") < 0) {
+        if (tippt && l.alt === "" && l.neu !== "" && d.pos === l.pos + l.neu.length && !(/\s$/.test(l.neu) && /\S/.test(l.neu) && !/\s/.test(d.neu)) && l.neu.indexOf("\n") < 0) {
             l.neu += d.neu;
             l.nach = nach;
             l.zeit = zeit;
@@ -760,25 +803,25 @@ function vorlage(name, de, d) {
 }
 
 // Deko über/unter der Schreibfläche: Punkte, Kästchen, Nummern, Zitat-Balken, Code- und Tabellen-
-// Hintergrund, Trennlinien, Bilder. → [{ art, von, bis (Anfang der letzten Zeile), ebene, an, stelle, text, ziel }]
-function deko(md, info, anf) {
+// Hintergrund, Trennlinien, Bilder. Nach Zeilen, damit sich die Liste beim Tippen nicht ändert.
+// → [{ art, zeile, bisZeile, marke, ebene, an, stelle (im Text der Zeile), text, ziel }]
+function deko(info) {
     const l = [];
     for (let i = 0; i < info.length; i++) {
         const x = info[i], a = x.art;
         if (a === "punkt" || a === "nummer" || a === "aufgabe")
-            l.push({ art: a, von: anf[i], bis: anf[i] + x.marke, ebene: x.ebene, an: !!x.an, stelle: anf[i] + (x.stelle || 0), text: x.nummer || "" });
+            l.push({ art: a, zeile: i, bisZeile: i, marke: x.marke, ebene: x.ebene, an: !!x.an, stelle: x.stelle || 0, text: x.nummer || "", ziel: "" });
         else if (a === "linie" || a === "bild")
-            l.push({ art: a, von: anf[i], bis: anf[i], ziel: x.ziel || "" });
+            l.push({ art: a, zeile: i, bisZeile: i, marke: 0, ebene: 0, an: false, stelle: 0, text: "", ziel: x.ziel || "" });
         else if (a === "zitat" || a === "code" || a === "zaun" || a === "tabelle" || a === "trenn") {
             const gruppe = a === "zaun" || a === "code" ? "code" : a === "trenn" ? "tabelle" : a;
             const vorher = l[l.length - 1];
-            if (vorher && vorher.art === gruppe && vorher.zeile === i - 1 && !(gruppe === "code" && a === "zaun" && !x.ende && vorher.zu)) {
-                vorher.bis = anf[i];
-                vorher.zeile = i;
-                if (a === "zaun" && x.ende)
-                    vorher.zu = true;
-            } else
-                l.push({ art: gruppe, von: anf[i], bis: anf[i], zeile: i });
+            if (vorher && vorher.art === gruppe && vorher.bisZeile === i - 1 && !(gruppe === "code" && vorher.zu))
+                vorher.bisZeile = i;
+            else
+                l.push({ art: gruppe, zeile: i, bisZeile: i, marke: 0, ebene: 0, an: false, stelle: 0, text: "", ziel: "", rohr: x.rohr || [] });
+            if (a === "zaun" && x.ende)
+                l[l.length - 1].zu = true;
         }
     }
     return l;

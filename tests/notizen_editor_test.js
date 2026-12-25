@@ -12,7 +12,9 @@ function rein(html) {
 const probe = "---\ntags: [a]\n---\n# Einkauf **für** Samstag\n\n- [ ] Milch & <Brot>\n  - [x] **fertig** und *kursiv*\n1. eins `x < y`\n> Zitat mit [[Plan|Mein Plan]]\n```js\nconst a = \"**nicht fett**\";\n\n```\n| A | **B** |\n| --- | --- |\n| 1 | [Netz](https://a.b) |\n---\n![Bild](a.png)\nText mit ~~weg~~, ==hell==, #urlaub, https://c.d/e. und \\*kein\\* fett\n  zwei  Leer\tTab\u00a0nbsp   \n\n\nende";
 const info = analysiere(probe);
 gleich("Arten", info.map(x => x.art), ["kopf", "kopf", "kopf", "titel", "leer", "aufgabe", "aufgabe", "nummer", "zitat", "zaun", "code", "code", "zaun", "tabelle", "trenn", "tabelle", "linie", "bild", "absatz", "absatz", "leer", "leer", "absatz"]);
-gleich("Tabellenkopf", [info[13].kopf, info[15].kopf], [true, undefined]);
+gleich("Tabellenkopf", [info[13].kopf, info[15].kopf, info[13].rohr], [true, undefined, [0, 4, 12]]);
+gleich("Tabellenstriche nur am Cursor", [zeileHtml("| a | b |", info[13], 0, -1, f).html.includes("color:transparent;\">|"), zeileHtml("| a | b |", info[13], 0, 2, f).html.includes("color:transparent;\">|")], [true, false]);
+gleich("Deko kennt die Spalten", deko(info)[5].rohr, [0, 4, 12]);
 gleich("Aufgabe", [info[6].ebene, info[6].an, info[6].marke, info[6].stelle], [1, true, 8, 5]);
 // Kernregel: das HTML enthält genau die Zeichen des Markdowns – bei jeder Cursorstelle
 for (const c of [-1, 0, 25, 30, 60, 100, 140, 200, probe.length]) {
@@ -27,7 +29,7 @@ gleich("Stück", rein(stueck(probe, info, anf, 5, 6, -1, f)), "\u200b\n" + probe
 // Verstecken und Aufdecken
 const z3 = probe.split("\n")[3];
 const zu = zeileHtml(z3, info[3], anf[3], -1, f), auf = zeileHtml(z3, info[3], anf[3], anf[3] + 13, f);
-gleich("Marken versteckt", (zu.html.match(/font-size:1px;color:transparent/g) || []).length, 3);
+gleich("Marken versteckt", (zu.html.match(/font-size:0.1pt;color:transparent/g) || []).length, 3);
 gleich("fett aufgedeckt", auf.aktiv, String(anf[3] + 10));
 gleich("Titel-Marke beim Cursor am Anfang", zeileHtml(z3, info[3], anf[3], anf[3], f).aktiv, "t");
 gleich("Titelgröße", zu.html.includes("font-size:30px;font-weight:700;"), true);
@@ -47,12 +49,28 @@ gleich("schnapp nach links", schnapp(t, ti, ta, 11, 10), 2);
 gleich("schnapp frei", schnapp(t, ti, ta, 11, 12), 12);
 // Unterschied und Rückgängig
 gleich("unterschied", unterschied("Hallo Welt", "Hallo schöne Welt"), { pos: 6, alt: "", neu: "schöne " });
+gleich("unterschied mit Hinweis", unterschied("x".repeat(200) + "ab", "x".repeat(200) + "aXb", 150), { pos: 201, alt: "", neu: "X" });
+gleich("unterschied falscher Hinweis", unterschied("a" + "x".repeat(200), "b" + "x".repeat(200), 150), { pos: 0, alt: "a", neu: "b" });
+gleich("zeileArt", [zeileArt("## x").art, zeileArt("- [x] y").an, zeileArt("text").art], ["titel", true, "absatz"]);
+{
+    const t2 = "a\n| x |\nb", i2 = analysiere(t2);
+    const t3 = "a\n| x |\n|---|";
+    gleich("aendereZeile Tabellenkopf", aendereZeile(i2, t3, anfaenge(t3), 2)[1].kopf, true);
+    gleich("aendereZeile = analysiere", aendereZeile(i2, t3, anfaenge(t3), 2), analysiere(t3));
+    const t4 = "```\nx\n```";
+    gleich("aendereZeile im Code: alles neu", aendereZeile(analysiere(t4), t4, anfaenge(t4), 1), null);
+    gleich("aendereZeile neuer Zaun: alles neu", aendereZeile(analysiere("a\nb"), "a\n```", anfaenge("a\n```"), 1), null);
+}
 gleich("unterschied gleiche Zeichen", unterschied("aaa", "aaaa"), { pos: 3, alt: "", neu: "a" });
 const v = neuerVerlauf();
 let zeit = 1000;
 for (const [i, c] of [..."ab cd"].entries())
     merke(v, { pos: i, alt: "", neu: c }, i, i + 1, zeit += 100);
 gleich("wortweise", v.schritte.map(s => s.neu), ["ab ", "cd"]);
+const v2 = neuerVerlauf();
+for (const [i, c] of [..." und mehr"].entries())
+    merke(v2, { pos: 10 + i, alt: "", neu: c }, 0, 0, 1000 + i);
+gleich("Leerzeichen vorn gehört zum Wort", v2.schritte.map(s => s.neu), [" und ", "mehr"]);
 merke(v, { pos: 4, alt: "d", neu: "" }, 5, 4, zeit += 100);
 merke(v, { pos: 3, alt: "c", neu: "" }, 4, 3, zeit += 100);
 gleich("löschen zusammen", v.schritte.map(s => [s.pos, s.alt]), [[0, ""], [3, ""], [3, "cd"]]);
@@ -92,7 +110,8 @@ gleich("Befehle filtern", filtere(befehle(), "ueber", true).map(b => b.id), ["ti
 gleich("Befehle Umlaut", filtere(befehle(), "über", true).length, 3);
 gleich("Vorlage", vorlage("tagebuch", true, new Date(2026, 11, 25)).split("\n")[0], "# Freitag, 25.12.2026");
 gleich("Vorlage en", vorlage("besprechung", false, new Date(2026, 11, 25)).split("\n")[0], "# Meeting 2026-12-25");
-const dk = deko(probe, info, anf);
+const dk = deko(info);
 gleich("Deko", dk.map(d => d.art), ["aufgabe", "aufgabe", "nummer", "zitat", "code", "tabelle", "linie", "bild"]);
-gleich("Deko Code-Bereich", [dk[4].von, dk[4].bis], [anf[9], anf[12]]);
+gleich("Deko Code-Bereich", [dk[4].zeile, dk[4].bisZeile], [9, 12]);
+gleich("Zwei Codeblöcke getrennt", deko(analysiere("```\na\n```\n```\nb\n```")).map(d => [d.zeile, d.bisZeile]), [[0, 2], [3, 5]]);
 console.log(fehler.length ? fehler.join("\n") : "gut");
