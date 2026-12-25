@@ -164,7 +164,7 @@ FocusScope {
             editor.fokus();
             if (vorlage) {
                 const t = Ed.vorlage(vorlage, Sprache.deutsch, new Date());
-                editor.ersetze(0, 0, t, t.length);
+                editor.ersetze(0, 0, t, Ed.ersteLuecke(t));
             }
             lies();
         };

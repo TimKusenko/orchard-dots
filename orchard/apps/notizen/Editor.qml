@@ -501,8 +501,10 @@ Item {
             _oeffneMenue("verweis", cursor);
         } else if (id === "datum")
             setzeEin(E.datumText(new Date(), de));
-        else if (id.startsWith("vorlage:"))
-            block(E.vorlage(id.slice(8), de, new Date()));
+        else if (id.startsWith("vorlage:")) {
+            const t = E.vorlage(id.slice(8), de, new Date());
+            block(t, E.ersteLuecke(t));
+        }
         fokus();
     }
     function fokus() {

@@ -68,6 +68,13 @@ gleich("unterschied", unterschied("Hallo Welt", "Hallo schöne Welt"), { pos: 6,
     gleich("verbinde: ein Schritt", v.schritte.length, 1);
     gleich("verbinde: zurück", zurueck(v), { von: 1, bis: 6, neu: "/t", cursor: 3 });
 }
+{
+    const t = vorlage("besprechung", true, new Date(2026, 11, 25));
+    gleich("Vorlage: Cursor hinter „Dabei:“", t.slice(0, ersteLuecke(t)).split("\n").pop(), "**Dabei:** ");
+    const a = vorlage("aufgaben", false, new Date(2026, 11, 25));
+    gleich("Vorlage: Cursor in erster Aufgabe", a.slice(0, ersteLuecke(a)).split("\n").pop(), "- [ ] ");
+    gleich("ersteLuecke ohne Lücke", ersteLuecke("ab\ncd"), 5);
+}
 gleich("unterschied mit Hinweis", unterschied("x".repeat(200) + "ab", "x".repeat(200) + "aXb", 150), { pos: 201, alt: "", neu: "X" });
 gleich("unterschied falscher Hinweis", unterschied("a" + "x".repeat(200), "b" + "x".repeat(200), 150), { pos: 0, alt: "a", neu: "b" });
 gleich("zeileArt", [zeileArt("## x").art, zeileArt("- [x] y").an, zeileArt("text").art], ["titel", true, "absatz"]);

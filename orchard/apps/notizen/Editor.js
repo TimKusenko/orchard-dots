@@ -813,6 +813,11 @@ function datumText(d, de) {
     const z = n => String(n).padStart(2, "0");
     return de ? z(d.getDate()) + "." + z(d.getMonth() + 1) + "." + d.getFullYear() : d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate());
 }
+// Erste Stelle zum Ausfüllen in einer Vorlage: Ende der ersten Zeile, die mit einem Leerzeichen endet
+function ersteLuecke(t) {
+    const m = /[^\n]* \n|[^\n]* $/.exec(t);
+    return m ? m.index + m[0].replace(/\n$/, "").length : t.length;
+}
 function vorlage(name, de, d) {
     const tage = de ? ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"] : ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const heute = datumText(d, de);
