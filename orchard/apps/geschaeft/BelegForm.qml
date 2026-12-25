@@ -62,7 +62,8 @@ Blatt {
             id: von
             visible: !wurzel.angebot
             titel: Sprache.t("Leistung am oder von", "Service on or from")
-            text: Geschaeft.tag(wurzel.b.leistung_von)
+            // Neue Rechnung: das Leistungsdatum ist Pflicht, meist heute – vorgeschlagen, änderbar.
+            text: wurzel.d ? Geschaeft.tag(wurzel.b.leistung_von) : Geschaeft.heute()
         }
         Datumsfeld {
             id: bis

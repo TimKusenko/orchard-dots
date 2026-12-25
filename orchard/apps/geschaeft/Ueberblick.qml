@@ -208,6 +208,41 @@ Item {
             }
         }
 
+        // Ganz am Anfang: statt einer leeren Seite die drei ersten Schritte.
+        ColumnLayout {
+            readonly property bool leer: wurzel.d !== null && (wurzel.d.summe?.einnahmen_cent ?? 0) === 0 && (wurzel.d.summe?.ausgaben_cent ?? 0) === 0 && (wurzel.d.offen ?? []).length === 0 && (wurzel.d.entwuerfe ?? 0) === 0 && (wurzel.d.jahre ?? []).length <= 1
+            visible: leer
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            spacing: 6
+            Schrift {
+                text: Sprache.t("So geht es los", "Getting started")
+                font.weight: Font.DemiBold
+                groesse: Optik.gross + 2
+            }
+            Zeile {
+                symbol: "person_add"
+                titel: Sprache.t("1. Kunden anlegen", "1. Add a customer")
+                text: Sprache.t("Name und Anschrift genügen, der Rest geht später.", "Name and address are enough, the rest can wait.")
+                knopf: Sprache.t("Anlegen", "Add")
+                onGewaehlt: Geschaeft.neu("kunden", 0)
+            }
+            Zeile {
+                symbol: "receipt_long"
+                titel: Sprache.t("2. Erste Rechnung schreiben", "2. Write the first invoice")
+                text: Sprache.t("Als Entwurf speichern, prüfen, ausstellen – dann gibt es das PDF.", "Save as a draft, check, issue – then there is the PDF.")
+                knopf: Sprache.t("Schreiben", "Write")
+                onGewaehlt: Geschaeft.neu("rechnungen", 0)
+            }
+            Zeile {
+                symbol: "shopping_bag"
+                titel: Sprache.t("3. Ausgaben mit Beleg erfassen", "3. Record expenses with receipts")
+                text: Sprache.t("Dann rechnet der Überblick Gewinn und Vorsteuer je Monat.", "Then the overview works out profit and input tax per month.")
+                knopf: Sprache.t("Erfassen", "Record")
+                onGewaehlt: Geschaeft.neu("ausgaben", 0)
+            }
+        }
+
         // Einnahmen und Ausgaben je Monat
         Karte {
             id: jahreskarte
