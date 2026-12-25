@@ -74,7 +74,7 @@ Karte {
                 y: 8
                 width: parent.width - 24
                 horizontalAlignment: Text.AlignRight
-                text: zeile.modelData.a + " ="
+                text: Rechnen.schoen(zeile.modelData.a) + " ="
                 leise: true
                 groesse: Optik.klein + 1
                 elide: Text.ElideLeft
