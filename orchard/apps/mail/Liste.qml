@@ -63,6 +63,14 @@ Item {
             y: 14
             spacing: 4
             Knopf {
+                visible: wurzel.mail.fenster !== null && wurzel.mail.fenster.schmal === true
+                flach: true
+                symbol: "side_navigation"
+                aktiv: wurzel.mail.leisteOffen
+                Accessible.name: Sprache.t("Postfächer", "Mailboxes")
+                onGedrueckt: wurzel.mail.leisteOffen = !wurzel.mail.leisteOffen
+            }
+            Knopf {
                 flach: true
                 symbol: "filter_list"
                 aktiv: wurzel.mail.nurUngelesen

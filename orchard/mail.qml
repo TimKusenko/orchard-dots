@@ -18,8 +18,10 @@ ShellRoot {
         minimumSize: Qt.size(640, 420)
         werkzeugleiste: false
         eigeneLeiste: true
-        leisteUeber: width < 900
-        leisteAus: mail.einrichten && mail.konten.length === 0
+        // Schmal: die Postfächer schweben auf Knopfdruck über der Liste und gehen nach der Wahl wieder zu.
+        readonly property bool schmal: width < 900
+        leisteUeber: schmal
+        leisteAus: (mail.einrichten && mail.konten.length === 0) || (schmal && !mail.leisteOffen)
         einstellungsSeite: "programme"
         leiste: Postfaecher {
             anchors.fill: parent

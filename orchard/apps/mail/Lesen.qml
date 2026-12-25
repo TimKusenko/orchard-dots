@@ -12,6 +12,7 @@ Item {
 
     property var mail
     property bool schmal: false
+    property real knopfRand: 0 // Platz für die Fensterknöpfe, wenn links nichts anderes steht
     readonly property var n: mail.nachricht
     readonly property bool html: n !== null && n.art === "html"
     readonly property string link: inhalt.hoveredLink
@@ -19,7 +20,7 @@ Item {
     // Werkzeugleiste
     Row {
         id: leiste
-        x: 12
+        x: 12 + wurzel.knopfRand
         y: 12
         spacing: 2
         visible: wurzel.mail.aktuell !== null

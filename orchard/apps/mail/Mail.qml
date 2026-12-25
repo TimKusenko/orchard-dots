@@ -30,6 +30,7 @@ Item {
     property string suche: ""
     property bool nurUngelesen: false
     property bool einrichten: false
+    property bool leisteOffen: false // nur bei schmalem Fenster
     property var bearbeite: null // Konto, dessen Angaben gerade offen sind
     property var _verfassen: []
     readonly property bool unterhaltungen: Einstellungen.wert("mail.unterhaltungen", true) === true
@@ -118,6 +119,7 @@ Item {
     }
     function zeige(art, konto, ordner) {
         ansicht = { art: art, konto: konto ?? "", ordner: ordner ?? "" };
+        leisteOffen = false;
         auswahl = [];
         aktuell = null;
         nachricht = null;
@@ -438,6 +440,7 @@ Item {
         visible: width > 40
         height: parent.height
         schmal: wurzel.width < 760
+        knopfRand: liste_.visible ? 0 : liste_.knopfRand
     }
 
     Einrichtung {
