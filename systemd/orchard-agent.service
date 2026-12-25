@@ -1,0 +1,9 @@
+[Unit]
+Description=Orchard Assistent: Motor für Aufgaben (beendet sich nach der Leerlaufzeit)
+Requires=orchard-agent.socket
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/orchard-agent dienst
+NoNewPrivileges=yes
+UMask=0077
