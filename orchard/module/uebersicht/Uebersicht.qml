@@ -26,7 +26,8 @@ Klappe {
         return l.length > 0 ? l : [alle[0]];
     }
 
-    property string gewaehlt: "" // zuletzt offener Reiter, nur im Speicher
+    property string gewaehlt: Flaechen.gemerkt.uebersicht ?? "" // zuletzt offener Reiter, nur im Speicher
+    onGewaehltChanged: Flaechen.gemerkt.uebersicht = gewaehlt // übersteht das Freigeben der Fläche
     readonly property int stelle: Math.max(0, reiter.findIndex(r => r.id === gewaehlt))
     readonly property string seite: (reiter[stelle] ?? reiter[0])?.id ?? "dashboard"
     property string vorige: ""

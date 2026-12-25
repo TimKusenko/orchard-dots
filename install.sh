@@ -205,6 +205,8 @@ else
   msg "     Reste einer früheren Oberfläche werden beim Umstellen gesucht und entfernt (Programme bleiben)." \
     "     Leftovers of an earlier desktop are looked for and removed when switching over (apps stay)."
 fi
+msg "     Das Systemprotokoll wird auf 100 MB begrenzt (/etc/systemd/journald.conf.d/orchard.conf)." \
+  "     The system journal is limited to 100 MB (/etc/systemd/journald.conf.d/orchard.conf)."
 zur_seite="$(schreib_pfade)"
 if [ -n "$zur_seite" ]; then
   msg "     Eigene Einstellungen, zur Seite gelegt (nicht gelöscht):" "     Your own settings, moved aside (not deleted):"
@@ -451,6 +453,17 @@ fi
 if [ -d "$W/sys/class/bluetooth" ]; then
   sudo systemctl enable --now bluetooth.service 2>/dev/null || msg "Hinweis: Bluetooth ließ sich nicht einschalten." "Note: Bluetooth could not be enabled."
 fi
+# Das Systemprotokoll (journald) begrenzen: es blendet seine Dateien in den Speicher ein und wächst sonst
+# bis zu 4 GB auf der Platte. Sichtbar über sudo, nur diese eine Datei; journald liest sie beim Neustart.
+journal_begrenzen() {
+  local d="$W/etc/systemd/journald.conf.d" inhalt
+  inhalt="$(printf '%s\n' "# Von Orchard (install.sh): Systemprotokoll klein halten." "[Journal]" "SystemMaxUse=100M" "SystemMaxFileSize=16M" "RuntimeMaxUse=32M")"
+  [ "$(cat "$d/orchard.conf" 2>/dev/null)" = "$inhalt" ] && return 0
+  sudo install -d -m 755 "$d" &&
+    printf '%s\n' "$inhalt" | sudo tee "$d/orchard.conf" >/dev/null &&
+    sudo systemctl restart systemd-journald.service
+}
+journal_begrenzen || msg "Hinweis: Das Systemprotokoll ließ sich nicht begrenzen." "Note: the system journal could not be limited."
 
 login_einrichten() {
   local ziel="$W/usr/share/orchard-login" dm

@@ -1,16 +1,15 @@
 import QtQuick
 import Quickshell
-import Quickshell.Wayland
-import Quickshell.Hyprland
 import qs.dienste
 
 // Eine heiße Ecke: Maus ganz in die Ecke, kurz warten, dann passiert die gewählte Aktion.
 // Nur ein winziges Quadrat in der Ecke nimmt die Maus; das Leuchten darum herum ist reine Optik.
-PanelWindow {
+// Liegt mit den Fühlern des Bildschirms in einem gemeinsamen Fenster (Raender.qml), dessen Maske nur das Quadrat durchlässt.
+Item {
     id: fenster
 
-    required property var modelData // { schirm, ecke, aktion }
-    readonly property var schirm: modelData.schirm
+    required property var schirm
+    required property var modelData // { ecke, aktion }
     readonly property string ecke: modelData.ecke // untenLinks, untenRechts, obenLinks
     readonly property string aktion: modelData.aktion
     signal ausgeloest(string was, string bildschirm)
@@ -18,39 +17,39 @@ PanelWindow {
     readonly property bool links: ecke !== "untenRechts"
     readonly property bool unten: ecke !== "obenLinks"
     readonly property int fuehler: Math.max(2, Math.min(12, Einstellungen.wert("ecken.groesse", 4)))
-    readonly property bool vollbild: Hyprland.monitorFor(schirm)?.activeWorkspace?.hasFullscreen ?? false
     property bool bereit: true // erst nach dem Verlassen wieder auslösbar
+    // Das Quadrat, das die Maus nimmt, in Fenster-Koordinaten (für die Maske).
+    readonly property rect bereich: Qt.rect(x + sensor.x, y + sensor.y, fuehler, fuehler)
 
-    screen: schirm
-    visible: !Flaechen.gesperrt && (!vollbild || Einstellungen.wert("raender.imVollbild", false))
-    anchors {
-        top: !unten
-        bottom: unten
-        left: links
-        right: !links
-    }
-    implicitWidth: 96
-    implicitHeight: 96
-    exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "orchard-ecke"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    color: "transparent"
-    mask: Region {
+    width: 96
+    height: 96
+    x: links ? 0 : (parent?.width ?? 0) - width
+    y: unten ? (parent?.height ?? 0) - height : 0
+    clip: true // das Leuchten bleibt in seinem Viertelkreis wie früher im eigenen Fenster
+
+    Item {
+        id: sensor
         x: fenster.links ? 0 : fenster.width - fenster.fuehler
         y: fenster.unten ? fenster.height - fenster.fuehler : 0
         width: fenster.fuehler
         height: fenster.fuehler
-    }
-
-    HoverHandler {
-        id: zeiger
-        onHoveredChanged: {
-            if (hovered && fenster.bereit)
-                warte.restart();
-            else if (!hovered) {
+        HoverHandler {
+            id: zeiger
+            onHoveredChanged: {
+                if (hovered && fenster.bereit)
+                    warte.restart();
+                else if (!hovered) {
+                    warte.stop();
+                    fenster.bereit = true;
+                }
+            }
+        }
+        TapHandler {
+            onTapped: {
                 warte.stop();
-                fenster.bereit = true;
+                fenster.bereit = false;
+                puls.restart();
+                fenster.ausgeloest(fenster.aktion, fenster.schirm.name);
             }
         }
     }
@@ -64,15 +63,6 @@ PanelWindow {
             fenster.ausgeloest(fenster.aktion, fenster.schirm.name);
         }
     }
-    TapHandler {
-        onTapped: {
-            warte.stop();
-            fenster.bereit = false;
-            puls.restart();
-            fenster.ausgeloest(fenster.aktion, fenster.schirm.name);
-        }
-    }
-
     // Leuchten: ein weicher Viertelkreis in Akzentfarbe, beim Warten leise, beim Auslösen ein Puls.
     readonly property bool leuchtet: Einstellungen.wert("ecken.leuchten", true)
     component Schein: Item {

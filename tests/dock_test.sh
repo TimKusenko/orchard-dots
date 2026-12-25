@@ -36,7 +36,8 @@ for t in '"Neues Fenster"' '"Ausblenden"' '"Im Dock behalten"' '"Aus dem Dock en
   assert_eq "Dock-Menü: $t" "ja" "$(grep -q "$t" "$O/module/dock/DockMenue.qml" && echo ja || echo nein)"
 done
 assert_eq "Minimieren nutzt die Sonderfläche minimiert" "ja" "$(grep -q 'special:minimiert' "$O/module/dock/Dock.qml" && echo ja || echo nein)"
-assert_eq "Ecken stecken in der Shell" "1" "$(grep -c '^    Ecken {}' "$O/shell.qml")"
+assert_eq "Ecken stecken in der Shell" "1" "$(grep -c '^    Ecken {' "$O/shell.qml")"
+assert_eq "Ecken-Fühler im gemeinsamen Randfenster" "1" "$(grep -c 'ecken: heisseEcken' "$O/shell.qml")"
 # Fensterübersicht nur geladen, solange sie offen ist.
 assert_eq "Fensterübersicht per LazyLoader" "ja" "$(grep -q 'active: wurzel.fensterSchirm !== ""' "$O/module/raender/Ecken.qml" && echo ja || echo nein)"
 # Keine fremden Namen.

@@ -40,6 +40,8 @@ Singleton {
             ["knoepfe_leiste", '"rgba(' + h(Optik.grund.r) + h(Optik.grund.g) + h(Optik.grund.b) + 'f0)"'],
             ["knoepfe_text", '"rgba(' + h(Optik.text.r) + h(Optik.text.g) + h(Optik.text.b) + 'cc)"'],
             ["knoepfe_schrift", JSON.stringify(Optik.schrift)],
+            // Xwayland für alte X11-Programme; aus spart einen Dauerprozess (Einstellungen → System → Leistung).
+            ["xwayland", Einstellungen.wert("leistung.xwayland", true) !== false],
             ...wurzel.eingabe,
             ["rand_aktiv", '"rgba(' + h(a.r) + h(a.g) + h(a.b) + 'aa)"']
         ].map(p => "    " + p[0] + " = " + p[1] + ",").join("\n") + "\n}\n";

@@ -21,6 +21,7 @@ PanelWindow {
     property real obenFrei: Flaechen.obenBelegt + abstand
     property bool schleier: false
     property bool haelt: false // z. B. während jemand tippt: nicht von allein schließen
+    property bool beschaeftigt: false // solange wahr, wird die geschlossene Fläche nicht freigegeben (shell.qml)
     property real einfahrt: 0 // > 0: schwebende Fläche fährt so viele Pixel seitlich herein statt von oben
     default property alias inhalt: halter.data
     readonly property bool offen: Flaechen.offen === name

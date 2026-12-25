@@ -51,11 +51,19 @@ ShellRoot {
         RandWelle {}
     }
     component Teil: LazyLoader {
+        id: teil
         property string name
         property bool an: true
-        // Beim ersten Öffnen laden, danach behalten: öffnet sofort und kostet vorher nichts.
+        // Beim Öffnen laden; nach dem Schließen bleibt die Fläche noch kurz (schnelles Wiederöffnen),
+        // dann wird sie mit ihrem Fenster freigegeben (Einstellung leistung.freigeben, 0 = behalten).
         property bool gebraucht: false
         active: an && gebraucht
+        readonly property int freigeben: Einstellungen.wert("leistung.freigeben", 30)
+        property Timer frei: Timer {
+            interval: Math.max(1, teil.freigeben) * 1000
+            running: teil.gebraucht && teil.freigeben > 0 && Flaechen.offen !== teil.name && !(teil.item?.beschaeftigt ?? false)
+            onTriggered: teil.gebraucht = false
+        }
     }
     Connections {
         target: Flaechen
@@ -124,37 +132,16 @@ ShellRoot {
         name: "mitteilungen"
         Zentrale {}
     }
-    // Ränder: Maus hinfahren genügt, kein Klick.
-    Variants {
-        model: Einstellungen.wert("raender.oben", true) && Einstellungen.wert("uebersicht.an", true) ? Quickshell.screens : []
-        Fuehler {
-            rand: "oben"
-            name: "uebersicht"
-        }
+    // Ränder und heiße Ecken: Maus hinfahren genügt, kein Klick. Ein Fenster je Bildschirm für alle Fühler.
+    Ecken {
+        id: heisseEcken
     }
     Variants {
-        model: Einstellungen.wert("raender.links", true) ? Quickshell.screens : []
-        Fuehler {
-            rand: "links"
-            name: "randlinks"
+        model: Quickshell.screens
+        Raender {
+            ecken: heisseEcken
         }
     }
-    Variants {
-        model: Einstellungen.wert("raender.rechts", true) ? Quickshell.screens : []
-        Fuehler {
-            rand: "rechts"
-            name: "randrechts"
-        }
-    }
-    Variants {
-        model: Einstellungen.wert("raender.ecke", true) && Einstellungen.wert("schnellzugriff.an", true) ? Quickshell.screens : []
-        Fuehler {
-            rand: Einstellungen.wert("schnellzugriff.seite", "rechts") === "links" ? "obenlinks" : "obenrechts"
-            name: "schnellzugriff"
-        }
-    }
-    // Heiße Ecken unten links/rechts (und wahlweise oben links), dazu die Fensterübersicht.
-    Ecken {}
     LazyLoader {
         active: Einstellungen.wert("widgets.an", true) && Einstellungen.wert("widgets.liste", []).length > 0
         Widgets {}
