@@ -45,6 +45,18 @@ ShellRoot {
         }
 
         titel: Sprache.t("Assistent", "Assistant")
+        menues: [{ id: "ablage", punkte: [
+                    { id: "gespraech.anhaengen", de: "Dateien anhängen …", en: "Attach Files …", aus: !an || bereich !== "chat" },
+                    { id: "gespraech.kopieren", de: "Gespräch als Markdown kopieren", en: "Copy Conversation as Markdown", aus: !chat.hatGespraech },
+                    { id: "gespraech.sichern", de: "Gespräch sichern …", en: "Save Conversation …", aus: !chat.hatGespraech }] }]
+        onMenuePunkt: id => {
+            if (id === "gespraech.anhaengen")
+                chat.waehleDateien();
+            else if (id === "gespraech.kopieren")
+                chat.kopiereGespraech();
+            else if (id === "gespraech.sichern")
+                chat.sichereGespraech();
+        }
         // Gemeinsamer Rahmen: Gespräche in der Seitenleiste; während der Einrichtung ohne Leiste.
         eigeneLeiste: true
         leisteAus: !an || bereich === "einrichten" || schmal && !offen

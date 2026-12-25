@@ -1,5 +1,7 @@
 import QtQuick
+import QtQuick.Dialogs
 import Quickshell
+import Quickshell.Io
 import qs.dienste
 import qs.bausteine
 import qs.apps.gemeinsam
@@ -42,6 +44,128 @@ Item {
             verlauf.folgt = true;
         }
     }
+    // Dateien anhängen: Text kommt sichtbar ins Eingabefeld (nie von selbst gesendet), höchstens 200 kB je Datei.
+    // Bilder und andere Binärdateien gehen nicht – das sagt eine kurze Meldung.
+    property var _anhaenge: []
+    function haenge(urls) {
+        _anhaenge = _anhaenge.concat(urls.map(u => String(u)).filter(u => u.startsWith("file://")).slice(0, 5));
+        naechsterAnhang();
+    }
+    function naechsterAnhang() {
+        if (anhang.path !== "" || groesse.running || _anhaenge.length === 0)
+            return;
+        const u = _anhaenge[0];
+        _anhaenge = _anhaenge.slice(1);
+        // Erst die Größe: eine große Datei wird gar nicht erst gelesen.
+        groesse.pfad = decodeURIComponent(u.replace(/^file:\/\//, ""));
+        groesse.running = true;
+    }
+    Process {
+        id: groesse
+        property string pfad: ""
+        command: ["stat", "-Lc", "%s %F", "--", pfad]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const m = /^(\d+) regular/.exec(text.trim());
+                const name = groesse.pfad.split("/").pop();
+                if (!m) {
+                    wurzel.leitung.fehler = Sprache.t("„%1“ lässt sich nicht als Text anhängen.", "“%1” cannot be attached as text.").arg(name);
+                    Qt.callLater(wurzel.naechsterAnhang);
+                } else if (Number(m[1]) > 200000) {
+                    wurzel.leitung.fehler = Sprache.t("„%1“ ist zu groß (höchstens 200 kB).", "“%1” is too large (200 kB at most).").arg(name);
+                    Qt.callLater(wurzel.naechsterAnhang);
+                } else
+                    anhang.path = groesse.pfad;
+            }
+        }
+    }
+    function anhangFertig(ok) {
+        const pfad = anhang.path, name = pfad.split("/").pop();
+        const t = ok ? anhang.text() : "";
+        anhang.path = "";
+        if (!ok || t.indexOf("\u0000") >= 0)
+            wurzel.leitung.fehler = Sprache.t("„%1“ lässt sich nicht als Text anhängen.", "“%1” cannot be attached as text.").arg(name);
+        else if (t.length > 200000)
+            wurzel.leitung.fehler = Sprache.t("„%1“ ist zu groß (höchstens 200 kB).", "“%1” is too large (200 kB at most).").arg(name);
+        else {
+            const art = (name.match(/\.([A-Za-z0-9]{1,8})$/) ?? ["", ""])[1].toLowerCase();
+            const zaun = t.indexOf("```") >= 0 ? "~~~~" : "```";
+            const block = Sprache.t("Datei „", "File “") + name + Sprache.t("“:", "”:") + "\n" + zaun + art + "\n" + t.replace(/\s+$/, "") + "\n" + zaun + "\n";
+            eingabe.text = eingabe.text.trim() === "" ? block + "\n" : eingabe.text.replace(/\s+$/, "") + "\n\n" + block;
+            eingabe.cursorPosition = eingabe.text.length;
+            eingabe.forceActiveFocus();
+        }
+        naechsterAnhang();
+    }
+    FileView {
+        id: anhang
+        path: ""
+        blockLoading: false
+        printErrors: false
+        onLoaded: wurzel.anhangFertig(true)
+        onLoadFailed: wurzel.anhangFertig(false)
+    }
+    FileDialog {
+        id: dateiWahl
+        title: Sprache.t("Dateien anhängen", "Attach files")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [Sprache.t("Text und Code", "Text and code") + " (*.txt *.md *.log *.csv *.json *.yaml *.yml *.toml *.ini *.conf *.xml *.html *.css *.js *.ts *.py *.sh *.qml *.c *.h *.cpp *.rs *.go *.java *.sql)", Sprache.t("Alle Dateien", "All files") + " (*)"]
+        onAccepted: wurzel.haenge(selectedFiles)
+    }
+    // Das gezeigte Gespräch als Markdown: zum Kopieren oder Sichern (Werkzeug-Zeilen bleiben draußen).
+    function alsMarkdown() {
+        const titel = (wurzel.leitung.gespraeche.find(g => g.id === wurzel.leitung.aktuell)?.titel ?? "") || Sprache.t("Gespräch", "Conversation");
+        const l = ["# " + titel, ""];
+        for (let i = 0; i < wurzel.leitung.zeilen.count; i++) {
+            const z = wurzel.leitung.zeilen.get(i);
+            if (z.rolle === "nutzer")
+                l.push("## " + Sprache.t("Ich", "Me"), "", z.text, "");
+            else if (z.rolle === "assistent" && z.text !== "")
+                l.push("## " + Sprache.t("Assistent", "Assistant") + (z.modell ? " (" + z.modell + ")" : ""), "", z.text, "");
+        }
+        return l.join("\n");
+    }
+    readonly property bool hatGespraech: wurzel.leitung.zeilen.count > 0
+    function kopiereGespraech() {
+        if (hatGespraech)
+            Quickshell.clipboardText = alsMarkdown();
+    }
+    function sichereGespraech() {
+        if (hatGespraech)
+            sichernWahl.open();
+    }
+    FileDialog {
+        id: sichernWahl
+        title: Sprache.t("Gespräch sichern", "Save conversation")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "md"
+        nameFilters: ["Markdown (*.md)"]
+        onAccepted: {
+            ablage.path = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""));
+            ablage.setText(wurzel.alsMarkdown() + "\n");
+        }
+    }
+    FileView {
+        id: ablage
+        blockWrites: true
+        atomicWrites: true
+        printErrors: false
+        onSaveFailed: wurzel.leitung.fehler = Sprache.t("Das Gespräch ließ sich nicht sichern.", "The conversation could not be saved.")
+    }
+    function waehleDateien() {
+        dateiWahl.open();
+    }
+    DropArea {
+        anchors.fill: parent
+        keys: ["text/uri-list"]
+        onDropped: d => {
+            if (d.hasUrls) {
+                wurzel.haenge(d.urls);
+                d.accept();
+            }
+        }
+    }
+
     function oeffne(kodiert) {
         const ziel = Markdown.lesbar(kodiert);
         if (ziel !== "")
@@ -401,6 +525,13 @@ Item {
                         text: Sprache.t("Ersetzt die letzte Frage", "Replaces the last question")
                         an: true
                         onGedrueckt: eingabe.text = ""
+                    }
+                    Pille {
+                        visible: !wurzel.bearbeitet
+                        symbol: "attach_file"
+                        text: Sprache.t("Datei", "File")
+                        Accessible.name: Sprache.t("Textdateien anhängen (auch durch Hineinziehen)", "Attach text files (or drag them in)")
+                        onGedrueckt: wurzel.waehleDateien()
                     }
                     Pille {
                         visible: !wurzel.leitung.programm && !wurzel.bearbeitet
