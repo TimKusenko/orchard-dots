@@ -169,7 +169,12 @@ Singleton {
             { art: "gruppe", de: "Ordner der Programme", en: "App folders" },
             { w: "notizen.ordner", art: "text", de: "Notizordner", en: "Notes folder" },
             { w: "fotos.ordner", art: "text", de: "Bilderordner für Fotos", en: "Pictures folder for Photos" },
-            { w: "rechner.grad", art: "schalter", de: "Rechner in Grad", en: "Calculator in degrees" }] },
+            { w: "rechner.grad", art: "schalter", de: "Rechner in Grad", en: "Calculator in degrees" },
+            { art: "gruppe", de: "Notizen", en: "Notes" },
+            { w: "notizen.breite", art: "wahl", de: "Breite des Textes", en: "Text width", hde: "Wie breit eine Notiz höchstens wird, damit Zeilen gut lesbar bleiben.", hen: "The maximum width of a note, so lines stay easy to read.", werte: [["schmal", "Schmal", "Narrow"], ["mittel", "Mittel", "Medium"], ["breit", "Breit", "Wide"]] },
+            { w: "notizen.gliederung", art: "schalter", de: "Gliederung zeigen", en: "Show outline", hde: "Überschriften der Notiz neben dem Text, ein Klick springt hin (Strg+Umschalt+O).", hen: "The note's headings next to the text; click to jump (Ctrl+Shift+O)." },
+            { w: "notizen.anhang", mehr: true, art: "text", de: "Ordner für Bilder", en: "Folder for images", hde: "Eingefügte und hineingezogene Bilder kommen in diesen Ordner neben der Notiz. Leer: „Anhänge“.", hen: "Pasted and dropped images go into this folder next to the note. Empty: “Attachments”." },
+            { w: "notizen.exportOrdner", mehr: true, art: "text", de: "Ordner für Exporte", en: "Folder for exports", hde: "Ziel für PDF und Markdown. Leer: der Ordner über dem Notizordner.", hen: "Target for PDF and Markdown. Empty: the folder above the notes folder." }] },
         { id: "klang", symbol: "volume_up", de: "Klänge", en: "Sounds", gruppe: "klang", punkte: [
             { w: "klang.an", art: "schalter", de: "Klänge", en: "Sounds" },
             { w: "klang.art", art: "wahl", de: "Klangfarbe", en: "Sound style", werte: [["holz", "Holz", "Wood"], ["glas", "Glas", "Glass"], ["weich", "Weich", "Soft"]] },

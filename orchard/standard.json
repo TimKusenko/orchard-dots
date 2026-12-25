@@ -11,7 +11,7 @@
   "musik": { "ansicht": "equalizer", "liedtextNetz": false, "liedtextVersatz": 0, "ordner": "", "qualitaet": "original", "qualitaetGetaktet": "128", "ladenQualitaet": "original", "normalisieren": "album", "ueberblenden": 0, "lueckenlos": true, "platz": 20, "favoritenOffline": false, "nurOffline": false, "scrobbeln": true, "weiterhoeren": true, "jamendoKennung": "" },
   "klangregler": { "an": false, "baender": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "balance": 0, "mono": false, "eigene": [] },
   "rechner": { "modus": "standard", "grad": true, "einheitArt": 0 },
-  "notizen": { "ordner": "~/Documents/Notizen", "angeheftet": [] },
+  "notizen": { "ordner": "~/Documents/Notizen", "angeheftet": [], "gliederung": false, "breite": "mittel", "anhang": "", "exportOrdner": "" },
   "fotos": { "ordner": "~/Pictures" },
   "anzeige": { "an": true, "dauer": 1600, "art": "pille", "lage": "rechts", "prozent": true },
   "suche": { "an": true, "lage": "mitte", "breite": 780, "symbolGroesse": 44, "vorschau": true, "haftet": false, "emojis": true, "treffer": 6, "gruppen": ["rechnen", "programme", "fenster", "aktionen", "einstellungen", "dateien", "assistent", "web"], "webSeite": "https://duckduckgo.com/?q=%s", "genutzt": {}, "zuletzt": [] },
