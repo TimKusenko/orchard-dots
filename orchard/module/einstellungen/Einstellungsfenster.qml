@@ -129,6 +129,8 @@ FloatingWindow {
                 width: ListView.view.width
                 kopf: index > 0 && Seiten.liste[index - 1].bereich === modelData.bereich ? "" : Sprache.t(Seiten.bereiche[modelData.bereich][0], Seiten.bereiche[modelData.bereich][1])
                 symbol: modelData.symbol
+                seite: modelData.id
+                farbe: modelData.farbe
                 text: Sprache.t(modelData.de, modelData.en)
                 an: fenster.seite === modelData.id && !fenster.sucht
                 onGewaehlt: {
@@ -159,12 +161,11 @@ FloatingWindow {
                 width: parent.width
                 height: 44
                 spacing: 12
-                Symbol {
-                    Layout.preferredWidth: 30
+                SeitenSymbol {
                     visible: !fenster.sucht
-                    name: fenster.aktuell.symbol
-                    groesse: 28
-                    color: Optik.akzent
+                    groesse: 32
+                    seite: fenster.aktuell.id
+                    farbe: fenster.aktuell.farbe
                 }
                 Schrift {
                     Layout.fillWidth: true
@@ -224,11 +225,11 @@ FloatingWindow {
                             x: 8
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 8
-                            Symbol {
+                            SeitenSymbol {
                                 anchors.verticalCenter: parent.verticalCenter
-                                name: gruppe.modelData.seite?.symbol ?? ""
-                                groesse: 18
-                                color: Optik.akzent
+                                groesse: 20
+                                seite: gruppe.modelData.seite?.seite ?? ""
+                                farbe: Seiten.liste.find(s => s.id === gruppe.modelData.seite?.seite)?.farbe ?? Optik.akzent
                             }
                             Schrift {
                                 id: kopfText

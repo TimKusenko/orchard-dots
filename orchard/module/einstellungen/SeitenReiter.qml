@@ -2,11 +2,13 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Seite in der Einstellungsliste: ruhiges Symbol und Name; die gewählte Seite in der Akzentfarbe.
+// Seite in der Einstellungsliste: gezeichnetes Symbol auf farbiger Fläche und Name; die gewählte Seite hinterlegt.
 Item {
     id: wurzel
 
     property string symbol: ""
+    property string seite: "" // Kennung: gezeichnetes Symbol aus bilder/einstellungen
+    property color farbe: Optik.akzent
     property string text: ""
     property bool an: false
     property string kopf: "" // Überschrift eines neuen Bereichs darüber
@@ -45,16 +47,12 @@ Item {
             }
         }
     }
-    Symbol {
-        x: 9
-        y: wurzel.oben + 6
-        width: 24
-        height: 26
-        name: wurzel.symbol
-        groesse: 20
-        voll: wurzel.an
-        color: wurzel.an ? Optik.akzent : Optik.text
-        opacity: wurzel.an ? 1 : 0.72
+    SeitenSymbol {
+        x: 8
+        y: wurzel.oben + 7
+        groesse: 24
+        seite: wurzel.seite
+        farbe: wurzel.farbe
     }
     Schrift {
         anchors {
