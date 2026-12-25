@@ -64,6 +64,7 @@ ColumnLayout {
         delegate: geraetZeile
     }
     Zeile {
+        visible: Netz.btDa
         symbol: "terminal"
         titel: Sprache.t("Geräte mit PIN", "Devices with a PIN")
         zeile: Sprache.t("Tastaturen und ältere Geräte koppeln im Terminal mit bluetoothctl.", "Keyboards and older devices pair in a terminal with bluetoothctl.")
