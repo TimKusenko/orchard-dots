@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# orchard-musik – Dienst hinter dem Programm „Musik": eigene Server (Subsonic-Schnittstelle), Ordner, Radio.
+# orchard-musik – Dienst hinter dem Programm „Musik": eigene Server (Subsonic-Schnittstelle), Ordner, Radio
+# und Musik aus dem Netz (Liedangaben aus dem Musikkatalog, Ton von YouTube über yt-dlp, siehe orchard-musik-netz).
 #   orchard-musik start            Dienst starten, falls er nicht läuft (kehrt zurück, sobald er bereit ist)
 #   orchard-musik dienst           Dienst im Vordergrund
 #   orchard-musik befehl '<json>'  einen Befehl schicken, Antwort als JSON-Zeile, z. B. '{"b":"umschalten"}'
@@ -60,8 +61,28 @@ BILDER = {b"\xff\xd8\xff": "jpg", b"\x89PNG": "png", b"RIFF": "webp", b"GIF8": "
 VORGABEN = {
     "ordner": "", "qualitaet": "original", "qualitaetGetaktet": "128", "ladenQualitaet": "original",
     "normalisieren": "album", "ueberblenden": 0, "lueckenlos": True, "platz": 20, "favoritenOffline": False,
-    "nurOffline": False, "scrobbeln": True, "weiterhoeren": True,
+    "nurOffline": False, "scrobbeln": True, "weiterhoeren": True, "netzSuche": True, "liedtextNetz": False,
 }
+_NETZ = None
+
+
+def netz_modul():
+    """bin/orchard-musik-netz erst laden, wenn das Netz gebraucht wird (spart Speicher im Leerlauf)."""
+    global _NETZ
+    if _NETZ is None:
+        import importlib.machinery
+        import importlib.util
+        p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-musik-netz")
+        lader = importlib.machinery.SourceFileLoader("orchard_musik_netz", p)
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_musik_netz", lader))
+        lader.exec_module(m)
+        _NETZ = m
+    return _NETZ
+
+
+def netz_fehler(f):
+    """Fehler aus orchard-musik-netz in einen Fehler dieses Dienstes übersetzen."""
+    return Fehler(getattr(f, "de", str(f)), getattr(f, "en", str(f)), "netz")
 GEHEIMNIS = os.environ.get("ORCHARD_GEHEIM", "orchard-geheim")
 
 
@@ -191,6 +212,7 @@ CREATE TABLE IF NOT EXISTS offline(titel TEXT PRIMARY KEY, datei TEXT, groesse I
 CREATE TABLE IF NOT EXISTS offen(nr INTEGER PRIMARY KEY AUTOINCREMENT, quelle TEXT, art TEXT, daten TEXT);
 CREATE TABLE IF NOT EXISTS texte(titel TEXT PRIMARY KEY, daten TEXT);
 CREATE TABLE IF NOT EXISTS merk(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS netz(id TEXT PRIMARY KEY, video TEXT DEFAULT '', isrc TEXT DEFAULT '', angaben TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS t_album ON titel(album_id, scheibe, nr);
 CREATE INDEX IF NOT EXISTS t_kuenstler ON titel(kuenstler_id);
 CREATE INDEX IF NOT EXISTS t_sort ON titel(such);
@@ -595,6 +617,10 @@ class Dienst:
         self.letzter_kunde = time.time()
         self.e = einstellungen()
         self.e_zeit = 0
+        self.katalog = {}  # Netz-Antworten für eine halbe Stunde: Kennung → (Zeit, Daten)
+        self.stroeme = {}  # Titel → Tonstrom von YouTube (Adresse läuft nach Stunden ab)
+        self.netz_sperren = {}
+        self.netz_sperre = threading.Lock()
 
     # ----- Hilfen -----
 
@@ -696,11 +722,13 @@ class Dienst:
         return [q["id"] for q in self.quellen if q.get("art") == "server" and not self.online(q["id"])]
 
     def filter_titel(self, sp="t"):
+        # Aus dem Netz Gesuchtes gehört erst zur Mediathek, wenn es Favorit oder heruntergeladen ist.
+        netz = f"({sp}.quelle<>'netz' OR {sp}.favorit=1 OR {sp}.id IN (SELECT titel FROM offline WHERE zustand='da'))"
         weg = self.ohne_netz()
         if not weg:
-            return "1", []
+            return netz, []
         f = ",".join("?" * len(weg))
-        return f"({sp}.quelle NOT IN ({f}) OR {sp}.id IN (SELECT titel FROM offline WHERE zustand='da'))", weg
+        return f"{netz} AND ({sp}.quelle NOT IN ({f}) OR {sp}.id IN (SELECT titel FROM offline WHERE zustand='da'))", weg
 
     def filter_alben(self, sp="a"):
         weg = self.ohne_netz()
@@ -780,7 +808,7 @@ class Dienst:
             "favoriten": self.mit_offline(self.m.alle(f"SELECT {self.TITEL} FROM titel t WHERE {tw} AND t.favorit=1 ORDER BY t.zuletzt DESC, t.such LIMIT 8", *tp)),
             # Bei kleiner Sammlung wiederholt sich sonst nur, was unter „Neu“ schon steht.
             "zufall": reihe("1 ORDER BY random()", 10) if self.m.eins(f"SELECT count(*) n FROM alben a WHERE {w}", *p)["n"] >= 12 else [],
-            "gesamt": self.m.eins("SELECT count(*) n FROM titel")["n"],
+            "gesamt": self.m.eins("SELECT count(*) n FROM titel WHERE quelle<>'netz'")["n"],
             "quellen": len(self.quellen),
         }
 
@@ -829,6 +857,8 @@ class Dienst:
         return {"ok": True, "id": o["id"], "gefunden": len(ids), "fehlt": fehlt}
 
     def b_album(self, a):
+        if str(a.get("id", "")).startswith("na:"):
+            return self.netz_album(str(a["id"]))
         al = self.m.eins(f"SELECT {self.ALBUM}, a.hinzu FROM alben a WHERE a.id=?", a.get("id"))
         if not al:
             raise Fehler("Album nicht gefunden.", "Album not found.", "fehlt")
@@ -839,6 +869,8 @@ class Dienst:
         return al
 
     def b_kuenstler(self, a):
+        if str(a.get("id", "")).startswith("nk:"):
+            return self.netz_kuenstler(str(a["id"]))
         k = self.m.eins("SELECT id, quelle, name, alben, cover, favorit FROM kuenstler WHERE id=?", a.get("id"))
         if not k:
             raise Fehler("Künstler nicht gefunden.", "Artist not found.", "fehlt")
@@ -1185,6 +1217,9 @@ class Dienst:
     # ----- Favoriten, Bewertung, Scrobble: ohne Netz später nachholen -----
 
     def an_server(self, qid, art, daten):
+        if qid in ("lokal", "netz"):
+            return
+
         def los():
             try:
                 s = self.server(qid)
@@ -1245,7 +1280,7 @@ class Dienst:
         if fertig:
             self.m.tue("UPDATE titel SET gehoert=gehoert+1, zuletzt=? WHERE id=?", jetzt, t["id"])
             self.m.tue("UPDATE alben SET gehoert=gehoert+1, zuletzt=? WHERE id=?", jetzt, t.get("album_id"))
-        if t.get("quelle") not in (None, "lokal", "radio") and self.e.get("scrobbeln"):
+        if t.get("quelle") not in (None, "lokal", "radio", "netz") and self.e.get("scrobbeln"):
             self.an_server(t["quelle"], "scrobble", {"sid": t["sid"], "zeit": jetzt * 1000, "fertig": fertig})
 
     # ----- Listen -----
@@ -1254,7 +1289,7 @@ class Dienst:
         name = str(a.get("name", "")).strip()[:200] or ("Neue Liste" if deutsch() else "New playlist")
         ids = [str(x) for x in a.get("titel", [])][:5000]
         qs = {r["quelle"] for r in (self.m.eins("SELECT quelle FROM titel WHERE id=?", i) for i in ids) if r}
-        qid = a.get("quelle") or (qs.pop() if len(qs) == 1 else next((q["id"] for q in self.quellen if q["art"] == "server"), "lokal"))
+        qid = a.get("quelle") or ("lokal" if "netz" in qs else qs.pop() if len(qs) == 1 else next((q["id"] for q in self.quellen if q["art"] == "server"), "lokal"))
         if qid != "lokal":
             s = self.server(qid)
             sids = [r["sid"] for r in (self.m.eins("SELECT sid FROM titel WHERE id=? AND quelle=?", i, qid) for i in ids) if r]
@@ -1298,7 +1333,7 @@ class Dienst:
                 if name != l["name"]:
                     s.rufe("updatePlaylist", playlistId=l["sid"], name=name)
             else:
-                sids = [r["sid"] for r in (self.m.eins("SELECT sid FROM titel WHERE id=?", i) for i in hinzu) if r]
+                sids = [r["sid"] for r in (self.m.eins("SELECT sid FROM titel WHERE id=? AND quelle=?", i, l["quelle"]) for i in hinzu) if r]
                 s.rufe("updatePlaylist", playlistId=l["sid"], name=name if name != l["name"] else None, songIdToAdd=sids or None, songIndexToRemove=weg or None)
         self.m.tue("UPDATE listen SET name=? WHERE id=?", name, lid)
         self.m.tue("DELETE FROM listentitel WHERE liste=?", lid)
@@ -1316,6 +1351,238 @@ class Dienst:
         self.m.tue("DELETE FROM listentitel WHERE liste=?", lid)
         self.bibliothek_geaendert()
         return {"ok": True}
+
+    # ----- Musik aus dem Netz: Katalog (Liedangaben) und YouTube (Ton) -----
+
+    def netz_ruf(self, name, a, puffer=None):
+        """Ruft orchard-musik-netz; Antworten mit Schlüssel bleiben eine halbe Stunde im Speicher."""
+        if puffer:
+            p = self.katalog.get(puffer)
+            if p and time.time() - p[0] < 1800:
+                return p[1]
+        n = netz_modul()
+        try:
+            o = getattr(n, name)(a)
+        except n.Fehler as f:
+            raise netz_fehler(f) from None
+        if puffer:
+            if len(self.katalog) > 200:
+                for k in sorted(self.katalog, key=lambda k: self.katalog[k][0])[:100]:
+                    self.katalog.pop(k, None)
+            self.katalog[puffer] = (time.time(), o)
+        return o
+
+    def netz_merken(self, zeilen):
+        """Titel aus dem Netz in die Mediathek-Tabelle (unsichtbar, bis Favorit/geladen): so gehen Schlange, Herz, Laden, Liedtext."""
+        jetzt = int(time.time())
+        reihe, extra = [], []
+        for t in zeilen:
+            if not isinstance(t, dict) or not str(t.get("id", "")).startswith("n:"):
+                continue
+            reihe.append((t["id"], "netz", t["id"], t["titel"][:300], t["kuenstler"][:300], t.get("kuenstler_id") or "", t.get("album") or "",
+                          t.get("album_id") or "", zahl(t.get("nr")), zahl(t.get("scheibe"), 1), zahl(t.get("jahr")), bruch(t.get("dauer"), 0), "",
+                          t.get("cover") or "", "", "opus", 0, 0, jetzt, falte(" ".join(str(t.get(k) or "") for k in ("titel", "kuenstler", "album"))), jetzt))
+            if t.get("isrc") or t.get("video"):
+                extra.append((t["id"], t.get("video") or "", t.get("isrc") or ""))
+        if reihe:
+            self.m.viele("INSERT INTO titel(id,quelle,sid,titel,kuenstler,kuenstler_id,album,album_id,nr,scheibe,jahr,dauer,genre,cover,pfad,endung,groesse,"
+                         "bitrate,hinzu,such,gesehen) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET titel=excluded.titel, "
+                         "kuenstler=excluded.kuenstler, kuenstler_id=CASE WHEN excluded.kuenstler_id<>'' THEN excluded.kuenstler_id ELSE titel.kuenstler_id END, "
+                         "album=CASE WHEN excluded.album<>'' THEN excluded.album ELSE titel.album END, "
+                         "album_id=CASE WHEN excluded.album_id<>'' THEN excluded.album_id ELSE titel.album_id END, "
+                         "nr=CASE WHEN excluded.nr>0 THEN excluded.nr ELSE titel.nr END, jahr=max(coalesce(titel.jahr,0), excluded.jahr), "
+                         "dauer=CASE WHEN excluded.dauer>0 THEN excluded.dauer ELSE titel.dauer END, "
+                         "cover=CASE WHEN excluded.cover<>'' THEN excluded.cover ELSE titel.cover END, such=excluded.such, gesehen=excluded.gesehen", reihe)
+        if extra:
+            self.m.viele("INSERT INTO netz(id, video, isrc) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                         "video=CASE WHEN excluded.video<>'' THEN excluded.video ELSE netz.video END, "
+                         "isrc=CASE WHEN excluded.isrc<>'' THEN excluded.isrc ELSE netz.isrc END", extra)
+
+    def netz_zeilen(self, zeilen):
+        """Katalog-Zeilen mit dem, was die Mediathek dazu weiß (Herz, Bewertung, geladen)."""
+        zeilen = [dict(t) for t in zeilen if isinstance(t, dict)]
+        ids = [t["id"] for t in zeilen]
+        bekannt = {}
+        for i in range(0, len(ids), 500):
+            teil = ids[i:i + 500]
+            for r in self.m.alle(f"SELECT id, favorit, bewertung, gehoert FROM titel WHERE id IN ({','.join('?' * len(teil))})", *teil):
+                bekannt[r["id"]] = r
+        for t in zeilen:
+            t.update({k: v for k, v in (bekannt.get(t["id"]) or {"favorit": 0, "bewertung": 0, "gehoert": 0}).items() if k != "id"})
+            t.pop("video", None)
+        return self.mit_offline(zeilen)
+
+    def b_netzsuche(self, a):
+        q = str(a.get("q", "")).strip()[:200]
+        if not self.e.get("netzSuche", True):
+            return {"aus": True, "titel": [], "kuenstler": [], "alben": [], "oben": None}
+        if not q:
+            return {"titel": [], "kuenstler": [], "alben": [], "oben": None}
+        e = dict(self.netz_ruf("katalog_suche", {"q": q}, "suche:" + falte(q)))
+        self.netz_merken(e["titel"])
+        e["titel"] = self.netz_zeilen(e["titel"])
+        if e.get("oben") and e["oben"].get("art") == "titel":
+            e["oben"] = dict(self.netz_zeilen([e["oben"]])[0], art="titel")
+        return e
+
+    def netz_album(self, i):
+        al = dict(self.netz_ruf("katalog_album", {"id": i}, "album:" + i))
+        self.netz_merken(al["titel"])
+        al["titel"] = self.netz_zeilen(al["titel"])
+        al["offline"] = sum(1 for t in al["titel"] if t["offline"] == "da")
+        al["favorit"] = 0
+        return al
+
+    def netz_kuenstler(self, i):
+        k = dict(self.netz_ruf("katalog_kuenstler", {"id": i}, "kuenstler:" + i))
+        self.netz_merken(k["beliebt"])
+        k["beliebt"] = self.netz_zeilen(k["beliebt"])
+        k["favorit"] = 0
+        return k
+
+    def b_angaben(self, a):
+        """Songwriter, Komponist, Produzent, Label – für ein Album aus dem Netz oder einen Titel aus dem Netz."""
+        i = str(a.get("id", ""))
+        if a.get("art") == "album" and i.startswith("na:"):
+            al = self.netz_ruf("katalog_album", {"id": i}, "album:" + i)
+            mb = re.fullmatch(r"na:mb:([0-9a-f-]{36})", i)
+            if not al.get("upc") and not mb:
+                return {"titel": {}, "album": {}}
+            return self.netz_ruf("angaben", {"art": "album", "upc": al.get("upc", "")}, "angaben:" + i)
+        t = self.m.eins("SELECT t.id, t.quelle, n.isrc, n.angaben FROM titel t LEFT JOIN netz n ON n.id=t.id WHERE t.id=?", i)
+        if not t or t["quelle"] != "netz":
+            return {}
+        if t["angaben"]:
+            with contextlib.suppress(ValueError):
+                return json.loads(t["angaben"])
+        auftrag = {"isrc": t["isrc"] or ""}
+        if m := re.fullmatch(r"n:mb:([0-9a-f-]{36})", i):
+            auftrag["mbid"] = m.group(1)
+        elif not auftrag["isrc"] and (m := re.fullmatch(r"n:dz:(\d{1,20})", i)):
+            with contextlib.suppress(Exception):
+                auftrag["isrc"] = str(netz_modul().json_von(f"{netz_modul().DEEZER}/track/{m.group(1)}").get("isrc") or "")[:20]
+        if not auftrag["isrc"] and "mbid" not in auftrag:
+            return {}
+        o = self.netz_ruf("angaben", auftrag)
+        self.m.tue("INSERT INTO netz(id, isrc, angaben) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET angaben=excluded.angaben, "
+                   "isrc=CASE WHEN excluded.isrc<>'' THEN excluded.isrc ELSE netz.isrc END", i, auftrag["isrc"], json.dumps(o, ensure_ascii=False))
+        return o
+
+    def netz_video(self, tid):
+        """Welches YouTube-Video den Ton zu diesem Titel liefert (einmal gesucht, dann gemerkt)."""
+        r = self.m.eins("SELECT t.titel, t.kuenstler, t.dauer, n.video FROM titel t LEFT JOIN netz n ON n.id=t.id WHERE t.id=?", tid)
+        if not r:
+            raise Fehler("Diesen Titel gibt es nicht mehr.", "This track no longer exists.", "fehlt")
+        if r["video"]:
+            return r["video"]
+        if tid.startswith("n:yt:"):
+            v = tid[5:]
+        else:
+            v = self.netz_ruf("yt_finden", {"kuenstler": r["kuenstler"], "titel": r["titel"], "dauer": r["dauer"] or 0})["video"]
+        self.m.tue("INSERT INTO netz(id, video) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET video=excluded.video", tid, v)
+        return v
+
+    def netz_strom(self, tid, neu=False):
+        with self.netz_sperre:
+            sperre = self.netz_sperren.setdefault(tid, threading.Lock())
+        with sperre:  # mpv fragt beim Vorladen und Abspielen oft gleichzeitig
+            s = self.stroeme.get(tid)
+            if s and not neu and s["bis"] > time.time():
+                return s
+            s = self.netz_ruf("yt_strom", {"video": self.netz_video(tid)})
+            if len(self.stroeme) > 50:
+                self.stroeme = {k: v for k, v in self.stroeme.items() if v["bis"] > time.time()}
+            self.stroeme[tid] = s
+            return s
+
+    def lade_netz(self, t, fehler):
+        """Herunterladen aus dem Netz: Ton ohne Umrechnen, dann Liedangaben, Cover und Liedtext dazu."""
+        tid = t["id"]
+        try:
+            ziel = self.ziel_datei(t)
+            video = self.netz_video(tid)
+        except Fehler as f:
+            return fehler(f)
+        stamm = os.path.splitext(ziel)[0]
+        self.m.tue("UPDATE offline SET zustand='laedt', datei=?, fehler='' WHERE titel=?", ziel, tid)
+        os.makedirs(os.path.dirname(ziel), exist_ok=True)
+        with self.laden_sperre:
+            self.laden_jetzt[tid] = [0, 0]
+        zuletzt = [0.0]
+
+        def melde(n, g):
+            with self.laden_sperre:
+                stand = self.laden_jetzt.get(tid)
+                if stand:
+                    stand[0], stand[1] = n, g
+            if time.monotonic() - zuletzt[0] > 0.5:
+                zuletzt[0] = time.monotonic()
+                self.aus_thread(self.laden_melden)
+        n = netz_modul()
+        try:
+            roh = n.yt_laden(video, stamm + ".orchard-teil", melde)
+        except n.Fehler as f:
+            return fehler(netz_fehler(f))
+        finally:
+            with self.laden_sperre:
+                self.laden_jetzt.pop(tid, None)
+        ziel = stamm + (".m4a" if roh.endswith((".m4a", ".mp4")) else ".opus")
+        werte = {"title": t["titel"], "artist": t["kuenstler"], "album": t["album"] or "", "album_artist": t["kuenstler"]}
+        if t["jahr"]:
+            werte["date"] = str(t["jahr"])
+        if t["nr"]:
+            werte["track"] = str(t["nr"])
+        g = {}
+        with contextlib.suppress(Exception):
+            g = self.b_angaben({"id": tid}) or {}
+        for k, name in (("komponist", "composer"), ("texter", "lyricist"), ("songwriter", "songwriter")):
+            if g.get(k):
+                werte[name] = "; ".join(g[k][:6])
+        isrc = (self.m.eins("SELECT isrc FROM netz WHERE id=?", tid) or {}).get("isrc")
+        if isrc:
+            werte["isrc"] = isrc
+        befehl = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", roh, "-map", "0:a", "-c", "copy"]
+        for k, v in werte.items():
+            befehl += ["-metadata", f"{k}={v}"]
+        neu = stamm + ".orchard-neu" + os.path.splitext(ziel)[1]
+        try:
+            p = subprocess.run(befehl + [neu], capture_output=True, timeout=120)
+            os.replace(neu if p.returncode == 0 and os.path.getsize(neu) > 0 else roh, ziel)
+        except (OSError, subprocess.SubprocessError):
+            with contextlib.suppress(OSError):
+                os.replace(roh, ziel)
+        finally:
+            for x in (roh, neu):
+                with contextlib.suppress(OSError):
+                    os.unlink(x)
+        if not os.path.exists(ziel):
+            return fehler(Fehler("Die Datei ließ sich nicht speichern.", "The file could not be saved.", "platz"))
+        # Cover als cover.jpg in den Ordner (wird auch von anderen Programmen gefunden)
+        if t.get("cover"):
+            with contextlib.suppress(Exception):
+                c = self.cover_datei(t["cover"], 600)
+                bild = os.path.join(os.path.dirname(ziel), "cover.jpg")
+                if c and not os.path.exists(bild):
+                    shutil.copyfile(c, bild)
+        self.versuche.pop(tid, None)
+        self.m.tue("UPDATE offline SET zustand='da', datei=?, groesse=?, geladen=?, fehler='' WHERE titel=?", ziel, os.path.getsize(ziel), int(time.time()), tid)
+        with contextlib.suppress(Exception):
+            lt = self.b_liedtext({"id": tid})
+            if lt.get("synchron") and lt.get("zeilen"):
+                with open(stamm + ".lrc", "w", encoding="utf-8") as f:
+                    f.write("".join(f"[{int(z['t'] // 60):02d}:{z['t'] % 60:05.2f}]{z['text']}\n" for z in lt["zeilen"]))
+
+    def netz_aufraeumen(self):
+        """Alte Suchtreffer weg, wenn sie nirgends mehr gebraucht werden (nicht Favorit, nicht geladen, in keiner Liste)."""
+        grenze = int(time.time()) - 30 * 86400
+        with contextlib.suppress(sqlite3.Error):
+            bleibt = set(self.schlange)
+            weg = [(r["id"],) for r in self.m.alle("SELECT id FROM titel WHERE quelle='netz' AND favorit=0 AND gehoert=0 AND coalesce(gesehen,0)<? "
+                                                   "AND id NOT IN (SELECT titel FROM offline) AND id NOT IN (SELECT titel FROM listentitel)", grenze)
+                   if r["id"] not in bleibt]
+            if weg:
+                self.m.viele("DELETE FROM titel WHERE id=?", weg)
+                self.m.tue("DELETE FROM netz WHERE id NOT IN (SELECT id FROM titel)")
 
     # ----- Liedtext -----
 
@@ -1337,10 +1604,28 @@ class Dienst:
             if not aus and self.online(t["quelle"]):
                 with contextlib.suppress(Fehler):
                     aus = self._lied_server(t)
+        # Wie im Dashboard: lrclib.net – bei Musik aus dem Netz immer, sonst nur, wenn es eingeschaltet ist.
+        if not aus and (t["quelle"] == "netz" or self.e.get("liedtextNetz")):
+            aus = self._lied_lrclib(t)
         aus = aus or {"zeilen": [], "synchron": False}
         if aus["zeilen"]:
             self.m.tue("INSERT OR REPLACE INTO texte VALUES(?,?)", i, json.dumps(aus, ensure_ascii=False))
         return aus
+
+    def _lied_lrclib(self, t):
+        """Über orchard-klang (gleicher Zwischenspeicher wie das Dashboard); nur Titel, Künstler, Album und Länge gehen hinaus."""
+        klang = os.environ.get("ORCHARD_KLANG") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-klang")
+        if not os.access(klang, os.X_OK):
+            return None
+        auftrag = {"titel": t["titel"], "kuenstler": t["kuenstler"], "album": t["album"] or "", "laenge": t["dauer"] or 0,
+                   "datei": t["pfad"] if t["quelle"] == "lokal" else "", "netz": True}
+        try:
+            p = subprocess.run([klang, "liedtext"], input=json.dumps(auftrag), capture_output=True, text=True, timeout=15)
+            o = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {}
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            return None
+        zeilen = [{"t": float(z[0]), "text": str(z[1])[:500]} for z in o.get("zeilen") or [] if isinstance(z, list) and len(z) == 2]
+        return {"zeilen": zeilen[:2000], "synchron": bool(o.get("synchron"))} if zeilen else None
 
     def _lrc_datei(self, pfad):
         if not pfad:
@@ -1413,6 +1698,27 @@ class Dienst:
                 f.write(daten)
             os.replace(neu, ziel)
             return ziel
+        if cid.startswith("u:"):
+            url = cid[2:]
+            if groesse > 300 and "dzcdn.net" in url:
+                url = url.replace("/500x500-", "/1000x1000-")
+            try:
+                n = netz_modul()
+                if not n.bild_adresse(url):
+                    return None
+                daten, endung = n.bild_von(url)
+            except Exception:
+                return None
+            if not daten:
+                return None
+            roh = ziel + ".roh" + endung
+            with open(roh, "wb") as f:
+                f.write(daten)
+            try:
+                return self._verkleinere(roh, ziel, groesse, True)
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(roh)
         return None
 
     def _verkleinere(self, quelle, ziel, groesse, nur_bild):
@@ -1451,6 +1757,8 @@ class Dienst:
                         return self._datei(p, "image/jpeg", True) if p else self.send_error(404)
                     if art == "s":
                         return self._strom(was)
+                    if art == "n":
+                        return self._netzstrom(was)
                 except (BrokenPipeError, ConnectionResetError):
                     return
                 self.send_error(404)
@@ -1508,6 +1816,41 @@ class Dienst:
                             break
                         self.wfile.write(b)
 
+            def _netzstrom(self, tid):
+                """Ton von YouTube durchreichen: die Adresse braucht passende Kopfzeilen, die mpv nicht kennt."""
+                import urllib.error
+                import urllib.request
+                for versuch in (0, 1):
+                    try:
+                        s = d.netz_strom(tid, neu=versuch == 1)
+                    except Fehler:
+                        return self.send_error(502)
+                    kopf = dict(s["kopf"])
+                    if self.headers.get("Range"):
+                        kopf["Range"] = self.headers["Range"]
+                    try:
+                        a = urllib.request.urlopen(urllib.request.Request(s["url"], headers=kopf), timeout=20)
+                    except urllib.error.HTTPError as e:
+                        if e.code in (403, 410) and versuch == 0:
+                            continue  # Adresse abgelaufen: einmal neu holen
+                        return self.send_error(502)
+                    except (urllib.error.URLError, OSError):
+                        return self.send_error(502)
+                    with a:
+                        self.close_connection = True
+                        self.send_response(a.status)
+                        for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                            if a.headers.get(k):
+                                self.send_header(k, a.headers[k])
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        while True:
+                            b = a.read(65536)
+                            if not b:
+                                break
+                            self.wfile.write(b)
+                    return
+
         class Bediener(http.server.ThreadingHTTPServer):
             daemon_threads = True
 
@@ -1526,7 +1869,8 @@ class Dienst:
         q = self.quelle(t["quelle"]) or {}
         e = t["endung"] if self.e["ladenQualitaet"] == "original" and t["endung"] else "mp3"
         nr = f"{t['scheibe']}-{t['nr']:02d} " if (t["scheibe"] or 1) > 1 else (f"{t['nr']:02d} " if t["nr"] else "")
-        teile = [musikordner(), OFFLINE_NAME, sauber(q.get("name", t["quelle"])), sauber(t["kuenstler"]), sauber(t["album"]), sauber(nr + t["titel"]) + "." + (e or "mp3")]
+        name = q.get("name", t["quelle"]) if t["quelle"] != "netz" else ("Aus dem Netz" if deutsch() else "From the web")
+        teile = [musikordner(), OFFLINE_NAME, sauber(name), sauber(t["kuenstler"]), sauber(t["album"] or ("Einzeltitel" if deutsch() else "Singles")), sauber(nr + t["titel"]) + "." + (e or "mp3")]
         p = os.path.normpath(os.path.join(*teile))
         if not p.startswith(os.path.normpath(os.path.join(musikordner(), OFFLINE_NAME)) + os.sep):
             raise Fehler("Ungültiger Dateiname.", "Invalid file name.")
@@ -1550,6 +1894,10 @@ class Dienst:
             if art == "favoriten":
                 o = "t.zuletzt DESC, t.such"
             return [r["id"] for r in self.m.alle(f"SELECT t.id FROM titel t WHERE {w} ORDER BY {o} LIMIT 20000", *p)]
+        if art == "album" and i.startswith("na:"):
+            return [t["id"] for t in self.netz_album(i)["titel"]]
+        if art == "kuenstler" and i.startswith("nk:"):
+            return [t["id"] for t in self.netz_kuenstler(i)["beliebt"]]
         if art == "album":
             return [r["id"] for r in self.m.alle("SELECT id FROM titel WHERE album_id=? ORDER BY scheibe, nr", i)]
         if art == "kuenstler":
@@ -1559,6 +1907,16 @@ class Dienst:
         if art == "schlange":
             return list(self.schlange)
         return []
+
+    async def titel_von_a(self, art, i, a=None):
+        """Wie titel_von; Alben und Künstler aus dem Netz werden im Hintergrund geholt."""
+        if i.startswith("n"):
+            try:
+                return await self.schleife.run_in_executor(self.arbeit, self.titel_von, art, i, a)
+            except Fehler as f:
+                self.melde(f.de, f.en)
+                return []
+        return self.titel_von(art, i, a)
 
     def b_laden(self, a):
         ids = self.titel_von(a.get("art"), str(a.get("id", "")))
@@ -1680,6 +2038,9 @@ class Dienst:
 
         def fehler(f, bleibt_wartend=False):
             self.m.tue("UPDATE offline SET zustand=?, fehler=? WHERE titel=?", "wartet" if bleibt_wartend else "fehler", json.dumps(f.als(), ensure_ascii=False), tid)
+
+        if t["quelle"] == "netz":
+            return self.lade_netz(t, fehler)
 
         if not self.online(t["quelle"]):
             # Ohne Netz: warten, bis der Server wieder da ist (setze_online weckt).
@@ -2002,6 +2363,8 @@ class Dienst:
         o = self.m.eins("SELECT datei FROM offline WHERE titel=? AND zustand='da'", tid)
         if o and o["datei"] and os.path.exists(o["datei"]):
             return o["datei"]
+        if t["quelle"] == "netz":
+            return "orchard://n/" + quote(tid, safe="")
         if t["quelle"] in self.ohne_netz():
             return None
         return "orchard://s/" + quote(tid, safe="")
@@ -2143,7 +2506,7 @@ class Dienst:
     async def b_spiele(self, a):
         ids = [str(x) for x in a.get("titel", [])][:20000]
         if not ids and a.get("art"):
-            ids = self.titel_von(a["art"], str(a.get("id", "")), a)
+            ids = await self.titel_von_a(a["art"], str(a.get("id", "")), a)
             if a["art"] == "radio" or str(a.get("id", "")).startswith("radio:"):
                 ids = [str(a.get("id"))]
         if self.ohne_netz() and not a.get("titel"):
@@ -2168,7 +2531,7 @@ class Dienst:
         return {"ok": True}
 
     async def b_einreihen(self, a):
-        ids = [str(x) for x in a.get("titel", [])] or self.titel_von(a.get("art"), str(a.get("id", "")))
+        ids = [str(x) for x in a.get("titel", [])] or await self.titel_von_a(a.get("art"), str(a.get("id", "")))
         if not ids:
             return {"ok": False}
         if not self.schlange or self.platz < 0:
@@ -2388,11 +2751,12 @@ class Dienst:
         "liste_loesche": "b_liste_loesche", "liedtext": "b_liedtext", "laden": "b_laden", "laden_pause": "b_laden_pause",
         "offline_loesche": "b_offline_loesche", "offline": "b_offline", "schlange": "b_schlange", "schlange_aendere": "b_schlange_aendere",
         "lautstaerke": "b_lautstaerke", "modus": "b_modus", "schlaf": "b_schlaf", "entdecken": "b_entdecken",
-        "liste_aus_text": "b_liste_aus_text",
+        "liste_aus_text": "b_liste_aus_text", "netzsuche": "b_netzsuche", "angaben": "b_angaben",
     }
     ASYNC = {"hallo": "b_hallo", "spiele": "b_spiele", "einreihen": "b_einreihen", "taste": "b_taste", "springe": "b_springe"}
     # Diese dürfen im Hintergrund laufen (Netz), alle anderen sind kurz.
-    LANGSAM = {"pruefe", "quelle_speichere", "liste_neu", "liste_aus_text", "liste_aendere", "liste_loesche", "liedtext"}
+    LANGSAM = {"pruefe", "quelle_speichere", "liste_neu", "liste_aus_text", "liste_aendere", "liste_loesche", "liedtext", "netzsuche", "angaben",
+               "laden", "offline_loesche"}
 
     async def befehl(self, a):
         b = a.get("b")
@@ -2409,7 +2773,7 @@ class Dienst:
         if b not in self.BEFEHLE:
             raise Fehler("Unbekannter Befehl.", "Unknown command.")
         f = getattr(self, self.BEFEHLE[b])
-        if b in self.LANGSAM:
+        if b in self.LANGSAM or (b in ("album", "kuenstler") and str(a.get("id", "")).startswith("n")):
             return await self.schleife.run_in_executor(self.arbeit, f, a)
         return f(a)
 
@@ -2505,6 +2869,7 @@ class Dienst:
         srv = await asyncio.start_unix_server(self.kunde, path=SOCKEL)
         os.umask(alt)
         threading.Thread(target=self.lader, daemon=True).start()
+        self.arbeit.submit(self.netz_aufraeumen)
         for q in self.quellen:
             self.arbeit.submit(self.ordner_einlesen if q.get("art") == "ordner" else self.abgleich, q["id"])
         self.schleife.add_signal_handler(signal.SIGTERM, self.beenden)

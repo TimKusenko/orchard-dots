@@ -28,6 +28,7 @@ playerctl
 # Werkzeuge der Shell
 mpv
 mpv-mpris
+yt-dlp                     # Musik: Ton zu Titeln aus dem Netz (streamen und laden)
 ffmpeg
 xdg-user-dirs
 gdk-pixbuf2

@@ -3,7 +3,7 @@ import QtQuick.Controls
 import qs.dienste
 import qs.bausteine
 
-// Liedtext vom Server, aus .lrc oder der Datei. Läuft mit, Klick auf eine Zeile springt dorthin.
+// Liedtext vom Server, aus .lrc, der Datei oder lrclib.net (wie im Dashboard). Läuft mit, Klick auf eine Zeile springt dorthin.
 Item {
     id: wurzel
 
@@ -74,11 +74,35 @@ Item {
             }
         }
     }
+    Sucht {
+        anchors.centerIn: parent
+        visible: wurzel.sucht
+        text: Sprache.t("Liedtext wird gesucht …", "Looking for lyrics …")
+    }
     Leer {
+        id: hinweis
+        readonly property bool netzFrei: Einstellungen.wert("musik.liedtextNetz", false) === true || (Bibliothek.titel?.quelle ?? "") === "netz"
         anchors.centerIn: parent
         visible: !wurzel.sucht && wurzel.text.zeilen.length === 0
         symbol: "lyrics"
         titel: Sprache.t("Kein Liedtext", "No lyrics")
-        text: Sprache.t("Weder der Server noch eine .lrc-Datei neben dem Titel hat einen.", "Neither the server nor a .lrc file next to the song has any.")
+        text: netzFrei ? Sprache.t("Weder der Server, eine .lrc-Datei noch lrclib.net kennt einen.", "Neither the server, a .lrc file nor lrclib.net has any.") : Sprache.t("Weder der Server noch eine .lrc-Datei neben dem Titel hat einen. Im Netz suchen schickt Titel und Künstler an lrclib.net.", "Neither the server nor a .lrc file next to the song has any. Searching the web sends title and artist to lrclib.net.")
+        Knopf {
+            visible: !hinweis.netzFrei
+            height: 36
+            aktiv: true
+            symbol: "travel_explore"
+            text: Sprache.t("Im Netz suchen", "Search the web")
+            onGedrueckt: {
+                Einstellungen.setze("musik.liedtextNetz", true);
+                nochmal.restart();
+            }
+        }
+    }
+    // Der Dienst liest die Einstellung beim nächsten Befehl; kurz warten, bis sie gespeichert ist.
+    Timer {
+        id: nochmal
+        interval: 400
+        onTriggered: wurzel.lade()
     }
 }

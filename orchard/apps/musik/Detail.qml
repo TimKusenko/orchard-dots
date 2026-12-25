@@ -14,17 +14,38 @@ Item {
     readonly property var titel: art === "kuenstler" ? (d?.beliebt ?? []) : (d?.titel ?? [])
     readonly property int offline: titel.filter(t => t.offline === "da").length
     readonly property bool lokal: (d?.quelle ?? "") === "lokal"
+    readonly property bool netz: kennung.startsWith("n")
+    property var angaben: ({}) // Songwriter, Komponist, Produzent, Label (MusicBrainz), nur bei Alben aus dem Netz
     readonly property bool schmal: width < 700
 
     function lade() {
+        const k = kennung;
         Bibliothek.rufe(art === "liste" ? "listeninhalt" : art, { id: kennung }, o => {
+            if (k !== wurzel.kennung)
+                return;
             if (o.fehler === undefined)
                 d = o;
             else if (o.art === "fehlt")
                 Ansicht.zurueck();
+            else if (wurzel.d === null)
+                Bibliothek.melde(Sprache.t(o.fehler, o.error), false);
         });
     }
-    onKennungChanged: lade()
+    function ladeAngaben() {
+        angaben = {};
+        if (!netz || art !== "album")
+            return;
+        const k = kennung;
+        Bibliothek.rufe("angaben", { art: "album", id: kennung }, o => {
+            if (k === wurzel.kennung && o.fehler === undefined)
+                wurzel.angaben = o.album ?? {};
+        });
+    }
+    onKennungChanged: {
+        d = null;
+        lade();
+        ladeAngaben();
+    }
     Connections {
         target: Bibliothek
         function onVersionChanged() {
@@ -36,6 +57,11 @@ Item {
         }
     }
 
+    Sucht {
+        anchors.centerIn: parent
+        visible: wurzel.d === null
+        text: Sprache.t("Wird geladen …", "Loading …")
+    }
     CoverHauch {
         anchors.fill: parent
         anchors.leftMargin: 10
@@ -107,9 +133,15 @@ Item {
                         const d = wurzel.d;
                         if (!d)
                             return "";
-                        if (wurzel.art === "kuenstler")
-                            return (d.alben_liste ?? []).length + Sprache.t(" Alben", " albums");
+                        if (wurzel.art === "kuenstler") {
+                            const t = [(d.alben_liste ?? []).length + Sprache.t(" Alben", " albums")];
+                            if (d.fans)
+                                t.push(Number(d.fans).toLocaleString(Sprache.gebiet, "f", 0) + Sprache.t(" Fans", " fans"));
+                            return t.join(" · ");
+                        }
                         const teile = [];
+                        if ((d.genres ?? []).length)
+                            teile.push(d.genres[0]);
                         if (d.jahr)
                             teile.push(d.jahr);
                         teile.push((d.anzahl ?? wurzel.titel.length) + Sprache.t(" Titel", " songs"));
@@ -140,7 +172,7 @@ Item {
                         onGedrueckt: Bibliothek.spiele({ art: wurzel.art, id: wurzel.kennung, zufall: true })
                     }
                     Herz {
-                        visible: wurzel.art !== "liste"
+                        visible: wurzel.art !== "liste" && !wurzel.netz
                         width: 40
                         height: 40
                         ziel: wurzel.kennung
@@ -155,7 +187,7 @@ Item {
                         text: alle ? Sprache.t("Auf diesem Computer", "On this computer") : wurzel.offline > 0 ? wurzel.offline + " / " + wurzel.titel.length : Sprache.t("Herunterladen", "Download")
                         onGedrueckt: {
                             if (alle)
-                                Ansicht.frage.frage(Sprache.t("Download löschen?", "Remove download?"), Sprache.t("Die Dateien verschwinden von diesem Computer. Auf dem Server bleibt alles.", "The files are removed from this computer. Everything stays on the server."), Sprache.t("Löschen", "Remove"), true, () => Bibliothek.tue("offline_loesche", { art: wurzel.art, id: wurzel.kennung }));
+                                Ansicht.frage.frage(Sprache.t("Download löschen?", "Remove download?"), (wurzel.netz ? Sprache.t("Die Dateien verschwinden von diesem Computer. Abspielen geht weiter über das Netz.", "The files are removed from this computer. You can still play them over the web.") : Sprache.t("Die Dateien verschwinden von diesem Computer. Auf dem Server bleibt alles.", "The files are removed from this computer. Everything stays on the server.")), Sprache.t("Löschen", "Remove"), true, () => Bibliothek.tue("offline_loesche", { art: wurzel.art, id: wurzel.kennung }));
                             else
                                 Ansicht.laden(wurzel.art, wurzel.kennung);
                         }
@@ -219,6 +251,79 @@ Item {
                     onMenue: (x, y) => Ansicht.albumMenue(this, x, y, modelData)
                 }
             }
+        }
+        Regal {
+            visible: wurzel.art === "kuenstler" && alben.length > 0
+            width: parent.width
+            titel: Sprache.t("Singles und EPs", "Singles and EPs")
+            alben: wurzel.d?.singles ?? []
+            kachel: 140
+        }
+        Regal {
+            visible: wurzel.art === "kuenstler" && alben.length > 0
+            width: parent.width
+            titel: Sprache.t("Ähnliche Künstler", "Similar artists")
+            alben: wurzel.d?.aehnlich ?? []
+            art: "kuenstler"
+            kachel: 120
+        }
+        // Angaben zum Album: wer geschrieben und produziert hat, Label, Erscheinungstag
+        Column {
+            readonly property var zeilen: {
+                const d = wurzel.d, g = wurzel.angaben;
+                if (!d || wurzel.art !== "album" || !wurzel.netz)
+                    return [];
+                const z = [];
+                const datum = d.datum ? new Date(d.datum + "T12:00:00") : null;
+                if (datum && !isNaN(datum))
+                    z.push([Sprache.t("Erschienen", "Released"), datum.toLocaleDateString(Sprache.gebiet, Sprache.t("d. MMMM yyyy", "d MMMM yyyy"))]);
+                const label = (g.label ?? []).length ? g.label.join(", ") : (d.label ?? "");
+                if (label)
+                    z.push([Sprache.t("Label", "Label"), label]);
+                if ((d.genres ?? []).length)
+                    z.push([Sprache.t("Genre", "Genre"), d.genres.join(", ")]);
+                for (const [k, de, en] of [["songwriter", "Songwriter", "Songwriters"], ["komponist", "Komposition", "Composers"], ["texter", "Text", "Lyrics"], ["produzent", "Produktion", "Producers"], ["mischung", "Mischung", "Mixing"], ["mastering", "Mastering", "Mastering"]])
+                    if ((g[k] ?? []).length)
+                        z.push([Sprache.t(de, en), g[k].join(", ")]);
+                if ((d.mitwirkende ?? []).length > 1)
+                    z.push([Sprache.t("Mitwirkende", "Featuring"), d.mitwirkende.join(", ")]);
+                return z;
+            }
+            visible: zeilen.length > 0
+            width: parent.width
+            spacing: 10
+            Schrift {
+                text: Sprache.t("Angaben", "Details")
+                groesse: Optik.gross + 5
+                font.weight: Font.Bold
+            }
+            Repeater {
+                model: parent.zeilen
+                Row {
+                    required property var modelData
+                    width: parent.width
+                    spacing: 16
+                    Schrift {
+                        width: 130
+                        text: parent.modelData[0]
+                        leise: true
+                    }
+                    Schrift {
+                        width: parent.width - 146
+                        text: parent.modelData[1]
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                    }
+                }
+            }
+        }
+        Schrift {
+            visible: wurzel.netz && (wurzel.d?.katalog ?? "") !== ""
+            width: parent.width
+            text: Sprache.t("Liedangaben: %1 · MusicBrainz · Ton: YouTube", "Song details: %1 · MusicBrainz · Audio: YouTube").arg(wurzel.d?.katalog ?? "")
+            leise: true
+            groesse: Optik.klein
+            opacity: 0.7
         }
     }
 }

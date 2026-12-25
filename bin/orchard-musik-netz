@@ -14,8 +14,16 @@ pro Gegenstelle höchstens eine Anfrage je Sekunde (auch über mehrere Aufrufe h
   jamendo-suche {q, kennung}                   frei lizenzierte Titel bei Jamendo (eigene Client-ID nötig)
   jamendo-laden {kennung, titel: [{…}]}        lädt nach <Musikordner>/Jamendo/<Künstler>/<Album>/
 
-Geladen wird nur, was eine freie Lizenz trägt (Creative Commons oder gemeinfrei) und als Audiodatei ankommt.
-Streamingdienste und Videoseiten werden nicht unterstützt.
+  katalog-suche    {q}                         Titel, Künstler, Alben aus dem Musikkatalog (Deezer, sonst MusicBrainz),
+                                               wenn der Katalog nichts kennt: Treffer von YouTube als Liedangaben
+  katalog-album    {id}                        Album mit Titeln, Label, Jahr, Genre
+  katalog-kuenstler {id}                       Künstler: Bild, beliebte Titel, Alben, Ähnliche
+  angaben          {art, upc|isrc, ...}        Songwriter, Komponist, Produzent, Label aus MusicBrainz
+  yt-finden        {kuenstler, titel, dauer}   passendes YouTube-Video zu einem Katalogtitel
+  yt-strom         {video}                     Adresse und Kopfzeilen des Tonstroms (yt-dlp)
+
+Der Katalog liefert immer echte Liedangaben (Titel, Künstler, Album, Jahr, Cover); YouTube liefert nur den Ton.
+Freie Musik wird nur geladen, wenn sie eine freie Lizenz trägt (Creative Commons oder gemeinfrei).
 """
 import contextlib
 import fcntl
@@ -32,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode, urlsplit
@@ -42,6 +51,13 @@ MB = os.environ.get("ORCHARD_MB_BASIS", "https://musicbrainz.org")
 CAA = os.environ.get("ORCHARD_CAA_BASIS", "https://coverartarchive.org")
 IA = os.environ.get("ORCHARD_IA_BASIS", "https://archive.org")
 JAMENDO = os.environ.get("ORCHARD_JAMENDO_BASIS", "https://api.jamendo.com")
+DEEZER = os.environ.get("ORCHARD_DEEZER_BASIS", "https://api.deezer.com")
+LB = os.environ.get("ORCHARD_LB_BASIS", "https://api.listenbrainz.org")
+YTDLP = os.environ.get("ORCHARD_YTDLP", "yt-dlp")
+# Gegenstellen mit großzügigerer Grenze (Deezer: 50 Anfragen je 5 s); alle anderen: TAKT.
+TAKTE = {"api.deezer.com": 0.15, "musicbrainz.org": 1.1}
+# Bilder kommen nur von diesen Rechnern (Cover, Künstlerbilder, Vorschaubilder).
+BILD_HOSTS = ("dzcdn.net", "coverartarchive.org", "archive.org", "ytimg.com")
 AUDIO = (".mp3", ".ogg", ".oga", ".opus", ".flac", ".m4a")
 GRENZE_DATEI = 600 * 1024 * 1024
 FREI = ("creativecommons.org/", "publicdomain")
@@ -96,8 +112,10 @@ def takt(host):
             zuletzt = float(f.read().strip() or 0)
         except ValueError:
             zuletzt = 0.0
-        rest = zuletzt + TAKT - time.time()
-        if 0 < rest <= TAKT:
+        eigen = TAKTE.get((host or "").lower(), TAKT)
+        abstand = eigen if TAKT >= 1 else min(TAKT, eigen)  # Tests stellen TAKT auf 0
+        rest = zuletzt + abstand - time.time()
+        if 0 < rest <= abstand:
             time.sleep(rest)
         f.seek(0)
         f.truncate()
@@ -108,20 +126,28 @@ def takt(host):
 def oeffne(url, art="application/json"):
     if not erlaubt(url):
         raise Fehler("Nur sichere Adressen (https) sind erlaubt.", "Only secure addresses (https) are allowed.")
-    takt(urlsplit(url).hostname)
     anfrage = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": art})
-    try:
-        return OEFFNER.open(anfrage, timeout=25)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            raise Fehler("Dazu gibt es dort nichts.", "Nothing found there.") from None
-        if e.code in (429, 503):
-            raise Fehler("Der Dienst ist gerade überlastet. Bitte gleich noch einmal.", "The service is busy right now. Please try again shortly.") from None
-        raise Fehler(f"Der Dienst antwortet mit Fehler {e.code}.", f"The service answers with error {e.code}.") from None
-    except (urllib.error.URLError, OSError) as e:
-        if isinstance(e, Fehler):
-            raise
-        raise Fehler("Keine Verbindung. Ist das Netz da?", "No connection. Is the network up?") from None
+    for versuch in (0, 1):
+        takt(urlsplit(url).hostname)
+        try:
+            return OEFFNER.open(anfrage, timeout=25)
+        except urllib.error.HTTPError as e:
+            if e.code == 503 and versuch == 0:
+                time.sleep(1.5 if TAKT >= 1 else 0)  # MusicBrainz ist oft kurz „beschäftigt“
+                continue
+            fehler_von(e)
+        except (urllib.error.URLError, OSError) as e:
+            if isinstance(e, Fehler):
+                raise
+            raise Fehler("Keine Verbindung. Ist das Netz da?", "No connection. Is the network up?") from None
+
+
+def fehler_von(e):
+    if e.code == 404:
+        raise Fehler("Dazu gibt es dort nichts.", "Nothing found there.") from None
+    if e.code in (429, 503):
+        raise Fehler("Der Dienst ist gerade überlastet. Bitte gleich noch einmal.", "The service is busy right now. Please try again shortly.") from None
+    raise Fehler(f"Der Dienst antwortet mit Fehler {e.code}.", f"The service answers with error {e.code}.") from None
 
 
 def json_von(url, grenze=4 * 1024 * 1024):
@@ -456,8 +482,451 @@ def jamendo_laden(a):
     sag(ergebnis={"neu": neu})
 
 
+# ---------- Musikkatalog: echte Liedangaben für alles, was nicht auf diesem Computer liegt ----------
+# Kennungen: Titel „n:dz:<id>“, Album „na:dz:<id>“, Künstler „nk:dz:<id>“ (Deezer), „…:mb:<mbid>“ (MusicBrainz),
+# „n:yt:<video>“ (nur YouTube bekannt). Cover als „u:<https-Adresse>“.
+
+def falte_kurz(t):
+    t = unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def bild_adresse(url):
+    """Nur Bilder von bekannten Bildrechnern (Tests: der eigene Rechner)."""
+    url = text(url, 500)
+    if not url or not erlaubt(url):
+        return ""
+    host = (urlsplit(url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost") or any(host == h or host.endswith("." + h) for h in BILD_HOSTS):
+        return "u:" + url
+    return ""
+
+
+def jahr_von(datum):
+    m = re.match(r"(\d{4})", str(datum or ""))
+    return int(m.group(1)) if m else 0
+
+
+def dz_titel(t, album=None, nr=0):
+    """Ein Deezer-Titel als Zeile wie aus der Mediathek."""
+    if not isinstance(t, dict) or not re.fullmatch(r"\d{1,20}", str(t.get("id", ""))):
+        return None
+    k = t.get("artist") if isinstance(t.get("artist"), dict) else {}
+    al = album or (t.get("album") if isinstance(t.get("album"), dict) else {})
+    cover = bild_adresse(al.get("cover_big") or al.get("cover_medium"))
+    if not cover and re.fullmatch(r"[0-9a-f]{32}", str(t.get("md5_image", ""))):
+        cover = bild_adresse(f"https://cdn-images.dzcdn.net/images/cover/{t['md5_image']}/500x500-000000-80-0-0.jpg")
+    return {"id": f"n:dz:{t['id']}", "quelle": "netz", "titel": text(t.get("title")), "kuenstler": text(k.get("name")),
+            "kuenstler_id": f"nk:dz:{k['id']}" if re.fullmatch(r"\d{1,20}", str(k.get("id", ""))) else "",
+            "album": text(al.get("title")), "album_id": f"na:dz:{al['id']}" if re.fullmatch(r"\d{1,20}", str(al.get("id", ""))) else "",
+            "nr": int(t.get("track_position") or nr or 0), "scheibe": int(t.get("disk_number") or 1),
+            "jahr": jahr_von(t.get("release_date") or al.get("release_date")), "dauer": float(t.get("duration") or 0), "cover": cover,
+            "isrc": text(t.get("isrc"), 20), "explizit": bool(t.get("explicit_lyrics")), "rang": int(t.get("rank") or 0)}
+
+
+def dz_album(a, kuenstler=None):
+    if not isinstance(a, dict) or not re.fullmatch(r"\d{1,20}", str(a.get("id", ""))):
+        return None
+    k = a.get("artist") if isinstance(a.get("artist"), dict) else (kuenstler or {})
+    return {"id": f"na:dz:{a['id']}", "quelle": "netz", "name": text(a.get("title")), "kuenstler": text(k.get("name")),
+            "kuenstler_id": f"nk:dz:{k['id']}" if re.fullmatch(r"\d{1,20}", str(k.get("id", ""))) else "",
+            "jahr": jahr_von(a.get("release_date")), "cover": bild_adresse(a.get("cover_big") or a.get("cover_medium")),
+            "art": text(a.get("record_type"), 20), "anzahl": int(a.get("nb_tracks") or 0)}
+
+
+def dz_kuenstler(k):
+    if not isinstance(k, dict) or not re.fullmatch(r"\d{1,20}", str(k.get("id", ""))):
+        return None
+    return {"id": f"nk:dz:{k['id']}", "quelle": "netz", "name": text(k.get("name")), "cover": bild_adresse(k.get("picture_big") or k.get("picture_medium")),
+            "alben": int(k.get("nb_album") or 0), "fans": int(k.get("nb_fan") or 0)}
+
+
+def liste(o):
+    d = o.get("data") if isinstance(o, dict) else None
+    if isinstance(o, dict) and isinstance(o.get("error"), dict):
+        raise Fehler("Der Musikkatalog antwortet gerade nicht.", "The music catalogue is not answering right now.")
+    return d if isinstance(d, list) else []
+
+
+def ohne_doppelte(eintraege, schluessel):
+    gesehen, aus = set(), []
+    for e in eintraege:
+        if not e:
+            continue
+        k = schluessel(e)
+        if k in gesehen:
+            continue
+        gesehen.add(k)
+        aus.append(e)
+    return aus
+
+
+def suche_deezer(q):
+    roh = liste(json_von(f"{DEEZER}/search?" + urlencode({"q": q, "limit": 25})))
+    titel = [dz_titel(t) for t in roh]
+    gesucht = [dz_kuenstler(k) for k in liste(json_von(f"{DEEZER}/search/artist?" + urlencode({"q": q, "limit": 8})))]
+    alben = [dz_album(a) for a in liste(json_von(f"{DEEZER}/search/album?" + urlencode({"q": q, "limit": 14})))]
+    titel = ohne_doppelte(titel, lambda t: (falte_kurz(t["titel"]), falte_kurz(t["kuenstler"])))
+    alben = ohne_doppelte(alben, lambda a: (falte_kurz(a["name"]), falte_kurz(a["kuenstler"])))
+    # Künstler: wessen Name zur Suche passt, dann die Künstler der gefundenen Titel, dann der Rest der Künstlersuche.
+    fq = falte_kurz(q)
+    passt = [k for k in gesucht if k and (falte_kurz(k["name"]) in fq or fq in falte_kurz(k["name"]))]
+    aus_titeln = [dz_kuenstler(t.get("artist")) for t in roh if isinstance(t, dict)]
+    rest = [k for k in gesucht if k] if len({k["id"] for k in passt + aus_titeln if k}) < 2 else []
+    kuenstler = ohne_doppelte(passt + aus_titeln + rest, lambda k: k["id"])[:10]
+    # Bester Treffer: ein Künstler, dessen Name genau der Suche entspricht, sonst der erste Titel.
+    oben = next((dict(k, art="kuenstler") for k in kuenstler[:3] if falte_kurz(k["name"]) == falte_kurz(q)), None)
+    if not oben and titel:
+        oben = dict(titel[0], art="titel")
+    return {"titel": titel, "kuenstler": kuenstler, "alben": alben, "oben": oben, "katalog": "Deezer"}
+
+
+def mb_name(credits):
+    return " ".join(text(c.get("name")) + text(c.get("joinphrase"), 20) for c in credits or [] if isinstance(c, dict)).strip()
+
+
+def mb_kennung(x):
+    return re.fullmatch(r"[0-9a-f-]{36}", str(x or "")) is not None
+
+
+def suche_musicbrainz(q):
+    """Ersatz, wenn der erste Katalog nicht antwortet: langsamer (eine Anfrage je Sekunde), aber ohne Rangfolge."""
+    o = json_von(f"{MB}/ws/2/recording/?" + urlencode({"query": lucene(q), "fmt": "json", "limit": 25}))
+    titel = []
+    for r in o.get("recordings") or []:
+        if not isinstance(r, dict) or not mb_kennung(r.get("id")):
+            continue
+        rel = next((x for x in r.get("releases") or [] if isinstance(x, dict) and mb_kennung(x.get("id"))), {})
+        k = next((c.get("artist") for c in r.get("artist-credit") or [] if isinstance(c, dict) and isinstance(c.get("artist"), dict)), {})
+        titel.append({"id": f"n:mb:{r['id']}", "quelle": "netz", "titel": text(r.get("title")), "kuenstler": mb_name(r.get("artist-credit")),
+                      "kuenstler_id": f"nk:mb:{k['id']}" if mb_kennung(k.get("id")) else "", "album": text(rel.get("title")),
+                      "album_id": f"na:mb:{rel['id']}" if rel else "", "nr": 0, "scheibe": 1, "jahr": jahr_von(rel.get("date") or r.get("first-release-date")),
+                      "dauer": (r.get("length") or 0) / 1000, "cover": bild_adresse(f"{CAA}/release/{rel['id']}/front-500") if rel else "",
+                      "isrc": text((r.get("isrcs") or [""])[0], 20), "explizit": False, "rang": int(r.get("score") or 0)})
+    titel = ohne_doppelte(titel, lambda t: (falte_kurz(t["titel"]), falte_kurz(t["kuenstler"])))
+    o = json_von(f"{MB}/ws/2/artist/?" + urlencode({"query": lucene(q), "fmt": "json", "limit": 6}))
+    kuenstler = [{"id": f"nk:mb:{k['id']}", "quelle": "netz", "name": text(k.get("name")), "cover": "", "alben": 0}
+                 for k in o.get("artists") or [] if isinstance(k, dict) and mb_kennung(k.get("id")) and int(k.get("score") or 0) >= 80]
+    alben = ohne_doppelte([{"id": t["album_id"], "quelle": "netz", "name": t["album"], "kuenstler": t["kuenstler"], "kuenstler_id": t["kuenstler_id"],
+                            "jahr": t["jahr"], "cover": t["cover"]} for t in titel if t["album_id"]], lambda a: (falte_kurz(a["name"]), falte_kurz(a["kuenstler"])))
+    oben = next((dict(k, art="kuenstler") for k in kuenstler[:2] if falte_kurz(k["name"]) == falte_kurz(q)), None) or (dict(titel[0], art="titel") if titel else None)
+    return {"titel": titel, "kuenstler": kuenstler, "alben": alben[:14], "oben": oben, "katalog": "MusicBrainz"}
+
+
+def katalog_suche(a):
+    q = text(a.get("q"), 200)
+    if not q:
+        return {"titel": [], "kuenstler": [], "alben": [], "oben": None, "katalog": ""}
+    try:
+        e = suche_deezer(q)
+    except Fehler:
+        e = suche_musicbrainz(q)
+    # Kennt der Katalog (fast) nichts, helfen Treffer von YouTube – als Liedangaben, nicht als Videos.
+    if len(e["titel"]) < 3 and a.get("yt", True):
+        with contextlib.suppress(Fehler):
+            schon = {(falte_kurz(t["titel"]), falte_kurz(t["kuenstler"])) for t in e["titel"]}
+            for t in yt_suche(q):
+                if (falte_kurz(t["titel"]), falte_kurz(t["kuenstler"])) not in schon:
+                    e["titel"].append(t)
+            if not e["oben"] and e["titel"]:
+                e["oben"] = dict(e["titel"][0], art="titel")
+    return e
+
+
+def katalog_album(a):
+    i = str(a.get("id", ""))
+    if m := re.fullmatch(r"na:dz:(\d{1,20})", i):
+        o = json_von(f"{DEEZER}/album/{m.group(1)}")
+        if isinstance(o.get("error"), dict):
+            raise Fehler("Album nicht gefunden.", "Album not found.")
+        al = dz_album(o)
+        roh = liste(o.get("tracks") or {})
+        if int(o.get("nb_tracks") or 0) > len(roh):
+            roh = liste(json_von(f"{DEEZER}/album/{m.group(1)}/tracks?" + urlencode({"limit": 200})))
+        al["titel"] = [t for t in (dz_titel(t, o, n + 1) for n, t in enumerate(roh)) if t]
+        al["label"] = text(o.get("label"))
+        al["datum"] = text(o.get("release_date"), 10)
+        al["genres"] = [text(g.get("name"), 60) for g in liste(o.get("genres") or {}) if isinstance(g, dict)][:4]
+        al["upc"] = text(o.get("upc"), 20) if re.fullmatch(r"\d{8,14}", str(o.get("upc", ""))) else ""
+        al["mitwirkende"] = ohne_doppelte([text(c.get("name")) for c in o.get("contributors") or [] if isinstance(c, dict)], lambda x: x)[:8]
+        al["dauer"] = float(o.get("duration") or sum(t["dauer"] for t in al["titel"]))
+        al["anzahl"] = len(al["titel"])
+        al["katalog"] = "Deezer"
+        return al
+    if m := re.fullmatch(r"na:mb:([0-9a-f-]{36})", i):
+        r = json_von(f"{MB}/ws/2/release/{m.group(1)}?" + urlencode({"inc": "recordings artist-credits labels", "fmt": "json"}))
+        k = next((c.get("artist") for c in r.get("artist-credit") or [] if isinstance(c, dict) and isinstance(c.get("artist"), dict)), {})
+        al = {"id": i, "quelle": "netz", "name": text(r.get("title")), "kuenstler": mb_name(r.get("artist-credit")),
+              "kuenstler_id": f"nk:mb:{k['id']}" if mb_kennung(k.get("id")) else "", "jahr": jahr_von(r.get("date")), "datum": text(r.get("date"), 10),
+              "cover": bild_adresse(f"{CAA}/release/{m.group(1)}/front-500"), "label": text(((r.get("label-info") or [{}])[0].get("label") or {}).get("name")),
+              "genres": [], "upc": text(r.get("barcode"), 20), "mitwirkende": [], "katalog": "MusicBrainz", "titel": []}
+        for md in r.get("media") or []:
+            for t in md.get("tracks") or []:
+                rec = t.get("recording") or {}
+                if mb_kennung(rec.get("id")):
+                    al["titel"].append({"id": f"n:mb:{rec['id']}", "quelle": "netz", "titel": text(t.get("title")), "kuenstler": mb_name(t.get("artist-credit")) or al["kuenstler"],
+                                        "kuenstler_id": al["kuenstler_id"], "album": al["name"], "album_id": i, "nr": int(t.get("position") or 0),
+                                        "scheibe": int(md.get("position") or 1), "jahr": al["jahr"], "dauer": (t.get("length") or 0) / 1000, "cover": al["cover"],
+                                        "isrc": "", "explizit": False, "rang": 0})
+        al["dauer"] = sum(t["dauer"] for t in al["titel"])
+        al["anzahl"] = len(al["titel"])
+        return al
+    raise Fehler("Album nicht gefunden.", "Album not found.")
+
+
+def katalog_kuenstler(a):
+    i = str(a.get("id", ""))
+    if m := re.fullmatch(r"nk:dz:(\d{1,20})", i):
+        n = m.group(1)
+        o = json_von(f"{DEEZER}/artist/{n}")
+        if isinstance(o.get("error"), dict):
+            raise Fehler("Künstler nicht gefunden.", "Artist not found.")
+        k = dz_kuenstler(o)
+        k["beliebt"] = [t for t in (dz_titel(t) for t in liste(json_von(f"{DEEZER}/artist/{n}/top?" + urlencode({"limit": 10})))) if t]
+        alben = [dz_album(x, o) for x in liste(json_von(f"{DEEZER}/artist/{n}/albums?" + urlencode({"limit": 60})))]
+        alben = ohne_doppelte(sorted((x for x in alben if x), key=lambda x: -x["jahr"]), lambda x: falte_kurz(x["name"]))
+        k["alben_liste"] = [x for x in alben if x["art"] != "single"]
+        k["singles"] = [x for x in alben if x["art"] == "single"][:20]
+        with contextlib.suppress(Fehler):
+            k["aehnlich"] = [x for x in (dz_kuenstler(x) for x in liste(json_von(f"{DEEZER}/artist/{n}/related?" + urlencode({"limit": 12})))) if x]
+        k.setdefault("aehnlich", [])
+        k["katalog"] = "Deezer"
+        return k
+    if m := re.fullmatch(r"nk:mb:([0-9a-f-]{36})", i):
+        n = m.group(1)
+        o = json_von(f"{MB}/ws/2/artist/{n}?" + urlencode({"inc": "release-groups", "fmt": "json"}))
+        k = {"id": i, "quelle": "netz", "name": text(o.get("name")), "cover": "", "alben": 0, "katalog": "MusicBrainz", "aehnlich": [], "singles": []}
+        gruppen = [g for g in o.get("release-groups") or [] if isinstance(g, dict) and mb_kennung(g.get("id"))]
+        k["alben_liste"] = []  # Gruppen haben keine Titelliste; beliebte Titel führen zum Album.
+        k["beliebt"] = []
+        with contextlib.suppress(Fehler):
+            for r in json_von(f"{LB}/1/popularity/top-recordings-for-artist/{n}")[:10]:
+                if not isinstance(r, dict) or not mb_kennung(r.get("recording_mbid")):
+                    continue
+                rel = r.get("release_mbid") if mb_kennung(r.get("release_mbid")) else ""
+                k["beliebt"].append({"id": f"n:mb:{r['recording_mbid']}", "quelle": "netz", "titel": text(r.get("recording_name")), "kuenstler": text(r.get("artist_name")),
+                                     "kuenstler_id": i, "album": text(r.get("release_name")), "album_id": f"na:mb:{rel}" if rel else "", "nr": 0, "scheibe": 1,
+                                     "jahr": 0, "dauer": (r.get("length") or 0) / 1000, "cover": bild_adresse(f"{CAA}/release/{rel}/front-500") if rel else "",
+                                     "isrc": "", "explizit": False, "rang": 0})
+        alben = {t["album_id"]: {"id": t["album_id"], "quelle": "netz", "name": t["album"], "kuenstler": k["name"], "kuenstler_id": i, "jahr": 0, "cover": t["cover"]}
+                 for t in k["beliebt"] if t["album_id"]}
+        k["alben_liste"] = list(alben.values())
+        k["alben"] = len(gruppen)
+        return k
+    raise Fehler("Künstler nicht gefunden.", "Artist not found.")
+
+
+# ---------- Angaben: Songwriter, Komponist, Produzent, Label (MusicBrainz) ----------
+
+ROLLEN = {"composer": "komponist", "lyricist": "texter", "writer": "songwriter", "producer": "produzent", "arranger": "arrangeur",
+          "mix": "mischung", "mastering": "mastering", "recording": "aufnahme"}
+
+
+def rollen_aus(rels, aus):
+    for r in rels or []:
+        if not isinstance(r, dict) or not isinstance(r.get("artist"), dict):
+            continue
+        rolle = ROLLEN.get(str(r.get("type", "")))
+        name = text(r["artist"].get("name"), 120)
+        if rolle and name and name not in aus.setdefault(rolle, []):
+            aus[rolle].append(name)
+
+
+def angaben_aufnahme(rec):
+    aus = {}
+    rollen_aus(rec.get("relations"), aus)
+    for r in rec.get("relations") or []:
+        w = r.get("work") if isinstance(r, dict) else None
+        if isinstance(w, dict):
+            rollen_aus(w.get("relations"), aus)
+    return aus
+
+
+def angaben(a):
+    """Album (über UPC/Barcode) oder Titel (über ISRC) bei MusicBrainz nachschlagen: zwei Anfragen."""
+    if a.get("art") == "album":
+        upc = str(a.get("upc") or "")
+        if not re.fullmatch(r"\d{8,14}", upc):
+            return {"titel": {}, "album": {}}
+        o = json_von(f"{MB}/ws/2/release/?" + urlencode({"query": f"barcode:{upc}", "fmt": "json", "limit": 1}))
+        rel = next((r for r in o.get("releases") or [] if isinstance(r, dict) and mb_kennung(r.get("id"))), None)
+        if not rel:
+            return {"titel": {}, "album": {}}
+        r = json_von(f"{MB}/ws/2/release/{rel['id']}?" + urlencode({"inc": "recordings labels recording-level-rels work-rels work-level-rels artist-rels", "fmt": "json"}))
+        titel, alle = {}, {}
+        for md in r.get("media") or []:
+            for t in md.get("tracks") or []:
+                g = angaben_aufnahme(t.get("recording") or {})
+                if g:
+                    titel[str(int(t.get("position") or 0) + 1000 * (int(md.get("position") or 1) - 1))] = g
+                for k, v in g.items():
+                    for x in v:
+                        if x not in alle.setdefault(k, []):
+                            alle[k].append(x)
+        rollen_aus(r.get("relations"), alle)
+        label = [text((li.get("label") or {}).get("name")) for li in r.get("label-info") or [] if isinstance(li, dict) and li.get("label")]
+        return {"titel": titel, "album": dict(alle, label=ohne_doppelte(label, lambda x: x)[:3], mbid=r.get("id", ""))}
+    isrc = str(a.get("isrc") or "").upper()
+    rec_id = str(a.get("mbid") or "")
+    if not mb_kennung(rec_id):
+        if not re.fullmatch(r"[A-Z0-9]{12}", isrc):
+            return {}
+        o = json_von(f"{MB}/ws/2/isrc/{isrc}?" + urlencode({"fmt": "json"}))
+        rec_id = next((r.get("id") for r in o.get("recordings") or [] if isinstance(r, dict) and mb_kennung(r.get("id"))), "")
+        if not rec_id:
+            return {}
+    r = json_von(f"{MB}/ws/2/recording/{rec_id}?" + urlencode({"inc": "artist-rels work-rels work-level-rels releases", "fmt": "json"}))
+    aus = angaben_aufnahme(r)
+    rels = [x for x in r.get("releases") or [] if isinstance(x, dict)]
+    if rels:
+        aus["erschienen"] = min((text(x.get("date"), 10) for x in rels if x.get("date")), default="")
+    aus["mbid"] = rec_id
+    return aus
+
+
+# ---------- YouTube: nur der Ton zu einem Katalogtitel (yt-dlp) ----------
+
+SCHLECHT = ("live", "cover", "remix", "sped up", "speed up", "slowed", "nightcore", "karaoke", "instrumental", "8d", "reverb", "reaction",
+            "tutorial", "lesson", "piano version", "acoustic", "bass boosted", "mashup", "extended", "1 hour", "loop")
+
+
+def ytdlp(argumente, frist=40):
+    if not shutil.which(YTDLP) and not os.path.isfile(YTDLP):
+        raise Fehler("yt-dlp fehlt: sudo pacman -S --needed yt-dlp", "yt-dlp is missing: sudo pacman -S --needed yt-dlp")
+    try:
+        p = subprocess.run([YTDLP, "--no-update", "--no-warnings", "--ignore-config", "--no-playlist", *argumente],
+                           capture_output=True, text=True, timeout=frist, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise Fehler("YouTube antwortet nicht.", "YouTube is not answering.") from None
+    if p.returncode != 0 or not p.stdout.strip():
+        raise Fehler("YouTube liefert dazu nichts.", "YouTube returns nothing for this.")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        raise Fehler("Die Antwort von yt-dlp ist nicht lesbar.", "The answer from yt-dlp cannot be read.") from None
+
+
+def video_kennung(x):
+    return re.fullmatch(r"[A-Za-z0-9_-]{11}", str(x or "")) is not None
+
+
+def yt_treffer(q, n=8):
+    o = ytdlp(["--flat-playlist", "-J", f"ytsearch{n}:{q}"])
+    return [e for e in o.get("entries") or [] if isinstance(e, dict) and video_kennung(e.get("id"))]
+
+
+def punkte(e, kuenstler, titel, dauer):
+    name, kanal = falte_kurz(e.get("title")), falte_kurz(e.get("channel") or e.get("uploader"))
+    p = 0.0
+    d = e.get("duration")
+    if dauer and isinstance(d, (int, float)):
+        diff = abs(d - dauer)
+        p -= diff * 1.5 + (100 if diff > 25 else 0)
+    woerter = [w for w in falte_kurz(titel).split() if len(w) > 1]
+    if woerter:
+        p += 30 * sum(w in name for w in woerter) / len(woerter)
+    k = falte_kurz(kuenstler.split(",")[0])
+    if k and (k in name or k in kanal):
+        p += 20
+    if kanal.endswith(" topic"):
+        p += 25
+    if "official audio" in name or "audio" in name.split():
+        p += 10
+    for w in SCHLECHT:
+        if re.search(r"\b" + re.escape(w) + r"\b", name) and not re.search(r"\b" + re.escape(w) + r"\b", falte_kurz(titel)):
+            p -= 40
+    return p
+
+
+def yt_finden(a):
+    kuenstler, titel, dauer = text(a.get("kuenstler")), text(a.get("titel")), float(a.get("dauer") or 0)
+    if not titel:
+        raise Fehler("Ohne Titel lässt sich nichts finden.", "Without a title there is nothing to find.")
+    treffer = yt_treffer(f"{kuenstler.split(',')[0]} - {titel}".strip(" -"))
+    if not treffer:
+        raise Fehler("Dazu gibt es bei YouTube nichts.", "YouTube has nothing for this.")
+    bester = max(treffer, key=lambda e: punkte(e, kuenstler, titel, dauer))
+    return {"video": bester["id"], "punkte": round(punkte(bester, kuenstler, titel, dauer), 1)}
+
+
+KLAMMER_WEG = re.compile(r"\s*[\(\[][^\)\]]*(official|offiziell|video|audio|lyrics?|visuali[sz]er|hd|4k|prod)[^\)\]]*[\)\]]", re.I)
+
+
+def yt_als_lied(e):
+    """Ein YouTube-Treffer als Liedangabe: „Künstler - Titel (Official Video)“ wird zu Künstler und Titel."""
+    roh = KLAMMER_WEG.sub("", text(e.get("title"))).strip()
+    kanal = re.sub(r"\s*-\s*Topic$|VEVO$|\s*Official$", "", text(e.get("channel") or e.get("uploader")), flags=re.I).strip()
+    teile = re.split(r"\s+[-–—|]\s+", roh, maxsplit=1)
+    kuenstler, titel = (teile[0], teile[1]) if len(teile) == 2 else (kanal, roh)
+    titel = re.sub(r'^["“„]|["”“]$', "", titel).strip()
+    d = e.get("duration")
+    return {"id": f"n:yt:{e['id']}", "quelle": "netz", "titel": titel[:300] or roh[:300], "kuenstler": kuenstler.strip()[:300] or kanal[:300],
+            "kuenstler_id": "", "album": "", "album_id": "", "nr": 0, "scheibe": 1, "jahr": 0, "dauer": float(d) if isinstance(d, (int, float)) else 0,
+            "cover": bild_adresse(f"https://i.ytimg.com/vi/{e['id']}/hqdefault.jpg"), "isrc": "", "explizit": False, "rang": 0, "video": e["id"]}
+
+
+def yt_suche(q):
+    aus = []
+    for e in yt_treffer(q, 10):
+        d = e.get("duration")
+        if isinstance(d, (int, float)) and not 45 <= d <= 900:
+            continue  # Mitschnitte, Mixe und Schnipsel sind keine Lieder
+        aus.append(yt_als_lied(e))
+    return aus[:8]
+
+
+def yt_strom(a):
+    v = str(a.get("video", ""))
+    if not video_kennung(v):
+        raise Fehler("Unbekanntes Video.", "Unknown video.")
+    o = ytdlp(["-J", "-f", "bestaudio[acodec=opus]/bestaudio/best", f"https://www.youtube.com/watch?v={v}"])
+    url = text(o.get("url"), 4000)
+    if not erlaubt(url):
+        raise Fehler("Für dieses Video gibt es keinen Tonstrom.", "There is no audio stream for this video.")
+    kopf = {str(k)[:60]: str(w)[:400] for k, w in (o.get("http_headers") or {}).items() if isinstance(k, str)}
+    m = re.search(r"[?&]expire=(\d+)", url)
+    bis = int(m.group(1)) - 300 if m else int(time.time()) + 3600
+    return {"url": url, "kopf": kopf, "bis": bis, "endung": text(o.get("ext"), 8), "groesse": int(o.get("filesize") or o.get("filesize_approx") or 0)}
+
+
+def yt_laden(video, ziel_ohne_endung, melde=None):
+    """Lädt den Ton (ohne Umrechnen) als <ziel>.<webm|m4a>; Rückgabe: Pfad der Teil-Datei."""
+    if not video_kennung(video):
+        raise Fehler("Unbekanntes Video.", "Unknown video.")
+    if not shutil.which(YTDLP) and not os.path.isfile(YTDLP):
+        raise Fehler("yt-dlp fehlt: sudo pacman -S --needed yt-dlp", "yt-dlp is missing: sudo pacman -S --needed yt-dlp")
+    befehl = [YTDLP, "--no-update", "--no-warnings", "--ignore-config", "--no-playlist", "--newline", "--no-part", "-f", "bestaudio[acodec=opus]/bestaudio",
+              "--progress-template", "download:%(progress.downloaded_bytes)s %(progress.total_bytes)s", "-o", ziel_ohne_endung + ".%(ext)s",
+              "--print", "after_move:filepath", f"https://www.youtube.com/watch?v={video}"]
+    p = subprocess.Popen(befehl, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, stdin=subprocess.DEVNULL)
+    pfad = ""
+    try:
+        for z in p.stdout:
+            z = z.strip()
+            if m := re.fullmatch(r"(\d+) (\d+|NA|None)", z):
+                if melde:
+                    melde(int(m.group(1)), int(m.group(2)) if m.group(2).isdigit() else 0)
+            elif z.startswith(ziel_ohne_endung):
+                pfad = z
+        p.wait(timeout=600)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        p.stdout.close()
+    if p.returncode != 0 or not pfad or not os.path.isfile(pfad):
+        raise Fehler("YouTube gibt diesen Titel nicht heraus.", "YouTube does not hand out this track.")
+    return pfad
+
+
+def mit_sag(f):
+    return lambda a: sag(**{"ergebnis": f(a)})
+
+
 BEFEHLE = {"mb-suche": mb_suche, "mb-vorschau": mb_vorschau, "nachtragen": nachtragen, "ia-suche": ia_suche, "ia-dateien": ia_dateien,
-           "ia-laden": ia_laden, "jamendo-suche": jamendo_suche, "jamendo-laden": jamendo_laden}
+           "ia-laden": ia_laden, "jamendo-suche": jamendo_suche, "jamendo-laden": jamendo_laden,
+           "katalog-suche": mit_sag(katalog_suche), "katalog-album": mit_sag(katalog_album), "katalog-kuenstler": mit_sag(katalog_kuenstler),
+           "angaben": mit_sag(angaben), "yt-finden": mit_sag(yt_finden), "yt-strom": mit_sag(yt_strom)}
 
 
 def main():
