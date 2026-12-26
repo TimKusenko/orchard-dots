@@ -10,7 +10,30 @@ Item {
     id: wurzel
 
     property bool sucht: false
+    property bool luftOffen: false
     readonly property var d: Wetter.daten
+    // Luft und Pollen, wenn eingeschaltet und geholt
+    readonly property var luft: Wetter.luftAn && d?.luft && d.luft.aqi !== null ? d.luft : null
+    readonly property int luftStufe: luft ? Wetter.luftStufe(luft.aqi) : -1
+    // Stärkste Pollenart heute: [art, stufe]; null, wenn es für den Ort keine Pollendaten gibt
+    readonly property var pollenStark: {
+        if (!luft || !luft.pollen)
+            return null;
+        let best = null;
+        for (const x of Wetter.pollenArten) {
+            const v = luft.pollen[x[0]];
+            if (v === null || v === undefined)
+                continue;
+            const st = Wetter.pollenStufe(x[0], v);
+            if (!best || st > best[1])
+                best = [x, st];
+        }
+        return best;
+    }
+    // Farbe einer Stufe 0 (gut) … 5: grün über gelb nach rot
+    function stufenFarbe(st) {
+        return [Optik.gut, Qt.hsla(0.2, 0.6, 0.55, 1), Qt.hsla(0.13, 0.75, 0.55, 1), Qt.hsla(0.06, 0.75, 0.58, 1), Optik.warnung, Qt.hsla(0.85, 0.5, 0.5, 1)][Math.max(0, Math.min(5, st))];
+    }
     readonly property int linksB: 256
     readonly property int jetztH: 214
     implicitHeight: 500
@@ -39,8 +62,24 @@ Item {
         property string titel
         property string wert
         property int nummer
+        property bool klickbar: false
+        signal geklickt
         width: (wurzel.linksB - 10) / 2
         height: 76
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: Optik.beruehrt
+            visible: kachel.klickbar && kachelMaus.containsMouse
+        }
+        MouseArea {
+            id: kachelMaus
+            anchors.fill: parent
+            enabled: kachel.klickbar
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: kachel.geklickt()
+        }
         Auftritt {
             nummer: kachel.nummer
         }
@@ -235,17 +274,33 @@ Item {
                     titel: Sprache.t("Wind", "Wind") + (einzeln.mitRichtung ? Sprache.t(" aus ", " from ") + Himmel.windAus(wurzel.d.richtung, Sprache.deutsch) : "")
                     wert: wurzel.d.wind + " " + wurzel.d.windEinheit
                 }
+                // Mit Luftdaten steht hier die Luftqualität; die Feuchte steht dann in der Luft-Tafel.
                 Kachel {
                     nummer: 3
-                    symbol: "humidity_percentage"
-                    titel: Sprache.t("Feuchte", "Humidity")
-                    wert: wurzel.d.feuchte + " %"
+                    symbol: wurzel.luft ? "airwave" : "humidity_percentage"
+                    titel: wurzel.luft ? Sprache.t("Luft", "Air") : Sprache.t("Feuchte", "Humidity")
+                    wert: wurzel.luft ? Wetter.luftWort(wurzel.luftStufe) : wurzel.d.feuchte + " %"
+                    klickbar: wurzel.luft !== null
+                    onGeklickt: wurzel.luftOffen = !wurzel.luftOffen
+                    Rectangle {
+                        visible: wurzel.luft !== null
+                        x: 12
+                        y: parent.height - 16
+                        width: 22
+                        height: 4
+                        radius: 2
+                        color: wurzel.stufenFarbe(wurzel.luftStufe)
+                    }
                 }
+                // Fliegen Pollen, zeigt die Kachel sie; der Regen von heute steht auch in der Stundenkurve.
                 Kachel {
+                    readonly property bool pollen: wurzel.pollenStark !== null && wurzel.pollenStark[1] > 0
                     nummer: 4
-                    symbol: "umbrella"
-                    titel: Sprache.t("Regen heute", "Rain today")
-                    wert: wurzel.d.regen + " %"
+                    symbol: pollen ? "local_florist" : "umbrella"
+                    titel: pollen ? Sprache.t("Pollen", "Pollen") + " · " + Sprache.t(wurzel.pollenStark[0][1], wurzel.pollenStark[0][2]) : Sprache.t("Regen heute", "Rain today")
+                    wert: pollen ? Wetter.pollenWort(wurzel.pollenStark[1]) : wurzel.d.regen + " %"
+                    klickbar: pollen
+                    onGeklickt: wurzel.luftOffen = !wurzel.luftOffen
                 }
                 Kachel {
                     nummer: 5
@@ -272,6 +327,7 @@ Item {
             // 24 Stunden
             Karte {
                 id: verlauf
+                visible: !luftTafel.visible
                 x: wurzel.linksB + 10
                 width: parent.width - x
                 height: wurzel.jetztH
@@ -309,6 +365,7 @@ Item {
             // 7 Tage
             Karte {
                 id: woche
+                visible: !luftTafel.visible
                 readonly property real tief: Math.min(...wurzel.d.tage.map(t => t.tief))
                 readonly property real hoch: Math.max(...wurzel.d.tage.map(t => t.hoch))
                 x: verlauf.x
@@ -411,6 +468,180 @@ Item {
                             }
                         }
                     }
+                }
+            }
+            // Luft und Pollen im Einzelnen, über Stunden und Woche gelegt
+            Karte {
+                id: luftTafel
+                visible: wurzel.luftOffen && wurzel.luft !== null && !wurzel.sucht
+                x: verlauf.x
+                width: verlauf.width
+                height: parent.height
+                z: 3
+                Keys.onEscapePressed: wurzel.luftOffen = false
+                onVisibleChanged: if (visible)
+                    forceActiveFocus()
+                MouseArea {
+                    anchors.fill: parent // Klicks gehen nicht an die Karten darunter
+                }
+                Schrift {
+                    x: 20
+                    y: 18
+                    text: Sprache.t("Luft und Pollen", "Air and pollen")
+                    groesse: Optik.gross + 3
+                    font.weight: Font.DemiBold
+                }
+                Knopf {
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 12
+                    flach: true
+                    symbol: "close"
+                    Accessible.name: Sprache.t("Schließen", "Close")
+                    onGedrueckt: wurzel.luftOffen = false
+                }
+                Column {
+                    x: 20
+                    y: 56
+                    width: parent.width - 40
+                    spacing: 14
+                    // Index als Skala 0 … 100+, mit Punkt an der Stelle von jetzt
+                    Item {
+                        width: parent.width
+                        height: 58
+                        Schrift {
+                            id: aqiZahl
+                            text: wurzel.luft ? Math.round(wurzel.luft.aqi) : ""
+                            groesse: 34
+                            font.weight: Font.DemiBold
+                            font.features: ({ tnum: 1 })
+                        }
+                        Schrift {
+                            anchors.left: aqiZahl.right
+                            anchors.leftMargin: 10
+                            anchors.baseline: aqiZahl.baseline
+                            text: Wetter.luftWort(wurzel.luftStufe) + Sprache.t(" · Europäischer Luftqualitätsindex", " · European air quality index")
+                            leise: true
+                        }
+                        Rectangle {
+                            id: skala
+                            y: 48
+                            width: parent.width
+                            height: 6
+                            radius: 3
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: wurzel.stufenFarbe(0) }
+                                GradientStop { position: 0.3; color: wurzel.stufenFarbe(1) }
+                                GradientStop { position: 0.5; color: wurzel.stufenFarbe(2) }
+                                GradientStop { position: 0.7; color: wurzel.stufenFarbe(3) }
+                                GradientStop { position: 0.9; color: wurzel.stufenFarbe(4) }
+                                GradientStop { position: 1; color: wurzel.stufenFarbe(5) }
+                            }
+                            Rectangle {
+                                x: Math.max(0, Math.min(1, (wurzel.luft?.aqi ?? 0) / 100)) * (skala.width - 10)
+                                y: -2
+                                width: 10
+                                height: 10
+                                radius: 5
+                                color: Optik.text
+                                border.width: 2
+                                border.color: Qt.rgba(0, 0, 0, 0.4)
+                            }
+                        }
+                    }
+                    // Schadstoffe und Feuchte
+                    Grid {
+                        width: parent.width
+                        columns: 5
+                        readonly property var werte: wurzel.luft ? [["PM2,5", "PM2.5", wurzel.luft.pm25, " µg/m³"], ["PM10", "PM10", wurzel.luft.pm10, " µg/m³"], ["Ozon", "Ozone", wurzel.luft.o3, " µg/m³"], ["NO₂", "NO₂", wurzel.luft.no2, " µg/m³"], ["Feuchte", "Humidity", wurzel.d.feuchte, " %"]] : []
+                        Repeater {
+                            model: parent.werte
+                            Column {
+                                required property var modelData
+                                width: (luftTafel.width - 40) / 5
+                                Schrift {
+                                    text: Sprache.t(modelData[0], modelData[1])
+                                    leise: true
+                                    groesse: Optik.klein
+                                }
+                                Schrift {
+                                    text: modelData[2] === null ? "–" : Number(modelData[2]).toLocaleString(Sprache.gebiet, "f", 0) + modelData[3]
+                                    font.weight: Font.DemiBold
+                                    font.features: ({ tnum: 1 })
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Optik.linie
+                    }
+                    Schrift {
+                        text: Sprache.t("Pollen heute", "Pollen today")
+                        font.weight: Font.DemiBold
+                    }
+                    Schrift {
+                        visible: wurzel.pollenStark === null
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        leise: true
+                        text: Sprache.t("Für diesen Ort gibt es keine Pollenvorhersage (nur in Europa).", "There is no pollen forecast for this place (Europe only).")
+                    }
+                    Grid {
+                        visible: wurzel.pollenStark !== null
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: 24
+                        rowSpacing: 10
+                        Repeater {
+                            model: Wetter.pollenArten
+                            Item {
+                                id: pz
+                                required property var modelData
+                                readonly property var wert: wurzel.luft?.pollen?.[modelData[0]] ?? null
+                                readonly property int stufe: Wetter.pollenStufe(modelData[0], wert)
+                                width: (luftTafel.width - 40 - 24) / 2
+                                height: 22
+                                Schrift {
+                                    width: 84
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Sprache.t(pz.modelData[1], pz.modelData[2])
+                                }
+                                Row {
+                                    x: 88
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 3
+                                    Repeater {
+                                        model: 4
+                                        Rectangle {
+                                            required property int index
+                                            width: 18
+                                            height: 6
+                                            radius: 3
+                                            color: index < pz.stufe ? wurzel.stufenFarbe(pz.stufe) : Optik.beruehrt
+                                        }
+                                    }
+                                }
+                                Schrift {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: pz.wert === null ? "–" : Wetter.pollenWort(pz.stufe)
+                                    leise: pz.stufe === 0
+                                    groesse: Optik.klein
+                                }
+                            }
+                        }
+                    }
+                }
+                Schrift {
+                    x: 20
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 14
+                    text: Sprache.t("Quelle: open-meteo.com (CAMS). Pollen als Höchstwert der nächsten 24 Stunden.", "Source: open-meteo.com (CAMS). Pollen as the highest value of the next 24 hours.")
+                    leise: true
+                    groesse: Optik.klein - 1
                 }
             }
             // Alte Daten, weil der Dienst gerade nicht antwortet

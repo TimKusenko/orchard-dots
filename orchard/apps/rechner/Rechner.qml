@@ -15,6 +15,7 @@ FocusScope {
     readonly property bool breit: width >= 760
     readonly property real rand: Math.max(16, (width - 1080) / 2) // auf großen Schirmen nicht zerfließen
     property bool verlaufOffen: false
+    property bool zweite: false // „2nd“: Umkehrfunktionen und Potenzen auf denselben Tasten
     property real vorher: 0 // „ans"
     property bool fertig: false // gerade „=" gedrückt: die nächste Ziffer beginnt neu
     property bool falsch: false
@@ -176,8 +177,22 @@ FocusScope {
                 width: parent.width
                 horizontalAlignment: Text.AlignRight
                 leise: true
-                text: wurzel.fertig && wurzel.verlauf.length > 0 ? wurzel.verlauf[0].a + " =" : (wurzel.grad ? "" : "RAD")
+                text: wurzel.fertig && wurzel.verlauf.length > 0 ? Rechnen.schoen(wurzel.verlauf[0].a) + " =" : (wurzel.grad ? "" : "RAD")
                 elide: Text.ElideLeft
+            }
+            Knopf {
+                visible: wurzel.modus === "wissenschaft"
+                anchors.left: parent.left
+                anchors.top: parent.top
+                height: 28
+                text: "2nd"
+                aktiv: wurzel.zweite
+                flach: !wurzel.zweite
+                Accessible.name: Sprache.t("Zweite Belegung", "Second functions")
+                onGedrueckt: {
+                    wurzel.zweite = !wurzel.zweite;
+                    feld.forceActiveFocus();
+                }
             }
             TextInput {
                 id: feld
@@ -253,7 +268,7 @@ FocusScope {
                 visible: wurzel.modus === "wissenschaft"
                 columns: 3
                 Repeater {
-                    model: [["(", "("], [")", ")"], ["x²", "^2"], ["sin", "sin("], ["cos", "cos("], ["tan", "tan("], ["ln", "ln("], ["log", "log("], ["√", "√"], ["π", "π"], ["e", "e"], ["xʸ", "^"], ["n!", "!"], ["1/x", "1/"], [wurzel.grad ? "DEG" : "RAD", ""]]
+                    model: wurzel.zweite ? [["(", "("], [")", ")"], ["x³", "^3"], ["sin⁻¹", "asin("], ["cos⁻¹", "acos("], ["tan⁻¹", "atan("], ["eˣ", "e^("], ["10ˣ", "10^("], ["|x|", "abs("], ["π", "π"], ["e", "e"], ["xʸ", "^"], ["n!", "!"], ["1/x", "1/"], [wurzel.grad ? "DEG" : "RAD", ""]] : [["(", "("], [")", ")"], ["x²", "^2"], ["sin", "sin("], ["cos", "cos("], ["tan", "tan("], ["ln", "ln("], ["log", "log("], ["√", "√"], ["π", "π"], ["e", "e"], ["xʸ", "^"], ["n!", "!"], ["1/x", "1/"], [wurzel.grad ? "DEG" : "RAD", ""]]
                     Taste {
                         required property var modelData
                         width: tasten.breite
@@ -265,8 +280,10 @@ FocusScope {
                             if (modelData[1] === "") {
                                 Einstellungen.setze("rechner.grad", !wurzel.grad);
                                 feld.forceActiveFocus();
-                            } else
+                            } else {
                                 wurzel.tippe(modelData[1]);
+                                wurzel.zweite = false; // wie beim Taschenrechner: gilt für eine Taste
+                            }
                         }
                     }
                 }

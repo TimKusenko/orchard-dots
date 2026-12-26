@@ -125,6 +125,48 @@ Item {
                 }
             }
 
+            // Bildschirmfoto aus den AppStream-Daten: erst beim Öffnen der Seite geladen, weich eingeblendet
+            Rectangle {
+                visible: (wurzel.d?.bild ?? "") !== "" && foto.status !== Image.Error
+                width: parent.width
+                height: Math.min(360, width * 0.56)
+                radius: Optik.kartenRundung + 4
+                color: Optik.beruehrt
+                clip: true
+                Image {
+                    id: foto
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    source: /^https:\/\//.test(wurzel.d?.bild ?? "") ? wurzel.d.bild : ""
+                    sourceSize.width: 1000
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    cache: true
+                    opacity: status === Image.Ready ? 1 : 0
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Bewegung.effekt
+                        }
+                    }
+                }
+                Symbol {
+                    anchors.centerIn: parent
+                    visible: foto.status === Image.Loading
+                    name: "image"
+                    groesse: 32
+                    color: Optik.leise
+                }
+            }
+            // Längere Beschreibung
+            Schrift {
+                visible: (wurzel.d?.lang ?? "") !== ""
+                width: parent.width
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                lineHeight: 1.25
+                text: wurzel.d?.lang ?? ""
+            }
+
             // Hinweise
             Rectangle {
                 visible: wurzel.e !== null && wurzel.e.quelle === "aur"

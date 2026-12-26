@@ -138,3 +138,7 @@ function roh(v, deutsch) {
         return wort(parseFloat(v.toPrecision(12))).slice(1, -1);
     return deutsch ? t.replace(".", ",") : t;
 }
+// Für die Anzeige von Rechnungen: echte Rechenzeichen statt * / -.
+function schoen(a) {
+    return String(a).replace(/\ba(sin|cos|tan)\(/g, "$1⁻¹(").replace(/\*/g, "×").replace(/\//g, "÷").replace(/(^|[^eE])-/g, "$1−");
+}

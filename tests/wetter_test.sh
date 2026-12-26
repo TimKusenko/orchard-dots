@@ -50,6 +50,13 @@ for s in SeiteWetter SeiteDashboard SeiteAuslastung; do
   assert_eq "Auftritt auf $s" "ja" "$(ja grep -q 'Auftritt {' "$U/$s.qml")"
 done
 assert_eq "Auftritt nur mit Bewegung" "ja" "$(ja grep -q 'if (!Bewegung.an || Bewegung.dezent' "$U/Auftritt.qml")"
+# Luft und Pollen (Welle 6): vom selben Dienst, ohne Schlüssel, abschaltbar, ohne eigenen Takt
+assert_eq "Luftqualität wird geholt" "ja" "$(ja grep -q 'air-quality-api.open-meteo.com/v1/air-quality' "$O/dienste/Wetter.qml")"
+assert_eq "Luft nur nach dem Wetter (kein eigener Timer)" "ja" "$(ja grep -q '_luft(p, lauf, f)' "$O/dienste/Wetter.qml")"
+assert_eq "Luft abschaltbar" "ja" "$(ja grep -q 'w: "wetter.luft", art: "schalter"' "$O/module/einstellungen/Seiten.qml")"
+assert_eq "Vorgabe wetter.luft" "True" "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["wetter"]["luft"])' "$O/standard.json")"
+assert_eq "Luft-Tafel auf der Wetter-Seite" "ja" "$(ja grep -q 'id: luftTafel' "$U/SeiteWetter.qml")"
+assert_eq "Pollenarten" "6" "$(grep 'property var pollenArten' "$O/dienste/Wetter.qml" | grep -o '\["[a-z]*", "' | wc -l | tr -d ' ')"
 # Texte zweisprachig, keine fremden Namen
 assert_eq "keine fremden Namen" "" "$(grep -niE 'apple|macos|ios|siri' "$H" "$K/himmel.js" "$K/himmel.frag" "$U/SonnenBogen.qml" "$U/Auftritt.qml" || true)"
 finish

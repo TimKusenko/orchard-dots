@@ -130,4 +130,12 @@ fi
 _orchard_begruesse
 unfunction _orchard_lade _orchard_begruesse 2>/dev/null
 unset _orchard_eigen _orchard_lager _orchard_starship
+# Startbefehl eines Terminal-Profils (Einstellungen → Terminal → Profile): einmal je Reiter, die Shell bleibt danach offen.
+if [ -n "${ORCHARD_PROFIL_BEFEHL:-}" ]; then
+  _orchard_b=$ORCHARD_PROFIL_BEFEHL
+  unset ORCHARD_PROFIL_BEFEHL
+  print -s -- "$_orchard_b"
+  eval "$_orchard_b"
+  unset _orchard_b
+fi
 true

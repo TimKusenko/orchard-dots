@@ -38,4 +38,12 @@ command -v zoxide >/dev/null 2>&1 && ! declare -F __zoxide_z >/dev/null && eval 
 _orchard_begruesse
 unset -f _orchard_begruesse
 unset _orchard_k _orchard_v _orchard_starship
+# Startbefehl eines Terminal-Profils (Einstellungen → Terminal → Profile): einmal je Reiter, die Shell bleibt danach offen.
+if [ -n "${ORCHARD_PROFIL_BEFEHL:-}" ]; then
+  _orchard_b=$ORCHARD_PROFIL_BEFEHL
+  unset ORCHARD_PROFIL_BEFEHL
+  history -s -- "$_orchard_b"
+  eval "$_orchard_b"
+  unset _orchard_b
+fi
 true
