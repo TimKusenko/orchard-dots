@@ -16,6 +16,10 @@ ShellRoot {
         implicitWidth: 1080
         implicitHeight: 740
         einstellungsSeite: "vorschau"
+        // Schließen mit ungesicherten Markierungen/Bearbeitungen fragt erst (AppFenster).
+        ungesichert: vorschau.geaendert
+        ungesichertName: vorschau.name
+        onSichernGewuenscht: vorschau.sichern("")
         readonly property bool pdf: vorschau.art === "pdf"
         readonly property bool bild: vorschau.art === "bild"
         suche: pdf
@@ -207,6 +211,7 @@ ShellRoot {
             id: vorschau
             anchors.fill: parent
             focus: true
+            onSichernAbgebrochen: fenster.sichernAbgebrochen()
             Component.onCompleted: if (fenster.argument !== "")
                 oeffne(fenster.argument)
         }

@@ -30,6 +30,7 @@ FocusScope {
     property int stand: 0
     property var _verlauf: []
     property bool geaendert: false
+    signal sichernAbgebrochen // Sichern-Blatt abgebrochen oder Sichern fehlgeschlagen (Schließen wartet dann nicht mehr)
     property real zoom: 1
     readonly property real _breiteste: seiten.reduce((m, s) => Math.max(m, s.drehen % 180 ? s.h : s.b), 1)
     readonly property real _hoechste: seiten.reduce((m, s) => Math.max(m, s.drehen % 180 ? s.b : s.h), 1)
@@ -345,8 +346,10 @@ FocusScope {
             wurzel.melde(neu ? Sprache.t("Gesichert als „%1“", "Saved as “%1”").arg(o.pfad.replace(/^.*\//, "")) : Sprache.t("Gesichert", "Saved"));
         }
         onFertig: (code, m) => {
-            if (code !== 0)
+            if (code !== 0) {
                 wurzel.melde(m);
+                wurzel.sichernAbgebrochen();
+            }
         }
     }
 
@@ -766,7 +769,10 @@ FocusScope {
             Knopf {
                 flach: true
                 text: Sprache.t("Abbrechen", "Cancel")
-                onGedrueckt: sichernBlatt.zu()
+                onGedrueckt: {
+                    sichernBlatt.zu();
+                    wurzel.sichernAbgebrochen();
+                }
             }
             Knopf {
                 text: Sprache.t("Original ersetzen", "Replace original")

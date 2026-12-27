@@ -24,4 +24,14 @@ assert_eq "Installation macht Vorschau zum PDF-Standard" "1" "$(grep -c 'orchard
 for p in poppler python-pypdf; do assert_eq "Paket $p" "1" "$(grep -cE "^$p( |$)" "$ROOT/packages/pacman.txt")"; done
 assert_eq "Tasten nutzen orchard-aufnahme" "0" "$(grep -c '"orchard-foto ' "$O/tasten.json")"
 assert_eq "kein Aufruf von orchard-foto mehr in der Oberfläche" "" "$(grep -rln '"orchard-foto"' "$O" || true)"
+# Schließen mit ungesicherten Änderungen: gemeinsamer Weg in AppFenster, Vorschau nutzt ihn.
+AF="$O/bausteine/AppFenster.qml"
+assert_file "$O/apps/gemeinsam/Schliessfrage.qml"
+assert_eq "AppFenster fängt den Schließwunsch des Fenstermanagers ab" "ja" "$(grep -q 'onClosed: if (ungesichert)' "$AF" && grep -q 'fenster.visible = true' "$AF" && echo ja)"
+assert_eq "Roter Knopf fragt über AppFenster" "ja" "$(grep -q 'onSchliessen: fenster.schliessen()' "$AF" && grep -q 'eigenesSchliessen: true' "$AF" && echo ja)"
+assert_eq "Beenden im Menü fragt" "ja" "$(grep -A2 'id === "app.beenden"' "$AF" | grep -q 'fenster.schliessen()' && echo ja)"
+assert_eq "Nach dem Sichern zu, nach Abbruch offen" "ja" "$(grep -q 'if (!ungesichert && _nachSichern)' "$AF" && grep -q '_nachSichern = false' "$AF" && echo ja)"
+assert_eq "Vorschau meldet ungesicherte Änderungen" "ja" "$(grep -q 'ungesichert: vorschau.geaendert' "$O/vorschau.qml" && grep -q 'onSichernGewuenscht: vorschau.sichern' "$O/vorschau.qml" && echo ja)"
+assert_eq "Sichern-Abbruch wird gemeldet (PDF, Bild)" "ja" "$(grep -q 'wurzel.sichernAbgebrochen()' "$O/apps/vorschau/Vorschau.qml" && grep -q 'wurzel.vorschau.sichernAbgebrochen()' "$O/apps/vorschau/BildTeil.qml" && echo ja)"
+assert_eq "Schließfrage zweisprachig mit drei Wegen" "3" "$(grep -cE 'Sprache.t\("(Nicht sichern|Abbrechen|Sichern)"' "$O/apps/gemeinsam/Schliessfrage.qml")"
 finish
