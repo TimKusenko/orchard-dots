@@ -299,6 +299,8 @@ Singleton {
             { w: "sperre.musik", art: "schalter", de: "Musik steuern", en: "Music controls" },
             { w: "sperre.wetter", art: "schalter", de: "Wetter", en: "Weather" },
             { w: "sperre.kalender", art: "schalter", de: "Woche (Kalender)", en: "Week (calendar)" },
+            { w: "sperre.kalenderInhalt", art: "wahl", de: "Termine in der Woche", en: "Events in the week", hde: "Punkte zeigt nur, an welchen Tagen etwas ansteht und wie viel – ohne Titel. Mit Titeln stehen die nächsten Termine von heute lesbar auf der Sperre.", hen: "Dots only show which days have something and how much – no titles. With titles, today's next events are readable on the lock screen.", werte: [["punkte", "Nur Punkte und Anzahl", "Dots and count only"], ["titel", "Mit Titeln", "With titles"]] },
+            { w: "sperre.wecker", art: "schalter", de: "Nächster Wecker", en: "Next alarm", hde: "Zeigt unter der Uhr, wann der nächste Wecker klingelt.", hen: "Shows below the clock when the next alarm rings." },
             { w: "sperre.ausschalten", art: "schalter", de: "Ausschalten-Knöpfe", en: "Power buttons", hde: "Oben rechts: Ruhezustand, Neustart, Ausschalten – jeweils zweimal tippen.", hen: "Top right: sleep, restart, shut down – tap twice each." },
             { w: "anmeldung.nachricht", art: "text", leer: true, de: "Eigene Nachricht", en: "Own message", hde: "Steht unten in der Mitte, auch bei der Anmeldung – etwa „Gefunden? Bitte melden unter …“.", hen: "Shown at the bottom centre, also on the login screen – e.g. “Found it? Please call …”." },
             { w: "anmeldung.anzeigeName", art: "text", leer: true, de: "Angezeigter Name", en: "Displayed name", hde: "Leer: der Benutzername.", hen: "Empty: the user name." },

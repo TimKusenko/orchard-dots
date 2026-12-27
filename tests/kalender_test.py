@@ -251,6 +251,8 @@ class Kalender(unittest.TestCase):
         self.assertEqual([t["titel"] for t in u["termine"]], ["Essen"])
         self.assertIn("2026-12-24", u["tage"])
         self.assertEqual((u["aufgabenHeute"], u["aufgabenOffen"]), (1, 1))
+        self.assertEqual(u["zahl"]["2026-12-24"], 1)
+        self.assertEqual(u["faellig"], {"2026-12-24": 1})
 
     def test_suche(self):
         self.ruf("speichere", {"kalender": "privat", "titel": "Yoga im Park", "beginn": "2026-12-21T07:00", "ende": "2026-12-21T08:00", "regel": {"freq": "WEEKLY"}})
