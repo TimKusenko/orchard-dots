@@ -1,0 +1,748 @@
+#!/usr/bin/env python3
+"""orchard-verbinden <befehl> [- | anbieter]
+
+Server im Netz (über gvfs/gio) und Cloud-Speicher (über rclone) für die Dateien-App.
+Aufträge kommen als JSON über stdin („-“), Antworten sind JSON-Zeilen, Fehler {"fehler", "error"} mit Exit 1.
+Passwörter kommen nur über stdin und liegen danach in orchard-geheim; Cloud-Zugänge stehen in einer eigenen
+rclone-Konfiguration (Rechte 0600), nie in Argumenten oder Protokollen.
+
+  liste                     gemerkte und verbundene Server, Cloud-Speicher (ohne Netzverkehr)
+  suche                     Freigaben im lokalen Netz (avahi)
+  suche-einschalten         avahi-daemon einschalten (pkexec fragt nach)
+  verbinde -                {url | id, benutzer?, passwort?, domaene?, merken?, name?}
+  trenne -                  {pfad | id}
+  vergiss -                 {id}
+  wolke-verbinde -          {anbieter: icloud|google|onedrive, appleid?, passwort?}
+  wolke-code -              {anbieter, code}   2FA-Code an eine laufende Anmeldung
+  wolke-starte -            {anbieter}   angemeldet, aber nicht eingebunden: wieder einbinden
+  wolke-trenne -            {anbieter, vergessen?}
+  wolke-laufen <anbieter>   für orchard-wolke@.service: rclone mount im Vordergrund
+"""
+import configparser
+import errno
+import hashlib
+import io
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import quote, unquote, urlsplit
+
+HEIM = os.path.expanduser("~")
+KONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HEIM, ".config"), "orchard")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HEIM, ".cache"), "orchard", "wolken")
+LAUFZEIT = os.environ.get("XDG_RUNTIME_DIR") or os.path.join(HEIM, ".cache", "orchard")
+GVFS = os.path.join(LAUFZEIT, "gvfs")
+SERVER = os.path.join(KONF, "server.json")
+WOLKEN = os.path.join(KONF, "wolken", "rclone.conf")
+WOLKENORDNER = os.path.join(HEIM, "Cloud")
+MOUNTINFO = os.environ.get("ORCHARD_MOUNTINFO", "/proc/self/mountinfo")
+WARTE_CODE = float(os.environ.get("ORCHARD_WARTE_CODE", "300"))  # so lange wartet die Anmeldung auf den 2FA-Code
+WARTE_BROWSER = float(os.environ.get("ORCHARD_WARTE_BROWSER", "600"))
+
+# Adressen, die gvfs kennt; links das, was man tippt.
+ARTEN = {"smb": "smb", "cifs": "smb", "sftp": "sftp", "ssh": "sftp", "ftp": "ftp", "dav": "dav", "webdav": "dav", "http": "dav", "davs": "davs", "webdavs": "davs", "https": "davs"}
+# Welches Paket gvfs für eine Art braucht.
+PAKET = {"smb": "gvfs-smb", "dav": "gvfs-dnssd", "davs": "gvfs-dnssd", "sftp": "gvfs", "ftp": "gvfs"}
+# Ordnernamen unter $XDG_RUNTIME_DIR/gvfs, die Server im Netz sind (NFS zeigt schon die Infrastruktur-App).
+NETZMOUNTS = ("smb-share", "smb-server", "sftp", "ftp", "ftps", "dav", "davs", "dav+sd", "afp-volume")
+# avahi-Dienst → Art der Adresse
+DIENSTE = {"_smb._tcp": "smb", "_sftp-ssh._tcp": "sftp", "_webdav._tcp": "dav", "_webdavs._tcp": "davs", "_ftp._tcp": "ftp"}
+ANBIETER = {
+    "icloud": {"typ": "iclouddrive", "name": "iCloud Drive", "mehr": {"service": "drive"}},
+    "google": {"typ": "drive", "name": "Google Drive", "mehr": {"scope": "drive"}},
+    "onedrive": {"typ": "onedrive", "name": "OneDrive", "mehr": {}},
+}
+HOST = re.compile(r"[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?|\[[0-9A-Fa-f:.%a-z]+\]")
+KENNUNG = re.compile(r"[0-9a-f]{12}")
+
+
+class Fehler(Exception):
+    def __init__(self, de, en, braucht=""):
+        super().__init__(de)
+        self.de, self.en, self.braucht = de, en, braucht
+
+
+def sag(**o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def umgebung(**mehr):
+    """Fremde Programme antworten auf Englisch; sonst passen die Rückfragen nicht."""
+    return {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "C", **mehr}
+
+
+def sauber(text, laenge=200):
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+", " ", str(text)).strip()[:laenge]
+
+
+def schreibe_privat(datei, inhalt):
+    ordner = os.path.dirname(datei)
+    os.makedirs(ordner, 0o700, exist_ok=True)
+    os.chmod(ordner, 0o700)
+    fd, neu = tempfile.mkstemp(prefix=".neu.", dir=ordner)  # mkstemp legt mit 0600 an
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(inhalt)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(neu, datei)
+    except BaseException:
+        if os.path.exists(neu):
+            os.unlink(neu)
+        raise
+
+
+def lauf(befehl, eingabe="", frist=10, **mehr):
+    """(code, stdout, stderr); fehlt das Programm, ein Fehler mit klarer Meldung."""
+    try:
+        r = subprocess.run(befehl, input=eingabe.encode(), capture_output=True, timeout=frist, env=umgebung(**mehr), start_new_session=True)
+    except FileNotFoundError:
+        raise fehlt(befehl[0]) from None
+    except subprocess.TimeoutExpired:
+        raise Fehler("Keine Antwort in der erlaubten Zeit.", "No answer in time.") from None
+    return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+
+def fehlt(programm, paket=""):
+    paket = paket or {"gio": "glib2 gvfs", "avahi-browse": "avahi", "rclone": "rclone fuse3", "orchard-geheim": "systemd"}.get(programm, programm)
+    return Fehler(f"Dafür fehlt {programm}. Installieren: sudo pacman -S {paket}", f"This needs {programm}. Install it: sudo pacman -S {paket}", "paket")
+
+
+def geheim(tat, name, wert=""):
+    code, text, _ = lauf(["orchard-geheim", tat, name], wert, frist=8)
+    if tat == "lies":
+        return text.rstrip("\n") if code == 0 else ""
+    if code != 0 and tat == "setze":
+        raise Fehler("Das Passwort ließ sich nicht sicher ablegen.", "The password could not be stored safely.")
+    return code == 0
+
+
+def zwiegespraech(befehl, antwort, frist, umwelt=None, halter=None):
+    """Führt ein Programm, das auf stdin Fragen stellt („User: “, „config_2fa> “ …).
+
+    antwort(frage) liefert den Text dafür oder wirft Fehler (dann wird das Programm beendet).
+    Gibt (code, stdout, stderr) zurück; Geheimes geht nur über die Leitung, nie in Argumente."""
+    try:
+        p = subprocess.Popen(befehl, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=umwelt or umgebung(), start_new_session=True)
+    except FileNotFoundError:
+        raise fehlt(befehl[0]) from None
+    if halter is not None:
+        halter["p"] = p  # wer auf etwas wartet, merkt so, wenn das Programm aufgibt
+    ende = time.monotonic() + frist
+    teile = {p.stdout.fileno(): b"", p.stderr.fileno(): b""}
+    offen = set(teile)
+    frage = b""
+    try:
+        while offen:
+            rest = ende - time.monotonic()
+            if rest <= 0:
+                raise Fehler("Keine Antwort in der erlaubten Zeit. Ist der Server erreichbar?", "No answer in time. Can the server be reached?")
+            bereit, _, _ = select.select(list(offen), [], [], min(rest, 1))
+            for fd in bereit:
+                stueck = os.read(fd, 65536)
+                if not stueck:
+                    offen.discard(fd)
+                    continue
+                teile[fd] += stueck
+                if fd == p.stdout.fileno():
+                    frage += stueck
+            # Eine Frage endet ohne Zeilenumbruch mit „: “ oder „> “.
+            if frage.endswith((b": ", b"> ")):
+                letzte = frage.decode("utf-8", "replace").rsplit("\n", 1)[-1]
+                frage = b""
+                text = antwort(letzte, teile[p.stdout.fileno()].decode("utf-8", "replace"))
+                try:
+                    p.stdin.write((text + "\n").encode())
+                    p.stdin.flush()
+                except BrokenPipeError:
+                    pass
+            elif b"\n" in frage:
+                frage = frage.rsplit(b"\n", 1)[-1]
+        return p.wait(timeout=max(1, ende - time.monotonic())), teile[p.stdout.fileno()].decode("utf-8", "replace"), teile[p.stderr.fileno()].decode("utf-8", "replace")
+    except BaseException:
+        beende(p)
+        raise
+
+
+def beende(p):
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+# --- Server im Netz ------------------------------------------------------------------------------
+
+
+def adresse(url):
+    """Tippfehler-tolerant: „nas.local/fotos“ wird smb://nas.local/fotos. Liefert (url, art, benutzer)."""
+    url = str(url or "").strip()
+    if not url or len(url) > 1000 or sauber(url, 1000) != url:
+        raise Fehler("Diese Adresse geht nicht.", "This address is not valid.")
+    if "://" not in url:
+        url = "smb://" + url.lstrip("/\\").replace("\\", "/")
+    t = urlsplit(url)
+    art = ARTEN.get(t.scheme.lower())
+    if not art:
+        raise Fehler("Diese Art Server kennt Dateien nicht. Möglich: smb://, sftp://, ftp://, dav://, davs://", "Files does not know this kind of server. Possible: smb://, sftp://, ftp://, dav://, davs://")
+    if t.password is not None:
+        raise Fehler("Das Passwort bitte nicht in die Adresse schreiben, sondern in das Feld darunter.", "Please do not put the password in the address but in the field below.")
+    netz = t.netloc.rsplit("@", 1)[-1]
+    host = netz
+    if netz.startswith("["):
+        host = netz[: netz.find("]") + 1]
+        port = netz[len(host) + 1 :] if netz[len(host) :].startswith(":") else ""
+    else:
+        host, _, port = netz.partition(":")
+    if not HOST.fullmatch(host) or (port and not (port.isdigit() and 0 < int(port) < 65536)):
+        raise Fehler("Diesen Servernamen gibt es so nicht.", "This server name is not valid.")
+    benutzer = unquote(t.username or "")
+    pfad = quote(re.sub(r"/{2,}", "/", t.path or "/"), safe="/%:@!$&'()*+,;=~")
+    if any(x in (".", "..") for x in pfad.split("/")):
+        raise Fehler("Dieser Pfad ist nicht erlaubt.", "This path is not allowed.")
+    return f"{art}://{t.netloc}{pfad.rstrip('/') or ''}" + ("/" if pfad in ("", "/") else ""), art, benutzer
+
+
+def kennung(url):
+    return hashlib.sha256(url.encode()).hexdigest()[:12]
+
+
+def gemerkte():
+    try:
+        with open(SERVER, encoding="utf-8") as f:
+            liste_ = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        raise Fehler("Die Liste der Server ist nicht lesbar.", "The list of servers cannot be read.") from None
+    return [s for s in liste_ if isinstance(s, dict) and KENNUNG.fullmatch(str(s.get("id"))) and isinstance(s.get("url"), str)] if isinstance(liste_, list) else []
+
+
+def merke(liste_):
+    schreibe_privat(SERVER, json.dumps(liste_, ensure_ascii=False, indent=1) + "\n")
+
+
+def mountname(n):
+    """smb-share:server=nas.local,share=fotos → („fotos auf nas.local“, art)"""
+    art, _, rest = n.partition(":")
+    felder = {}
+    for teil in rest.split(","):
+        k, _, w = teil.partition("=")
+        felder[k] = unquote(w)
+    host = felder.get("server") or felder.get("host") or ""
+    teil = felder.get("share") or felder.get("volume") or (felder.get("prefix") or "").strip("/").rsplit("/", 1)[-1]
+    return (f"{teil} – {host}" if teil and host else host or n), art
+
+
+def verbundene():
+    """Was gvfs gerade eingehängt hat. Liest nur den Ordner von gvfsd-fuse, fasst keinen Server an."""
+    try:
+        namen = sorted(os.listdir(GVFS))
+    except OSError:
+        return []
+    o = []
+    for n in namen:
+        name, art = mountname(n)
+        if art in NETZMOUNTS:
+            o.append({"name": sauber(name, 120), "pfad": os.path.join(GVFS, n)})
+    return o
+
+
+def liste(_):
+    da = {v["pfad"]: v for v in verbundene()}
+    orte, gesehen = [], set()
+    for s in gemerkte():
+        p = s.get("pfad") or ""
+        an = p in da
+        gesehen.add(p)
+        orte.append({"id": s["id"], "name": s.get("name") or s["url"], "url": s["url"], "pfad": p if an else "", "verbunden": an, "gemerkt": True, "benutzer": s.get("benutzer", "")})
+    for p, v in da.items():
+        if p not in gesehen:
+            orte.append({"name": v["name"], "pfad": p, "verbunden": True, "gemerkt": False})
+    sag(abschnitt="server", orte=orte)
+    sag(abschnitt="wolken", orte=wolkenliste())
+
+
+def suche(_):
+    """Freigaben im lokalen Netz über mDNS. Läuft höchstens ein paar Sekunden."""
+    if not shutil.which("avahi-browse"):
+        sag(abschnitt="gefunden", orte=[], hinweis="paket")
+        return
+    try:
+        code, aus, fehl = lauf(["avahi-browse", "--all", "--terminate", "--resolve", "--parsable", "--no-db-lookup"], frist=8)
+    except Fehler:
+        sag(abschnitt="gefunden", orte=[], hinweis="")
+        return
+    if code != 0 and "daemon not running" in fehl.lower():
+        sag(abschnitt="gefunden", orte=[], hinweis="dienst")
+        return
+    funde = {}
+    for z in aus.splitlines():
+        t = z.split(";")
+        # =;Schnittstelle;IPv4;Name;Dienst;Domäne;Rechner;Adresse;Port;TXT
+        if len(t) < 9 or t[0] != "=" or t[4] not in DIENSTE:
+            continue
+        art = DIENSTE[t[4]]
+        rechner, ip, port = t[6], t[7], t[8]
+        name = sauber(re.sub(r"\\(\d{3})", lambda m: chr(int(m[1])), t[3]), 80)
+        # Lieber die IPv4-Adresse: „.local“-Namen löst nicht jedes System auf (nss-mdns fehlt oft).
+        host = ip if t[2] == "IPv4" and HOST.fullmatch(ip) else rechner if HOST.fullmatch(rechner) else ""
+        if not host:
+            continue
+        standard = {"smb": "445", "sftp": "22", "dav": "80", "davs": "443", "ftp": "21"}[art]
+        url = f"{art}://{host}{'' if port == standard else ':' + port}/"
+        schluessel = (art, name)
+        if schluessel not in funde or t[2] == "IPv4":
+            funde[schluessel] = {"name": name, "url": url, "art": art}
+    sag(abschnitt="gefunden", orte=sorted(funde.values(), key=lambda f: (f["name"].lower(), f["art"])), hinweis="")
+
+
+def suche_einschalten(_):
+    if not shutil.which("pkexec"):
+        raise fehlt("pkexec", "polkit")
+    code, _, _ = lauf(["pkexec", "systemctl", "enable", "--now", "avahi-daemon.service"], frist=120)
+    if code != 0:
+        raise Fehler("Die Suche im Netz ließ sich nicht einschalten.", "Searching the network could not be switched on.")
+    sag(ergebnis={"an": True})
+
+
+def gio_fehler(fehl, art):
+    t = fehl.lower()
+    if any(x in t for x in ("not supported", "not mountable", "no such mountable")):
+        p = PAKET.get(art, "gvfs")
+        return Fehler(f"Für diese Art Server fehlt ein Teil. Installieren: sudo pacman -S {p}", f"A part for this kind of server is missing. Install it: sudo pacman -S {p}", "paket")
+    if any(x in t for x in ("permission denied", "login", "authenticat", "access denied", "logon failure", "password")):
+        return Fehler("Die Anmeldung wurde abgelehnt. Stimmen Benutzer und Passwort?", "The login was refused. Are user and password correct?", "passwort")
+    if any(x in t for x in ("refused", "no route", "unreachable", "timed out", "timeout", "could not connect", "not known", "resolve", "host is down")):
+        return Fehler("Der Server ist nicht erreichbar. Stimmt die Adresse, ist er eingeschaltet?", "The server cannot be reached. Is the address right, is it switched on?")
+    if any(x in t for x in ("no such file", "does not exist", "not found", "bad_network_name", "no such share")):
+        return Fehler("Diesen Ordner gibt es auf dem Server nicht.", "This folder does not exist on the server.")
+    zeile = sauber(fehl.strip().splitlines()[-1] if fehl.strip() else "", 160)
+    return Fehler("Verbinden hat nicht geklappt." + (f" ({zeile})" if zeile else ""), "Connecting did not work." + (f" ({zeile})" if zeile else ""))
+
+
+def gio_einhaengen(url, art, benutzer, domaene, passwort):
+    gefragt = {"passwort": 0}
+
+    def antwort(frage, _alles):
+        f = frage.strip().lower()
+        if f.startswith("user"):
+            return benutzer
+        if f.startswith("domain"):
+            return domaene
+        if f.startswith("password"):
+            if not passwort:
+                raise Fehler("Dieser Server möchte ein Passwort.", "This server wants a password.", "passwort")
+            gefragt["passwort"] += 1
+            if gefragt["passwort"] > 1:  # gvfs fragt erneut: das erste war falsch
+                raise Fehler("Die Anmeldung wurde abgelehnt. Stimmen Benutzer und Passwort?", "The login was refused. Are user and password correct?", "passwort")
+            return passwort
+        if f.startswith("choice"):
+            # Nur sftp fragt so: Der Schlüssel des Servers ist unbekannt oder hat sich geändert. Nie von selbst annehmen.
+            ziel = urlsplit(url).netloc
+            raise Fehler(f"Dieser Server ist neu oder hat einen anderen Schlüssel. Einmal im Terminal prüfen und den Fingerabdruck vergleichen: ssh {ziel}", f"This server is new or has a different key. Check once in a terminal and compare the fingerprint: ssh {ziel}", "schluessel")
+        return ""
+
+    if not shutil.which("gio"):
+        raise fehlt("gio")
+    code, _, fehl = zwiegespraech(["gio", "mount", *(["--anonymous"] if not benutzer and not passwort else []), "--", url], antwort, 45)
+    if code != 0 and "already mounted" not in fehl.lower():
+        raise gio_fehler(fehl, art)
+    code, aus, fehl = lauf(["gio", "info", "--", url], frist=15)
+    for z in aus.splitlines():
+        k, _, w = z.partition(":")
+        w = w.strip()
+        if k.strip() == "local path" and w.startswith(GVFS + "/") and "/../" not in w + "/":
+            return w
+    raise Fehler("Verbunden, aber ohne Ordner zum Öffnen. Läuft gvfsd-fuse? Installieren: sudo pacman -S gvfs", "Connected, but without a folder to open. Is gvfsd-fuse running? Install it: sudo pacman -S gvfs", "paket")
+
+
+def verbinde(a):
+    alle = gemerkte()
+    gemerkt = next((s for s in alle if s["id"] == a.get("id")), None) if a.get("id") else None
+    if a.get("id") and not gemerkt:
+        raise Fehler("Diesen Server gibt es in der Liste nicht mehr.", "This server is no longer in the list.")
+    url, art, benutzer = adresse(gemerkt["url"] if gemerkt else a.get("url"))
+    benutzer = str(a.get("benutzer") or (gemerkt or {}).get("benutzer") or benutzer).strip()
+    domaene = str(a.get("domaene") or (gemerkt or {}).get("domaene") or "").strip()
+    if sauber(benutzer, 120) != benutzer or sauber(domaene, 120) != domaene:
+        raise Fehler("Dieser Benutzername geht nicht.", "This user name is not valid.")
+    passwort = a.get("passwort")
+    passwort = passwort if isinstance(passwort, str) and passwort != "" else None
+    if passwort is None and gemerkt and gemerkt.get("geheim"):
+        passwort = geheim("lies", "server-" + gemerkt["id"]) or None
+    if passwort is not None and ("\n" in passwort or "\0" in passwort):
+        raise Fehler("Das Passwort enthält ein Zeichen, das nicht geht.", "The password contains a character that is not possible.")
+    pfad = gio_einhaengen(url, art, benutzer, domaene, passwort)
+    if a.get("merken") or gemerkt:
+        k = gemerkt["id"] if gemerkt else kennung(url)
+        neu = {"id": k, "name": sauber(a.get("name") or (gemerkt or {}).get("name") or mountname(os.path.basename(pfad))[0], 120), "url": url, "benutzer": benutzer, "domaene": domaene, "pfad": pfad, "geheim": bool((gemerkt or {}).get("geheim"))}
+        if passwort is not None and a.get("passwort"):
+            geheim("setze", "server-" + k, passwort)
+            neu["geheim"] = True
+        merke([s for s in alle if s["id"] != k] + [neu])
+    sag(ergebnis={"pfad": pfad, "url": url})
+
+
+def trenne(a):
+    pfad = a.get("pfad")
+    if a.get("id"):
+        s = next((s for s in gemerkte() if s["id"] == a["id"]), None)
+        if not s:
+            raise Fehler("Diesen Server gibt es in der Liste nicht mehr.", "This server is no longer in the list.")
+        pfad = s.get("pfad")
+    if not isinstance(pfad, str) or not pfad.startswith(GVFS + "/") or "/" in pfad[len(GVFS) + 1 :]:
+        raise Fehler("Das ist keine Verbindung zu einem Server.", "This is not a connection to a server.")
+    if not shutil.which("gio"):
+        raise fehlt("gio")
+    code, _, fehl = lauf(["gio", "mount", "--unmount", "--", pfad], frist=20)
+    if code != 0 and os.path.exists(pfad):
+        if "busy" in fehl.lower():
+            raise Fehler("Der Server wird noch benutzt. Erst offene Dateien schließen.", "The server is still in use. Close open files first.")
+        raise Fehler("Trennen hat nicht geklappt.", "Disconnecting did not work.")
+    sag(ergebnis={"getrennt": pfad})
+
+
+def vergiss(a):
+    alle = gemerkte()
+    s = next((s for s in alle if s["id"] == a.get("id")), None)
+    if not s:
+        raise Fehler("Diesen Server gibt es in der Liste nicht mehr.", "This server is no longer in the list.")
+    if s.get("geheim"):
+        geheim("loesche", "server-" + s["id"])
+    merke([x for x in alle if x["id"] != s["id"]])
+    sag(ergebnis={"vergessen": s["id"]})
+
+
+# --- Cloud-Speicher ------------------------------------------------------------------------------
+
+
+def anbieter(a):
+    k = a.get("anbieter") if isinstance(a, dict) else a
+    if k not in ANBIETER:
+        raise Fehler("Diesen Cloud-Speicher kennt Dateien nicht.", "Files does not know this cloud storage.")
+    return k
+
+
+def wolkenkonfig():
+    k = configparser.ConfigParser(interpolation=None)
+    k.optionxform = str
+    try:
+        with open(WOLKEN, encoding="utf-8") as f:
+            k.read_file(f)
+    except FileNotFoundError:
+        pass
+    except (OSError, configparser.Error):
+        raise Fehler("Die Cloud-Einstellungen sind nicht lesbar.", "The cloud settings cannot be read.") from None
+    return k
+
+
+def schreibe_wolken(k):
+    puffer = io.StringIO()
+    k.write(puffer)
+    schreibe_privat(WOLKEN, puffer.getvalue())
+
+
+def ordner_von(k):
+    return os.path.join(WOLKENORDNER, ANBIETER[k]["name"])
+
+
+def eingehaengt(pfad):
+    """Aus der Liste des Kernels, ohne den Ordner anzufassen: ein hängender Ordner würde sonst blockieren."""
+    try:
+        with open(MOUNTINFO, encoding="utf-8", errors="replace") as f:
+            return any(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), z.split(" ")[4]) == pfad for z in f if len(z.split(" ")) > 4)
+    except OSError:
+        return False
+
+
+def dienst(*was):
+    try:
+        return lauf(["systemctl", "--user", *was], frist=20)
+    except Fehler:
+        return 1, "", ""
+
+
+def wolkenliste():
+    try:
+        k = wolkenkonfig()
+    except Fehler:
+        return []
+    o = []
+    for n in ANBIETER:
+        if not k.has_section(n):
+            continue
+        p = ordner_von(n)
+        o.append({"id": n, "name": ANBIETER[n]["name"], "pfad": p, "verbunden": eingehaengt(p)})
+    return o
+
+
+def rclone_fehler(text, k):
+    t = text.lower()
+    if "pcs" in t:
+        return Fehler("Apple hat den Zugriff nicht freigegeben. Auf dem iPhone „Auf iCloud-Daten im Web zugreifen“ einschalten und die Anfrage dort bestätigen.", "Apple did not grant access. On the iPhone, switch on “Access iCloud Data on the Web” and confirm the request there.")
+    if any(x in t for x in ("invalid", "401", "403", "unauthorized", "incorrect", "credentials", "password")):
+        return Fehler("Die Anmeldung wurde abgelehnt. Stimmen Kennung und Passwort?", "The login was refused. Are the ID and password correct?", "passwort")
+    if any(x in t for x in ("no such host", "dial tcp", "network is unreachable", "timeout", "connection refused")):
+        return Fehler("Keine Verbindung zum Internet oder zum Anbieter.", "No connection to the internet or the provider.")
+    zeile = next((sauber(z, 160) for z in reversed(text.splitlines()) if "error" in z.lower() or "fail" in z.lower()), "")
+    name = ANBIETER[k]["name"]
+    return Fehler(f"Die Anmeldung bei {name} hat nicht geklappt." + (f" ({zeile})" if zeile else ""), f"Signing in to {name} did not work." + (f" ({zeile})" if zeile else ""))
+
+
+def codeleitung(k):
+    return os.path.join(LAUFZEIT, f"orchard-wolke-{k}.code")
+
+
+def warte_auf_code(k, p):
+    """Wartet auf den 2FA-Code aus „wolke-code“ (über eine Leitung nur für diesen Nutzer)."""
+    leitung = codeleitung(k)
+    still(os.unlink, leitung)
+    os.mkfifo(leitung, 0o600)
+    try:
+        fd = os.open(leitung, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            ende = time.monotonic() + WARTE_CODE
+            daten = b""
+            while time.monotonic() < ende:
+                if p.poll() is not None:
+                    raise Fehler("Die Anmeldung wurde unterbrochen. Bitte noch einmal.", "Signing in was interrupted. Please try again.")
+                bereit, _, _ = select.select([fd], [], [], 1)
+                if bereit:
+                    stueck = os.read(fd, 64)
+                    if not stueck:
+                        time.sleep(0.2)  # Schreiber ist weg, ohne etwas zu schicken
+                        continue
+                    daten += stueck
+                    if b"\n" in daten:
+                        return daten.split(b"\n", 1)[0].decode("ascii", "replace").strip()
+            raise Fehler("Der Code kam nicht rechtzeitig. Bitte noch einmal anmelden.", "The code did not arrive in time. Please sign in again.")
+        finally:
+            os.close(fd)
+    finally:
+        still(os.unlink, leitung)
+
+
+def still(f, *a):
+    try:
+        f(*a)
+    except (OSError, Fehler):
+        pass
+
+
+def wolke_verbinde(a):
+    k = anbieter(a)
+    if not shutil.which("rclone"):
+        raise fehlt("rclone")
+    konf = wolkenkonfig()
+    if konf.has_section(k):
+        konf.remove_section(k)
+    konf.add_section(k)
+    konf.set(k, "type", ANBIETER[k]["typ"])
+    for s, w in ANBIETER[k]["mehr"].items():
+        konf.set(k, s, w)
+    umwelt = umgebung(RCLONE_CONFIG=WOLKEN)
+    try:
+        anmelden(k, a, konf, umwelt)
+    except BaseException:
+        # Halbe Anmeldungen (mit Passwort) bleiben nicht liegen.
+        still(entferne_wolke, k)
+        raise
+    starte_wolke(k)
+    sag(ergebnis={"id": k, "pfad": ordner_von(k)})
+
+
+def entferne_wolke(k):
+    konf = wolkenkonfig()
+    if konf.remove_section(k):
+        schreibe_wolken(konf)
+
+
+def anmelden(k, a, konf, umwelt):
+    if k == "icloud":
+        kennung_ = str(a.get("appleid") or "").strip()
+        passwort = a.get("passwort") if isinstance(a.get("passwort"), str) else ""
+        if not kennung_ or sauber(kennung_, 200) != kennung_ or " " in kennung_:
+            raise Fehler("Bitte die Apple-ID (E-Mail-Adresse) eintragen.", "Please enter the Apple ID (email address).")
+        if not passwort:
+            raise Fehler("Bitte das Passwort der Apple-ID eintragen.", "Please enter the Apple ID password.", "passwort")
+        code, versteckt, _ = lauf(["rclone", "obscure", "-"], passwort, frist=10)
+        if code != 0 or not versteckt.strip():
+            raise Fehler("Das Passwort ließ sich nicht sicher ablegen.", "The password could not be stored safely.")
+        konf.set(k, "apple_id", kennung_)
+        konf.set(k, "password", versteckt.strip())
+        schreibe_wolken(konf)
+        p_ = {}
+
+        def antwort(frage, _alles):
+            if "config_2fa" in frage or "2fa" in frage.lower():
+                sag(schritt="code")
+                return warte_auf_code(k, p_["p"])
+            if frage.strip().endswith(("y/n>", "y/e/d>")):
+                return ""  # Vorgabe annehmen
+            return ""
+
+        code, aus, fehl = zwiegespraech(["rclone", "config", "reconnect", f"{k}:"], antwort, WARTE_CODE + 120, umwelt, p_)
+        if code != 0:
+            raise rclone_fehler(fehl + aus, k)
+    else:
+        konf.remove_section(k)  # „config create“ legt den Abschnitt selbst an
+        schreibe_wolken(konf)
+        befehl = ["rclone", "config", "create", k, ANBIETER[k]["typ"], *[x for s, w in ANBIETER[k]["mehr"].items() for x in (s, w)]]
+        code, aus, fehl = rclone_mit_browser(befehl, umwelt, k)
+        if code != 0:
+            raise rclone_fehler(fehl + aus, k)
+    konf = wolkenkonfig()
+    fertig = konf.get(k, "trust_token", fallback="") or konf.get(k, "cookies", fallback="") if k == "icloud" else konf.get(k, "token", fallback="")
+    if not konf.has_section(k) or not fertig:
+        raise Fehler("Die Anmeldung ist nicht fertig geworden. Bitte noch einmal.", "Signing in did not finish. Please try again.")
+
+
+def rclone_mit_browser(befehl, umwelt, k):
+    """rclone öffnet selbst den Browser; der Link geht zusätzlich an die Oberfläche, falls keiner aufgeht."""
+    try:
+        p = subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=umwelt, start_new_session=True)
+    except FileNotFoundError:
+        raise fehlt("rclone") from None
+    alles, gezeigt = "", False
+    ende = time.monotonic() + WARTE_BROWSER
+    try:
+        while True:
+            rest = ende - time.monotonic()
+            if rest <= 0:
+                raise Fehler("Die Anmeldung im Browser kam nicht rechtzeitig. Bitte noch einmal.", "Signing in in the browser did not finish in time. Please try again.")
+            bereit, _, _ = select.select([p.stdout], [], [], min(rest, 1))
+            if not bereit:
+                continue
+            stueck = os.read(p.stdout.fileno(), 65536)
+            if not stueck:
+                break
+            alles += stueck.decode("utf-8", "replace")
+            m = re.search(r"http://127\.0\.0\.1:\d+/auth\?state=[A-Za-z0-9_-]+", alles)
+            if m and not gezeigt:
+                gezeigt = True
+                sag(schritt="browser", link=m[0])
+        return p.wait(timeout=10), "", alles
+    except BaseException:
+        beende(p)
+        raise
+
+
+def starte_wolke(k):
+    code, _, fehl = dienst("enable", "--now", f"orchard-wolke@{k}.service")
+    if code != 0:
+        raise Fehler("Angemeldet, aber das Einbinden hat nicht geklappt." + (f" ({sauber(fehl, 120)})" if fehl.strip() else ""), "Signed in, but mounting did not work." + (f" ({sauber(fehl, 120)})" if fehl.strip() else ""))
+
+
+def wolke_code(a):
+    k = anbieter(a)
+    code = str(a.get("code") or "").strip().lower()
+    if not re.fullmatch(r"[0-9]{6}|sms", code):
+        raise Fehler("Der Code hat sechs Ziffern.", "The code has six digits.")
+    try:
+        fd = os.open(codeleitung(k), os.O_WRONLY | os.O_NONBLOCK)
+    except OSError as e:
+        if e.errno in (errno.ENOENT, errno.ENXIO):
+            raise Fehler("Die Anmeldung wartet nicht mehr. Bitte noch einmal anmelden.", "Signing in is no longer waiting. Please sign in again.") from None
+        raise
+    try:
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            raise Fehler("Die Anmeldung wartet nicht mehr. Bitte noch einmal anmelden.", "Signing in is no longer waiting. Please sign in again.")
+        os.write(fd, (code + "\n").encode())
+    finally:
+        os.close(fd)
+    sag(ergebnis={"gesendet": True})
+
+
+def wolke_starte(a):
+    """Angemeldet, aber nicht eingebunden (nach einem Fehler oder abgeschaltet): Dienst starten und kurz warten."""
+    k = anbieter(a)
+    if not wolkenkonfig().has_section(k):
+        raise Fehler("Dieser Cloud-Speicher ist nicht angemeldet.", "This cloud storage is not signed in.")
+    starte_wolke(k)
+    ende = time.monotonic() + float(os.environ.get("ORCHARD_WARTE_EINBINDEN", "15"))
+    while not eingehaengt(ordner_von(k)):
+        if time.monotonic() > ende:
+            raise Fehler("Der Cloud-Speicher antwortet nicht. Besteht eine Internetverbindung? Ist die Anmeldung abgelaufen, bitte neu anmelden.", "The cloud storage does not respond. Is there an internet connection? If the sign-in has expired, please sign in again.")
+        time.sleep(0.5)
+    sag(ergebnis={"id": k, "pfad": ordner_von(k)})
+
+
+def wolke_trenne(a):
+    k = anbieter(a)
+    dienst("disable", "--now", f"orchard-wolke@{k}.service")
+    if a.get("vergessen"):
+        entferne_wolke(k)
+        shutil.rmtree(os.path.join(CACHE, k), ignore_errors=True)
+        still(os.rmdir, ordner_von(k))  # nur wenn leer: nie Dateien löschen
+    sag(ergebnis={"getrennt": k})
+
+
+def wolke_laufen(k):
+    k = anbieter(k)
+    if not wolkenkonfig().has_section(k):
+        print(f"{k}: nicht angemeldet", file=sys.stderr)
+        return 78
+    ziel = ordner_von(k)
+    if eingehaengt(ziel):  # von einem Absturz übrig
+        subprocess.run(["fusermount3", "-uz", ziel], stdin=subprocess.DEVNULL, check=False)
+    os.makedirs(ziel, 0o700, exist_ok=True)
+    os.makedirs(os.path.join(CACHE, k), 0o700, exist_ok=True)
+    befehl = ["rclone", "mount", f"{k}:", ziel, "--config", WOLKEN, "--cache-dir", os.path.join(CACHE, k),
+              "--vfs-cache-mode", "full", "--vfs-cache-max-size", "2G", "--vfs-cache-min-free-space", "2G",
+              "--dir-cache-time", "5m", "--volname", ANBIETER[k]["name"]]
+    if k == "icloud":
+        befehl += ["--iclouddrive-service", "drive"]
+    os.execvp("rclone", befehl)
+    return 1
+
+
+BEFEHLE = {
+    "liste": liste, "suche": suche, "suche-einschalten": suche_einschalten, "verbinde": verbinde, "trenne": trenne, "vergiss": vergiss,
+    "wolke-verbinde": wolke_verbinde, "wolke-code": wolke_code, "wolke-starte": wolke_starte, "wolke-trenne": wolke_trenne,
+}
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "wolke-laufen":
+        try:
+            return wolke_laufen(sys.argv[2])
+        except Fehler as e:
+            print(e.en, file=sys.stderr)
+            return 78
+    if len(sys.argv) < 2 or sys.argv[1] not in BEFEHLE:
+        print(__doc__.strip(), file=sys.stderr)
+        return 64
+    try:
+        auftrag = json.loads(sys.stdin.read() or "{}") if sys.argv[2:] == ["-"] else {}
+        if not isinstance(auftrag, dict):
+            raise ValueError
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+        return 1
+    try:
+        BEFEHLE[sys.argv[1]](auftrag)
+        return 0
+    except Fehler as e:
+        if e.braucht:
+            sag(braucht=e.braucht)
+        sag(fehler=e.de, error=e.en)
+    except OSError as e:
+        sag(fehler=f"Das ging nicht ({e.strerror}).", error=f"That did not work ({e.strerror}).")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

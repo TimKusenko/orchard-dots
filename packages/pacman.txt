@@ -70,10 +70,14 @@ thunar
 udisks2
 libarchive
 glib2
+gvfs                       # Dateien: Server im Netz einhängen (gio mount, sftp/ftp) und als Ordner zeigen (gvfsd-fuse)
+gvfs-smb                   # Dateien: Windows-/NAS-Freigaben (smb://)
+gvfs-dnssd                 # Dateien: WebDAV (dav://, davs://) und Netzwerk-Suche in gvfs
+avahi                      # Dateien: Freigaben im lokalen Netz finden (avahi-browse); Dienst nur auf Wunsch eingeschaltet
 typst
 openssh
 openssl
-rclone
+rclone                     # Dateien/Infrastruktur: Cloud-Speicher (iCloud Drive, Google Drive, OneDrive) und Netzordner einbinden
 fuse3
 wayvnc
 iputils
