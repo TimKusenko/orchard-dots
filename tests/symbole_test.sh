@@ -16,7 +16,7 @@ assert_eq "Symbole entsprechen dev/symbole.py" "" "$(diff -r menue/symbole "$T/k
 assert_eq "Logo unverändert" "" "$(diff -r docs/logo "$T/kopie/docs/logo")"
 
 # Jedes Orchard-Programm hat ein eigenes Symbol, jede .desktop-Datei zeigt auf eines.
-for n in dateien musik notizen fotos rechner monitor laden programme geschaeft infrastruktur assistent einstellungen terminal vorschau aufnahme passwoerter mail video kamera kalender uhr; do
+for n in dateien musik notizen fotos rechner monitor laden programme geschaeft infrastruktur assistent einstellungen terminal vorschau aufnahme passwoerter mail video kamera kalender uhr alltag; do
   assert_file "menue/symbole/orchard-$n.svg"
 done
 for d in menue/*.desktop menue/ersatz/kitty.desktop; do

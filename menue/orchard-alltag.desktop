@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Alltag
+Name[en]=Everyday
+Comment=Der Tag auf einen Blick: Termine, Aufgaben, Pläne, Gesundheit und Sport
+Comment[en]=Your day at a glance: events, tasks, plans, health and sport
+Exec=orchard-app alltag
+Icon=orchard-alltag
+Categories=Utility;Office;
+Keywords=Heute;Aufgaben;Todo;Projekte;Tagesplan;Gesundheit;Schritte;Schlaf;Sport;Training;today;tasks;plan;health;steps;sleep;workout;
+StartupWMClass=orchard-alltag
