@@ -15,6 +15,7 @@ Karte {
     property string text: ""
     property real anteil: -1
     Layout.fillWidth: true
+    Layout.fillHeight: true
     implicitHeight: spalte.implicitHeight + 30
     implicitWidth: 200
     Accessible.role: Accessible.StaticText

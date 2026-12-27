@@ -129,10 +129,10 @@ Seite {
         ton: "#f08a24"
         titel: Sprache.t("Schritte", "Steps")
         Schrift {
-            readonly property var z: G.zielTage(wurzel.tage, "schritte", wurzel.zielSchritte)
-            readonly property int s: G.serie(wurzel.tage, "schritte", wurzel.zielSchritte)
+            readonly property var ziele: G.zielTage(wurzel.tage, "schritte", wurzel.zielSchritte)
+            readonly property int folge: G.serie(wurzel.tage, "schritte", wurzel.zielSchritte)
             Layout.fillWidth: true
-            text: z.gemessen === 0 ? Sprache.t("Keine Schritte in diesem Zeitraum.", "No steps in this period.") : Sprache.t("Ziel an %1 von %2 Tagen erreicht · im Mittel %3", "Goal reached on %1 of %2 days · average %3").arg(z.erreicht).arg(z.gemessen).arg(Alltag.zahl(G.mittel(wurzel.tage, "schritte"))) + (s > 1 ? Sprache.t(" · %1 Tage in Folge", " · %1 days in a row").arg(s) : "")
+            text: ziele.gemessen === 0 ? Sprache.t("Keine Schritte in diesem Zeitraum.", "No steps in this period.") : Sprache.t("Ziel an %1 von %2 Tagen erreicht · im Mittel %3", "Goal reached on %1 of %2 days · average %3").arg(ziele.erreicht).arg(ziele.gemessen).arg(Alltag.zahl(G.mittel(wurzel.tage, "schritte"))) + (folge > 1 ? Sprache.t(" · %1 Tage in Folge", " · %1 days in a row").arg(folge) : "")
             leise: true
             groesse: Optik.klein + 1
             wrapMode: Text.Wrap

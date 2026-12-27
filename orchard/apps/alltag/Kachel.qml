@@ -43,10 +43,12 @@ Karte {
             text: wurzel.titel
             font.weight: Font.DemiBold
         }
-        Row {
+        Item {
             visible: wurzel.verweis !== ""
-            spacing: 0
+            Layout.preferredWidth: verweisText.implicitWidth + 16
+            Layout.preferredHeight: 26
             Schrift {
+                id: verweisText
                 anchors.verticalCenter: parent.verticalCenter
                 text: wurzel.verweis
                 color: Optik.akzent
@@ -54,6 +56,7 @@ Karte {
             }
             Symbol {
                 anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
                 name: "chevron_right"
                 groesse: 16
                 color: Optik.akzent
@@ -64,6 +67,8 @@ Karte {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: wurzel.verweisGewaehlt()
             }
+            Accessible.role: Accessible.Link
+            Accessible.name: wurzel.verweis
         }
     }
     ColumnLayout {

@@ -34,6 +34,8 @@ assert_eq "Jetzt-Linie nur bei sichtbarer Seite" "1" "$(grep -c 'running: wurzel
 # Strava: Secret nur über stdin, Tokens nur in orchard-geheim, nur https (oder 127.0.0.1 in Tests)
 assert_eq "Strava-Secret über stdin" "1" "$(grep -c 'stravaRuf.rufe(\["orchard-alltag", "strava_verbinde", "-"\], JSON.stringify' "$O/apps/alltag/QuellenSeite.qml")"
 assert_eq "Strava nur https oder 127.0.0.1" "1" "$(grep -c 'u.scheme == "https" or (u.scheme == "http" and u.hostname == "127.0.0.1")' "$ROOT/bin/orchard-alltag")"
+# Eigene Eigenschaften dürfen keine festen (FINAL) Namen von Item überdecken – sonst lädt die Seite gar nicht.
+assert_eq "keine überdeckten Item-Eigenschaften" "" "$(grep -nE 'property [a-z]+ (x|y|z|width|height|visible|opacity|parent|data|state|enabled|scale|rotation|clip)\b *:' "$O"/apps/alltag/*.qml || true)"
 # Einbau
 for f in alltag.qml apps/alltag/Alltag.qml apps/alltag/HeuteSeite.qml apps/alltag/Seite.qml apps/alltag/Kachel.qml apps/alltag/Eintrag.qml apps/alltag/AufgabenSeite.qml apps/alltag/ProjekteSeite.qml apps/alltag/PlanSeite.qml apps/alltag/Blatt.qml apps/alltag/Feld.qml apps/alltag/plan.js apps/alltag/gesundheit.js apps/alltag/GesundheitSeite.qml apps/alltag/TrainingSeite.qml apps/alltag/QuellenSeite.qml apps/alltag/Balken.qml apps/alltag/Verlauf.qml apps/alltag/Kennzahl.qml; do
   assert_file "$O/$f"

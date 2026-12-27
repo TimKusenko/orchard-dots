@@ -69,6 +69,7 @@ Seite {
                 required property var modelData
                 readonly property int gesamt: modelData.offen + modelData.erledigt
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 implicitHeight: spalte.implicitHeight + 32
                 opacity: modelData.archiviert ? 0.6 : 1
                 beruehrt: maus.containsMouse

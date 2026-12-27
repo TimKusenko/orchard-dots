@@ -41,14 +41,23 @@ Seite {
         }
         Alltag.tue("alltag", "block", { datum: tag, von: P.uhr(s), bis: P.uhr(s + dauer), titel: a.titel, aufgabe: { liste: a.liste, uid: a.uid, titel: a.titel }, erinnerung: Einstellungen.wert("alltag.blockErinnerung", 5) }, () => Alltag.melde(Sprache.t("Eingeplant um %1", "Planned at %1").arg(P.uhr(s)), true));
     }
-    onTagChanged: lade()
+    // Heute: etwas vor „jetzt“; sonst der Tagesbeginn – aber nie über das Ende hinaus.
+    function rolle() {
+        const m = tag === Alltag.iso(new Date()) ? Math.max(0, jetzt - 90) : frueh;
+        const y = leiste.mapToItem(sicht.contentItem, 0, 0).y + 6 + m * stunde / 60 - 12;
+        sicht.contentY = Math.max(0, Math.min(sicht.contentHeight - sicht.height, y));
+    }
+    onTagChanged: {
+        lade();
+        Qt.callLater(rolle);
+    }
     onVisibleChanged: if (visible) {
         jetzt = _minuteJetzt();
         lade();
     }
     Component.onCompleted: {
         lade();
-        Qt.callLater(() => wurzel.sicht.contentY = Math.max(0, (tag === Alltag.iso(new Date()) ? jetzt - 90 : frueh) * stunde / 60));
+        Qt.callLater(rolle);
     }
     Connections {
         target: Alltag
@@ -117,6 +126,7 @@ Seite {
     }
 
     RowLayout {
+        id: reihe
         Layout.fillWidth: true
         spacing: 18
 
@@ -220,7 +230,8 @@ Seite {
                         width: parent.width - (kasten.modelData.block ? 44 : 18)
                         Schrift {
                             width: parent.width
-                            text: kasten.modelData.titel
+                            text: kasten.modelData.titel + (kasten.height > 40 ? "" : "   " + P.uhr(kasten.modelData.von) + "–" + P.uhr(kasten.modelData.bis))
+                            elide: Text.ElideRight
                             font.weight: Font.DemiBold
                             font.strikeout: kasten.modelData.erledigt
                             groesse: Optik.klein + 1
@@ -261,7 +272,12 @@ Seite {
 
         // Offene Aufgaben zum Einplanen
         Kachel {
+            id: einplanen
             visible: wurzel.breit
+            // bleibt beim Scrollen im Blick (verschoben statt neu angeordnet)
+            transform: Translate {
+                y: Math.max(0, Math.min(leiste.height - einplanen.height, wurzel.sicht.contentY - reihe.mapToItem(wurzel.sicht.contentItem, 0, 0).y - einplanen.y + 12))
+            }
             Layout.preferredWidth: 280
             Layout.fillWidth: false
             Layout.alignment: Qt.AlignTop
