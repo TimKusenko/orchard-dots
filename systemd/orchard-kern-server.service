@@ -1,0 +1,22 @@
+# Kern des Assistenten als Server (für „Agent auf einem anderen Rechner, dieser PC zeigt nur das Fenster“).
+# Nie von selbst an. Auf dem Server:
+#   orchard-kern token                      Token erzeugen, auf dem PC mit „orchard-kern token-setze“ ablegen
+#   ~/.config/orchard/kern-server.env       TCP=127.0.0.1:7341  (hinter SSH-Tunnel)  oder
+#                                           TCP=0.0.0.0:7341 und TLS="--zertifikat /pfad/cert.pem --schluessel /pfad/key.pem"
+#   systemctl --user enable --now orchard-kern-server
+# Ohne TLS nimmt der Kern nur 127.0.0.1 an; jede Verbindung braucht den Token.
+[Unit]
+Description=Orchard: Kern des Assistenten als Server
+After=network-online.target
+
+[Service]
+Environment=TLS=
+EnvironmentFile=%h/.config/orchard/kern-server.env
+ExecStart=%h/.local/bin/orchard-kern dienst --tcp ${TCP} --leerlauf 0 $TLS
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

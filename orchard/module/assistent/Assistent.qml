@@ -62,21 +62,12 @@ Klappe {
         id: kopf
         width: parent.width
         height: 58
-        Rectangle {
+        Leuchtzeichen {
             id: zeichen
             x: 16
             anchors.verticalCenter: parent.verticalCenter
-            width: 34
-            height: 34
-            radius: 17
-            color: Optik.akzent
-            Symbol {
-                anchors.centerIn: parent
-                name: "auto_awesome"
-                groesse: 19
-                voll: true
-                color: Optik.aufAkzent
-            }
+            groesse: 34
+            aktiv: fenster.leitung?.laeuft ?? false
         }
         Column {
             anchors {
@@ -210,6 +201,9 @@ Klappe {
             required property bool abgebrochen
             required property bool ohneWerkzeug
             required property bool live
+            required property string wid
+            required property bool rueck
+            required property bool rueckgaengig
             readonly property bool antwort: rolle === "assistent"
             width: ListView.view.width
             Auskuenfte {
@@ -240,6 +234,9 @@ Klappe {
                     abgebrochen: eintrag.abgebrochen
                     ohneWerkzeug: eintrag.ohneWerkzeug
                     live: eintrag.live
+                    wid: eintrag.wid
+                    rueck: eintrag.rueck
+                    rueckgaengig: eintrag.rueckgaengig
                     onVerweis: z => {
                         const ziel = Markdown.lesbar(z);
                         if (ziel !== "")

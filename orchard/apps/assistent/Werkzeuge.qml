@@ -20,7 +20,25 @@ Singleton {
             einstellungen_suchen: Sprache.t("Einstellungen ansehen", "Look up settings"),
             einstellung_aendern: Sprache.t("Einstellung ändern", "Change setting"),
             timer: Sprache.t("Timer stellen", "Set timer"),
-            befehl_vorschlagen: Sprache.t("Befehl im Terminal vorschlagen", "Suggest command in terminal")
+            befehl_vorschlagen: Sprache.t("Befehl im Terminal vorschlagen", "Suggest command in terminal"),
+            lautstaerke: Sprache.t("Lautstärke", "Volume"),
+            helligkeit: Sprache.t("Helligkeit", "Brightness"),
+            wlan: Sprache.t("WLAN", "Wi-Fi"),
+            bluetooth: Sprache.t("Bluetooth", "Bluetooth"),
+            musik: Sprache.t("Musik steuern", "Control music"),
+            musik_suchen: Sprache.t("Musik suchen und spielen", "Find and play music"),
+            termine: Sprache.t("Termine ansehen", "Look at events"),
+            termin_anlegen: Sprache.t("Termin eintragen", "Add event"),
+            erinnerung_anlegen: Sprache.t("Erinnerung anlegen", "Add reminder"),
+            notiz_anlegen: Sprache.t("Notiz anlegen", "Create note"),
+            notizen_suchen: Sprache.t("Notizen durchsuchen", "Search notes"),
+            fenster_liste: Sprache.t("Fenster ansehen", "List windows"),
+            fenster_zeigen: Sprache.t("Fenster zeigen", "Show window"),
+            fenster_schliessen: Sprache.t("Fenster schließen", "Close window"),
+            datei_oeffnen: Sprache.t("Datei öffnen", "Open file"),
+            wetter: Sprache.t("Wetter ansehen", "Check weather"),
+            wecker: Sprache.t("Wecker stellen", "Set alarm"),
+            merken: Sprache.t("Merken", "Remember")
         })
     function name(n) {
         return namen[n] ?? n;

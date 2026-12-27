@@ -4,7 +4,8 @@ import Quickshell.Io
 import qs.dienste
 import qs.bausteine
 
-// Verbindung zum Helfer orchard-ki: Anbieter, Gespräche und der laufende Chat.
+// Verbindung zum Kern (orchard-kern → orchard-ki hier, im lokalen Dienst, über SSH oder auf einem Server):
+// Anbieter, Gespräche und der laufende Chat. Wo der Kern läuft, ist nur eine Einstellung (assistent.kernOrt).
 // Der Chat hat einen eigenen Prozess, weil er während der Antwort Rückfragen stellt (stdin bleibt offen).
 Scope {
     id: wurzel
@@ -59,14 +60,14 @@ Scope {
     }
 
     function ladeAnbieter() {
-        anbieterRuf.rufe(["orchard-ki", "anbieter"]);
+        anbieterRuf.rufe(["orchard-kern", "anbieter"]);
     }
     function ladeGespraeche() {
-        listeRuf.rufe(["orchard-ki", "gespraeche"], suchtext || "\n");
+        listeRuf.rufe(["orchard-kern", "gespraeche"], suchtext || "\n");
     }
     function ladeModelle(id) {
         modellFehler = "";
-        modellRuf.rufe(["orchard-ki", "modelle", id]);
+        modellRuf.rufe(["orchard-kern", "modelle", id]);
     }
     function waehle(id, m) {
         Einstellungen.setze("assistent.anbieter", id);
@@ -86,17 +87,22 @@ Scope {
         if (id === aktuell)
             return;
         fehler = "";
-        gespraechRuf.rufe(["orchard-ki", "gespraech", id]);
+        gespraechRuf.rufe(["orchard-kern", "gespraech", id]);
     }
     function aendere(id, o) {
-        setzRuf.rufe(["orchard-ki", "gespraech-setze", id], JSON.stringify(o));
+        setzRuf.rufe(["orchard-kern", "gespraech-setze", id], JSON.stringify(o));
+    }
+    // Eine Aktion aus dem Chat zurücknehmen; der Kern macht das genau einmal und meldet das Gespräch neu.
+    function zuruecknehmen(wid) {
+        if (aktuell !== "" && wid !== "" && !laeuft)
+            rueckRuf.rufe(["orchard-kern", "rueckgaengig", aktuell, wid]);
     }
     function loesche(id) {
         if (lauf === id)
             stopp();
         if (aktuell === id)
             neu();
-        setzRuf.rufe(["orchard-ki", "gespraech-loesche", id]);
+        setzRuf.rufe(["orchard-kern", "gespraech-loesche", id]);
     }
 
     // bilder: absolute Pfade (höchstens vier); orchard-ki prüft, ob das Modell sie sehen kann, sonst geht nichts hinaus.
@@ -165,7 +171,7 @@ Scope {
         const neu = [];
         for (const m of nachrichten)
             if (m.rolle !== "assistent" || (m.text ?? "") !== "")
-                neu.push({ rolle: m.rolle, text: m.text ?? "", bilder: (m.bilder ?? []).length > 0 ? JSON.stringify(m.bilder) : "", name: m.name ?? "", was: m.was ?? "", stand: m.stand ?? "", anbieter: m.anbieter ?? "", modell: m.modell ?? "", lokal: m.lokal === true, abgebrochen: m.abgebrochen === true, ohneWerkzeug: m.ohneWerkzeug === true, live: false });
+                neu.push({ rolle: m.rolle, text: m.text ?? "", bilder: (m.bilder ?? []).length > 0 ? JSON.stringify(m.bilder) : "", name: m.name ?? "", was: m.was ?? "", stand: m.stand ?? "", anbieter: m.anbieter ?? "", modell: m.modell ?? "", lokal: m.lokal === true, abgebrochen: m.abgebrochen === true, ohneWerkzeug: m.ohneWerkzeug === true, live: false, wid: m.rolle === "werkzeug" ? m.id ?? "" : "", rueck: m.rueck !== undefined && m.rueck !== null, rueckgaengig: m.rueckgaengig === true });
         if (dazu) {
             for (const n of neu)
                 zeilen.append(n);
@@ -193,7 +199,7 @@ Scope {
             _live();
     }
     function _live() {
-        zeilen.append({ rolle: "assistent", text: _strom, bilder: "", name: "", was: "", stand: "", anbieter: wahl?.name ?? "", modell: modell, lokal: lokal, abgebrochen: false, ohneWerkzeug: false, live: true });
+        zeilen.append({ rolle: "assistent", text: _strom, bilder: "", name: "", was: "", stand: "", anbieter: wahl?.name ?? "", modell: modell, lokal: lokal, abgebrochen: false, ohneWerkzeug: false, live: true, wid: "", rueck: false, rueckgaengig: false });
     }
 
     function _nimm(o) {
@@ -253,7 +259,7 @@ Scope {
     Process {
         id: prozess
         property string auftrag: ""
-        command: ["orchard-ki", "chat"]
+        command: ["orchard-kern", "chat"]
         environment: ({
                 ORCHARD_LANG: Sprache.deutsch ? "de" : "en"
             })
@@ -273,7 +279,7 @@ Scope {
             }
         }
         stderr: SplitParser {
-            onRead: z => console.warn("orchard-ki:", z)
+            onRead: z => console.warn("orchard-kern:", z)
         }
         onExited: code => {
             notaus.stop();
@@ -331,6 +337,17 @@ Scope {
             wurzel._zeige(g.nachrichten, false);
             if (wurzel.sicht && wurzel._strom !== "")
                 wurzel._live();
+        }
+        onFertig: (code, meldung) => {
+            if (code !== 0)
+                wurzel.fehler = meldung;
+        }
+    }
+    Ruf {
+        id: rueckRuf
+        onZeile: o => {
+            if (o.nachrichten !== undefined)
+                wurzel._zeige(o.nachrichten, false);
         }
         onFertig: (code, meldung) => {
             if (code !== 0)

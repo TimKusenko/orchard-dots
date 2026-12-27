@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+"""Kern des Assistenten: trennt das Denken (Modell, Werkzeuge, Gespräche) von der Oberfläche.
+
+Die Oberfläche spricht nur noch mit orchard-kern. Wo der Kern wirklich läuft, ist reine Einstellung
+(assistent.kernOrt):
+
+  hier     (Vorgabe) orchard-ki läuft direkt als Kind – kein Dauerprozess, nichts im Netz
+  dienst   lokaler Dienst über einen Unix-Socket; startet bei Bedarf und endet nach der Ruhezeit
+  ssh      Kern auf einem anderen Rechner, erreicht über SSH (assistent.kernSsh = Name aus ~/.ssh/config)
+  server   Kern auf einem Server, erreicht über TLS mit Token (assistent.kernAdresse = https://name:port)
+
+  orchard-kern <befehl> [arg …]   wie orchard-ki <befehl> …, aber über den eingestellten Weg
+  orchard-kern hier <befehl> …    immer auf diesem Rechner (das ruft SSH auf der Gegenseite auf)
+  orchard-kern dienst [--unix PFAD] [--leerlauf S]
+  orchard-kern dienst --tcp HOST:PORT --token-datei DATEI [--zertifikat PEM --schluessel PEM] [--leerlauf 0]
+  orchard-kern token              neuen Zugangs-Token für den Server erzeugen (einmal angezeigt, Datei 600)
+  orchard-kern token-setze        Token dieses Rechners für den Server ablegen (stdin, in orchard-geheim)
+  orchard-kern weg                welcher Weg gilt gerade (JSON)
+
+Protokoll (eine Verbindung = ein Befehl): Der Client schickt eine JSON-Zeile
+{"kern": 1, "befehl": ["chat"], "token": "…"}; der Kern antwortet {"kern": 1, "ok": true} oder mit
+{"fehler", "error"} und schließt. Danach fließt alles roh durch: stdin des Clients → orchard-ki,
+Ausgabe von orchard-ki → Client. Das Ende der Eingabe meldet der Client mit der Marke EINGABE_ENDE
+(TLS kennt kein halbes Schließen). Zum Schluss kommt {"kernEnde": <Rückgabewert>}.
+
+Sicherheit: Server-Modus nur auf ausdrücklichen Aufruf. Ohne TLS nur an 127.0.0.1 (etwa hinter einem
+SSH-Tunnel), immer mit Token. Erlaubt sind nur Befehle der Oberfläche; Anbieter und Schlüssel ändert
+man auf dem Rechner selbst. Werkzeuge wirken dort, wo der Kern läuft.
+"""
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import urlsplit
+
+DEUTSCH = (os.environ.get("ORCHARD_LANG") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").startswith("de")
+HEIM = os.path.expanduser("~")
+KONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "orchard")
+LAUFZEIT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp/orchard-%d" % os.getuid(), "orchard")
+SOCKEL = os.path.join(LAUFZEIT, "kern.sock")
+TOKEN_DATEI = os.path.join(KONFIG, "kern-token")
+FASSUNG = 1
+# Was die Oberfläche braucht. Anbieter einrichten und Schlüssel ablegen gehören nicht über das Netz.
+ERLAUBT = {"anbieter": (0, 0), "modelle": (1, 1), "gespraeche": (0, 0), "gespraech": (1, 1), "gespraech-setze": (1, 1),
+           "gespraech-loesche": (1, 1), "chat": (0, 0), "bilder": (1, 2), "rueckgaengig": (2, 2), "gedaechtnis": (0, 2), "lage": (0, 0), "protokoll": (0, 0)}
+ARG = re.compile(r"[A-Za-z0-9][\w./:@+-]{0,199}")
+GLEICHZEITIG = 6
+LEERLAUF = str(int(os.environ.get("ORCHARD_KERN_LEERLAUF") or 300))  # Sekunden ohne Verbindung, dann endet der lokale Dienst
+UMASK = os.umask(0o077)
+
+
+def t(de, en):
+    return de if DEUTSCH else en
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def meldung(x):
+    return {"fehler": x.de, "error": x.en}
+
+
+def einstellung(name, ersatz):
+    try:
+        with open(os.path.join(KONFIG, "einstellungen.json"), encoding="utf-8") as f:
+            w = json.load(f).get("assistent", {}).get(name, ersatz)
+        return w if isinstance(w, type(ersatz)) else ersatz
+    except (OSError, ValueError, AttributeError):
+        return ersatz
+
+
+def ki_programm():
+    """orchard-ki aus demselben Ordner (Repo, Tests), sonst aus dem PATH."""
+    neben = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-ki")
+    return neben if os.access(neben, os.X_OK) else (shutil.which("orchard-ki") or "orchard-ki")
+
+
+def pruefe_befehl(befehl):
+    if not isinstance(befehl, list) or not befehl or not all(isinstance(x, str) for x in befehl):
+        raise Fehler("Kein gültiger Befehl.", "Not a valid command.")
+    name, arg = befehl[0], befehl[1:]
+    if name not in ERLAUBT or not ERLAUBT[name][0] <= len(arg) <= ERLAUBT[name][1]:
+        raise Fehler("Diesen Befehl nimmt der Kern nicht an: %s" % name[:40], "The core does not accept this command: %s" % name[:40])
+    if not all(ARG.fullmatch(x) for x in arg):
+        raise Fehler("Ungültige Angabe im Befehl.", "Invalid argument in the command.")
+    return befehl
+
+
+# ── Weiterreichen ────────────────────────────────────────────────────────────
+EINGABE_ENDE = b"\x00orchard-kern:ende\x00\n"  # NUL kommt in JSON und Text der Oberfläche nie vor
+
+
+def teil_am_ende(b, marke):
+    for k in range(min(len(marke) - 1, len(b)), 0, -1):
+        if b.endswith(marke[:k]):
+            return k
+    return 0
+
+
+def zwei_wege(dose, ein_fd, nach_innen, nach_aussen, ein_zu):
+    """Ein Faden für beide Richtungen: TLS-Verbindungen vertragen kein gleichzeitiges Lesen und Schreiben.
+
+    Daten von ein_fd gehen per nach_aussen hinaus, Daten der Verbindung an nach_innen; ein_zu(), wenn ein_fd endet.
+    Endet, wenn die Verbindung zu ist.
+    """
+    import select
+    offen = True
+    while True:
+        bereit = [dose] if isinstance(dose, ssl.SSLSocket) and dose.pending() else []
+        if not bereit:
+            bereit = select.select([dose] + ([ein_fd] if offen else []), [], [])[0]
+        if ein_fd in bereit:
+            d = os.read(ein_fd, 65536)
+            if d:
+                nach_aussen(d)
+            else:
+                offen = False
+                ein_zu()
+        if dose in bereit:
+            try:
+                d = dose.recv(65536)
+            except ssl.SSLWantReadError:
+                continue
+            except OSError:
+                d = b""
+            if not d:
+                return
+            nach_innen(d)
+
+
+def zwei_wege_kind(dose, p, hinein, kind_zu):
+    """Wie zwei_wege, aber auf der Seite des Kerns: endet, wenn orchard-ki fertig ist."""
+    import select
+    aus_fd, verbindung = p.stdout.fileno(), True
+    while True:
+        bereit = [dose] if verbindung and isinstance(dose, ssl.SSLSocket) and dose.pending() else []
+        if not bereit:
+            bereit = select.select([aus_fd] + ([dose] if verbindung else []), [], [])[0]
+        if aus_fd in bereit:
+            d = os.read(aus_fd, 65536)
+            if not d:
+                return
+            dose.sendall(d)
+        if dose in bereit:
+            try:
+                d = dose.recv(65536)
+            except ssl.SSLWantReadError:
+                continue
+            except OSError:
+                d = b""
+            if d:
+                hinein(d)
+            else:
+                verbindung = False
+                kind_zu()
+
+
+def lies_zeile(dose, grenze=100_000):
+    puffer = b""
+    while b"\n" not in puffer:
+        d = dose.recv(4096)
+        if not d:
+            break
+        puffer += d
+        if len(puffer) > grenze:
+            raise Fehler("Die erste Zeile ist zu lang.", "The first line is too long.")
+    zeile, _, rest = puffer.partition(b"\n")
+    return zeile, rest
+
+
+# ── Client ───────────────────────────────────────────────────────────────────
+def weg():
+    ort = einstellung("kernOrt", "hier")
+    return ort if ort in ("hier", "dienst", "ssh", "server") else "hier"
+
+
+def ueber_dose(dose, befehl, token=""):
+    """Schickt den Befehl, reicht dann stdin/stdout durch. Gibt den Rückgabewert von orchard-ki zurück."""
+    dose.sendall((json.dumps({"kern": FASSUNG, "befehl": befehl, "token": token}) + "\n").encode())
+    zeile, rest = lies_zeile(dose)
+    try:
+        o = json.loads(zeile)
+    except ValueError:
+        raise Fehler("Der Kern antwortet unverständlich.", "The core sends something that makes no sense.") from None
+    if not isinstance(o, dict) or not o.get("ok"):
+        if isinstance(o, dict) and o.get("fehler"):
+            raise Fehler(str(o["fehler"])[:300], str(o.get("error", o["fehler"]))[:300])
+        raise Fehler("Der Kern lehnt ab.", "The core refuses.")
+
+    code, aus = 1, sys.stdout.buffer
+    puffer = b""
+
+    def hinein(d):
+        nonlocal puffer, code
+        puffer += d
+        while b"\n" in puffer:
+            z, _, puffer = puffer.partition(b"\n")
+            if z.startswith(b'{"kernEnde"'):
+                try:
+                    code = int(json.loads(z)["kernEnde"])
+                except (ValueError, KeyError, TypeError):
+                    pass
+                continue
+            aus.write(z + b"\n")
+            aus.flush()
+
+    def zu():
+        # Kein shutdown(): bei TLS wirft das die Verschlüsselung weg. Das Ende der Eingabe ist eine Marke.
+        dose.sendall(EINGABE_ENDE)
+    if rest:
+        hinein(rest)
+    zwei_wege(dose, 0, hinein, dose.sendall, zu)
+    if puffer:
+        aus.write(puffer)
+        aus.flush()
+    return code
+
+
+def starte_dienst():
+    os.makedirs(LAUFZEIT, mode=0o700, exist_ok=True)
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "dienst", "--unix", SOCKEL, "--leerlauf", LEERLAUF], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, umask=UMASK)
+
+
+def verbinde_unix(pfad, starten=True):
+    ende = time.monotonic() + 4
+    gestartet = False
+    while True:
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.connect(pfad)
+            return s
+        except OSError:
+            s.close()
+            if not starten or time.monotonic() > ende:
+                raise Fehler("Der lokale Kern startet nicht.", "The local core does not start.") from None
+            if not gestartet:
+                starte_dienst()
+                gestartet = True
+            time.sleep(0.1)
+
+
+def geheim_lies(name):
+    try:
+        e = subprocess.run(["orchard-geheim", "lies", name], capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return e.stdout.decode("ascii", "replace").strip() if e.returncode == 0 else ""
+
+
+def ziel_server(adresse):
+    """(tls, host, port) aus assistent.kernAdresse. Ohne TLS nur zum eigenen Gerät (Tunnel)."""
+    try:
+        u = urlsplit(adresse)
+        port = u.port
+    except ValueError:
+        u, port = None, None
+    if not u or u.scheme not in ("https", "tcp") or not u.hostname or not port:
+        raise Fehler("Die Adresse des Kerns muss wie https://server:7341 aussehen.", "The core address must look like https://server:7341.")
+    if u.scheme == "tcp":
+        try:
+            lokal = ipaddress.ip_address(u.hostname).is_loopback
+        except ValueError:
+            lokal = u.hostname == "localhost"
+        if not lokal:
+            raise Fehler("Ohne TLS nur über einen SSH-Tunnel (tcp://127.0.0.1:…). Sonst bitte https.", "Without TLS only through an SSH tunnel (tcp://127.0.0.1:…). Otherwise please use https.")
+    return u.scheme == "https", u.hostname, port
+
+
+def client(befehl):
+    pruefe_befehl(befehl)
+    w = weg()
+    if w == "hier":
+        os.execv(ki_programm(), [ki_programm()] + befehl)
+    if w == "ssh":
+        ziel = einstellung("kernSsh", "")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,100}", ziel):
+            raise Fehler("Für den Kern über SSH bitte einen Namen aus ~/.ssh/config eintragen.", "For the core over SSH please enter a name from ~/.ssh/config.")
+        # Die Gegenseite setzt den Befehl aus Wörtern zusammen: jedes Wort einzeln gequotet, alle vorher geprüft.
+        fern = " ".join(shlex.quote(x) for x in ["orchard-kern", "hier"] + befehl)
+        os.execvp("ssh", ["ssh", "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "--", ziel, fern])
+    if w == "dienst":
+        with verbinde_unix(SOCKEL) as s:
+            return ueber_dose(s, befehl)
+    tls, host, port = ziel_server(einstellung("kernAdresse", ""))
+    token = geheim_lies("kern-token")
+    if not token:
+        raise Fehler("Für den Kern auf dem Server fehlt der Token (orchard-kern token-setze).", "The token for the core on the server is missing (orchard-kern token-setze).")
+    try:
+        roh = socket.create_connection((host, port), 10)
+    except OSError:
+        raise Fehler("Der Kern auf %s:%d ist nicht erreichbar." % (host, port), "The core at %s:%d cannot be reached." % (host, port)) from None
+    if tls:
+        pem = einstellung("kernZertifikat", "")
+        k = ssl.create_default_context(cafile=os.path.expanduser(pem) if pem else None)
+        try:
+            roh = k.wrap_socket(roh, server_hostname=host)
+        except (ssl.SSLError, OSError):
+            roh.close()
+            raise Fehler("Das Zertifikat des Kerns auf %s ist nicht vertrauenswürdig." % host, "The certificate of the core at %s is not trusted." % host) from None
+    roh.settimeout(None)
+    with roh:
+        return ueber_dose(roh, befehl, token)
+
+
+# ── Dienst ───────────────────────────────────────────────────────────────────
+class Dienst:
+    def __init__(self, token="", leerlauf=300):
+        self.token = token
+        self.leerlauf = leerlauf
+        self.offen = 0
+        self.zuletzt = time.monotonic()
+        self.schloss = threading.Lock()
+
+    def bediene(self, dose):
+        with self.schloss:
+            self.offen += 1
+        try:
+            dose.settimeout(15)
+            try:
+                if isinstance(dose, ssl.SSLSocket):
+                    dose.do_handshake()
+                zeile, rest = lies_zeile(dose)
+                o = json.loads(zeile)
+                if not isinstance(o, dict) or o.get("kern") != FASSUNG:
+                    raise Fehler("Falsche Fassung des Kerns.", "Wrong core version.")
+                if self.token and not hmac.compare_digest(str(o.get("token", "")).encode(), self.token.encode()):
+                    time.sleep(1)  # Raten bremsen
+                    raise Fehler("Zugang abgelehnt.", "Access denied.")
+                befehl = pruefe_befehl(o.get("befehl"))
+                if self.offen > GLEICHZEITIG:
+                    raise Fehler("Der Kern ist gerade ausgelastet.", "The core is busy right now.")
+            except ssl.SSLError:
+                return
+            except (Fehler, ValueError, OSError) as x:
+                x = x if isinstance(x, Fehler) else Fehler("Ungültige Anfrage.", "Invalid request.")
+                try:
+                    dose.sendall((json.dumps(meldung(x), ensure_ascii=False) + "\n").encode())
+                except OSError:
+                    pass
+                return
+            dose.settimeout(None)
+            p = subprocess.Popen([ki_programm()] + befehl, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, umask=UMASK)
+            dose.sendall(b'{"kern": 1, "ok": true}\n')
+
+            zwischen = [rest]
+
+            def hinein(d):
+                # Bis zur Endmarke an orchard-ki; was danach kommt, gilt nicht mehr.
+                if p.stdin.closed:
+                    return
+                b = zwischen[0] + d
+                i = b.find(EINGABE_ENDE)
+                k = len(b) if i >= 0 else len(b) - teil_am_ende(b, EINGABE_ENDE)
+                try:
+                    p.stdin.write(b[: i if i >= 0 else k])
+                    p.stdin.flush()
+                    if i >= 0:
+                        p.stdin.close()
+                except (OSError, ValueError):
+                    pass
+                zwischen[0] = b"" if i >= 0 else b[k:]
+
+            def kind_zu():
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+            # Hier ist die „lokale Seite“ die Ausgabe von orchard-ki; die Verbindung liefert seine Eingabe.
+            # Ist die Ausgabe zu (Kind fertig), bleibt nur noch die Endmarke.
+            hinein(b"")
+            try:
+                zwei_wege_kind(dose, p, hinein, kind_zu)
+            except OSError:
+                pass
+            code = p.wait()
+            try:
+                dose.sendall(b'{"kernEnde": %d}\n' % code)
+            except OSError:
+                pass
+        finally:
+            try:
+                dose.close()
+            except OSError:
+                pass
+            with self.schloss:
+                self.offen -= 1
+                self.zuletzt = time.monotonic()
+
+    def laufe(self, lauscher):
+        lauscher.settimeout(1.0)
+        while True:
+            try:
+                dose, _ = lauscher.accept()
+            except socket.timeout:
+                with self.schloss:
+                    ruhig = self.offen == 0 and time.monotonic() - self.zuletzt > self.leerlauf
+                if self.leerlauf > 0 and ruhig:
+                    return
+                continue
+            except OSError:
+                continue
+            threading.Thread(target=self.bediene, args=(dose,), daemon=True).start()
+
+
+def nimm(argv, name, ersatz=None):
+    if name in argv:
+        i = argv.index(name)
+        if i + 1 < len(argv):
+            return argv[i + 1]
+        raise Fehler("Bei %s fehlt der Wert." % name, "%s needs a value." % name)
+    return ersatz
+
+
+def dienst(argv):
+    leerlauf = int(nimm(argv, "--leerlauf", "300"))
+    tcp = nimm(argv, "--tcp")
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    if not tcp:
+        pfad = nimm(argv, "--unix", SOCKEL)
+        os.makedirs(os.path.dirname(pfad), mode=0o700, exist_ok=True)
+        schloss = pfad + ".lock"
+        import fcntl
+        fd = os.open(schloss, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0  # läuft schon
+        try:
+            os.unlink(pfad)
+        except FileNotFoundError:
+            pass
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(pfad)
+        os.chmod(pfad, 0o600)
+        s.listen(16)
+        Dienst("", leerlauf).laufe(s)
+        try:
+            os.unlink(pfad)
+        except OSError:
+            pass
+        return 0
+    # Server: nur auf ausdrücklichen Aufruf, immer mit Token, ohne TLS nur an 127.0.0.1.
+    host, _, port = tcp.rpartition(":")
+    host = host.strip("[]")
+    try:
+        port = int(port)
+        lokal = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        raise Fehler("--tcp braucht eine IP-Adresse und einen Port, z. B. 127.0.0.1:7341.", "--tcp needs an IP address and a port, e.g. 127.0.0.1:7341.") from None
+    datei = nimm(argv, "--token-datei", TOKEN_DATEI)
+    try:
+        st = os.stat(datei)
+        with open(datei, encoding="ascii") as f:
+            token = f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        raise Fehler("Kein Token: zuerst „orchard-kern token“ ausführen.", "No token: run “orchard-kern token” first.") from None
+    if st.st_mode & 0o077:
+        raise Fehler("Die Token-Datei darf nur dir gehören (chmod 600).", "The token file must be private (chmod 600).")
+    if len(token) < 32:
+        raise Fehler("Der Token ist zu kurz.", "The token is too short.")
+    zert, schl = nimm(argv, "--zertifikat"), nimm(argv, "--schluessel")
+    if not lokal and not (zert and schl):
+        raise Fehler("Von außen erreichbar nur mit TLS (--zertifikat und --schluessel) – oder an 127.0.0.1 hinter einem SSH-Tunnel.",
+                     "Reachable from outside only with TLS (--zertifikat and --schluessel) – or on 127.0.0.1 behind an SSH tunnel.")
+    s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((host, port))
+    s.listen(16)
+    if zert and schl:
+        k = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        k.minimum_version = ssl.TLSVersion.TLSv1_2
+        k.load_cert_chain(zert, schl)
+        s = k.wrap_socket(s, server_side=True, do_handshake_on_connect=False)
+    print(json.dumps({"lauscht": "%s:%d" % (host, s.getsockname()[1]), "tls": bool(zert)}), flush=True)
+    Dienst(token, leerlauf).laufe(s)
+    return 0
+
+
+def neuer_token():
+    os.makedirs(KONFIG, mode=0o700, exist_ok=True)
+    token = secrets.token_urlsafe(32)
+    fd = os.open(TOKEN_DATEI + ".neu", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token + "\n")
+    os.replace(TOKEN_DATEI + ".neu", TOKEN_DATEI)
+    print(t("Neuer Token (nur jetzt sichtbar). Auf dem Rechner mit der Oberfläche: orchard-kern token-setze", "New token (only shown now). On the computer with the interface: orchard-kern token-setze"), file=sys.stderr)
+    print(token)
+
+
+def token_setze():
+    wert = sys.stdin.read(1000).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,200}", wert):
+        raise Fehler("Das sieht nicht wie ein Token aus.", "This does not look like a token.")
+    e = subprocess.run(["orchard-geheim", "setze", "kern-token"], input=wert.encode(), capture_output=True, timeout=20)
+    if e.returncode != 0:
+        raise Fehler("Der Token ließ sich nicht speichern.", "The token could not be stored.")
+    print(json.dumps({"gespeichert": True}))
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"):
+        print((__doc__ or "").strip(), file=sys.stderr)
+        return 0 if a else 64
+    try:
+        if a[0] == "dienst":
+            return dienst(a[1:])
+        if a[0] == "hier":
+            befehl = pruefe_befehl(a[1:])
+            os.execv(ki_programm(), [ki_programm()] + befehl)
+        if a[0] == "token":
+            return neuer_token() or 0
+        if a[0] == "token-setze":
+            return token_setze() or 0
+        if a[0] == "weg":
+            print(json.dumps({"weg": weg()}))
+            return 0
+        return client(a)
+    except Fehler as x:
+        print(json.dumps(meldung(x), ensure_ascii=False), flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

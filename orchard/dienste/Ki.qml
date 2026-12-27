@@ -78,6 +78,34 @@ Singleton {
             Wecker.starte(minuten);
             return "ok";
         }
+        // Wetter, wie es die Karte zeigt (ohne Stundenwerte); leer, wenn es noch keins gibt.
+        function wetter(): string {
+            const d = Wetter.daten;
+            if (!Wetter.da || !d)
+                return "";
+            const o = Object.assign({ ort: Wetter.ort, einheit: Wetter.fahrenheit ? "°F" : "°C" }, d);
+            delete o.stunden;
+            o.tage = (d.tage ?? []).slice(0, 5);
+            return JSON.stringify(o);
+        }
+        function wecker(json: string): string {
+            let w;
+            try {
+                w = JSON.parse(json);
+            } catch (e) {
+                return "ungültig";
+            }
+            if (!/^\d\d:\d\d$/.test(w.zeit ?? "") || !/^w[0-9a-f]{10}$/.test(w.id ?? ""))
+                return "ungültig";
+            Wecker.weckerSetze({ id: w.id, zeit: w.zeit, tage: (w.tage ?? []).filter(x => x >= 0 && x <= 6), name: String(w.name ?? "").slice(0, 60), an: true });
+            return "ok";
+        }
+        function weckerWeg(id: string): string {
+            if (!/^w[0-9a-f]{10}$/.test(id))
+                return "ungültig";
+            Wecker.weckerWeg(id);
+            return "ok";
+        }
     }
 
     readonly property var leitung: lader.item

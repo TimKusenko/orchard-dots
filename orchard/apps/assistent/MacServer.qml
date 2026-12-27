@@ -23,7 +23,7 @@ Flickable {
     property var angeboten: entwurf?.angeboten ?? []
     // Die Einrichtung merkt sich das Modell in den Einstellungen, die Seite hier zusätzlich beim Anbieter.
     property string standard: entwurf?.modell || Einstellungen.wert("assistent.modelle." + (entwurf?.id ?? ""), "")
-    readonly property bool beschaeftigt: helfer.laeuft
+    readonly property bool beschaeftigt: helfer.laeuft || pruefer.laeuft
 
     contentHeight: felder.implicitHeight + 24
     clip: true
@@ -97,8 +97,41 @@ Flickable {
             o.adresse = adresse.text.trim();
         return o;
     }
-    // Speichern, Schlüssel ablegen, Tunnel starten, dann prüfen.
+    // Mit Adresse erst Schritt für Schritt prüfen (nichts gespeichert, keine Frage gesendet), dann speichern.
+    property var pruefung: []
+    Ruf {
+        id: pruefer
+        property var _dann: null
+        onZeile: o => {
+            if (o.schritt)
+                wurzel.pruefung = wurzel.pruefung.concat([o.schritt]);
+            else if (o.pruefung) {
+                const d = _dann;
+                _dann = null;
+                if (o.pruefung.ok && d)
+                    d(o.pruefung);
+                else if (!o.pruefung.ok)
+                    wurzel.gut = false; // der Grund steht in der Prüfliste
+            }
+        }
+        onFertig: (code, meldung) => {
+            if (code !== 0)
+                wurzel.fehler = meldung;
+        }
+    }
     function verbinde() {
+        pruefung = [];
+        if (tunnelArt)
+            return speichere();
+        fehler = "";
+        pruefer._dann = p => {
+            adresse.text = p.adresse;
+            speichere();
+        };
+        pruefer.rufe(["orchard-ki", "pruefe"], JSON.stringify(Object.assign(daten(), { schluessel: schluessel.text.trim() })));
+    }
+    // Speichern, Schlüssel ablegen, Tunnel starten, dann den Zustand holen.
+    function speichere() {
         const k = schluessel.text.trim();
         schluessel.text = "";
         los(["orchard-ki", "anbieter-setze"], JSON.stringify(daten()), z => {
@@ -185,7 +218,7 @@ Flickable {
             width: parent.width
             visible: !wurzel.tunnelArt
             symbol: "link"
-            hinweis: "http://mein-mac:8080/v1"
+            hinweis: Sprache.t("z. B. 192.168.1.20 oder mein-mac:8080", "e.g. 192.168.1.20 or my-mac:8080")
             text: wurzel.entwurf?.dienst ? "" : (wurzel.entwurf?.adresse ?? "")
             onAngenommen: wurzel.verbinde()
         }
@@ -283,7 +316,7 @@ Flickable {
                 aktiv: true
                 symbol: "network_check"
                 text: wurzel.beschaeftigt ? Sprache.t("Verbindet …", "Connecting …") : wurzel.kennung === "" ? Sprache.t("Verbinden", "Connect") : Sprache.t("Speichern und prüfen", "Save and test")
-                enabled: !wurzel.beschaeftigt && (wurzel.tunnelArt ? ssh.text.trim() !== "" : adresse.text.trim().length > 8)
+                enabled: !wurzel.beschaeftigt && (wurzel.tunnelArt ? ssh.text.trim() !== "" : adresse.text.trim() !== "")
                 onGedrueckt: wurzel.verbinde()
             }
             Knopf {
@@ -297,6 +330,11 @@ Flickable {
             }
         }
 
+        Pruefliste {
+            width: parent.width
+            schritte: wurzel.pruefung
+            laeuft: pruefer.laeuft
+        }
         // Meldung
         Rectangle {
             width: parent.width
