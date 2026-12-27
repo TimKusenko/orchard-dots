@@ -148,7 +148,23 @@ with open(os.environ["PROBE_YTLOG"], "a") as f:
 ziel = a[-1]
 if "--flat-playlist" in a:
     q = ziel.split(":", 1)[1]
-    if "Mira Sand" in q:
+    if "OHNENETZ" in q:
+        sys.stderr.write("ERROR: Unable to download API page: <urlopen error [Errno -3] Temporary failure in name resolution>\n")
+        sys.exit(1)
+    if q == "Ida Nebel - Verschollen":  # nur ein anderes, viel längeres Lied
+        e = [{"id": "LANGLANG001", "title": "Ida Nebel - Verschollen (Extended)", "duration": 600, "channel": "Ida Nebel"}]
+    elif q.startswith("Ida Nebel Verschollen") or q.startswith("Ida Nebel Umweg Weit"):
+        e = []
+    elif q == "Ida Nebel - Umweg (feat. Max Moor)":
+        e = [{"id": "FALSCH00001", "title": "Ganz was anderes", "duration": 200, "channel": "Jemand"}]
+    elif q == "Ida Nebel Umweg audio":
+        e = [{"id": "UMWEGAUDIO1", "title": "Ida Nebel - Umweg (Audio)", "duration": 201, "channel": "Ida Nebel"}]
+    elif q.startswith("Ida Nebel - Sperre") or q.startswith("Ida Nebel Sperre"):
+        e = [{"id": "GESPERRT001", "title": "Sperre", "duration": 200, "channel": "Ida Nebel - Topic"},
+             {"id": "ERSATZ00001", "title": "Ida Nebel - Sperre", "duration": 202, "channel": "Ida Nebel"}]
+    elif q.startswith("Ida Nebel - Stau") or q.startswith("Ida Nebel Stau"):
+        e = [{"id": "HAENGT00001", "title": "Stau", "duration": 200, "channel": "Ida Nebel - Topic"}]
+    elif "Mira Sand" in q:
         e = [{"id": "LIVELIVELIV", "title": "Mira Sand - Morgenlicht (Live in Berlin)", "duration": 260, "channel": "Fans"},
              {"id": "TOPICTOPIC1", "title": "Morgenlicht", "duration": 185, "channel": "Mira Sand - Topic"},
              {"id": "COVERCOVER1", "title": "Morgenlicht Cover", "duration": 184, "channel": "Jemand"}]
@@ -158,6 +174,14 @@ if "--flat-playlist" in a:
     print(json.dumps({"entries": e}))
 elif "--print" in a:
     o = a[a.index("-o") + 1].replace("%(ext)s", "webm")
+    if ziel.endswith("GESPERRT001"):
+        sys.stderr.write("ERROR: [youtube] GESPERRT001: Video unavailable. This video is not available in your country\n")
+        sys.exit(1)
+    if ziel.endswith("HAENGT00001"):
+        import time
+        sys.stdout.write("10 4000\n")
+        sys.stdout.flush()
+        time.sleep(30)
     sys.stdout.write("1000 4000\n4000 4000\n")
     with open(o, "wb") as f:
         f.write(open(os.environ["PROBE_TON"], "rb").read())
@@ -391,6 +415,160 @@ class Probe(unittest.TestCase):
         self.assertIn("n:dz:2", ueber)  # Favorit bleibt
         self.assertIn("n:dz:4", ueber)  # steht in der Warteschlange
         self.assertNotIn("n:dz:5", ueber)
+
+    # ----- Herunterladen: nicht Gefundenes überspringen, Ersatz suchen, Netz ≠ nicht gefunden -----
+
+    def ida(self, d, *titel):
+        """Titel von „Ida Nebel“ wie aus dem Katalog in die Mediathek; alle 200 s lang."""
+        zeilen = [{"id": f"n:dz:9{n}", "titel": t, "kuenstler": "Ida Nebel", "album": "Weit", "album_id": "na:dz:99", "dauer": 200}
+                  for n, t in enumerate(titel)]
+        d.netz_merken(zeilen)
+        return [z["id"] for z in zeilen]
+
+    def test_l1_ersatzsuche_ohne_feat_mit_audio_und_dauerabgleich(self):
+        o = self.netz("yt-finden", {"kuenstler": "Ida Nebel", "titel": "Umweg (feat. Max Moor)", "dauer": 200})[-1]["ergebnis"]
+        self.assertEqual(o["video"], "UMWEGAUDIO1")
+        # nur ein viel längeres Lied: nicht genommen, sondern „fehlt“
+        o = self.netz("yt-finden", {"kuenstler": "Ida Nebel", "titel": "Verschollen", "dauer": 200, "album": "Weit"})[-1]
+        self.assertEqual(o.get("art"), "fehlt", o)
+        # kein Netz ist etwas anderes als nicht gefunden
+        o = self.netz("yt-finden", {"kuenstler": "OHNENETZ", "titel": "Egal", "dauer": 200})[-1]
+        self.assertEqual(o.get("art"), "netz", o)
+        self.assertEqual(self.n.ohne_zusatz("Lied (feat. X) [Live] - Remastered 2011"), "Lied")
+        self.assertEqual(self.n.ohne_zusatz("Lied feat. Jemand"), "Lied")
+
+    def test_l2_album_laeuft_durch_nicht_gefundenes_wird_uebersprungen(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg fehlt")
+        d = self.dienst()
+        ids = self.ida(d, "Verschollen", "Umweg (feat. Max Moor)", "Sperre")
+        for n, i in enumerate(ids):
+            d.m.tue("INSERT OR REPLACE INTO offline(titel, zustand, zeit) VALUES(?, 'wartet', ?)", i, 100 + n)
+        d.laden_weckruf.set()
+        import time as zeit
+        t0 = zeit.monotonic()
+        d._lader_runde(warten=0)
+        self.assertLess(zeit.monotonic() - t0, 25)  # keine Wartepausen zwischen den Versuchen
+        z = {r["titel"]: r for r in d.m.alle("SELECT titel, zustand, fehler FROM offline")}
+        self.assertEqual(z[ids[0]]["zustand"], "fehlt")
+        self.assertIn("Passendes", json.loads(z[ids[0]]["fehler"])["fehler"])
+        self.assertEqual(z[ids[1]]["zustand"], "da", z[ids[1]]["fehler"])
+        # gesperrtes Video: das nächstbeste wurde genommen und das gesperrte gemerkt
+        self.assertEqual(z[ids[2]]["zustand"], "da", z[ids[2]]["fehler"])
+        n = d.m.eins("SELECT video, gesperrt FROM netz WHERE id=?", ids[2])
+        self.assertEqual((n["video"], n["gesperrt"]), ("ERSATZ00001", "GESPERRT001"))
+        # Sammelanzeige: Zahl und Liste mit Grund
+        o = d.b_offline({})
+        self.assertEqual(o["fehlt"], 1)
+        self.assertEqual([(t["id"], t["titel"]) for t in o["fehlt_liste"]], [(ids[0], "Verschollen")])
+        self.assertTrue(o["fehlt_liste"][0]["grund"])
+        # „Fortsetzen“ holt nur echte Fehler zurück, nicht Nichtverfügbares
+        d.b_laden_pause({"an": False})
+        self.assertEqual(d.m.eins("SELECT zustand FROM offline WHERE titel=?", ids[0])["zustand"], "fehlt")
+        # „Erneut suchen“ stellt ihn wieder an
+        d.b_laden_erneut({"id": ids[0]})
+        self.assertEqual(d.m.eins("SELECT zustand FROM offline WHERE titel=?", ids[0])["zustand"], "wartet")
+        d.m.tue("UPDATE offline SET zustand='fehlt' WHERE titel=?", ids[0])
+        # „Andere Quelle wählen“: alle Treffer zum Aussuchen, das gewählte wird geladen
+        w = d.b_laden_auswahl({"id": ids[0]})
+        self.assertEqual([k["video"] for k in w["kandidaten"]], ["LANGLANG001"])
+        self.assertFalse(w["kandidaten"][0]["passt"])
+        d.b_laden_quelle({"id": ids[0], "video": "LANGLANG001"})
+        d._lader_runde(warten=0)
+        self.assertEqual(d.m.eins("SELECT zustand FROM offline WHERE titel=?", ids[0])["zustand"], "da")
+        with self.assertRaises(self.m.Fehler):
+            d.b_laden_quelle({"id": ids[0], "video": "--exec=boese"})
+
+    def test_l3_ohne_netz_wartet_der_titel_und_blockiert_nicht(self):
+        d = self.dienst()
+        d.netz_merken([{"id": "n:dz:81", "titel": "Egal", "kuenstler": "OHNENETZ", "album": "", "dauer": 200},
+                       {"id": "n:dz:82", "titel": "Auch egal", "kuenstler": "OHNENETZ", "album": "", "dauer": 200}])
+        for n, i in enumerate(("n:dz:81", "n:dz:82")):
+            d.m.tue("INSERT OR REPLACE INTO offline(titel, zustand, zeit) VALUES(?, 'wartet', ?)", i, 200 + n)
+        d.laden_weckruf.set()
+        d._lader_runde(warten=0)
+        z = {r["titel"]: r["zustand"] for r in d.m.alle("SELECT titel, zustand FROM offline WHERE titel LIKE 'n:dz:8%'")}
+        self.assertEqual(z, {"n:dz:81": "wartet", "n:dz:82": "wartet"})  # später noch einmal, nicht „nicht verfügbar“
+        self.assertEqual((d.versuche["n:dz:81"], d.versuche["n:dz:82"]), (1, 1))  # jeder einmal, dann Pause statt Dauerschleife
+        self.assertTrue(d.laden_offen())  # der Dienst bleibt dafür wach
+
+    def test_l4_haengendes_ytdlp_wird_abgebrochen(self):
+        ziel = self.tmp + "/haengt"
+        import time as zeit
+        t0 = zeit.monotonic()
+        with self.assertRaises(self.n.Fehler) as f:
+            self.n.yt_laden("HAENGT00001", ziel, still=1.5)
+        self.assertEqual(f.exception.art, "netz")
+        self.assertLess(zeit.monotonic() - t0, 15)
+        self.assertEqual(self.n.yt_fehlerart("ERROR: [youtube] x: Sign in to confirm you're not a bot"), "netz")
+        self.assertEqual(self.n.yt_fehlerart("ERROR: [youtube] x: Private video"), "gesperrt")
+
+    # ----- Abspielen: nicht Abspielbares überspringen, aber nicht endlos -----
+
+    def test_s1_fehler_in_folge_halten_an(self):
+        import asyncio
+        d = self.dienst()
+        ids = self.ida(d, "A", "B", "C", "D", "E", "F")
+        befehle, meldungen = [], []
+
+        async def ruf(b):
+            befehle.append(b)
+            return {}
+
+        async def los():
+            d.schleife = asyncio.get_running_loop()
+            d.schleife_thread = __import__("threading").get_ident()
+            d.mpv_ruf = ruf
+            d.melde = lambda de, en, gut=False: meldungen.append(de)
+            d.schlange, d.platz, d.wiederholen = list(ids), 0, "alle"
+            d.eintraege = {n + 1: n for n in range(len(ids))}
+            for n in range(3):
+                d.mpv_ereignis({"event": "end-file", "reason": "error", "playlist_entry_id": n + 1})
+            self.assertEqual(len(meldungen), 3)
+            self.assertIn("„A“", meldungen[0])
+            self.assertNotIn(["stop"], befehle)
+            # ein Titel spielt wieder: der Zähler beginnt von vorn
+            d.mpv_ereignis({"event": "playback-restart"})
+            for n in range(3):
+                d.mpv_ereignis({"event": "end-file", "reason": "error", "playlist_entry_id": n + 1})
+            self.assertNotIn(["stop"], befehle)
+            d.mpv_ereignis({"event": "end-file", "reason": "error", "playlist_entry_id": 4})
+            await asyncio.sleep(0)
+            self.assertIn(["stop"], befehle)
+            self.assertIn("in Folge", meldungen[-1])
+            self.assertFalse(d.laeuft)
+        asyncio.run(los())
+
+    def test_s2_ladewache_springt_nach_frist_weiter(self):
+        import asyncio
+        d = self.dienst()
+        ids = self.ida(d, "A", "B")
+        gespielt, meldungen = [], []
+
+        async def ruf(b):
+            return {}
+
+        async def spiele(p, ab=0.0, pause=False):
+            gespielt.append(p)
+
+        async def los():
+            d.schleife = asyncio.get_running_loop()
+            d.schleife_thread = __import__("threading").get_ident()
+            d.mpv_ruf, d.spiele_ab, d.mpv_schreiber = ruf, spiele, object()
+            d.melde = lambda de, en, gut=False: meldungen.append(de)
+            d.LADE_FRIST = d.LADE_FRIST_NETZ = 0.05
+            d.schlange, d.platz = list(ids), 0
+            d.eintraege = {1: 0}
+            d.mpv_ereignis({"event": "start-file", "playlist_entry_id": 1})
+            await asyncio.sleep(0.2)
+            self.assertEqual(gespielt, [1])
+            self.assertIn("zu lange", meldungen[-1])
+            # Ton kam rechtzeitig: kein Sprung
+            d.mpv_ereignis({"event": "start-file", "playlist_entry_id": 1})
+            d.mpv_ereignis({"event": "playback-restart"})
+            await asyncio.sleep(0.2)
+            self.assertEqual(gespielt, [1])
+        asyncio.run(los())
 
 
 if __name__ == "__main__":

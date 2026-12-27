@@ -81,8 +81,10 @@ def netz_modul():
 
 
 def netz_fehler(f):
-    """Fehler aus orchard-musik-netz in einen Fehler dieses Dienstes übersetzen."""
-    return Fehler(getattr(f, "de", str(f)), getattr(f, "en", str(f)), "netz")
+    """Fehler aus orchard-musik-netz in einen Fehler dieses Dienstes übersetzen. „fehlt“ (nichts Passendes) und
+    „gesperrt“ (nur dieses Video) bleiben erhalten, alles andere zählt als Netz (später noch einmal)."""
+    art = getattr(f, "art", "")
+    return Fehler(getattr(f, "de", str(f)), getattr(f, "en", str(f)), art if art in ("fehlt", "gesperrt") else "netz")
 GEHEIMNIS = os.environ.get("ORCHARD_GEHEIM", "orchard-geheim")
 _SPOTIFY = None
 
@@ -231,7 +233,7 @@ CREATE TABLE IF NOT EXISTS offline(titel TEXT PRIMARY KEY, datei TEXT, groesse I
 CREATE TABLE IF NOT EXISTS offen(nr INTEGER PRIMARY KEY AUTOINCREMENT, quelle TEXT, art TEXT, daten TEXT);
 CREATE TABLE IF NOT EXISTS texte(titel TEXT PRIMARY KEY, daten TEXT);
 CREATE TABLE IF NOT EXISTS merk(k TEXT PRIMARY KEY, v TEXT);
-CREATE TABLE IF NOT EXISTS netz(id TEXT PRIMARY KEY, video TEXT DEFAULT '', isrc TEXT DEFAULT '', angaben TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS netz(id TEXT PRIMARY KEY, video TEXT DEFAULT '', isrc TEXT DEFAULT '', angaben TEXT DEFAULT '', gesperrt TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS t_album ON titel(album_id, scheibe, nr);
 CREATE INDEX IF NOT EXISTS t_kuenstler ON titel(kuenstler_id);
 CREATE INDEX IF NOT EXISTS t_sort ON titel(such);
@@ -248,6 +250,8 @@ def db_oeffnen():
     d.execute("PRAGMA journal_mode=WAL")
     d.execute("PRAGMA synchronous=NORMAL")
     d.executescript(SCHEMA)
+    with contextlib.suppress(sqlite3.OperationalError):  # ältere Mediathek: Spalte nachrüsten
+        d.execute("ALTER TABLE netz ADD COLUMN gesperrt TEXT DEFAULT ''")
     return d
 
 
@@ -630,6 +634,8 @@ class Dienst:
         self.schlaf = None
         self.schlaf_bis = 0
         self.gemeldet = None  # Scrobble für diesen Titel schon geschickt
+        self.fehler_folge = 0  # Titel in Folge, die sich nicht abspielen ließen
+        self.lade_marke = 0  # zählt Ladevorgänge; die Ladewache gilt nur für den, bei dem sie gestellt wurde
         self.version = 0
         self.helfer = None  # zweites mpv zum Überblenden
         self.blende = None
@@ -638,7 +644,7 @@ class Dienst:
         self.e_zeit = 0
         self.katalog = {}  # Netz-Antworten für eine halbe Stunde: Kennung → (Zeit, Daten)
         self.stroeme = {}  # Titel → Tonstrom von YouTube (Adresse läuft nach Stunden ab)
-        self.netz_sperren = {}
+        self.netz_sperren_je = {}
         self.netz_sperre = threading.Lock()
         self._sp = None  # Spotify-Steuerung, erst bei Bedarf (orchard-spotify)
         self.sp_wache_an = False
@@ -1503,28 +1509,50 @@ class Dienst:
                    "isrc=CASE WHEN excluded.isrc<>'' THEN excluded.isrc ELSE netz.isrc END", i, auftrag["isrc"], json.dumps(o, ensure_ascii=False))
         return o
 
-    def netz_video(self, tid):
-        """Welches YouTube-Video den Ton zu diesem Titel liefert (einmal gesucht, dann gemerkt)."""
-        r = self.m.eins("SELECT t.titel, t.kuenstler, t.dauer, n.video FROM titel t LEFT JOIN netz n ON n.id=t.id WHERE t.id=?", tid)
+    def netz_video(self, tid, neu=False):
+        """Welches YouTube-Video den Ton zu diesem Titel liefert (einmal gesucht, dann gemerkt).
+        Videos, die sich nicht laden ließen, stehen in „gesperrt“ und werden bei der nächsten Suche übergangen."""
+        r = self.m.eins("SELECT t.titel, t.kuenstler, t.album, t.dauer, n.video, n.gesperrt FROM titel t LEFT JOIN netz n ON n.id=t.id WHERE t.id=?", tid)
         if not r:
             raise Fehler("Diesen Titel gibt es nicht mehr.", "This track no longer exists.", "fehlt")
-        if r["video"]:
+        gesperrt = [v for v in (r["gesperrt"] or "").split(",") if v]
+        if r["video"] and not neu and r["video"] not in gesperrt:
             return r["video"]
         if tid.startswith("n:yt:"):
             v = tid[5:]
+            if v in gesperrt:
+                raise Fehler("YouTube gibt dieses Video nicht heraus.", "YouTube does not hand out this video.", "fehlt")
         else:
-            v = self.netz_ruf("yt_finden", {"kuenstler": r["kuenstler"], "titel": r["titel"], "dauer": r["dauer"] or 0})["video"]
+            v = self.netz_ruf("yt_finden", {"kuenstler": r["kuenstler"], "titel": r["titel"], "album": r["album"] or "", "dauer": r["dauer"] or 0,
+                                            "ausser": gesperrt[-20:]})["video"]
         self.m.tue("INSERT INTO netz(id, video) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET video=excluded.video", tid, v)
         return v
 
+    def netz_sperren(self, tid, video):
+        """Dieses Video ließ sich nicht laden: merken, damit die nächste Suche ein anderes nimmt."""
+        r = self.m.eins("SELECT gesperrt FROM netz WHERE id=?", tid) or {}
+        alt = [v for v in (r.get("gesperrt") or "").split(",") if v and v != video]
+        self.m.tue("INSERT INTO netz(id, video, gesperrt) VALUES(?, '', ?) ON CONFLICT(id) DO UPDATE SET video='', gesperrt=excluded.gesperrt",
+                   tid, ",".join((alt + [video])[-20:]))
+        self.stroeme.pop(tid, None)
+
     def netz_strom(self, tid, neu=False):
         with self.netz_sperre:
-            sperre = self.netz_sperren.setdefault(tid, threading.Lock())
+            sperre = self.netz_sperren_je.setdefault(tid, threading.Lock())
         with sperre:  # mpv fragt beim Vorladen und Abspielen oft gleichzeitig
             s = self.stroeme.get(tid)
             if s and not neu and s["bis"] > time.time():
                 return s
-            s = self.netz_ruf("yt_strom", {"video": self.netz_video(tid)})
+            for versuch in range(3):
+                video = self.netz_video(tid)
+                try:
+                    s = self.netz_ruf("yt_strom", {"video": video})
+                    break
+                except Fehler as f:
+                    # Nur dieses Video ist gesperrt: das nächstbeste nehmen (höchstens dreimal)
+                    if f.art != "gesperrt" or versuch == 2:
+                        raise
+                    self.netz_sperren(tid, video)
             if len(self.stroeme) > 50:
                 self.stroeme = {k: v for k, v in self.stroeme.items() if v["bis"] > time.time()}
             self.stroeme[tid] = s
@@ -1535,14 +1563,11 @@ class Dienst:
         tid = t["id"]
         try:
             ziel = self.ziel_datei(t)
-            video = self.netz_video(tid)
         except Fehler as f:
             return fehler(f)
         stamm = os.path.splitext(ziel)[0]
         self.m.tue("UPDATE offline SET zustand='laedt', datei=?, fehler='' WHERE titel=?", ziel, tid)
         os.makedirs(os.path.dirname(ziel), exist_ok=True)
-        with self.laden_sperre:
-            self.laden_jetzt[tid] = [0, 0]
         zuletzt = [0.0]
 
         def melde(n, g):
@@ -1554,13 +1579,30 @@ class Dienst:
                 zuletzt[0] = time.monotonic()
                 self.aus_thread(self.laden_melden)
         n = netz_modul()
-        try:
-            roh = n.yt_laden(video, stamm + ".orchard-teil", melde)
-        except n.Fehler as f:
-            return fehler(netz_fehler(f))
-        finally:
+        roh = None
+        for versuch in range(3):
+            # Suchen: nichts Passendes → „nicht verfügbar“; kein Netz → wartet, später noch einmal.
+            try:
+                video = self.netz_video(tid)
+            except Fehler as f:
+                return fehler(f, f.art == "netz")
             with self.laden_sperre:
-                self.laden_jetzt.pop(tid, None)
+                self.laden_jetzt[tid] = [0, 0]
+            try:
+                roh = n.yt_laden(video, stamm + ".orchard-teil", melde)
+                break
+            except n.Fehler as f:
+                f = netz_fehler(f)
+                if f.art == "netz":
+                    return fehler(f, True)
+                # Nur dieses Video geht nicht (gesperrt, entfernt, Altersgrenze): das nächstbeste versuchen
+                self.netz_sperren(tid, video)
+                if versuch == 2 or tid.startswith("n:yt:"):
+                    return fehler(Fehler("Kein passendes Video ließ sich laden (" + f.de.rstrip(".") + ").",
+                                         "No matching video could be downloaded (" + f.en.rstrip(".") + ").", "fehlt"))
+            finally:
+                with self.laden_sperre:
+                    self.laden_jetzt.pop(tid, None)
         ziel = stamm + (".m4a" if roh.endswith((".m4a", ".mp4")) else ".opus")
         werte = {"title": t["titel"], "artist": t["kuenstler"], "album": t["album"] or "", "album_artist": t["kuenstler"]}
         if t["jahr"]:
@@ -2056,7 +2098,65 @@ class Dienst:
                             "sum(CASE WHEN o.zustand='da' THEN 1 ELSE 0 END) da, sum(o.groesse) groesse, max(o.auto) auto, "
                             "group_concat(DISTINCT o.zustand) zustaende, max(t.quelle) quelle FROM offline o JOIN titel t ON t.id=o.titel "
                             "GROUP BY t.album_id ORDER BY max(o.zeit) DESC")
-        return {"alben": alben, **self.laden_stand()}
+        fehlt = []
+        for r in self.m.alle("SELECT o.titel id, t.titel, t.kuenstler, t.album, t.cover, t.dauer, t.quelle, o.fehler FROM offline o JOIN titel t ON t.id=o.titel "
+                             "WHERE o.zustand='fehlt' ORDER BY o.zeit DESC, o.rowid LIMIT 300"):
+            g = {}
+            with contextlib.suppress(ValueError):
+                g = json.loads(r.pop("fehler") or "{}")
+            fehlt.append(dict(r, grund=g.get("fehler", ""), reason=g.get("error", "")))
+        return {"alben": alben, "fehlt_liste": fehlt, **self.laden_stand()}
+
+    def b_laden_erneut(self, a):
+        """„Erneut suchen“: einen (id) oder alle nicht verfügbaren Titel noch einmal suchen und laden."""
+        if a.get("alle"):
+            ids = [r["titel"] for r in self.m.alle("SELECT titel FROM offline WHERE zustand IN ('fehlt','fehler')")]
+        else:
+            ids = [str(a.get("id", ""))]
+        for i in ids:
+            self.versuche.pop(i, None)
+            self.m.tue("UPDATE netz SET video='' WHERE id=?", i)
+            self.stroeme.pop(i, None)
+            self.m.tue("UPDATE offline SET zustand='wartet', fehler='', zeit=? WHERE titel=? AND zustand IN ('fehlt','fehler')", int(time.time()), i)
+        self.laden_weckruf.set()
+        self.laden_melden()
+        self.bibliothek_geaendert()
+        return {"ok": True, "neu": len(ids)}
+
+    def _netz_titel(self, i):
+        t = self.m.eins("SELECT id, titel, kuenstler, album, dauer, quelle FROM titel WHERE id=?", i)
+        if not t or t["quelle"] != "netz":
+            raise Fehler("Eine andere Quelle gibt es nur für Musik aus dem Netz.", "Another source is only available for music from the web.")
+        return t
+
+    def b_laden_auswahl(self, a):
+        """„Andere Quelle wählen“: passende Videos zum Aussuchen, bestes zuerst; gesperrte sind markiert."""
+        t = self._netz_titel(str(a.get("id", "")))
+        r = self.m.eins("SELECT video, gesperrt FROM netz WHERE id=?", t["id"]) or {}
+        gesperrt = set((r.get("gesperrt") or "").split(","))
+        k = self.netz_ruf("yt_auswahl", {"kuenstler": t["kuenstler"], "titel": t["titel"], "album": t["album"] or "", "dauer": t["dauer"] or 0})["kandidaten"]
+        return {"titel": t, "kandidaten": [dict(x, gesperrt=x["video"] in gesperrt, gewaehlt=x["video"] == r.get("video")) for x in k]}
+
+    def b_laden_quelle(self, a):
+        """Ein bestimmtes Video als Quelle nehmen und damit laden."""
+        t = self._netz_titel(str(a.get("id", "")))
+        v = str(a.get("video", ""))
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", v):
+            raise Fehler("Unbekanntes Video.", "Unknown video.")
+        r = self.m.eins("SELECT gesperrt FROM netz WHERE id=?", t["id"]) or {}
+        rest = ",".join(x for x in (r.get("gesperrt") or "").split(",") if x and x != v)
+        self.m.tue("INSERT INTO netz(id, video, gesperrt) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET video=excluded.video, gesperrt=excluded.gesperrt", t["id"], v, rest)
+        self.stroeme.pop(t["id"], None)
+        self.versuche.pop(t["id"], None)
+        o = self.m.eins("SELECT zustand FROM offline WHERE titel=?", t["id"])
+        if o and o["zustand"] == "da":
+            return {"ok": True, "neu": 0}
+        self.m.tue("INSERT INTO offline(titel, zustand, zeit) VALUES(?, 'wartet', ?) ON CONFLICT(titel) DO UPDATE SET zustand='wartet', fehler='', zeit=excluded.zeit",
+                   t["id"], int(time.time()))
+        self.laden_weckruf.set()
+        self.laden_melden()
+        self.bibliothek_geaendert()
+        return {"ok": True, "neu": 1}
 
     def laden_stand(self):
         z = {r["zustand"]: r["n"] for r in self.m.alle("SELECT zustand, count(*) n FROM offline GROUP BY zustand")}
@@ -2070,9 +2170,16 @@ class Dienst:
         jetzt = sum(b for b, _ in werte)
         gesamt = sum(g for _, g in werte)
         fehler = self.m.eins("SELECT fehler FROM offline WHERE zustand='fehler' AND fehler<>'' LIMIT 1")
-        return {"da": z.get("da", 0), "wartet": z.get("wartet", 0) + z.get("laedt", 0), "fehler": z.get("fehler", 0), "belegt": belegt, "frei": frei,
+        return {"da": z.get("da", 0), "wartet": z.get("wartet", 0) + z.get("laedt", 0), "fehler": z.get("fehler", 0), "fehlt": z.get("fehlt", 0),
+                "belegt": belegt, "frei": frei,
                 "grenze": int(self.e["platz"]) * 1024**3, "pause": self.m.merk("pause") == "1", "bytes": jetzt, "gesamt": gesamt,
                 "meldung": json.loads(fehler["fehler"]) if fehler and fehler["fehler"].startswith("{") else None}
+
+    def laden_offen(self):
+        """Wartet noch etwas aufs Laden? Dann bleibt der Dienst da, auch zwischen zwei Titeln eines Albums."""
+        if self.m.merk("pause") == "1":
+            return False
+        return self.m.eins("SELECT 1 x FROM offline WHERE zustand IN ('wartet','laedt') LIMIT 1") is not None
 
     def laden_melden(self):
         self.sende({"e": "laden", **self.laden_stand()})
@@ -2086,23 +2193,34 @@ class Dienst:
                 traceback.print_exc()
                 self.ende.wait(5)
 
-    def _lader_runde(self):
-        self.laden_weckruf.wait(30)
+    NETZ_VERSUCHE = 4  # so oft je Titel, wenn das Netz fehlt; danach „Fehler“ mit „Fortsetzen“
+
+    def _lader_runde(self, warten=30):
+        self.laden_weckruf.wait(warten)
         self.laden_weckruf.clear()
+        netz_folge = 0
         while not self.ende.is_set() and self.m.merk("pause") != "1":
-            r = self.m.eins("SELECT o.titel FROM offline o JOIN titel t ON t.id=o.titel WHERE o.zustand='wartet' ORDER BY o.auto, o.zeit LIMIT 1")
+            r = self.m.eins("SELECT o.titel FROM offline o JOIN titel t ON t.id=o.titel WHERE o.zustand='wartet' ORDER BY o.auto, o.zeit, o.rowid LIMIT 1")
             if not r:
                 break
-            self.lade_titel(r["titel"])
-            z = self.m.eins("SELECT zustand FROM offline WHERE titel=?", r["titel"])
+            tid = r["titel"]
+            self.lade_titel(tid)
+            z = self.m.eins("SELECT zustand FROM offline WHERE titel=?", tid)
             if z and z["zustand"] == "wartet" and self.m.merk("pause") != "1":
-                n = self.versuche[r["titel"]] = self.versuche.get(r["titel"], 0) + 1
-                if n >= 4:
-                    self.m.tue("UPDATE offline SET zustand='fehler' WHERE titel=?", r["titel"])
-                    self.versuche.pop(r["titel"], None)
+                # Netz weg oder Verbindung abgebrochen: nicht auf diesen Titel warten, sondern ihn hinten anstellen.
+                n = self.versuche[tid] = self.versuche.get(tid, 0) + 1
+                if n >= self.NETZ_VERSUCHE:
+                    self.m.tue("UPDATE offline SET zustand='fehler' WHERE titel=?", tid)
+                    self.versuche.pop(tid, None)
                 else:
-                    self.ende.wait(2 * n)
+                    self.m.tue("UPDATE offline SET zeit=? WHERE titel=?", int(time.time()) + 1, tid)
+                netz_folge += 1
+                if netz_folge >= 2:
+                    break  # zweimal hintereinander kein Netz: eine Runde (30 s) warten, dann weiter
+            else:
+                netz_folge = 0
             self.aus_thread(self.laden_melden)
+        self.aus_thread(self.laden_melden)
         self.aus_thread(self.bibliothek_geaendert)
 
     def lade_titel(self, tid):
@@ -2112,7 +2230,9 @@ class Dienst:
             return
 
         def fehler(f, bleibt_wartend=False):
-            self.m.tue("UPDATE offline SET zustand=?, fehler=? WHERE titel=?", "wartet" if bleibt_wartend else "fehler", json.dumps(f.als(), ensure_ascii=False), tid)
+            # wartet: später noch einmal (Netz, Platz) · fehlt: nicht verfügbar, wird übersprungen · fehler: sonst
+            zustand = "wartet" if bleibt_wartend else "fehlt" if f.art == "fehlt" else "fehler"
+            self.m.tue("UPDATE offline SET zustand=?, fehler=? WHERE titel=?", zustand, json.dumps(f.als(), ensure_ascii=False), tid)
 
         if t["quelle"] == "netz":
             return self.lade_netz(t, fehler)
@@ -2144,7 +2264,7 @@ class Dienst:
             typ = a.getheader("Content-Type", "")
             if a.status not in (200, 206) or "json" in typ or "xml" in typ:
                 return fehler(Fehler("Der Server gibt diesen Titel nicht heraus (HTTP " + str(a.status) + ").",
-                                     "The server does not hand out this track (HTTP " + str(a.status) + ").", "server"))
+                                     "The server does not hand out this track (HTTP " + str(a.status) + ").", "fehlt" if a.status in (404, 410) else "server"))
             if a.status == 200:
                 schon = 0
             rest = zahl(a.getheader("Content-Length"), 0)
@@ -2226,7 +2346,7 @@ class Dienst:
             if ids:
                 self.laden_weckruf.set()
         else:
-            self.m.tue("DELETE FROM offline WHERE auto=1 AND zustand IN ('wartet','fehler')")
+            self.m.tue("DELETE FROM offline WHERE auto=1 AND zustand IN ('wartet','fehler','fehlt')")
         # Nicht mehr Favorit: automatisch Geladenes darf gehen.
         for r in self.m.alle("SELECT o.titel, o.datei FROM offline o JOIN titel t ON t.id=o.titel WHERE o.auto=1 AND t.favorit=0"):
             self.datei_weg(r["datei"])
@@ -2347,11 +2467,66 @@ class Dienst:
                     asyncio.ensure_future(self.eintrag_pruefen())
             self.stand()
         elif ev in ("playback-restart", "seek"):
+            if ev == "playback-restart":
+                self.lade_marke += 1  # Ton läuft: die Ladewache ist erledigt
+                self.fehler_folge = 0
             asyncio.ensure_future(self.ort_holen())
+        elif ev == "start-file":
+            self.lade_marke += 1
+            marke, p = self.lade_marke, self.eintraege.get(o.get("playlist_entry_id"), self.platz)
+            if self.schleife and 0 <= p < len(self.schlange) and not self.schlange[p].startswith("radio:"):
+                frist = self.LADE_FRIST_NETZ if (self.m.eins("SELECT quelle FROM titel WHERE id=?", self.schlange[p]) or {}).get("quelle") == "netz" else self.LADE_FRIST
+                self.schleife.call_later(frist, self._lade_wache, marke, p)
         elif ev == "end-file":
             self.ende_grund = o.get("reason", "")
         if ev == "end-file" and o.get("reason") == "error":
-            self.melde("Dieser Titel lässt sich nicht abspielen. Es geht mit dem nächsten weiter.", "This track cannot be played. Moving on to the next one.")
+            self.titel_misslungen(self.eintraege.get(o.get("playlist_entry_id"), self.platz))
+
+    FEHLER_GRENZE = 4  # so viele Titel in Folge nicht abspielbar: anhalten statt endlos weiterzuspringen
+    LADE_FRIST = 25  # Sekunden bis zum ersten Ton, danach gilt der Titel als nicht abspielbar
+    LADE_FRIST_NETZ = 45  # Musik aus dem Netz: Suche und Tonstrom brauchen auf langsamen Rechnern länger
+
+    def titel_misslungen(self, p, grund="fehler"):
+        """Ein Titel ließ sich nicht abspielen: kurz melden und weiter – nach FEHLER_GRENZE Fehlern in Folge anhalten."""
+        self.fehler_folge += 1
+        t = self.m.eins("SELECT titel FROM titel WHERE id=?", self.schlange[p]) if 0 <= p < len(self.schlange) else None
+        name = f"„{t['titel']}“" if t and t.get("titel") else ""
+        if self.fehler_folge >= self.FEHLER_GRENZE:
+            self.fehler_folge = 0
+            self.lade_marke += 1
+            self.ende_grund = "angehalten"
+            asyncio.ensure_future(self.mpv_ruf(["stop"]))
+            self.laeuft = False
+            self.melde(f"{self.FEHLER_GRENZE} Titel in Folge ließen sich nicht abspielen. Die Wiedergabe ist angehalten – ist das Netz da?",
+                       f"{self.FEHLER_GRENZE} tracks in a row could not be played. Playback is stopped – is the network up?")
+            self.stand()
+            return False
+        if grund == "zeit":
+            self.melde(f"{name or 'Dieser Titel'} lädt zu lange. Es geht mit dem nächsten weiter.".strip(),
+                       "This track takes too long to load. Moving on to the next one.")
+        else:
+            self.melde(f"{name or 'Dieser Titel'} lässt sich nicht abspielen. Es geht mit dem nächsten weiter.".strip(),
+                       "This track cannot be played. Moving on to the next one.")
+        return True
+
+    def _lade_wache(self, marke, p):
+        """Kein Ton nach der Frist (kein Strom, Suche hängt): als nicht abspielbar werten und weiterspringen."""
+        if marke != self.lade_marke or not self.mpv_schreiber:
+            return
+        if self.mpv_pause:  # angehalten: kein Grund zum Weiterspringen, später noch einmal sehen
+            self.schleife.call_later(self.LADE_FRIST, self._lade_wache, marke, p)
+            return
+        self.lade_marke += 1
+        if not self.titel_misslungen(p, "zeit"):
+            return
+        n = self.naechster_platz(p)
+        if n is None or n == p:
+            self.ende_grund = "angehalten"
+            asyncio.ensure_future(self.mpv_ruf(["stop"]))
+            self.laeuft = False
+            self.stand()
+            return
+        asyncio.ensure_future(self.spiele_ab(n))
 
     async def eintrag_pruefen(self):
         r = await self.mpv_ruf(["get_property", "playlist"])
@@ -3058,13 +3233,14 @@ class Dienst:
         "offline_loesche": "b_offline_loesche", "offline": "b_offline", "schlange": "b_schlange", "schlange_aendere": "b_schlange_aendere",
         "lautstaerke": "b_lautstaerke", "modus": "b_modus", "schlaf": "b_schlaf", "entdecken": "b_entdecken",
         "liste_aus_text": "b_liste_aus_text", "netzsuche": "b_netzsuche", "angaben": "b_angaben",
+        "laden_erneut": "b_laden_erneut", "laden_auswahl": "b_laden_auswahl", "laden_quelle": "b_laden_quelle",
         "sp_status": "b_sp_status", "sp_anmelden": "b_sp_anmelden", "sp_geraet_anmelden": "b_sp_geraet_anmelden", "sp_abmelden": "b_sp_abmelden",
         "sp_suche": "b_sp_suche", "sp_bibliothek": "b_sp_bibliothek", "sp_geraete": "b_sp_geraete", "sp_geraet": "b_sp_geraet",
     }
     ASYNC = {"hallo": "b_hallo", "spiele": "b_spiele", "einreihen": "b_einreihen", "taste": "b_taste", "springe": "b_springe"}
     # Diese dürfen im Hintergrund laufen (Netz), alle anderen sind kurz.
     LANGSAM = {"pruefe", "quelle_speichere", "liste_neu", "liste_aus_text", "liste_aendere", "liste_loesche", "liedtext", "netzsuche", "angaben",
-               "laden", "offline_loesche"}
+               "laden", "offline_loesche", "laden_auswahl"}
 
     async def befehl(self, a):
         b = a.get("b")
@@ -3136,7 +3312,7 @@ class Dienst:
                 for q in self.quellen:
                     if q.get("art") == "server" and not self.online(q["id"]):
                         self.arbeit.submit(self._klopfe, q["id"])
-            if not self.kunden and not self.laeuft and not self.sp_spielt() and not self.laden_jetzt and time.time() - self.letzter_kunde > 600:
+            if not self.kunden and not self.laeuft and not self.sp_spielt() and not self.laden_jetzt and not self.laden_offen() and time.time() - self.letzter_kunde > 600:
                 self.merken()
                 self.beenden()
                 return
