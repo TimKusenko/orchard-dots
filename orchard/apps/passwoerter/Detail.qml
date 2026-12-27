@@ -118,7 +118,7 @@ Flickable {
                     text: {
                         const g = wurzel.e?.gruppe ?? "";
                         const t = wurzel.e?.geaendert ?? 0;
-                        const wann = t ? Sprache.t("Geändert ", "Changed ") + new Date(t * 1000).toLocaleDateString(Qt.locale(Sprache.gebiet), Sprache.t("d. MMMM yyyy", "d MMMM yyyy")) : "";
+                        const wann = t ? Sprache.t("Geändert ", "Changed ") + new Date(t * 1000).toLocaleDateString(Sprache.gebiet, Sprache.t("d. MMMM yyyy", "d MMMM yyyy")) : "";
                         return [g, wann].filter(x => x !== "").join(" · ");
                     }
                     elide: Text.ElideRight

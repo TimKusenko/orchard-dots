@@ -32,6 +32,12 @@ Item {
         }
     }
     Component.onCompleted: Qt.callLater(fokus)
+    // Die Tastatur kommt erst, wenn die Ebene steht: kurz danach noch einmal fokussieren.
+    Timer {
+        interval: 180
+        running: true
+        onTriggered: wurzel.fokus()
+    }
 
     Rectangle {
         anchors.fill: parent
