@@ -92,8 +92,15 @@ def geheim(art, name, eingabe=None):
     return p.returncode == 0
 
 
+def client_id_sauber(c):
+    """Eingefügte ID säubern: Leerraum, unsichtbare Zeichen und Anführungszeichen weg; steht die ID in mehr Text, sie herausholen."""
+    c = re.sub(r"[\s\u200b-\u200f\u2060\ufeff\"'“”„‚‘’`]", "", str(c or "")).lower()
+    m = re.search(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", c)
+    return m.group(0) if m else c
+
+
 def client_id_pruefen(c):
-    c = str(c or "").strip()
+    c = client_id_sauber(c)
     if not re.fullmatch(r"[0-9a-f]{32}", c):
         raise Fehler("Die Client-ID hat 32 Zeichen aus 0–9 und a–f. Du findest sie im Entwicklerportal bei deiner App.",
                      "The client ID has 32 characters from 0–9 and a–f. You find it in the developer dashboard of your app.", "eingabe")
@@ -753,6 +760,7 @@ class Steuerung:
         self.bekannt = {}
         self.favorit = {}
         self.anmeldung = ""  # läuft gerade: web | geraet
+        self.adresse = ""  # Freigabe-Link der laufenden Anmeldung (falls der Browser nicht aufgeht)
 
     def merke_zeilen(self, zeilen):
         for z in zeilen or []:
@@ -764,7 +772,7 @@ class Steuerung:
 
     def status(self):
         s = status(self.zugang, self.geraet)
-        s.update(aktiv=self.aktiv, anmeldung=self.anmeldung, geraetLaeuft=self.geraet.laeuft(), ziel=self.ziel)
+        s.update(aktiv=self.aktiv, anmeldung=self.anmeldung, adresse=self.adresse if self.anmeldung == "web" else "", geraetLaeuft=self.geraet.laeuft(), ziel=self.ziel)
         return s
 
     def geraet_bereit(self):

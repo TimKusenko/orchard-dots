@@ -45,8 +45,22 @@ Item {
                     wurzel.zuletzt = o.zeilen;
             });
     }
+    // Eingefügte ID säubern wie der Helfer: Leerraum, unsichtbare Zeichen, Anführungszeichen weg; ID aus mehr Text holen.
+    function sauber(t) {
+        const c = String(t ?? "").replace(/[\s\u200b-\u200f\u2060\ufeff"'“”„‚‘’`]/g, "").toLowerCase();
+        const m = c.match(/(?:^|[^0-9a-f])([0-9a-f]{32})(?![0-9a-f])/);
+        return m ? m[1] : c;
+    }
+    function idHinweis(t) {
+        const c = sauber(t);
+        if (c === "" || /^[0-9a-f]{32}$/.test(c))
+            return "";
+        if (/[^0-9a-f]/.test(c))
+            return Sprache.t("Nur Ziffern 0–9 und Buchstaben a–f – bitte die Client-ID kopieren, nicht das Client-Secret oder den App-Namen.", "Only digits 0–9 and letters a–f – please copy the client ID, not the client secret or the app name.");
+        return Sprache.t("%1 von 32 Zeichen", "%1 of 32 characters").arg(c.length);
+    }
     function verbinde() {
-        const c = idFeld.text.trim().toLowerCase();
+        const c = sauber(idFeld.text);
         Einstellungen.setze("spotify.clientId", c);
         fehler = "";
         wartet = true;
@@ -185,7 +199,7 @@ Item {
                 text: Sprache.t("Bei deiner App unter „Settings“ steht die Client-ID (32 Zeichen). Ein Geheimnis brauchst du nicht. Danach öffnet sich der Browser: dort einmal „Zustimmen“.", "Your app’s “Settings” show the client ID (32 characters). You do not need a secret. Then your browser opens: click “Agree” once.")
                 haupt: wurzel.wartet ? Sprache.t("Warte auf den Browser …", "Waiting for the browser …") : Sprache.t("Mit Spotify verbinden", "Connect to Spotify")
                 hauptSymbol: "link"
-                hauptGeht: /^[0-9a-fA-F]{32}$/.test(idFeld.text.trim())
+                hauptGeht: /^[0-9a-f]{32}$/.test(wurzel.sauber(idFeld.text))
                 beschaeftigt: wurzel.wartet
                 fehler: wurzel.fehler
                 onWeiter: wurzel.verbinde()
@@ -197,8 +211,42 @@ Item {
                     hinweis: "0123456789abcdef…"
                     symbol: "badge"
                     Component.onCompleted: text = Einstellungen.wert("spotify.clientId", "")
-                    onAngenommen: if (/^[0-9a-fA-F]{32}$/.test(text.trim()))
+                    onAngenommen: if (/^[0-9a-f]{32}$/.test(wurzel.sauber(text)))
                         wurzel.verbinde()
+                }
+                Schrift {
+                    width: parent.width
+                    visible: text !== ""
+                    text: wurzel.idHinweis(idFeld.text)
+                    wrapMode: Text.WordWrap
+                    color: Optik.warnung
+                }
+                // Geht der Browser nicht von selbst auf: Link öffnen oder kopieren.
+                Column {
+                    width: parent.width
+                    spacing: 8
+                    visible: wurzel.wartet && (wurzel.s.adresse ?? "") !== ""
+                    Schrift {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: Sprache.t("Kein Browser aufgegangen? Öffne den Link selbst und klicke dort „Zustimmen“:", "No browser opened? Open the link yourself and click “Agree” there:")
+                    }
+                    Row {
+                        spacing: 8
+                        Knopf {
+                            height: 36
+                            symbol: "open_in_new"
+                            text: Sprache.t("Link öffnen", "Open link")
+                            onGedrueckt: Qt.openUrlExternally(wurzel.s.adresse)
+                        }
+                        Knopf {
+                            height: 36
+                            flach: true
+                            symbol: "content_copy"
+                            text: Sprache.t("Link kopieren", "Copy link")
+                            onGedrueckt: Quickshell.clipboardText = wurzel.s.adresse
+                        }
+                    }
                 }
             }
             Schritt {

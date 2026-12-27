@@ -325,10 +325,13 @@ while True:
         return z
 
     def test_1_client_id_und_adressen(self):
-        for falsch in ("", "abc", "0123456789ABCDEF0123456789ABCDEF", CLIENT + "0", "../" + CLIENT[3:]):
+        for falsch in ("", "abc", "0123456789abcdeg0123456789abcdef", CLIENT + "0", "../" + CLIENT[3:], CLIENT[:31]):
             with self.assertRaises(self.sp.Fehler):
                 self.sp.client_id_pruefen(falsch)
         self.assertEqual(self.sp.client_id_pruefen(" " + CLIENT + "\n"), CLIENT)
+        # Eingefügt mit Leerzeichen, Anführungszeichen, unsichtbaren Zeichen, Großbuchstaben oder in mehr Text
+        for eingefuegt in (CLIENT[:16] + " " + CLIENT[16:], "„" + CLIENT + "“", CLIENT + "\u200b", CLIENT.upper(), "Client ID: " + CLIENT):
+            self.assertEqual(self.sp.client_id_pruefen(eingefuegt), CLIENT, repr(eingefuegt))
         self.assertTrue(self.sp.erlaubt("https://api.spotify.com/v1/me"))
         for unsicher in ("http://api.spotify.com/v1", "http://localhost:1/x", "file:///etc/passwd", "ftp://127.0.0.1/"):
             self.assertFalse(self.sp.erlaubt(unsicher), unsicher)

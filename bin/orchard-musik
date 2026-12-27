@@ -2919,11 +2919,19 @@ class Dienst:
         cid = str(a.get("clientId") or spotify_modul().einstellungen()["clientId"])
         s.anmeldung = "web"
         self.aus_thread(self.sp_melden)
+        def oeffnen(adresse):
+            # Link merken und zeigen: geht der Browser nicht auf, öffnet oder kopiert ihn Tim in der App.
+            s.adresse = adresse
+            self.aus_thread(self.sp_melden)
+            with contextlib.suppress(Exception):
+                spotify_modul().browser(adresse)
+
         try:
-            self.sp_ruf(lambda x: spotify_modul().anmelden(cid, x.zugang))
+            self.sp_ruf(lambda x: spotify_modul().anmelden(cid, x.zugang, oeffnen=oeffnen))
             konto = self.sp_ruf(lambda x: x.sp.ich())
         finally:
             s.anmeldung = ""
+            s.adresse = ""
             self.aus_thread(self.sp_melden)
         self.melde("Spotify ist verbunden" + (" – " + konto["name"] if konto.get("name") else "") + ".",
                    "Spotify is connected" + (" – " + konto["name"] if konto.get("name") else "") + ".", True)
