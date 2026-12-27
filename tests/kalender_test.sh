@@ -24,7 +24,7 @@ for f in kalender.qml apps/kalender/Kalender.qml apps/kalender/Seitenleiste.qml 
 done
 assert_file "$ROOT/menue/orchard-kalender.desktop"
 assert_eq "Kalender öffnet .ics-Dateien" "1" "$(grep -c '^MimeType=text/calendar;' "$ROOT/menue/orchard-kalender.desktop")"
-assert_eq "orchard-app kennt den Kalender" "1" "$(grep -c 'musik | kalender | uhr)' "$ROOT/bin/orchard-app")"
+assert_eq "orchard-app kennt den Kalender" "1" "$(grep -c '| kalender | uhr[ )|]' "$ROOT/bin/orchard-app")"
 assert_eq "Karte nutzt die Termine" "ja" "$(grep -q 'Termine.gebraucht' "$O/module/karten/KarteKalender.qml" && echo ja || echo nein)"
 assert_eq "Karte öffnet den Tag im Kalender" "ja" "$(grep -q '"tag:" +' "$O/module/karten/KarteKalender.qml" && echo ja || echo nein)"
 assert_eq "Erinnerungen über den Wecker-Dienst" "ja" "$(grep -q 'erinnerungen.json' "$O/dienste/Wecker.qml" && echo ja || echo nein)"

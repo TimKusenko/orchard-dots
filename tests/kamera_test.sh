@@ -16,7 +16,7 @@ done
 assert_eq "Shader übersetzt" "ja" "$(ja test ! orchard/shader/kamera.frag -nt orchard/shader/kamera.frag.qsb)"
 assert_eq "orchard-kamera ausführbar" "ja" "$(ja test -x bin/orchard-kamera)"
 assert_eq "orchard-app kennt kamera" "ja" "$(ja grep -q '| kamera[ )|]' bin/orchard-app)"
-assert_eq "Menüleiste kennt kamera" "ja" "$(ja grep -q '"kamera"\]' orchard/module/leiste/teile/TeilAppmenue.qml)"
+assert_eq "Menüleiste kennt kamera" "ja" "$(ja grep -q '"kamera"[],]' orchard/module/leiste/teile/TeilAppmenue.qml)"
 for w in aufloesung spiegeln selbstausloeser ton raster klang; do
   assert_eq "Vorgabe kamera.$w" "ja" "$(ja python3 -c 'import json,sys; json.load(open("orchard/standard.json"))["kamera"][sys.argv[1]]' "$w")"
   assert_eq "Zeile kamera.$w" "1" "$(grep -c "w: \"kamera.$w\"" orchard/module/einstellungen/Seiten.qml)"
