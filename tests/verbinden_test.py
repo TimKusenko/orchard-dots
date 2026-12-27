@@ -328,6 +328,18 @@ class Wolken(Basis):
         self.assertIn('"disable", "--now", "orchard-wolke@google.service"', self.protokoll())
         self.assertEqual(self.abschnitt(self.ruf("liste")[1], "wolken"), [])
 
+    def test_wieder_einbinden(self):
+        z = self.ruf("wolke-starte", {"anbieter": "google"})[1]
+        self.assertIn("nicht angemeldet", z[-1]["fehler"])
+        self.assertEqual(self.ruf("wolke-verbinde", {"anbieter": "google"})[0], 0)
+        z = self.ruf("wolke-starte", {"anbieter": "google"}, ORCHARD_WARTE_EINBINDEN="1")[1]
+        self.assertIn("antwortet nicht", z[-1]["fehler"])
+        ziel = os.path.join(self.t, "heim", "Cloud", "Google Drive")
+        with open(self.env["ORCHARD_MOUNTINFO"], "w") as f:
+            f.write("36 35 0:40 / " + ziel.replace(" ", "\\040") + " rw - fuse.rclone google: rw\n")
+        code, z = self.ruf("wolke-starte", {"anbieter": "google"})
+        self.assertEqual((code, z[-1]["ergebnis"]["pfad"]), (0, ziel))
+
     def test_abbruch_laesst_nichts_liegen(self):
         code, z = self.ruf("wolke-verbinde", {"anbieter": "onedrive"}, FAKE_RCLONE="abbruch")
         self.assertEqual(code, 1)
@@ -347,6 +359,7 @@ class Wolken(Basis):
                 ergebnis["zeilen"].append(o)
                 if o.get("schritt") == "code":
                     ergebnis["code"] = self.ruf("wolke-code", {"anbieter": "icloud", "code": code_})
+            r.stdout.close()
             ergebnis["exit"] = r.wait(timeout=20)
 
         f = threading.Thread(target=anmelden)

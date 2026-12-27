@@ -8,6 +8,8 @@ TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
 assert_eq "orchard-verbinden ist ausführbar" "ja" "$([ -x "$ROOT/bin/orchard-verbinden" ] && echo ja || echo nein)"
+assert_file "$ROOT/systemd/orchard-wolke@.service"
+assert_eq "Cloud-Dienst startet den Helfer" "1" "$(grep -c '^ExecStart=%h/.local/bin/orchard-verbinden wolke-laufen %i$' "$ROOT/systemd/orchard-wolke@.service")"
 # Neue Pakete stehen in der Paketliste (Arch extra).
 for p in gvfs gvfs-smb gvfs-dnssd avahi rclone fuse3; do
   assert_eq "Paket $p in pacman.txt" "1" "$(grep -cE "^$p( |$)" "$ROOT/packages/pacman.txt")"
