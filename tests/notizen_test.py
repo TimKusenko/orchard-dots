@@ -153,6 +153,42 @@ class Notizen(unittest.TestCase):
         r = subprocess.run([sys.executable, HELFER, "pdf", "-"], input=json.dumps({"seiten": [seite], "drucken": True}), capture_output=True, text=True, env=dict(os.environ, PATH="/nirgends", ORCHARD_LANG="de"))
         self.assertNotEqual(r.returncode, 0)
 
+    def test_versionsverlauf(self):
+        code, z = rufe("verlauf_sichere", dict(self.a, pfad="Einkauf.md"))
+        self.assertEqual((code, z[-1]["neu"]), (0, True))
+        code, z = rufe("verlauf_sichere", dict(self.a, pfad="Einkauf.md"))
+        self.assertEqual(z[-1]["neu"], False)  # gleicher Stand: keine zweite Fassung
+        code, z = rufe("verlauf_sichere", dict(self.a, pfad="Einkauf.md", text="# Einkauf\n\n- [ ] Käse\n"))
+        self.assertEqual(z[-1]["neu"], True)
+        code, z = rufe("verlauf", dict(self.a, pfad="Einkauf.md"))
+        f = z[-1]["fassungen"]
+        self.assertEqual(len(f), 2)
+        self.assertEqual(f[0]["anfang"], "Käse")  # neueste zuerst
+        code, z = rufe("verlauf_lies", dict(self.a, pfad="Einkauf.md", fassung=f[1]["fassung"]))
+        self.assertEqual(z[-1]["text"], "# Einkauf\n\n- [ ] Milch\n- [x] Brot\n")
+        self.assertEqual(self.lies("Einkauf.md"), "# Einkauf\n\n- [ ] Milch\n- [x] Brot\n")  # die Notiz selbst bleibt
+        # der Verlauf taucht nicht als Notiz auf
+        _, z = rufe("liste", self.a)
+        self.assertFalse(any(".verlauf" in e["pfad"] for t in z if "teil" in t for e in t["teil"]))
+        self.assertNotIn(".verlauf", z[-1]["ordner"])
+        # nichts außerhalb lesen
+        code, z = rufe("verlauf_lies", dict(self.a, pfad="Einkauf.md", fassung="../../Einkauf.md"))
+        self.assertNotEqual(code, 0)
+        code, z = rufe("verlauf", dict(self.a, pfad=".verlauf/Einkauf.md/x.md"))
+        self.assertNotEqual(code, 0)
+
+    def test_verlauf_ausduennen(self):
+        d = os.path.join(self.w, ".verlauf", "Einkauf.md")
+        os.makedirs(d)
+        for tag in range(1, 4):
+            for stunde in range(3):
+                with open(os.path.join(d, "202001%02d-%02d0000.md" % (tag, stunde)), "w") as f:
+                    f.write("alt %d %d" % (tag, stunde))
+        rufe("verlauf_sichere", dict(self.a, pfad="Einkauf.md"))
+        namen = sorted(os.listdir(d))
+        self.assertEqual(len(namen), 4)  # je alter Tag die letzte, dazu die neue
+        self.assertEqual(namen[:3], ["20200101-020000.md", "20200102-020000.md", "20200103-020000.md"])
+
     def test_ordner_benennen_nie_ueberschreiben(self):
         os.makedirs(os.path.join(self.w, "Schule"))
         code, z = rufe("ordner_benennen", dict(self.a, pfad="Arbeit", name="Schule"))

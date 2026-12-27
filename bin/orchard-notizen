@@ -15,6 +15,9 @@ nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atom
   dupliziere {ordner, pfad}            Kopie „Name Kopie.md“ daneben, nie überschreiben
   verschiebe {ordner, pfad, nach}      in einen Unterordner („“ = oberste Ebene), nie überschreiben
   neuer_ordner {ordner, name, unter?}  Unterordner anlegen (unter = in diesem Ordner)
+  verlauf_sichere {ordner, pfad, text?}  Fassung in den Versionsverlauf (.verlauf/ im Notizordner), gleiche Fassungen nur einmal
+  verlauf    {ordner, pfad}            Fassungen einer Notiz, neueste zuerst
+  verlauf_lies {ordner, pfad, fassung} Text einer Fassung
   tagesnotiz {ordner, unter, titel, inhalt}  Notiz „titel.md“ in „unter“ holen, sonst mit inhalt anlegen
   export_html {notiz, ziel, titel?}    Notiz als eigenständige HTML-Datei (Bilder eingebettet), nie überschreiben
   importiere {ordner, unter?, pfade}   Markdown-/Textdateien samt Bildern in den Notizordner holen, nie überschreiben
@@ -340,6 +343,8 @@ VERLAUF = ".verlauf"
 
 def verlauf_ordner(w, p):
     """Fassungen der Notiz p liegen in <Notizordner>/.verlauf/<Pfad der Notiz>/ (versteckt, zieht mit um)."""
+    if os.path.relpath(p, w).split(os.sep)[0] == VERLAUF:
+        raise Fehler("Dieser Pfad liegt nicht im Notizordner.", "This path is not inside the notes folder.")
     return os.path.join(w, VERLAUF, os.path.relpath(p, w))
 
 
@@ -865,6 +870,104 @@ def rueckverweise(a):
     sag(verweise=aus, pfad=rel)
 
 
+VERLAUF_MAX = 200  # Fassungen je Notiz
+
+
+def verlauf_liste(d):
+    try:
+        namen = [n for n in os.listdir(d) if re.fullmatch(r"\d{8}-\d{6}(-\d+)?\.md", n)]
+    except OSError:
+        return []
+    # gleiche Sekunde: „…-2.md“ ist jünger als „….md“
+    return sorted(namen, key=lambda n: (n[:15], int(n[16:-3] or 1) if n[15] == "-" else 1), reverse=True)
+
+
+
+def verlauf_sichere(a):
+    """Eine Fassung ablegen. Ohne text: der Stand der Datei. Ist die neueste Fassung gleich, passiert nichts.
+    Ältere Fassungen werden ausgedünnt: alles von heute, sonst eine je Tag, höchstens VERLAUF_MAX."""
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    if a.get("text") is not None:
+        daten = str(a.get("text")).encode("utf-8")
+    else:
+        if not os.path.isfile(p):
+            raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+        with open(p, "rb") as f:
+            daten = f.read(50_000_000)
+    d = verlauf_ordner(w, p)
+    alle = verlauf_liste(d)
+    if alle:
+        try:
+            with open(os.path.join(d, alle[0]), "rb") as f:
+                if f.read() == daten:
+                    sag(fassung=alle[0], neu=False)
+                    return
+        except OSError:
+            pass
+    if not daten.strip():
+        sag(fassung="", neu=False)  # leere Stände sind keine Fassung wert
+        return
+    os.makedirs(d, exist_ok=True)
+    stempel = time.strftime("%Y%m%d-%H%M%S")
+    name = stempel + ".md"
+    for i in range(2, 100):
+        try:
+            neu_anlegen_bytes(os.path.join(d, name), daten)
+            break
+        except FileExistsError:
+            name = "%s-%d.md" % (stempel, i)
+    # Ausdünnen
+    alle = verlauf_liste(d)
+    heute = time.strftime("%Y%m%d")
+    tage, weg = set(), []
+    for n in alle:
+        tag = n[:8]
+        if tag == heute:
+            continue
+        if tag in tage:
+            weg.append(n)
+        else:
+            tage.add(tag)
+    rest = [n for n in alle if n not in weg]
+    weg += rest[VERLAUF_MAX:]
+    for n in weg:
+        try:
+            os.unlink(os.path.join(d, n))
+        except OSError:
+            pass
+    sag(fassung=name, neu=True)
+
+
+def verlauf(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    d = verlauf_ordner(w, p)
+    aus = []
+    for n in verlauf_liste(d):
+        q = os.path.join(d, n)
+        try:
+            st = os.stat(q)
+            text = lies(q, 400)
+        except OSError:
+            continue
+        zeit = int(time.mktime(time.strptime(n[:15], "%Y%m%d-%H%M%S")))
+        aus.append({"fassung": n, "zeit": zeit, "groesse": st.st_size, "anfang": anfang(text)[:120]})
+    sag(fassungen=aus)
+
+
+def verlauf_lies(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    n = str(a.get("fassung") or "")
+    if not re.fullmatch(r"\d{8}-\d{6}(-\d+)?\.md", n):
+        raise Fehler("Diese Fassung gibt es nicht.", "This version does not exist.")
+    q = os.path.join(verlauf_ordner(w, p), n)
+    if not os.path.isfile(q):
+        raise Fehler("Diese Fassung gibt es nicht.", "This version does not exist.")
+    sag(text=lies(q, 50_000_000))
+
+
 def tagesnotiz(a):
     """Die Notiz des Tages: gibt es sie schon, wird sie nur geöffnet – sonst mit der Vorlage angelegt."""
     w = wurzel(a)
@@ -1261,7 +1364,7 @@ def druck(seiten, a):
     sag(gedruckt=True, pfad="")
 
 
-BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf, "tagesnotiz": tagesnotiz, "export_html": export_html, "importiere": importiere,
+BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf, "tagesnotiz": tagesnotiz, "verlauf_sichere": verlauf_sichere, "verlauf": verlauf, "verlauf_lies": verlauf_lies, "export_html": export_html, "importiere": importiere,
             "ordner_benennen": ordner_benennen, "ordner_weg": ordner_weg, "geloescht": geloescht, "zurueck": zurueck, "vernichte": vernichte}
 
 

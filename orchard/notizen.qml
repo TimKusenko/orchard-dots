@@ -25,7 +25,9 @@ ShellRoot {
                     { id: "md", de: "Als Markdown exportieren …", en: "Export as Markdown …" },
                     { id: "html", de: "Als Webseite exportieren …", en: "Export as Web Page …" },
                     { strich: true },
-                    { id: "drucken", de: "Drucken", en: "Print" }] },
+                    { id: "drucken", de: "Drucken", en: "Print" },
+                    { strich: true },
+                    { id: "verlauf", de: "Versionsverlauf …", en: "Version History …" }] },
             { id: "darstellung", punkte: [
                     { id: "gliederung", de: "Gliederung", en: "Outline", haken: Einstellungen.wert("notizen.gliederung", false) === true },
                     { id: "fokus", de: "Fokus-Modus", en: "Focus Mode", taste: "Strg+Umschalt+F", haken: notizen.fokus },
@@ -47,6 +49,8 @@ ShellRoot {
                 notizen.tagesnotiz();
             else if (id === "import")
                 notizen.importieren();
+            else if (id === "verlauf")
+                notizen.zeigeVerlauf();
             else if (id === "drucken")
                 notizen.drucke();
             else if (id === "fokus")

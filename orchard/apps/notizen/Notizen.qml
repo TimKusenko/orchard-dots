@@ -200,6 +200,8 @@ FocusScope {
         blatt.contentY = 0;
         geaendert = false;
         rueck.rufe(["orchard-notizen", "rueckverweise", "-"], JSON.stringify({ ordner: ordner, pfad: rel }));
+        if (t.trim() !== "")
+            fassung(rel); // Stand beim Öffnen (gleiche Stände legt der Helfer nicht doppelt ab)
         if (suchtImText)
             editor.suche(suchLeiste.frage);
         else if (hervor !== "") {
@@ -244,7 +246,52 @@ FocusScope {
         if (geaendert && offen !== "" && datei.speichere(editor.md, false)) {
             geaendert = false;
             merkeStand();
+            // Versionsverlauf: beim Schreiben höchstens alle 5 Minuten eine Fassung
+            if (Date.now() - (fassungZeit[offen] ?? 0) > 5 * 60000)
+                fassung(offen);
         }
+    }
+    // --- Versionsverlauf: Fassungen liegen als Markdown in .verlauf/ im Notizordner ---
+    property var fassungZeit: ({}) // pfad → letzte Fassung (ms)
+    function fassung(rel, text) {
+        if (rel === "")
+            return;
+        const z = Object.assign({}, fassungZeit);
+        z[rel] = Date.now();
+        fassungZeit = z;
+        const a = { ordner: ordner, pfad: rel };
+        if (text !== undefined)
+            a.text = text;
+        verlaufRuf.rufe(["orchard-notizen", "verlauf_sichere", "-"], JSON.stringify(a));
+    }
+    property var fassungen: []
+    property int fassungWahl: -1
+    property string fassungText: ""
+    function zeigeVerlauf() {
+        if (offen === "")
+            return;
+        sofort();
+        fassung(offen); // der jetzige Stand gehört dazu
+        fassungen = [];
+        fassungWahl = -1;
+        fassungText = "";
+        verlaufBlatt.auf();
+        Qt.callLater(() => verlaufListe.rufe(["orchard-notizen", "verlauf", "-"], JSON.stringify({ ordner: ordner, pfad: offen })));
+    }
+    function waehleFassung(i) {
+        fassungWahl = i;
+        fassungText = "";
+        if (i >= 0 && i < fassungen.length)
+            verlaufText.rufe(["orchard-notizen", "verlauf_lies", "-"], JSON.stringify({ ordner: ordner, pfad: offen, fassung: fassungen[i].fassung }));
+    }
+    function stelleWiederHer() {
+        if (fassungText === "" && fassungWahl < 0)
+            return;
+        const t = fassungText;
+        verlaufBlatt.zu();
+        fassung(offen, editor.md); // der Stand davor bleibt im Verlauf
+        editor.ersetze(0, editor.md.length, t, 0, 0); // mit Strg+Z rückgängig zu machen
+        melde(Sprache.t("Fassung wiederhergestellt – Strg+Z macht es rückgängig", "Version restored – Ctrl+Z undoes it"));
     }
     // Beim Verlassen der Notiz (Wechsel, neu, umbenennen, schließen): nie etwas verwerfen.
     function sofort() {
@@ -609,6 +656,32 @@ FocusScope {
         }
         onFertig: (code, m) => {
             neu = [];
+            if (code !== 0)
+                wurzel.melde(m);
+        }
+    }
+    Ruf {
+        id: verlaufRuf
+        reihe: true
+    }
+    Ruf {
+        id: verlaufListe
+        onZeile: o => {
+            wurzel.fassungen = o.fassungen ?? [];
+            if (wurzel.fassungen.length > 1)
+                wurzel.waehleFassung(1); // die neueste ist der jetzige Stand
+            else if (wurzel.fassungen.length === 1)
+                wurzel.waehleFassung(0);
+        }
+        onFertig: (code, m) => {
+            if (code !== 0)
+                wurzel.melde(m);
+        }
+    }
+    Ruf {
+        id: verlaufText
+        onZeile: o => wurzel.fassungText = o.text ?? ""
+        onFertig: (code, m) => {
             if (code !== 0)
                 wurzel.melde(m);
         }
@@ -1082,6 +1155,7 @@ FocusScope {
                             { symbol: "content_copy", text: Sprache.t("Duplizieren", "Duplicate"), aus: !n, tun: () => wurzel.dupliziere(n.pfad) },
                             { symbol: "drive_file_move", text: Sprache.t("In Ordner verschieben …", "Move to folder …"), aus: !n, tun: () => wurzel.ordnerMenue(n, p.x - 250, p.y) },
                             { symbol: "assignment", text: Sprache.t("Text kopieren", "Copy text"), tun: () => wurzel.kopiereText(wurzel.offen) },
+                            { symbol: "history", text: Sprache.t("Versionsverlauf …", "Version history …"), tun: () => wurzel.zeigeVerlauf() },
                             null,
                             { symbol: "picture_as_pdf", text: Sprache.t("Als PDF exportieren …", "Export as PDF …"), taste: Sprache.t("Strg+P", "Ctrl+P"), aus: pdf.laeuft, tun: () => wurzel.exportiere("pdf") },
                             { symbol: "download", text: Sprache.t("Als Markdown exportieren …", "Export as Markdown …"), tun: () => wurzel.exportiere("md") },
@@ -1382,6 +1456,112 @@ FocusScope {
     }
     D.Menue {
         id: menue
+    }
+    // Versionsverlauf: links die Fassungen, rechts der Text der gewählten
+    D.Blatt {
+        id: verlaufBlatt
+        titel: Sprache.t("Versionsverlauf", "Version history")
+        breite: 820
+        Schrift {
+            width: parent.width
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            leise: true
+            groesse: Optik.klein
+            text: Sprache.t("Beim Öffnen und alle paar Minuten beim Schreiben wird eine Fassung abgelegt (in „.verlauf“ im Notizordner). Ältere Tage behalten eine Fassung je Tag.", "A version is kept when you open a note and every few minutes while you write (in “.verlauf” in the notes folder). Older days keep one version per day.")
+        }
+        Item {
+            width: parent.width
+            height: Math.min(440, wurzel.height - 260)
+            ListView {
+                id: fassungsListe
+                width: 230
+                height: parent.height
+                clip: true
+                model: wurzel.fassungen
+                boundsBehavior: Flickable.StopAtBounds
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    height: 52
+                    radius: 8
+                    color: index === wurzel.fassungWahl ? Qt.alpha(Optik.akzent, Optik.dunkel ? 0.32 : 0.22) : fMaus.containsMouse ? Optik.beruehrt : "transparent"
+                    Schrift {
+                        x: 10
+                        y: 8
+                        width: parent.width - 20
+                        text: (index === 0 ? Sprache.t("Jetzt · ", "Now · ") : "") + Qt.formatDateTime(new Date(modelData.zeit * 1000), "dd.MM.yyyy  HH:mm")
+                        font.weight: Font.DemiBold
+                        groesse: Optik.klein + 1
+                        font.features: ({ tnum: 1 })
+                    }
+                    Schrift {
+                        x: 10
+                        y: 28
+                        width: parent.width - 20
+                        text: modelData.anfang || Sprache.t("(leer)", "(empty)")
+                        groesse: Optik.klein
+                        leise: true
+                    }
+                    MouseArea {
+                        id: fMaus
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: wurzel.waehleFassung(index)
+                    }
+                }
+            }
+            Schrift {
+                visible: wurzel.fassungen.length === 0
+                width: fassungsListe.width
+                y: 10
+                text: Sprache.t("Noch keine Fassungen", "No versions yet")
+                leise: true
+            }
+            Rectangle {
+                x: fassungsListe.width + 12
+                width: parent.width - x
+                height: parent.height
+                radius: 8
+                color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.03)
+                border.width: 1
+                border.color: Optik.linie
+                Flickable {
+                    id: fassungsRolle
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    clip: true
+                    contentHeight: fassungsVorschau.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    Text {
+                        id: fassungsVorschau
+                        width: fassungsRolle.width
+                        text: wurzel.fassungText
+                        textFormat: Text.MarkdownText
+                        wrapMode: Text.Wrap
+                        color: Optik.text
+                        font.family: Optik.schrift
+                        font.pixelSize: Optik.gross
+                    }
+                }
+            }
+        }
+        Row {
+            anchors.right: parent.right
+            spacing: 8
+            Knopf {
+                text: Sprache.t("Schließen", "Close")
+                onGedrueckt: verlaufBlatt.zu()
+            }
+            Knopf {
+                aktiv: true
+                text: Sprache.t("Diese Fassung wiederherstellen", "Restore this version")
+                enabled: wurzel.fassungWahl > 0 && wurzel.fassungText !== "" && wurzel.schreibt
+                opacity: enabled ? 1 : 0.5
+                onGedrueckt: wurzel.stelleWiederHer()
+            }
+        }
     }
     FileDialog {
         id: importWahl
