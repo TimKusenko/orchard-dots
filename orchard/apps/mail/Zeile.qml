@@ -15,7 +15,7 @@ Item {
     readonly property bool offen: mail.aktuell !== null && mail.schluessel(mail.aktuell) === mail.schluessel(z_)
     readonly property bool gesendet: z_.rolle === "gesendet" || z_.rolle === "entwuerfe"
 
-    height: 14 + 20 + 19 + (zeilen > 0 && z_.vorschau !== "" ? zeilen * 18 : 0) + 10
+    height: 14 + 20 + 19 + (vorschau.visible ? vorschau.height + 2 : 0) + 10
     Accessible.role: Accessible.ListItem
     Accessible.name: (z_.gelesen ? "" : Sprache.t("Ungelesen, ", "Unread, ")) + z_.von + ", " + z_.betreff
 
@@ -129,6 +129,7 @@ Item {
         font.weight: wurzel.z_.gelesen ? Font.Normal : Font.DemiBold
     }
     Text {
+        id: vorschau
         x: 32
         anchors.top: betreff.bottom
         anchors.topMargin: 2

@@ -397,9 +397,9 @@ Item {
     }
     // Fokus an den Helfer: im Vordergrund keine Mitteilung für neue Mails.
     Connections {
-        target: wurzel.fenster
-        function onActiveChanged() {
-            helfer.sage("fokus", { an: wurzel.fenster.active });
+        target: Qt.application
+        function onStateChanged() {
+            helfer.sage("fokus", { an: Qt.application.state === Qt.ApplicationActive });
         }
     }
 
