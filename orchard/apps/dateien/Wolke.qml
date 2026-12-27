@@ -128,7 +128,7 @@ Blatt {
             leise: true
             groesse: Optik.klein
             wrapMode: Text.Wrap
-            text: Sprache.t("Das normale Passwort der iCloud-Konto, kein App-Passwort. Auf dem iPhone muss unter Apple-Account → iCloud „Auf iCloud-Daten im Web zugreifen“ an sein. Danach kommt ein Code auf deine Geräte.", "Your normal iCloud account password, not an app password. On the iPhone, Apple Account → iCloud → “Access iCloud Data on the Web” must be on. A code is then sent to your devices.")
+            text: Sprache.t("Das normale Passwort des iCloud-Kontos, kein App-Passwort. Auf dem iPhone muss in den Einstellungen unter iCloud „Auf iCloud-Daten im Web zugreifen“ an sein. Danach kommt ein Code auf deine Geräte.", "Your normal iCloud account password, not an app password. On the iPhone, in Settings under iCloud, “Access iCloud Data on the Web” must be on. A code is then sent to your devices.")
         }
         Suchfeld {
             id: appleid
@@ -155,7 +155,7 @@ Blatt {
         Schrift {
             width: parent.width
             wrapMode: Text.Wrap
-            text: Sprache.t("Apple hat einen sechsstelligen Code an deine Geräte geschickt. Bitte hier eintragen.", "Apple has sent a six-digit code to your devices. Please enter it here.")
+            text: Sprache.t("iCloud hat einen sechsstelligen Code an deine Geräte geschickt. Bitte hier eintragen.", "iCloud has sent a six-digit code to your devices. Please enter it here.")
         }
         Suchfeld {
             id: code
