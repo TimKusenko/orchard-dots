@@ -85,9 +85,9 @@ if m == "dienst":
     print("Failed to create client object: Daemon not running", file=sys.stderr); sys.exit(1)
 print("+;eth0;IPv4;NAS;_smb._tcp;local")
 print("=;eth0;IPv6;NAS;_smb._tcp;local;nas.local;fe80::1%eth0;445;")
-print("=;eth0;IPv4;NAS;_smb._tcp;local;nas.local;192.168.1.20;445;")
-print("=;eth0;IPv4;Kiste\\032Zwei;_sftp-ssh._tcp;local;kiste.local;192.168.1.21;2222;")
-print("=;eth0;IPv4;Drucker;_ipp._tcp;local;drucker.local;192.168.1.30;631;")
+print("=;eth0;IPv4;NAS;_smb._tcp;local;nas.local;192.0.2.20;445;")
+print("=;eth0;IPv4;Kiste\\032Zwei;_sftp-ssh._tcp;local;kiste.local;192.0.2.21;2222;")
+print("=;eth0;IPv4;Drucker;_ipp._tcp;local;drucker.local;192.0.2.30;631;")
 '''
 
 GEHEIM = r'''
@@ -302,7 +302,7 @@ class Server(Basis):
         code, z = self.ruf("suche")
         self.assertEqual(code, 0, z)
         g = self.abschnitt(z, "gefunden")
-        self.assertEqual(g, [{"name": "Kiste Zwei", "url": "sftp://192.168.1.21:2222/", "art": "sftp"}, {"name": "NAS", "url": "smb://192.168.1.20/", "art": "smb"}])
+        self.assertEqual(g, [{"name": "Kiste Zwei", "url": "sftp://192.0.2.21:2222/", "art": "sftp"}, {"name": "NAS", "url": "smb://192.0.2.20/", "art": "smb"}])
         z = self.ruf("suche", FAKE_AVAHI="dienst")[1]
         self.assertEqual(z[0]["hinweis"], "dienst")
         if not shutil.which("avahi-browse", path="/usr/bin:/bin"):

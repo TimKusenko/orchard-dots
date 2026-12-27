@@ -6,7 +6,7 @@ import "Pfad.js" as Pfad
 
 // „Cloud verbinden“: iCloud Drive, Google Drive oder OneDrive über rclone. Danach liegt der Speicher als
 // Ordner unter ~/Cloud (Nutzerdienst orchard-wolke@…). Jeder Schritt und jeder Fehler steht sichtbar da.
-// Apple-ID-Passwort und 2FA-Code gehen nur über stdin an orchard-verbinden.
+// iCloud-Passwort und 2FA-Code gehen nur über stdin an orchard-verbinden.
 Blatt {
     id: wurzel
 
@@ -105,7 +105,7 @@ Blatt {
             text: Sprache.t("Der Speicher erscheint danach links unter „Cloud“ und als Ordner in ~/\u2060Cloud. Dateien werden erst beim Öffnen geladen.", "The storage then appears on the left under “Cloud” and as a folder in ~/\u2060Cloud. Files are only downloaded when opened.")
         }
         Repeater {
-            model: [["icloud", "cloud", Sprache.t("Apple-ID mit Passwort und Bestätigungscode", "Apple ID with password and verification code")], ["google", "add_to_drive", Sprache.t("Anmeldung im Browser", "Sign in in the browser")], ["onedrive", "cloud_circle", Sprache.t("Anmeldung im Browser", "Sign in in the browser")]]
+            model: [["icloud", "cloud", Sprache.t("iCloud-Konto mit Passwort und Bestätigungscode", "iCloud account with password and verification code")], ["google", "add_to_drive", Sprache.t("Anmeldung im Browser", "Sign in in the browser")], ["onedrive", "cloud_circle", Sprache.t("Anmeldung im Browser", "Sign in in the browser")]]
             LeistenZeile {
                 required property var modelData
                 width: parent.width
@@ -118,7 +118,7 @@ Blatt {
         }
     }
 
-    // iCloud: Apple-ID und Passwort
+    // iCloud: iCloud-Konto und Passwort
     Column {
         visible: wurzel.schritt === "icloud"
         width: parent.width
@@ -128,13 +128,13 @@ Blatt {
             leise: true
             groesse: Optik.klein
             wrapMode: Text.Wrap
-            text: Sprache.t("Das normale Passwort der Apple-ID, kein App-Passwort. Auf dem iPhone muss unter Apple-Account → iCloud „Auf iCloud-Daten im Web zugreifen“ an sein. Danach kommt ein Code auf deine Geräte.", "Your normal Apple ID password, not an app password. On the iPhone, Apple Account → iCloud → “Access iCloud Data on the Web” must be on. A code is then sent to your devices.")
+            text: Sprache.t("Das normale Passwort der iCloud-Konto, kein App-Passwort. Auf dem iPhone muss unter Apple-Account → iCloud „Auf iCloud-Daten im Web zugreifen“ an sein. Danach kommt ein Code auf deine Geräte.", "Your normal iCloud account password, not an app password. On the iPhone, Apple Account → iCloud → “Access iCloud Data on the Web” must be on. A code is then sent to your devices.")
         }
         Suchfeld {
             id: appleid
             width: parent.width
             symbol: "alternate_email"
-            hinweis: Sprache.t("Apple-ID (E-Mail)", "Apple ID (email)")
+            hinweis: Sprache.t("iCloud-Konto (E-Mail)", "iCloud account (email)")
             onAngenommen: passwort.feld.forceActiveFocus()
         }
         Suchfeld {
