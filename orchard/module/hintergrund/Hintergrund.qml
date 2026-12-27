@@ -104,6 +104,16 @@ PanelWindow {
         id: b
     }
 
+    // Dateien auf dem Schreibtisch (Einstellungen → Widgets), nur auf dem ersten Bildschirm.
+    Loader {
+        id: schreibtisch
+        anchors.fill: parent
+        z: 5
+        active: Einstellungen.wert("schreibtisch.symbole", true) && fenster.screen === Quickshell.screens[0]
+        source: "Schreibtisch.qml"
+        onLoaded: item.bildschirm = fenster.screen
+    }
+
     // Einblenden beim Anmelden (Einstellungen → Bewegung): das Bild taucht sanft aus der Flächenfarbe auf.
     // Läuft einmal; danach ist der Schleier unsichtbar und kostet nichts.
     Rectangle {
