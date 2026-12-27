@@ -135,7 +135,8 @@ Scope {
         });
     }
     function gilt(p) {
-        return p.art !== "gruppe" && (!p.wenn || p.wenn.slice(1).indexOf(Einstellungen.wert(p.wenn[0])) >= 0);
+        // wenn ist eine Bedingung ["name", werte …] oder eine Liste davon (wie in Punkt.qml).
+        return p.art !== "gruppe" && (!p.wenn || (typeof p.wenn[0] === "string" ? [p.wenn] : p.wenn).every(b => b.slice(1).indexOf(Einstellungen.wert(b[0])) >= 0));
     }
     function stand(p) {
         const w = p.w ? Einstellungen.wert(p.w) : undefined;
