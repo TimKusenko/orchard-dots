@@ -60,6 +60,24 @@ function los() {
     const an = anteil(1106, 646, 250, 112, 1366, 768, 48);
     if (an.x !== 1 || an.y !== 1)
         return "Anteil: " + JSON.stringify(an);
+    // Kleiner Schirm: die gespeicherten Anteile der Vorgabe würden sich überdecken, anordnen rückt sie auseinander.
+    const vorgabe = [[1, 0, 112], [1, 0.207, 112], [1, 0.521, 234], [0.763, 0, 234], [0.763, 0.521, 234]].map(v => ({ ax: v[0], ay: v[1], b: 250, h: v[2] }));
+    for (const [sb, sh] of [[800, 600], [1024, 600], [1366, 768]]) {
+        const o = anordnen(vorgabe, sb, sh, 48, 20), da = [];
+        for (let i = 0; i < o.length; i++) {
+            if (o[i] === null)
+                continue;
+            if (ueberdeckt(o[i].x, o[i].y, 250, vorgabe[i].h, da))
+                return "anordnen überdeckt auf " + sb + "×" + sh + ": " + JSON.stringify(o);
+            da.push({ x: o[i].x, y: o[i].y, b: 250, h: vorgabe[i].h });
+        }
+    }
+    // Wo alles passt, bleibt jede Karte genau an ihrer gespeicherten Stelle.
+    const gross = anordnen(vorgabe, 1366, 768, 48, 20);
+    if (gross.some((p, i) => JSON.stringify(p) !== JSON.stringify(lage(vorgabe[i].ax, vorgabe[i].ay, 250, vorgabe[i].h, 1366, 768, 48))))
+        return "anordnen verschiebt ohne Not: " + JSON.stringify(gross);
+    if (anordnen([{ ax: 0, ay: 0, b: 900, h: 700 }, { ax: 0, ay: 0, b: 900, h: 700 }], 1000, 760, 48, 20)[1] !== null)
+        return "ohne Platz nicht weggelassen";
     return "gut";
 }
 console.log(los());

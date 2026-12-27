@@ -19,6 +19,10 @@ PanelWindow {
         return s === "gross" || s === "analog" ? s : "karte";
     }
 
+    // Maße und Orte aller Karten zusammen: so liegen sie auch auf kleinen Bildschirmen nie übereinander.
+    readonly property var masse: liste.map(w => Masse.masse(w.id, uhrStil, w.groesse, Karten.breite, Karten.hoehe(w.id)))
+    readonly property var orte: Masse.anordnen(liste.map((w, i) => ({ ax: w.x, ay: w.y, b: masse[i].b, h: masse[i].h })), width, height, oben, 20)
+
     visible: liste.length > 0
     anchors {
         top: true
@@ -43,8 +47,8 @@ PanelWindow {
             readonly property Item teil: teile.itemAt(modelData)
             x: teil?.x ?? 0
             y: teil?.y ?? 0
-            width: teil?.width ?? 0
-            height: teil?.height ?? 0
+            width: teil?.visible ? teil.width : 0
+            height: teil?.visible ? teil.height : 0
         }
     }
 
@@ -57,8 +61,11 @@ PanelWindow {
         Item {
             id: teil
             required property var modelData
-            readonly property var mass: Masse.masse(modelData.id, fenster.uhrStil, modelData.groesse, Karten.breite, Karten.hoehe(modelData.id))
-            readonly property var ort: Masse.lage(modelData.x, modelData.y, mass.b, mass.h, fenster.width, fenster.height, fenster.oben)
+            required property int index
+            readonly property var mass: fenster.masse[index] ?? Masse.masse(modelData.id, fenster.uhrStil, modelData.groesse, Karten.breite, Karten.hoehe(modelData.id))
+            // Ohne freien Platz bleibt die Karte weg statt auf einer anderen zu liegen.
+            readonly property var ort: fenster.orte[index] ?? { x: 0, y: 0 }
+            visible: fenster.orte[index] !== null
             width: mass.b
             height: mass.h
             x: ort.x
