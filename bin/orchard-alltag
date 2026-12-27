@@ -22,18 +22,34 @@ Kalender pünktlich, auch wenn Alltag zu ist. Zusatz (verknüpfte Aufgabe, erled
   block {datum, von, bis, titel, uid?, aufgabe?: {liste, uid}, erinnerung?: Minuten|-1}
   block_erledigt {uid, an}       abhaken (auch die verknüpfte Aufgabe)
   block_loesche {uid}
+
+Gesundheit: Exporte werden nur gelesen (streamend), gespeichert werden Tageswerte und Trainings in gesundheit.db.
+  importiere {pfad, art?}        Export einlesen (Zeilen {fortschritt, schritt}, am Ende {ok, quelle, tage, trainings})
+  suche_exporte {ordner?}        bekannte Exporte in Downloads, Dokumente, Schreibtisch finden
+  gesundheit {tage, bis?}        Tageswerte zusammengeführt, Trainings, Gewichtsverlauf
+  trainings {anzahl?} | quellen | quelle_loesche {quelle}
+
+Strava (eigene App; Client-ID/-Secret und Tokens nur in orchard-geheim):
+  strava_status | strava_verbinde {clientId, clientSecret, port?} (Browser-Freigabe, Empfänger auf 127.0.0.1)
+  strava_abgleich {alles?, wennFaellig?} | strava_trenne {app?}
 """
+import base64
 import contextlib
 import csv
 import datetime as dt
 import fcntl
+import hashlib
+import http.client
+import http.server
 import io
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -1567,8 +1583,300 @@ def b_quelle_loesche(a):
     sag(ok=True)
 
 
+# ───────────────────────── Strava (eigene App, OAuth mit PKCE-Parametern, Tokens nur in orchard-geheim) ─────────────────────────
+# Strava verlangt beim Tausch des Codes auch das Client-Secret der eigenen App; PKCE (code_challenge/verifier) wird
+# zusätzlich mitgeschickt. Client-ID und -Secret liegen wie die Tokens nur in orchard-geheim, nie in einer Datei.
+STRAVA_KONTO = os.environ.get("ORCHARD_STRAVA_KONTO", "https://www.strava.com").rstrip("/")
+STRAVA_API = os.environ.get("ORCHARD_STRAVA_API", "https://www.strava.com/api/v3").rstrip("/")
+GEHEIM = os.environ.get("ORCHARD_GEHEIM", "orchard-geheim")
+STRAVA_APP = "alltag-strava-app"
+STRAVA_ZUGANG = "alltag-strava"
+STRAVA_UMFANG = "read,activity:read_all"
+GRENZE_NETZ = 8 << 20
+
+
+def geheim(art, name, eingabe=None):
+    try:
+        p = subprocess.run([GEHEIM, art, name], input=eingabe or "", capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None if art == "lies" else False
+    if art == "lies":
+        return p.stdout if p.returncode == 0 and p.stdout else None
+    return p.returncode == 0
+
+
+def geheim_json(name):
+    roh = geheim("lies", name)
+    with contextlib.suppress(ValueError, TypeError):
+        o = json.loads(roh) if roh else None
+        return o if isinstance(o, dict) else None
+    return None
+
+
+def geheim_setze(name, d):
+    if not geheim("setze", name, json.dumps(d)):
+        raise Fehler("Das lässt sich nicht sicher ablegen (orchard-geheim).", "This cannot be stored securely (orchard-geheim).", art="geheim")
+
+
+def _erlaubt(url):
+    u = urllib.parse.urlsplit(url)
+    return u.scheme == "https" or (u.scheme == "http" and u.hostname == "127.0.0.1")
+
+
+def netz(methode, url, kopf=None, form=None, frist=20):
+    """Eine Anfrage, nur https (Tests: http auf 127.0.0.1) → (Status, Kopf, JSON)."""
+    if not _erlaubt(url):
+        raise Fehler("Unsichere Adresse.", "Insecure address.", art="netz")
+    u = urllib.parse.urlsplit(url)
+    koerper = urllib.parse.urlencode(form).encode() if form is not None else None
+    k = {"User-Agent": "Orchard-Alltag", "Accept": "application/json"}
+    if koerper is not None:
+        k["Content-Type"] = "application/x-www-form-urlencoded"
+    k.update(kopf or {})
+    try:
+        if u.scheme == "https":
+            c = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=frist, context=ssl.create_default_context())
+        else:
+            c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=frist)
+        c.request(methode, u.path + ("?" + u.query if u.query else ""), body=koerper, headers=k)
+        a = c.getresponse()
+        daten = a.read(GRENZE_NETZ + 1)
+        kopf_aus = {h.lower(): v for h, v in a.getheaders()}
+        c.close()
+    except (OSError, http.client.HTTPException) as e:
+        raise Fehler("Strava ist gerade nicht erreichbar. Ist das Netz da?", "Strava cannot be reached right now. Is the network up?", art="netz") from e
+    if len(daten) > GRENZE_NETZ:
+        raise Fehler("Antwort zu groß.", "Response too large.", art="netz")
+    try:
+        o = json.loads(daten) if daten else {}
+    except ValueError:
+        o = {}
+    return a.status, kopf_aus, o
+
+
+def _strava_fehler(status, o):
+    if status == 429:
+        raise Fehler("Strava bremst gerade (zu viele Anfragen). In 15 Minuten geht es wieder.",
+                     "Strava is rate limiting right now (too many requests). Try again in 15 minutes.", art="grenze")
+    text = str(o.get("message") or o.get("error") or "")[:120] if isinstance(o, dict) else ""
+    raise Fehler(f"Strava hat abgelehnt ({status}{': ' + text if text else ''}).", f"Strava refused ({status}{': ' + text if text else ''}).", art="netz")
+
+
+def _client_pruefen(cid, geheimnis):
+    cid = re.sub(r"\s", "", str(cid or ""))
+    geheimnis = re.sub(r"\s", "", str(geheimnis or ""))
+    if not re.fullmatch(r"\d{1,12}", cid):
+        raise Fehler("Die Client-ID ist eine Zahl. Du findest sie bei strava.com/settings/api unter deiner App.",
+                     "The client ID is a number. You find it at strava.com/settings/api under your app.", art="eingabe")
+    if not re.fullmatch(r"[0-9a-f]{40}", geheimnis):
+        raise Fehler("Das Client-Secret hat 40 Zeichen aus 0–9 und a–f (bei deiner App unter „Client Secret“).",
+                     "The client secret has 40 characters from 0–9 and a–f (shown under “Client Secret” at your app).", art="eingabe")
+    return cid, geheimnis
+
+
+def _pkce():
+    pruef = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode()
+    return pruef, base64.urlsafe_b64encode(hashlib.sha256(pruef.encode()).digest()).rstrip(b"=").decode()
+
+
+ANTWORTSEITE = """<!doctype html><meta charset="utf-8"><title>Orchard</title>
+<style>body{font:16px system-ui,sans-serif;display:grid;place-items:center;height:90vh;margin:0;background:#f5f5f7;color:#1d1d1f}
+@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f5f5f7}}div{text-align:center;max-width:28em}h1{font-size:22px}</style>
+<div><h1>%s</h1><p>%s</p></div>"""
+
+
+def _browser(adresse):
+    for b in (["xdg-open"], ["gio", "open"]):
+        if shutil.which(b[0]):
+            subprocess.Popen(b + [adresse], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+    raise Fehler("Kein Browser gefunden.", "No browser found.", art="anmeldung")
+
+
+def _token_speichern(o, alt=None):
+    if not o.get("access_token") or not o.get("refresh_token"):
+        raise Fehler("Strava hat keinen Zugang geschickt.", "Strava did not send an access token.", art="anmeldung")
+    d = dict(alt or {}, access=o["access_token"], refresh=o["refresh_token"],  # Strava tauscht den Erneuerungs-Token aus: immer den neuesten
+             bis=int(o.get("expires_at") or time.time() + int(o.get("expires_in") or 21600)))
+    athlet = o.get("athlete")
+    if isinstance(athlet, dict):
+        d["athlet"] = " ".join(x for x in (str(athlet.get("firstname") or ""), str(athlet.get("lastname") or "")[:1] + ".") if x.strip(". ")).strip()
+    geheim_setze(STRAVA_ZUGANG, d)
+    return d
+
+
+def strava_token():
+    app = geheim_json(STRAVA_APP)
+    d = geheim_json(STRAVA_ZUGANG)
+    if not app or not d or not d.get("refresh"):
+        raise Fehler("Strava ist nicht verbunden.", "Strava is not connected.", art="anmeldung")
+    if d.get("access") and d.get("bis", 0) > time.time() + 120:
+        return d["access"]
+    s, _, o = netz("POST", STRAVA_KONTO + "/oauth/token", form={"client_id": app["client"], "client_secret": app["secret"],
+                                                              "grant_type": "refresh_token", "refresh_token": d["refresh"]})
+    if s != 200:
+        if s in (400, 401):
+            geheim("loesche", STRAVA_ZUGANG)
+            raise Fehler("Die Strava-Anmeldung ist abgelaufen oder wurde zurückgezogen. Bitte neu verbinden.",
+                         "The Strava sign-in has expired or was revoked. Please connect again.", art="anmeldung")
+        _strava_fehler(s, o)
+    return _token_speichern(o, d)["access"]
+
+
+def b_strava_status(a):
+    app = geheim_json(STRAVA_APP)
+    d = geheim_json(STRAVA_ZUGANG)
+    z = lies_json(os.path.join(DATEN, "strava.json"), {})
+    sag(appDa=bool(app), clientId=(app or {}).get("client", ""), verbunden=bool(d and d.get("refresh")), athlet=(d or {}).get("athlet", ""),
+        abgleich=z.get("abgleich", 0), anzahl=z.get("anzahl", 0), port=_strava_port())
+
+
+def _strava_port():
+    try:
+        p = int(einstellungen().get("stravaPort", 8978))
+    except (TypeError, ValueError):
+        p = 8978
+    return p if 1024 < p < 65536 else 8978
+
+
+def b_strava_verbinde(a):
+    """Browser-Freigabe mit eigener App: Empfänger auf 127.0.0.1:<port>/strava wartet höchstens 5 Minuten."""
+    alt = geheim_json(STRAVA_APP) or {}
+    cid, geheimnis = _client_pruefen(a.get("clientId") or alt.get("client"), a.get("clientSecret") or alt.get("secret"))
+    port = int(a.get("port") or _strava_port())
+    ruecksprung = f"http://127.0.0.1:{port}/strava"
+    pruef, herausf = _pkce()
+    zustand = secrets.token_urlsafe(16)
+    ergebnis = {}
+
+    class Empfang(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            if u.path != "/strava" or not secrets.compare_digest(q.get("state", ""), zustand):
+                self.send_response(404)
+                self.end_headers()
+                return
+            ergebnis.update(q)
+            gut = "code" in q
+            roh = (ANTWORTSEITE % (("Strava ist verbunden · Strava is connected" if gut else "Nicht verbunden · Not connected"),
+                                   ("Du kannst dieses Fenster schließen und zu Alltag zurückkehren. · You can close this window." if gut else
+                                    "Die Freigabe wurde abgelehnt. · Access was denied."))).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(roh)))
+            self.end_headers()
+            self.wfile.write(roh)
+
+    try:
+        srv = http.server.HTTPServer(("127.0.0.1", port), Empfang)
+    except OSError as e:
+        raise Fehler(f"Port {port} ist belegt. Wähle in den Einstellungen einen anderen.", f"Port {port} is in use. Choose another one in Settings.",
+                     art="eingabe") from e
+    srv.timeout = 0.5
+    adresse = STRAVA_KONTO + "/oauth/authorize?" + urllib.parse.urlencode({
+        "client_id": cid, "redirect_uri": ruecksprung, "response_type": "code", "approval_prompt": "auto", "scope": STRAVA_UMFANG,
+        "state": zustand, "code_challenge": herausf, "code_challenge_method": "S256"})
+    sag(warte=True, adresse=adresse)
+    try:
+        _browser(adresse)
+        ende = time.time() + min(300, float(a.get("frist") or 300))
+        while not ergebnis and time.time() < ende:
+            srv.handle_request()
+    finally:
+        srv.server_close()
+    if not ergebnis:
+        raise Fehler("Keine Antwort aus dem Browser. Bitte noch einmal versuchen.", "No answer from the browser. Please try again.", art="anmeldung")
+    if "code" not in ergebnis:
+        raise Fehler("Die Freigabe wurde abgelehnt.", "Access was denied.", art="anmeldung")
+    if "activity:read" not in ergebnis.get("scope", "activity:read_all"):
+        raise Fehler("Ohne „Aktivitäten ansehen“ kann Alltag keine Trainings holen. Bitte bei der Freigabe das Häkchen lassen.",
+                     "Without “View activities” Everyday cannot fetch workouts. Please keep that box ticked.", art="anmeldung")
+    s, _, o = netz("POST", STRAVA_KONTO + "/oauth/token", form={"client_id": cid, "client_secret": geheimnis, "code": ergebnis["code"],
+                                                              "grant_type": "authorization_code", "code_verifier": pruef})
+    if s != 200:
+        _strava_fehler(s, o)
+    geheim_setze(STRAVA_APP, {"client": cid, "secret": geheimnis})
+    d = _token_speichern(o)
+    sag(ok=True, athlet=d.get("athlet", ""))
+
+
+STRAVA_TEMPO = 6 * 3600  # selbsttätiger Abgleich höchstens alle 6 Stunden
+
+
+def b_strava_abgleich(a):
+    """Neue Aktivitäten holen (seit dem letzten Abgleich, einen Tag Überlappung); mit wennFaellig nur, wenn es Zeit ist."""
+    zpfad = os.path.join(DATEN, "strava.json")
+    z = lies_json(zpfad, {})
+    if a.get("wennFaellig"):
+        if not geheim_json(STRAVA_ZUGANG) or time.time() - z.get("abgleich", 0) < STRAVA_TEMPO:
+            sag(ok=True, uebersprungen=True)
+            return
+    token = strava_token()
+    ab = 0 if a.get("alles") else max(0, int(z.get("neueste", 0)) - 86400)
+    s = Sammler()
+    neueste = int(z.get("neueste", 0))
+    melde = Fortschritt(t("Strava: Trainings holen …", "Strava: fetching workouts …"))
+    for seite in range(1, 101):  # höchstens 20 000 Aktivitäten
+        melde(min(0.95, seite / 20))
+        st, _, o = netz("GET", STRAVA_API + "/athlete/activities?" + urllib.parse.urlencode({"after": ab, "page": seite, "per_page": 200}),
+                           {"Authorization": "Bearer " + token})
+        if st != 200:
+            _strava_fehler(st, o)
+        liste = o.get("liste") if isinstance(o, dict) and "liste" in o else o
+        if not isinstance(liste, list):
+            liste = []
+        for x in liste:
+            if not isinstance(x, dict) or not x.get("id") or not x.get("start_date"):
+                continue
+            try:
+                b = dt.datetime.fromisoformat(str(x["start_date"]).replace("Z", "+00:00")).astimezone()
+            except ValueError:
+                continue
+            neueste = max(neueste, int(b.timestamp()))
+            sport = str(x.get("sport_type") or x.get("type") or "")
+            art = art_aus(sport)
+            s.training(str(x["id"]), beginn=b.isoformat(), dauer=float(x.get("moving_time") or x.get("elapsed_time") or 0), art=art,
+                       titel=str(x.get("name") or "")[:120], distanz=_zahl(x.get("distance")) or None, puls=_zahl(x.get("average_heartrate")),
+                       hoehe=_zahl(x.get("total_elevation_gain")),
+                       # Strava nennt bei Radfahrten Arbeit in kJ; als Energie gilt dort kJ ≈ kcal
+                       energie=_zahl(x.get("kilojoules")) if art == "rad" else _zahl(x.get("calories")))
+        if len(liste) < 200:
+            break
+    speichere_import("strava", "Strava", s)
+    con = db()
+    try:
+        anzahl = con.execute("SELECT COUNT(*) FROM training WHERE quelle = 'strava'").fetchone()[0]
+    finally:
+        con.close()
+    schreib_atomar(zpfad, json.dumps({"abgleich": int(time.time()), "neueste": neueste, "anzahl": anzahl}))
+    melde(1.0)
+    sag(ok=True, neu=len(s.trainings), anzahl=anzahl)
+
+
+def b_strava_trenne(a):
+    """Freigabe bei Strava zurückziehen und Tokens löschen; mit app auch Client-ID/-Secret. Trainings bleiben (Quellen → löschen)."""
+    d = geheim_json(STRAVA_ZUGANG)
+    zurueck = False
+    if d and d.get("access"):
+        with contextlib.suppress(Fehler):
+            st, _, _ = netz("POST", STRAVA_KONTO + "/oauth/deauthorize", form={"access_token": strava_token()}, frist=10)
+            zurueck = st == 200
+    geheim("loesche", STRAVA_ZUGANG)
+    if a.get("app"):
+        geheim("loesche", STRAVA_APP)
+    with contextlib.suppress(OSError):
+        os.remove(os.path.join(DATEN, "strava.json"))
+    sag(ok=True, zurueckgezogen=zurueck)
+
+
 BEFEHLE = {"heute": b_heute, "importiere": b_importiere, "suche_exporte": b_suche_exporte, "gesundheit": b_gesundheit,
-           "trainings": b_trainings, "quellen": b_quellen, "quelle_loesche": b_quelle_loesche, "projekte": b_projekte, "projekt_neu": b_projekt_neu, "projekt_aendere": b_projekt_aendere,
+           "trainings": b_trainings, "quellen": b_quellen, "quelle_loesche": b_quelle_loesche,
+           "strava_status": b_strava_status, "strava_verbinde": b_strava_verbinde, "strava_abgleich": b_strava_abgleich,
+           "strava_trenne": b_strava_trenne, "projekte": b_projekte, "projekt_neu": b_projekt_neu, "projekt_aendere": b_projekt_aendere,
            "projekt_loesche": b_projekt_loesche, "plan": b_plan, "block": b_block, "block_erledigt": b_block_erledigt,
            "block_loesche": b_block_loesche}
 

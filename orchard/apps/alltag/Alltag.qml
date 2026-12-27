@@ -153,6 +153,35 @@ Singleton {
         }
     }
 
+    // ── Strava: Abgleich im Hintergrund (still: nur wenn fällig, ohne Meldung, wenn nichts neu ist) ──
+    property bool stravaLaeuft: stravaRuf.laeuft
+    property var _stravaErgebnis: null
+    property bool _stravaStill: true
+    function stravaAbgleich(still) {
+        if (stravaRuf.laeuft || (still && Einstellungen.wert("alltag.stravaAuto", true) !== true))
+            return;
+        _stravaStill = still === true;
+        _stravaErgebnis = null;
+        stravaRuf.rufe(["orchard-alltag", "strava_abgleich", "-"], JSON.stringify(still ? { wennFaellig: true } : {}));
+    }
+    Ruf {
+        id: stravaRuf
+        onZeile: o => {
+            if (o.fortschritt === undefined)
+                wurzel._stravaErgebnis = o;
+        }
+        onFertig: (code, text) => {
+            const o = wurzel._stravaErgebnis;
+            if (code === 0 && o?.ok) {
+                if (!o.uebersprungen)
+                    wurzel.stand++;
+                if (!wurzel._stravaStill || (o.neu ?? 0) > 0)
+                    wurzel.melde(Sprache.t("Strava: %1 Trainings abgeglichen", "Strava: %1 workouts synced").arg(o.neu ?? 0), true);
+            } else if (!wurzel._stravaStill && text !== "")
+                wurzel.melde(text, false);
+        }
+    }
+
     Ruf {
         id: ruf
         reihe: true

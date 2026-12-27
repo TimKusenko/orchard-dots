@@ -15,6 +15,9 @@ Seite {
     property var funde: []
     property bool sucht: false
     property string loeschen: "" // Quelle, deren Löschen gerade nachgefragt wird
+    property var strava: ({})
+    property bool stravaWartet: false
+    property var _stravaAntwort: null
     readonly property string heim: Quickshell.env("HOME") || ""
 
     // Wie man an den Export kommt – nur über Exporte, ohne Konto und ohne Cloud.
@@ -34,6 +37,17 @@ Seite {
     }
     function lade() {
         Alltag.hole("alltag", "quellen", {}, o => wurzel.quellen = (o.quellen ?? []).filter(q => q.id !== "strava"));
+        Alltag.hole("alltag", "strava_status", {}, o => {
+            wurzel.strava = o;
+            if (o.clientId && stravaId.text === "")
+                stravaId.text = o.clientId;
+        });
+    }
+    function stravaVerbinden() {
+        stravaWartet = true;
+        _stravaAntwort = null;
+        // Das Secret geht nur über stdin an den Helfer, nie als Argument
+        stravaRuf.rufe(["orchard-alltag", "strava_verbinde", "-"], JSON.stringify({ clientId: stravaId.text, clientSecret: stravaSecret.text }));
     }
     function suche() {
         sucht = true;
@@ -193,6 +207,116 @@ Seite {
                     onGedrueckt: Alltag.importiere(modelData.pfad)
                 }
             }
+        }
+    }
+
+    // Strava: über die eigene App mit Freigabe im Browser
+    Kachel {
+        symbol: "directions_run"
+        titel: "Strava"
+        ton: wurzel.strava.verbunden ? "#fc4c02" : Optik.leise
+        Schrift {
+            visible: wurzel.strava.verbunden === true
+            Layout.fillWidth: true
+            text: Sprache.t("Verbunden%1 · %2 Trainings · %3", "Connected%1 · %2 workouts · %3").arg(wurzel.strava.athlet ? Sprache.t(" als %1", " as %1").arg(wurzel.strava.athlet) : "").arg(wurzel.strava.anzahl ?? 0).arg(wurzel.strava.abgleich ? Sprache.t("zuletzt abgeglichen %1", "last synced %1").arg(Alltag.tagName(new Date(wurzel.strava.abgleich * 1000).toISOString().slice(0, 10)) + ", " + Qt.formatTime(new Date(wurzel.strava.abgleich * 1000), "hh:mm")) : Sprache.t("noch nicht abgeglichen", "not synced yet"))
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+        }
+        Schrift {
+            Layout.fillWidth: true
+            text: wurzel.strava.verbunden ? Sprache.t("Neue Trainings kommen beim Öffnen von Gesundheit oder Training von selbst (höchstens alle 6 Stunden). Zugang und Schlüssel liegen verschlüsselt in orchard-geheim.", "New workouts arrive by themselves when you open Health or Workouts (at most every 6 hours). Access and keys are stored encrypted in orchard-geheim.") : Sprache.t("Strava braucht eine eigene App: auf strava.com/settings/api anlegen, bei „Authorization Callback Domain“ 127.0.0.1 eintragen, dann Client-ID und Client-Secret hier eingeben. Die Freigabe läuft im Browser; Alltag liest nur deine Aktivitäten.", "Strava needs your own app: create one at strava.com/settings/api, enter 127.0.0.1 as “Authorization Callback Domain”, then enter the client ID and client secret here. You approve in the browser; Everyday only reads your activities.")
+            leise: true
+            groesse: Optik.klein + 1
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            visible: !wurzel.strava.verbunden
+            Layout.fillWidth: true
+            spacing: 10
+            Feld {
+                id: stravaId
+                Layout.preferredWidth: 150
+                titel: Sprache.t("Client-ID", "Client ID")
+                hinweis: "12345"
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 5
+                Schrift {
+                    text: Sprache.t("Client-Secret", "Client secret")
+                    leise: true
+                    groesse: Optik.klein
+                }
+                Suchfeld {
+                    id: stravaSecret
+                    Layout.fillWidth: true
+                    geheim: true
+                    symbol: "key"
+                    hinweis: wurzel.strava.appDa ? Sprache.t("gespeichert – leer lassen", "saved – leave empty") : Sprache.t("40 Zeichen", "40 characters")
+                    onAngenommen: wurzel.stravaVerbinden()
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Schrift {
+                Layout.fillWidth: true
+                visible: wurzel.stravaWartet
+                text: Sprache.t("Bitte im Browser freigeben …", "Please approve in the browser …")
+                color: Optik.akzent
+            }
+            Item {
+                visible: !wurzel.stravaWartet
+                Layout.fillWidth: true
+            }
+            Knopf {
+                visible: wurzel.stravaWartet
+                flach: true
+                text: Sprache.t("Abbrechen", "Cancel")
+                onGedrueckt: {
+                    stravaRuf.abbrechen();
+                    wurzel.stravaWartet = false;
+                }
+            }
+            Knopf {
+                visible: wurzel.strava.verbunden === true
+                flach: true
+                symbol: "link_off"
+                text: Sprache.t("Trennen", "Disconnect")
+                onGedrueckt: Alltag.tue("alltag", "strava_trenne", {}, () => Alltag.melde(Sprache.t("Strava getrennt. Die Trainings bleiben, bis du sie unten löschst.", "Strava disconnected. Workouts stay until you delete them below."), true))
+            }
+            Knopf {
+                visible: wurzel.strava.verbunden === true
+                symbol: "sync"
+                text: Alltag.stravaLaeuft ? Sprache.t("Gleicht ab …", "Syncing …") : Sprache.t("Jetzt abgleichen", "Sync now")
+                enabled: !Alltag.stravaLaeuft
+                onGedrueckt: Alltag.stravaAbgleich(false)
+            }
+            Knopf {
+                visible: !wurzel.strava.verbunden && !wurzel.stravaWartet
+                symbol: "link"
+                aktiv: true
+                text: Sprache.t("Verbinden", "Connect")
+                enabled: stravaId.text.trim() !== "" && (stravaSecret.text !== "" || wurzel.strava.appDa === true)
+                onGedrueckt: wurzel.stravaVerbinden()
+            }
+        }
+    }
+    Ruf {
+        id: stravaRuf
+        onZeile: o => {
+            if (o.ok)
+                wurzel._stravaAntwort = o;
+        }
+        onFertig: (code, text) => {
+            wurzel.stravaWartet = false;
+            stravaSecret.text = "";
+            if (code === 0 && wurzel._stravaAntwort) {
+                Alltag.melde(Sprache.t("Strava ist verbunden.", "Strava is connected."), true);
+                Alltag.stravaAbgleich(false);
+            } else if (code !== 143 && code !== 15 && text !== "")
+                Alltag.melde(text, false);
+            wurzel.lade();
         }
     }
 

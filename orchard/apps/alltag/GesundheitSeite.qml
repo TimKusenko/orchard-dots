@@ -36,9 +36,14 @@ Seite {
     readonly property var gewichte: d ? G.punkte(d.gewichte ?? [], d.von, d.bis).map(p => Object.assign(p, { text: Alltag.datumKurz(p.datum) })) : []
 
     onBereichChanged: lade()
-    onVisibleChanged: if (visible)
-        lade()
-    Component.onCompleted: lade()
+    onVisibleChanged: if (visible) {
+        lade();
+        Alltag.stravaAbgleich(true);
+    }
+    Component.onCompleted: {
+        lade();
+        Alltag.stravaAbgleich(true);
+    }
     Connections {
         target: Alltag
         function onStandChanged() {

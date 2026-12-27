@@ -40,9 +40,14 @@ Seite {
     function km(m) {
         return m >= 1000 ? Alltag.zahl(m / 1000, m < 10000 ? 2 : 1) + " km" : Alltag.zahl(m) + " m";
     }
-    onVisibleChanged: if (visible)
-        lade()
-    Component.onCompleted: lade()
+    onVisibleChanged: if (visible) {
+        lade();
+        Alltag.stravaAbgleich(true);
+    }
+    Component.onCompleted: {
+        lade();
+        Alltag.stravaAbgleich(true);
+    }
     Connections {
         target: Alltag
         function onStandChanged() {
