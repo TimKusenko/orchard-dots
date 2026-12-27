@@ -48,7 +48,7 @@ void main() {
     float w = u * laenge;              // px entlang des Rands
     float ende = sin(3.14159265 * u);   // an den Enden ausblenden
     ende = ende * ende * (3.0 - 2.0 * ende);
-    float e = band(u);
+    float e = pow(clamp(band(u), 0.0, 1.0), 0.6); // leise Musik spürbar anheben
     float px = v * tiefe;               // px vom Rand
 
     vec4 farbe = vec4(0.0);
@@ -63,19 +63,23 @@ void main() {
         for (int k = 2; k >= 0; k--) {
             float fk = float(k);
             // zwei Sinus je Welle mit verschiedenen Längen und Richtungen: wirkt fließend, nie wie Balken
-            float s1 = sin(w / (150.0 + 70.0 * fk) + zeit * (0.55 + 0.22 * fk) + fk * 2.1);
-            float s2 = sin(w / (83.0 + 29.0 * fk) - zeit * (0.85 - 0.18 * fk) + fk * 0.7);
-            float form = 0.5 + 0.32 * s1 + 0.18 * s2;           // 0…1
-            float ruhe = 0.22 + 0.06 * fk;                      // sanftes Wogen ohne Ton
-            float hoch = (ruhe + (0.78 - 0.14 * fk) * e) * (0.3 + 0.7 * form) * (0.25 + 0.75 * ende);
-            float kamm = hoch * tiefe * (0.35 + 0.65 * staerke);
+            float s1 = sin(w / (110.0 + 45.0 * fk) + zeit * (0.8 + 0.3 * fk) + fk * 2.1);
+            float s2 = sin(w / (61.0 + 23.0 * fk) - zeit * (1.1 - 0.25 * fk) + fk * 0.7);
+            float form = 0.5 + 0.36 * s1 + 0.14 * s2;           // 0…1
+            // auch leise sichtbares Wogen; mit Musik bis fast an den oberen Rand des Streifens
+            float ruhe = (0.3 + 0.06 * fk) * (0.45 + 0.55 * form);
+            float laut = (1.25 - 0.2 * fk) * e * (0.35 + 0.65 * form);
+            float hoch = min(0.96, (ruhe + laut) * (0.35 + 0.65 * ende));
+            float kamm = hoch * tiefe * (0.55 + 0.45 * staerke);
             float d = px - kamm;                                // < 0: unter der Welle
-            float innen = 1.0 - smoothstep(-1.2, 1.2, d);
-            float koerper = innen * (0.1 + 0.28 * clamp(px / max(kamm, 1.0), 0.0, 1.0));
-            float linie = exp(-d * d / 3.2) * (0.5 + 0.3 * e);
+            float innen = 1.0 - smoothstep(-1.5, 1.5, d);
+            // gefüllte Fläche: am Rand kräftig, nach oben zum Kamm hin ausblendend
+            float rel = clamp(px / max(kamm, 1.0), 0.0, 1.0);
+            float koerper = innen * mix(0.58 - 0.08 * fk, 0.14, rel);
+            float linie = exp(-d * d / 4.0) * (0.45 + 0.3 * e);
             vec3 c = k == 0 ? farbeA.rgb : (k == 1 ? farbeB.rgb : farbeC.rgb);
-            farbe = ueber(farbe, c, (koerper + linie) * ende);
+            farbe = ueber(farbe, c, (koerper + linie) * (0.3 + 0.7 * ende));
         }
     }
-    fragColor = farbe * qt_Opacity * (0.45 + 0.55 * staerke);
+    fragColor = farbe * qt_Opacity * (0.6 + 0.4 * staerke);
 }
