@@ -124,7 +124,7 @@ ShellRoot {
             exclusiveZone: 0
             implicitWidth: pille.width + 24
             implicitHeight: 64
-            margins.top: 6
+            margins.top: 50 // unter der Leiste, damit die Uhr frei bleibt
             color: "transparent"
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "orchard-aufnahme"
