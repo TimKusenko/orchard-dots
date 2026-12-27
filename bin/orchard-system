@@ -3,8 +3,9 @@
 
 Aufruf (Ausgabe immer JSON auf stdout):
   orchard-system info                       Über diesen Rechner
-  orchard-system speicher                   Platten und was Platz belegt
-  orchard-system leere <papierkorb|vorschaubilder|zuletzt|gespraeche>
+  orchard-system speicher                   Platten, was Platz belegt, letzte Aufteilung aus dem Zwischenspeicher
+  orchard-system speicher-messen            Aufteilung nach Art (System, Programme, Fotos …) neu messen und merken
+  orchard-system leere <papierkorb|vorschaubilder|cache|zuletzt|gespraeche>
   orchard-system standard                   Standard-Apps je Art mit Auswahl
   orchard-system standard-setze <art> <programm.desktop>
   orchard-system tastaturen                 Belegungen und Varianten (xkb)
@@ -188,7 +189,111 @@ def speicher():
         teile.append({"id": kennung, "groesse": b, "ganz": ganz})
     code, text = befehl(["pacman", "-Qdtq"])
     verwaist = [z for z in text.split() if z] if code == 0 else []
-    return {"platten": platten, "teile": teile, "verwaist": verwaist}
+    alt = gemerkte_aufteilung()
+    return {"platten": platten, "teile": teile, "verwaist": verwaist, "aufteilung": alt.get("kategorien"), "alter": int(time.time() - alt["zeit"]) if alt else None}
+
+
+# Aufteilung wie bei guten Systemen. Gemessen wird im Hintergrund (speicher-messen) und gemerkt, damit die Seite sofort steht.
+MERKER = os.path.join(CACHE, "orchard", "speicher.json")
+EIGENE = {  # XDG-Name → Kategorie, Ordnernamen ohne user-dirs-Eintrag
+    "PICTURES": ("fotos", ("Bilder", "Pictures")), "VIDEOS": ("videos", ("Videos",)), "MUSIC": ("musik", ("Musik", "Music")),
+    "DOCUMENTS": ("dokumente", ("Dokumente", "Documents")), "DESKTOP": ("dokumente", ("Schreibtisch", "Desktop")),
+    "DOWNLOAD": ("downloads", ("Downloads",)),
+}
+# Gehören Orchard bzw. halten noch nicht Übertragenes (Cloud, Netzordner): nie beim Aufräumen löschen.
+CACHE_BLEIBT = {"orchard", "rclone"}
+
+
+def gemerkte_aufteilung():
+    try:
+        with open(MERKER, encoding="utf-8") as f:
+            o = json.load(f)
+        return o if isinstance(o, dict) and isinstance(o.get("kategorien"), list) and isinstance(o.get("zeit"), (int, float)) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def nutzerordner():
+    """Ordner aus ~/.config/user-dirs.dirs, sonst die üblichen Namen."""
+    eintraege = {}
+    for z in lies(os.path.join(KONF, "user-dirs.dirs")).splitlines():
+        m = re.match(r'\s*XDG_([A-Z]+)_DIR="(.*)"\s*$', z)
+        if m:
+            eintraege[m[1]] = m[2].replace("$HOME", HEIM)
+    o = {}
+    for art, (kat, namen) in EIGENE.items():
+        p = eintraege.get(art)
+        kandidaten = [p] if p else [os.path.join(HEIM, n) for n in namen]
+        for k in kandidaten:
+            if k and k.rstrip("/") != HEIM and os.path.isdir(k):
+                o.setdefault(kat, []).append(k)
+                break
+    return o
+
+
+def pakete():
+    """Installierte Größe aus der pacman-Datenbank, ohne pacman zu starten. Programme: Pakete mit Startereintrag."""
+    basis = w("/var/lib/pacman/local")
+    system = programme = 0
+    try:
+        namen = os.listdir(basis)
+    except OSError:
+        return 0, 0
+    for n in namen:
+        m = re.search(r"%SIZE%\n(\d+)", lies(os.path.join(basis, n, "desc")))
+        if not m:
+            continue
+        if re.search(r"^usr/share/applications/[^/\n]+\.desktop$", lies(os.path.join(basis, n, "files")), re.M):
+            programme += int(m[1])
+        else:
+            system += int(m[1])
+    return system, programme
+
+
+def aufteilung(frist_s=25):
+    frist = time.monotonic() + frist_s
+    system, programme = pakete()
+    ganz = True
+
+    def miss(*pfade):
+        nonlocal ganz
+        summe = 0
+        for p in pfade:
+            if os.path.isdir(p):
+                b, fertig = groesse(p, frist)
+                summe += b
+                ganz = ganz and fertig
+        return summe
+
+    k = {"system": system + miss(w("/boot")), "programme": programme + miss(os.path.join(DATEN, "flatpak"), w("/var/lib/flatpak"))}
+    ordner = nutzerordner()
+    for kat, pfade in ordner.items():
+        k[kat] = k.get(kat, 0) + miss(*pfade)
+    k["cache"] = miss(CACHE, w("/var/cache/pacman/pkg"))
+    k["papierkorb"] = miss(os.path.join(DATEN, "Trash"))
+    belegt, gesehen = 0, set()
+    for ort in (WURZEL or "/", HEIM):
+        try:
+            dev = os.stat(ort).st_dev
+            if dev not in gesehen:
+                gesehen.add(dev)
+                g = shutil.disk_usage(ort)
+                belegt += g.total - g.free
+        except OSError:
+            pass
+    reihe = ["system", "programme", "fotos", "videos", "musik", "dokumente", "downloads", "cache", "papierkorb"]
+    kategorien = [{"id": i, "groesse": k.get(i, 0), **({"pfad": ordner[i][0]} if i in ordner else {})} for i in reihe]
+    kategorien.append({"id": "sonstiges", "groesse": max(0, belegt - sum(x["groesse"] for x in kategorien))})
+    o = {"zeit": time.time(), "ganz": ganz, "kategorien": kategorien}
+    try:
+        os.makedirs(os.path.dirname(MERKER), exist_ok=True)
+        neu = MERKER + ".neu"
+        with open(neu, "w", encoding="utf-8") as f:
+            json.dump(o, f)
+        os.replace(neu, MERKER)
+    except OSError:
+        pass
+    return {"aufteilung": kategorien, "ganz": ganz, "alter": 0}
 
 
 def leere(was):
@@ -197,6 +302,8 @@ def leere(was):
         ziele = [os.path.join(DATEN, "Trash", t) for t in ("files", "info", "expunged")]
     elif was == "vorschaubilder":
         ziele = [os.path.join(CACHE, "thumbnails")]
+    elif was == "cache":
+        ziele = [os.path.join(CACHE, n) for n in (os.listdir(CACHE) if os.path.isdir(CACHE) else []) if n not in CACHE_BLEIBT]
     elif was == "zuletzt":
         ziele = [os.path.join(DATEN, "recently-used.xbel")]
     elif was == "gespraeche":
@@ -478,6 +585,8 @@ def main(argv):
         aus(info())
     elif cmd == "speicher":
         aus(speicher())
+    elif cmd == "speicher-messen" and not rest:
+        aus(aufteilung())
     elif cmd == "leere" and len(rest) == 1:
         aus(leere(rest[0]))
     elif cmd == "standard":

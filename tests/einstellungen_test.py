@@ -127,6 +127,42 @@ class System(unittest.TestCase):
         self.assertEqual(s["verwaist"], ["alt1", "alt2"])
         self.assertNotIn("sudo", self.protokoll())
 
+    def test_speicher_aufteilung(self):
+        # pacman-Datenbank: ein Programm mit Startereintrag, eine Bibliothek ohne.
+        self.datei("wurzel/var/lib/pacman/local/firefox-1/desc", "%NAME%\nfirefox\n\n%SIZE%\n3000000\n")
+        self.datei("wurzel/var/lib/pacman/local/firefox-1/files", "%FILES%\nusr/share/applications/firefox.desktop\n")
+        self.datei("wurzel/var/lib/pacman/local/glibc-1/desc", "%NAME%\nglibc\n\n%SIZE%\n2000000\n")
+        self.datei("wurzel/var/lib/pacman/local/glibc-1/files", "%FILES%\nusr/lib/libc.so.6\nusr/share/applications/\n")
+        self.datei("heim/Bilder/a.jpg", "b" * 9000)
+        self.datei("heim/Musik/a.flac", "m" * 20000)
+        self.datei("heim/Schreibtisch/notiz.txt", "n" * 5000)
+        self.datei("heim/.config/user-dirs.dirs", 'XDG_DOCUMENTS_DIR="$HOME/Akten"\nXDG_DOWNLOAD_DIR="$HOME"\n')
+        self.datei("heim/Akten/brief.txt", "d" * 9000)
+        self.datei("heim/Downloads/x.iso", "i" * 9000)  # Downloads ist abgeschaltet (user-dirs = HOME)
+        self.assertIsNone(self.lauf("speicher")["aufteilung"])
+        m = self.lauf("speicher-messen")
+        k = {x["id"]: x["groesse"] for x in m["aufteilung"]}
+        self.assertEqual(list(k), ["system", "programme", "fotos", "videos", "musik", "dokumente", "downloads", "cache", "papierkorb", "sonstiges"])
+        self.assertEqual((k["system"], k["programme"]), (2000000, 3000000))
+        self.assertGreaterEqual(k["fotos"], 9000)
+        self.assertGreaterEqual(k["musik"], 20000)
+        self.assertGreaterEqual(k["dokumente"], 9000 + 5000)  # Akten (user-dirs) und Schreibtisch
+        self.assertEqual(k["downloads"], 0)
+        self.assertGreater(k["cache"], 0)  # Paketcache und Vorschaubilder
+        self.assertGreater(k["papierkorb"], 0)
+        # Danach sofort aus dem Merker, ohne neu zu messen.
+        s = self.lauf("speicher")
+        self.assertEqual(s["aufteilung"], m["aufteilung"])
+        self.assertLess(s["alter"], 60)
+
+    def test_cache_leeren_laesst_orchard(self):
+        self.datei("heim/.cache/fremd/x", "x")
+        self.datei("heim/.cache/orchard/wolken/google/vfs/offen.txt", "noch nicht hochgeladen")
+        self.datei("heim/.cache/rclone/x", "x")
+        self.assertTrue(self.lauf("leere", "cache")["ok"])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.heim, ".cache"))), ["orchard", "rclone"])
+        self.assertTrue(os.path.exists(os.path.join(self.heim, ".cache/orchard/wolken/google/vfs/offen.txt")))
+
     def test_leere(self):
         self.assertTrue(self.lauf("leere", "papierkorb")["ok"])
         trash = os.path.join(self.heim, ".local/share/Trash")

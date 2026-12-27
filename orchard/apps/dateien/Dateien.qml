@@ -330,6 +330,10 @@ FocusScope {
             { symbol: "bookmark_remove", text: Sprache.t("Aus Favoriten entfernen", "Remove from favourites"), aus: o.art !== "lesezeichen", tun: () => orte.lesezeichen({ weg: o.pfad }) },
             { symbol: "hard_drive", text: Sprache.t("Einhängen", "Mount"), aus: o.art !== "geraet" || o.pfad !== "", tun: () => orte.geraet(o, true) },
             { symbol: "eject", text: Sprache.t("Aushängen", "Unmount"), aus: o.art !== "geraet" || o.pfad === "", tun: () => orte.geraet(o, false) },
+            { symbol: "add_link", text: Sprache.t("Verbinden …", "Connect …"), aus: !(o.art === "gefunden" || o.art === "server" && !o.verbunden), tun: () => o.art === "server" ? verbinden.versuche(o) : verbinden.oeffne({ url: o.url, name: o.name }) },
+            { symbol: "eject", text: Sprache.t("Trennen", "Disconnect"), aus: !((o.art === "server" || o.art === "wolke") && o.verbunden), tun: () => orte.trenne(o) },
+            { symbol: "bookmark_remove", text: Sprache.t("Server vergessen", "Forget server"), aus: !(o.art === "server" && o.gemerkt), tun: () => orte.vergiss(o) },
+            { symbol: "logout", text: Sprache.t("Abmelden und entfernen …", "Sign out and remove …"), gefahr: true, aus: o.art !== "wolke", tun: () => rueckfrage.frage(Sprache.t("%1 entfernen?", "Remove %1?").arg(o.name), Sprache.t("Die Anmeldung wird gelöscht. Dateien in der Cloud bleiben, wie sie sind.", "The sign-in is deleted. Files in the cloud stay as they are."), Sprache.t("Entfernen", "Remove"), true, () => orte.vergiss(o)) },
             { symbol: "delete_forever", text: Sprache.t("Papierkorb leeren", "Empty trash"), gefahr: true, aus: o.art !== "papierkorb", tun: () => leeren() }
         ]);
     }
@@ -371,6 +375,8 @@ FocusScope {
                 return ordner.neuLaden();
             case Qt.Key_Z:
                 return rueckgaengig();
+            case Qt.Key_K:
+                return verbinden.oeffne(null);
             }
         } else if (alt) {
             if (e.key === Qt.Key_Left)
@@ -436,6 +442,8 @@ FocusScope {
         onMenue: (o, x, y) => wurzel.menueOrt(o, x + orte.x, y + orte.y)
         onAbgelegt: (u, z, x, y) => wurzel.abgelegt(u, z, x + orte.x, y + orte.y)
         onMeldung: (t, s) => wurzel.melde(t, s)
+        onVerbinde: o => o && o.id ? verbinden.versuche(o) : verbinden.oeffne(o)
+        onWolke: wolke.oeffne()
     }
     Item {
         id: rechts
@@ -763,5 +771,21 @@ FocusScope {
     }
     Rueckfrage {
         id: rueckfrage
+    }
+    Wolke {
+        id: wolke
+        onVerbunden: p => {
+            orte.lies();
+            ordner.gehe(p);
+            ansicht.forceActiveFocus();
+        }
+    }
+    Verbinden {
+        id: verbinden
+        onVerbunden: p => {
+            orte.lies();
+            ordner.gehe(p);
+            ansicht.forceActiveFocus();
+        }
     }
 }

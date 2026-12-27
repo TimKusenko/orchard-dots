@@ -1,0 +1,20 @@
+# Bindet einen Cloud-Speicher (iCloud Drive, Google Drive, OneDrive) unter ~/Cloud ein. Schaltet die Dateien-App ein und aus.
+[Unit]
+Description=Orchard: Cloud-Speicher %i
+After=network-online.target
+
+[Service]
+# rclone meldet sich bei systemd, sobald der Ordner benutzbar ist.
+Type=notify
+ExecStart=%h/.local/bin/orchard-verbinden wolke-laufen %i
+Restart=on-failure
+RestartSec=30
+# 78: nicht angemeldet. Da hilft kein Wiederholen.
+RestartPreventExitStatus=78
+# rclone schreibt Ausstehendes beim Beenden noch zu Ende.
+TimeoutStopSec=30
+Nice=5
+UMask=0077
+
+[Install]
+WantedBy=default.target
