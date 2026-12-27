@@ -135,7 +135,7 @@ fi
 O="$REPO/orchard"
 assert_file "$O/apps/gemeinsam/Fensterknoepfe.qml"
 assert_eq "AppFenster hat die Knöpfe" "1" "$(grep -c '^    Fensterknoepfe {' "$O/bausteine/AppFenster.qml")"
-for a in assistent dateien fotos geschaeft infrastruktur laden monitor musik notizen passwoerter rechner video kamera; do
+for a in assistent dateien fotos geschaeft infrastruktur laden monitor musik notizen passwoerter rechner video kamera kalender uhr; do
   assert_eq "$a nutzt AppFenster" "ja" "$(grep -q 'AppFenster {' "$O/$a.qml" && echo ja || echo nein)"
   assert_eq "$a schaltet die Knöpfe nicht ab" "" "$(grep -n 'knoepfe: false' "$O/$a.qml" || true)"
 done

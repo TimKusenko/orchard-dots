@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Uhr
+Name[en]=Clock
+Comment=Wecker, Timer, Stoppuhr und Weltzeit
+Comment[en]=Alarms, timers, stopwatch and world clock
+Exec=orchard-app uhr
+Icon=orchard-uhr
+Categories=Utility;Clock;
+Keywords=Wecker;Timer;Stoppuhr;Weltzeit;Zeitzone;alarm;stopwatch;world clock;
+StartupWMClass=orchard-uhr

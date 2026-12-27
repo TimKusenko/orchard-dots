@@ -134,7 +134,7 @@ hl.window_rule({ match = { class = ".*" }, suppress_event = "maximize" })
 hl.window_rule({ match = { class = "^$", title = "^$", xwayland = true, float = true, fullscreen = false, pin = false }, no_focus = true })
 hl.window_rule({ match = { title = "^(Picture.in.[Pp]icture|Bild.im.Bild)$" }, float = true, pin = true })
 hl.window_rule({ match = { class = "^org.quickshell$" }, float = true, center = true })
-hl.window_rule({ match = { class = "^orchard-(rechner|laden-terminal|aufnahme)$" }, float = true, center = true })
+hl.window_rule({ match = { class = "^orchard-(rechner|uhr|laden-terminal|aufnahme)$" }, float = true, center = true })
 
 -- Fensterknöpfe für fremde Programme (Einstellungen → Fenster): Schließen, Ausblenden, Vollbild als drei runde
 -- Knöpfe oben, wie in Orchards eigenen Programmen. Das Zusatzmodul hyprbars baut „orchard-fenster einrichten“;
