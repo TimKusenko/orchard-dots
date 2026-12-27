@@ -171,6 +171,10 @@ FocusScope {
         return n?.titel ?? "";
     }
     readonly property string titelText: notiz ? titelVon(notiz) : ""
+    readonly property bool titelDoppelt: {
+        const m = /^\s*#\s+(.+?)\s*$/m.exec(editor.md.slice(0, 400).replace(/^---\n[\s\S]*?\n---\n/, "").split("\n").find(z => z.trim() !== "") ?? "");
+        return m !== null && Schreiben.titelAus(m[1]).toLowerCase() === titelText.toLowerCase();
+    }
     readonly property bool titelLeer: notiz !== null && Schreiben.autoName(notiz.titel) && Schreiben.titelAus(editor.md) === ""
     readonly property string filterName: schlagwort !== "" ? "#" + schlagwort : filter !== "" ? filter.split("/").pop() : Sprache.t("Notizen", "Notes")
 
@@ -1074,12 +1078,13 @@ FocusScope {
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 text: wurzel.titelText
-                color: wurzel.titelLeer && !activeFocus ? Optik.leise : Optik.text
+                // Steht derselbe Name schon als Überschrift im Text, wird der Kopf zur leisen Namenszeile
+                color: (wurzel.titelLeer || wurzel.titelDoppelt) && !activeFocus ? Optik.leise : Optik.text
                 selectionColor: Optik.akzent
                 selectedTextColor: Optik.aufAkzent
                 font.family: Optik.schriftKopf
-                font.pixelSize: 26
-                font.weight: Font.Bold
+                font.pixelSize: wurzel.titelDoppelt && !activeFocus ? 15 : 26
+                font.weight: wurzel.titelDoppelt && !activeFocus ? Font.DemiBold : Font.Bold
                 clip: true
                 selectByMouse: true
                 readOnly: datei.nurLesen

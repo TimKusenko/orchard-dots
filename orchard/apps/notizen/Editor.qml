@@ -99,6 +99,7 @@ Item {
             mark: String(Qt.alpha(Optik.akzent, 0.28)),
             fest: Optik.schriftFest,
             groesse: flaeche.font.pixelSize,
+            abstand: ({ eng: 0.9, normal: 1, luftig: 1.15 })[String(Einstellungen.wert("notizen.abstand", "normal"))] ?? 1,
             titel: [1.9, 1.5, 1.25, 1.1, 1, 1].map(x => Math.round(flaeche.font.pixelSize * x))
         })
     onFarbwerteChanged: Qt.callLater(ed.voll, undefined)
@@ -872,8 +873,9 @@ Item {
         color: ed.farbwerte.text
         selectionColor: Qt.alpha(Optik.akzent, 0.38)
         selectedTextColor: ed.farbwerte.text
-        font.family: Optik.schrift
-        font.pixelSize: Optik.gross + 2
+        // Einstellungen → Notizen: Schriftart und -größe des Textes (0 = wie die Oberfläche)
+        font.family: ({ serif: "serif", fest: Optik.schriftFest })[String(Einstellungen.wert("notizen.schrift", "standard"))] ?? Optik.schrift
+        font.pixelSize: Number(Einstellungen.wert("notizen.groesse", 0)) > 0 ? Number(Einstellungen.wert("notizen.groesse", 0)) : Optik.gross + 2
         selectByMouse: !ed.druck
         persistentSelection: false
         readOnly: ed.nurLesen || ed.druck
@@ -1096,7 +1098,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: dk.modelData.text
                 color: ed.druck ? ed.farbwerte.text : Optik.akzent
-                font.family: Optik.schrift
+                font.family: flaeche.font.family
                 font.pixelSize: flaeche.font.pixelSize
                 font.features: { "tnum": 1 }
             }
@@ -1158,7 +1160,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: Sprache.t("Titel zum Aufklappen", "Toggle title")
                 color: Optik.leise
-                font.family: Optik.schrift
+                font.family: flaeche.font.family
                 font.pixelSize: flaeche.font.pixelSize
                 font.weight: Font.DemiBold
             }
