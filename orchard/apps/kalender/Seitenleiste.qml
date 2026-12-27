@@ -140,6 +140,17 @@ Item {
                         groesse: Optik.klein
                         font.weight: Font.DemiBold
                     }
+                    // Abgleich ging zuletzt schief (z. B. Anmeldung abgelaufen): sagen, was zu tun ist.
+                    Schrift {
+                        x: 6
+                        visible: (gruppe.modelData.fehler ?? "") !== ""
+                        width: parent.width - 12
+                        bottomPadding: 4
+                        text: gruppe.modelData.fehler ?? ""
+                        wrapMode: Text.Wrap
+                        groesse: Optik.klein
+                        color: Optik.warnung
+                    }
                     Repeater {
                         model: gruppe.modelData.kalender
                         Rectangle {

@@ -21,7 +21,13 @@ Passwörter nie hier: orchard-geheim (Name kalender-<konto>).
   ueberblick {tage?}               nächste Termine, Tage mit Terminen (Farben, Anzahl), fällige Erinnerungen je Tag
   import {datei, kalender?}        .ics einlesen ("" = neuer Kalender aus dem Namen der Datei)
   export {kalender, datei}         Kalender als .ics schreiben, nie überschreiben
-  konten | konto_neu {art: caldav|abo, name, url, benutzer?, passwort?} | konto_loesche {id}
+  konten | konto_neu {art: caldav|abo, name, url, benutzer?, passwort?, anbieter?} | konto_loesche {id}
+                                   anbieter icloud: feste Adresse, app-spezifisches Passwort; google-ical: geheime
+                                   iCal-Adresse (die Adresse selbst liegt dann nur in orchard-geheim)
+  google {clientId, clientSecret, name?}
+                                   Google Kalender mit eigener OAuth-App (PKCE, Rückruf http://127.0.0.1:<frei>/):
+                                   erste Zeile {adresse} (Freigabe-Link), dann warten, dann {ok, …} wie konto_neu
+  seite {anbieter}                 Einrichtungsseite beim Anbieter im Browser öffnen (icloud, google, google-ical)
   abgleich {konto?, leise?}        mit den Servern abgleichen
   plane                            Erinnerungen der nächsten Tage für die Oberfläche ablegen
   zonen {suche?} | versatz {zonen} Zeitzonen für die Weltzeit
@@ -30,9 +36,13 @@ import base64
 import calendar as kal
 import datetime as dt
 import fcntl
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import re
+import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -60,6 +70,7 @@ class Fehler(Exception):
 
 def sag(**o):
     sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
 
 
 # ───────────────────────── Zeit ─────────────────────────
@@ -1553,7 +1564,9 @@ def http(methode, url, konto=None, daten=None, kopf=None):
     u0 = _pruefe_adresse(url)
     h = {"User-Agent": "Orchard-Kalender/1.0"}
     h.update(kopf or {})
-    if konto and konto.get("benutzer"):
+    if konto and konto.get("_token"):
+        h["Authorization"] = "Bearer " + konto["_token"]
+    elif konto and konto.get("benutzer"):
         h["Authorization"] = "Basic " + base64.b64encode((konto["benutzer"] + ":" + konto.get("_passwort", "")).encode()).decode()
     if isinstance(daten, str):
         daten = daten.encode("utf-8")
@@ -1584,7 +1597,7 @@ def _propfind(url, konto, props, tiefe="0"):
     body = f'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"><d:prop>{teile}</d:prop></d:propfind>'
     code, _, inhalt = http("PROPFIND", url, konto, body, {"Depth": tiefe, "Content-Type": "application/xml; charset=utf-8"})
     if code == 401:
-        raise Fehler("Benutzername oder Passwort stimmt nicht.", "User name or password is wrong.")
+        raise _nicht_angemeldet(konto)
     if code not in (207, 200):
         return []
     return _antworten(url, inhalt)
@@ -1649,9 +1662,75 @@ def entdecke(konto):
     return kal_
 
 
+# Geheimes je Konto in orchard-geheim „kalender-<id>“: bei CalDAV mit Benutzer das Passwort als Text, bei „zugang“
+# oauth die Google-Tokens samt Client als JSON, bei „zugang“ adresse die geheime Abo-Adresse als JSON.
+GOOGLE_AUTH = os.environ.get("ORCHARD_GOOGLE_AUTH", "https://accounts.google.com/o/oauth2/v2/auth")
+GOOGLE_TOKEN = os.environ.get("ORCHARD_GOOGLE_TOKEN", "https://oauth2.googleapis.com/token")
+GOOGLE_API = os.environ.get("ORCHARD_GOOGLE_API", "https://www.googleapis.com/calendar/v3").rstrip("/")
+GOOGLE_CALDAV = os.environ.get("ORCHARD_GOOGLE_CALDAV", "https://apidata.googleusercontent.com/caldav/v2").rstrip("/")
+GOOGLE_UMFANG = "https://www.googleapis.com/auth/calendar"  # CalDAV bei Google braucht den vollen Kalender-Umfang
+ICLOUD = os.environ.get("ORCHARD_ICLOUD", "https://caldav.icloud.com/")
+
+
+def _nicht_angemeldet(konto):
+    k = konto or {}
+    if k.get("zugang") == "oauth":
+        return Fehler("Google lässt die Anmeldung nicht mehr zu. Bitte das Konto entfernen und neu verbinden.",
+                      "Google no longer accepts the sign-in. Please remove the account and connect it again.")
+    if k.get("anbieter") == "icloud":
+        return Fehler("iCloud nimmt E-Mail oder Passwort nicht an. Nötig ist ein app-spezifisches Passwort (nicht dein normales Passwort).",
+                      "iCloud does not accept the email or password. You need an app-specific password (not your normal password).")
+    return Fehler("Benutzername oder Passwort stimmt nicht.", "User name or password is wrong.")
+
+
+def _geheim_json(k):
+    code, w = geheim("lies", "kalender-" + k["id"])
+    try:
+        o = json.loads(w) if code == 0 else None
+    except ValueError:
+        o = None
+    if not isinstance(o, dict):
+        raise Fehler("Die Anmeldung für „%s“ fehlt. Bitte das Konto neu anlegen." % k.get("name", ""),
+                     "The sign-in for “%s” is missing. Please add the account again." % k.get("name", ""))
+    return o
+
+
+def _form(url, felder):
+    code, _, inhalt = http("POST", url, None, urllib.parse.urlencode(felder),
+                           {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
+    try:
+        o = json.loads(inhalt or b"{}")
+    except ValueError:
+        o = {}
+    return code, o if isinstance(o, dict) else {}
+
+
+def _google_token(k):
+    """Gültiger Zugangs-Token; erneuert ihn bei Bedarf und legt ihn wieder verschlüsselt ab."""
+    z = _geheim_json(k)
+    if z.get("access") and z.get("bis", 0) > time.time() + 60:
+        return z["access"]
+    code, o = _form(GOOGLE_TOKEN, {"grant_type": "refresh_token", "refresh_token": z.get("refresh", ""),
+                                   "client_id": z.get("client", ""), "client_secret": z.get("secret", "")})
+    if code != 200 or not o.get("access_token"):
+        if code in (400, 401):
+            raise Fehler("Die Google-Anmeldung ist abgelaufen. Bitte das Konto neu verbinden. (Steht deine App in der Google Cloud noch auf „Testen“, gilt sie nur 7 Tage.)",
+                         "The Google sign-in has expired. Please connect the account again. (If your app in Google Cloud is still in “Testing”, it only lasts 7 days.)")
+        raise Fehler("Google antwortet gerade nicht.", "Google is not answering right now.")
+    z.update(access=o["access_token"], bis=time.time() + int(o.get("expires_in") or 3600))
+    if o.get("refresh_token"):
+        z["refresh"] = o["refresh_token"]
+    geheim("setze", "kalender-" + k["id"], json.dumps(z))
+    return z["access"]
+
+
 def _konto_mit_passwort(k):
     k = dict(k)
-    if k.get("benutzer"):
+    if k.get("zugang") == "oauth":
+        k["_token"] = _google_token(k)
+    elif k.get("zugang") == "adresse":
+        k["_adresse"] = str(_geheim_json(k).get("adresse") or "")
+    elif k.get("benutzer"):
         code, w = geheim("lies", "kalender-" + k["id"])
         if code != 0:
             raise Fehler("Das Passwort für „%s“ fehlt. Bitte das Konto neu anlegen." % k.get("name", ""), "The password for “%s” is missing. Please add the account again." % k.get("name", ""))
@@ -1663,9 +1742,55 @@ def b_konten(a):
     sag(konten=[{x: k.get(x, "") for x in ("id", "name", "art", "url", "benutzer", "anbieter", "zuletzt", "fehler")} for k in lies_json(pfad("konten.json"), [])])
 
 
+def _sauber(s):
+    """Eingefügtes säubern: Leerraum, unsichtbare Zeichen und Anführungszeichen weg."""
+    return re.sub(r"[\s\u200b-\u200f\u2060\ufeff\"'“”„‚‘’`]", "", str(s or ""))
+
+
+def _geheime_adresse(anbieter, url):
+    """Geheime iCal-Adressen (Google „Privatadresse“) sind selbst ein Schlüssel: nie in Dateien ablegen."""
+    return anbieter == "google-ical" or bool(re.search(r"/private-[0-9a-f]{8,}/", urllib.parse.urlsplit(url).path))
+
+
+def _lege_an(konto, gefunden, geheimnis):
+    """Geheimnis ablegen, Kalender anlegen, Konto merken, ersten Abgleich machen."""
+    if geheimnis is not None:
+        code, _ = geheim("setze", "kalender-" + konto["id"], geheimnis)
+        if code != 0:
+            raise Fehler("Die Anmeldung ließ sich nicht sicher ablegen (orchard-geheim).", "The sign-in could not be stored securely (orchard-geheim).")
+    with Sperre():
+        konten = lies_json(pfad("konten.json"), [])
+        n = len(kalender_liste())
+        for i, g in enumerate(gefunden):
+            cid = _neue_id(konto["name"] + "-" + g["name"])
+            info = {"name": g["name"], "farbe": g["farbe"] or FARBEN[(n + i) % len(FARBEN)], "art": konto["art"], "konto": konto["id"],
+                    "url": g["url"], "termine": g["termine"], "aufgaben": g["aufgaben"], "sichtbar": True, "reihe": i}
+            if g.get("nurLesen"):
+                info["nurLesen"] = True
+            schreib_json(pfad(cid, "info.json"), info)
+        konten.append(konto)
+        schreib_json(pfad("konten.json"), konten)
+    ergebnis = _abgleich([konto])
+    sag(ok=True, id=konto["id"], kalender=len(gefunden), **ergebnis)
+
+
 def b_konto_neu(a):
     art = a.get("art") or "caldav"
+    anbieter = a.get("anbieter", "")
     url = (a.get("url") or "").strip()
+    benutzer = (a.get("benutzer") or "").strip()
+    passwort = a.get("passwort") or ""
+    if anbieter == "icloud":
+        # Feste Adresse; app-spezifische Passwörter sehen aus wie abcd-efgh-ijkl-mnop (eingefügt oft mit Leerzeichen).
+        art, url, benutzer = "caldav", ICLOUD, _sauber(benutzer).lower()
+        passwort = _sauber(passwort).lower()
+        if "@" not in benutzer:
+            raise Fehler("Bitte die E-Mail-Adresse deines iCloud-Kontos eintragen.", "Please enter the email address of your iCloud account.")
+        if not re.fullmatch(r"[a-z]{4}-?[a-z]{4}-?[a-z]{4}-?[a-z]{4}", passwort):
+            raise Fehler("Das sieht nicht wie ein app-spezifisches Passwort aus (vier Gruppen à vier Buchstaben, z. B. abcd-efgh-ijkl-mnop). Dein normales Passwort geht hier nicht.",
+                         "That does not look like an app-specific password (four groups of four letters, e.g. abcd-efgh-ijkl-mnop). Your normal password does not work here.")
+        if "-" not in passwort:
+            passwort = "-".join(passwort[i:i + 4] for i in range(0, 16, 4))
     if url.startswith("webcal://"):
         url = "https://" + url[9:]
     if not url:
@@ -1673,34 +1798,156 @@ def b_konto_neu(a):
     if "://" not in url:
         url = "https://" + url
     _pruefe_adresse(url)
-    konten = lies_json(pfad("konten.json"), [])
     kid = "k" + uuid.uuid4().hex[:8]
-    konto = {"id": kid, "name": (a.get("name") or "").strip() or urllib.parse.urlsplit(url).hostname, "art": art, "url": url,
-             "benutzer": (a.get("benutzer") or "").strip(), "anbieter": a.get("anbieter", "")}
-    k = dict(konto, _passwort=a.get("passwort") or "")
+    konto = {"id": kid, "name": (a.get("name") or "").strip() or ("iCloud" if anbieter == "icloud" else urllib.parse.urlsplit(url).hostname), "art": art, "url": url,
+             "benutzer": benutzer, "anbieter": anbieter}
+    k = dict(konto, _passwort=passwort)
+    geheimnis = passwort if benutzer else None
     if art == "abo":
         code, _, inhalt = http("GET", url, k if konto["benutzer"] else None)
         if code != 200 or b"BEGIN:VCALENDAR" not in inhalt[:4096].upper():
             raise Fehler("Unter dieser Adresse liegt kein Kalender.", "There is no calendar at this address.")
+        if not (a.get("name") or "").strip():
+            m = re.search(rb"(?mi)^X-WR-CALNAME[^:\r\n]*:([^\r\n]+)", inhalt[:65536])
+            if m:
+                konto["name"] = entschluessle(m.group(1).decode("utf-8", "replace").strip())[:80] or konto["name"]
         gefunden = [{"url": url, "name": konto["name"], "farbe": "", "termine": True, "aufgaben": False}]
+        if _geheime_adresse(anbieter, url) and not benutzer:
+            konto.update(zugang="adresse", url="https://" + (urllib.parse.urlsplit(url).hostname or "") + "/…")
+            gefunden[0]["url"] = ""
+            geheimnis = json.dumps({"adresse": url})
     else:
         gefunden = entdecke(k)
         if not gefunden:
             raise Fehler("Auf dem Server wurden keine Kalender gefunden.", "No calendars were found on the server.")
-    if konto["benutzer"]:
-        code, _ = geheim("setze", "kalender-" + kid, a.get("passwort") or "")
-        if code != 0:
-            raise Fehler("Das Passwort ließ sich nicht sicher ablegen.", "The password could not be stored securely.")
-    with Sperre():
-        n = len(kalender_liste())
-        for i, g in enumerate(gefunden):
-            cid = _neue_id(konto["name"] + "-" + g["name"])
-            schreib_json(pfad(cid, "info.json"), {"name": g["name"], "farbe": g["farbe"] or FARBEN[(n + i) % len(FARBEN)], "art": art, "konto": kid,
-                                                  "url": g["url"], "termine": g["termine"], "aufgaben": g["aufgaben"], "sichtbar": True, "reihe": i})
-        konten.append(konto)
-        schreib_json(pfad("konten.json"), konten)
-    ergebnis = _abgleich([konto])
-    sag(ok=True, id=kid, kalender=len(gefunden), **ergebnis)
+    _lege_an(konto, gefunden, geheimnis)
+
+
+# ── Google Kalender (eigene OAuth-App, PKCE) ──
+SEITE = """<!doctype html><meta charset="utf-8"><title>Orchard</title>
+<style>body{font:16px system-ui,sans-serif;display:grid;place-items:center;height:90vh;margin:0;background:#f5f5f7;color:#1d1d1f}
+@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f5f5f7}}div{text-align:center;max-width:28em}h1{font-size:22px}</style>
+<div><h1>%s</h1><p>%s</p></div>"""
+
+
+def _google_client(c):
+    c = _sauber(c).lower()
+    m = re.search(r"[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com", c)
+    if not m:
+        raise Fehler("Die Client-ID endet auf „.apps.googleusercontent.com“. Du findest sie in der Google Cloud Console unter „Clients“.",
+                     "The client ID ends in “.apps.googleusercontent.com”. You find it in the Google Cloud Console under “Clients”.")
+    return m.group(0)
+
+
+def _browser(adresse):
+    for b in (["xdg-open"], ["gio", "open"]):
+        if shutil.which(b[0]):
+            subprocess.Popen(b + [adresse], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+
+
+def _google_freigabe(client, secret, frist):
+    """Kleiner Empfänger auf 127.0.0.1 (freier Port, bei Desktop-Apps erlaubt Google jeden), Browser öffnet die Freigabe."""
+    pruef = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode()
+    herausf = base64.urlsafe_b64encode(hashlib.sha256(pruef.encode()).digest()).rstrip(b"=").decode()
+    zustand = secrets.token_urlsafe(16)
+    ergebnis = {}
+
+    class Empfang(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            if u.path != "/" or q.get("state") != zustand:
+                self.send_response(404)
+                self.end_headers()
+                return
+            ergebnis.update(q)
+            gut = "code" in q
+            roh = (SEITE % (("Google Kalender ist verbunden" if gut else "Nicht verbunden"),
+                            ("Du kannst dieses Fenster schließen und zum Kalender zurückkehren. · You can close this window." if gut else
+                             "Die Freigabe wurde abgelehnt. Du kannst es im Kalender noch einmal versuchen. · Access was denied."))).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(roh)))
+            self.end_headers()
+            self.wfile.write(roh)
+
+    srv = HTTPServer(("127.0.0.1", 0), Empfang)
+    srv.timeout = 0.5
+    ruecksprung = f"http://127.0.0.1:{srv.server_port}/"
+    adresse = GOOGLE_AUTH + "?" + urllib.parse.urlencode({"client_id": client, "redirect_uri": ruecksprung, "response_type": "code", "scope": GOOGLE_UMFANG,
+                                                          "code_challenge": herausf, "code_challenge_method": "S256", "state": zustand,
+                                                          "access_type": "offline", "prompt": "consent"})
+    try:
+        sag(adresse=adresse)  # Falls kein Browser aufgeht: die Oberfläche zeigt den Link zum Öffnen/Kopieren
+        _browser(adresse)
+        ende = time.time() + frist
+        while not ergebnis and time.time() < ende:
+            srv.handle_request()
+    finally:
+        srv.server_close()
+    if not ergebnis:
+        raise Fehler("Keine Antwort aus dem Browser. Bitte noch einmal versuchen.", "No answer from the browser. Please try again.")
+    if "code" not in ergebnis:
+        raise Fehler("Die Freigabe wurde abgelehnt.", "Access was denied.")
+    code, o = _form(GOOGLE_TOKEN, {"grant_type": "authorization_code", "code": ergebnis["code"], "redirect_uri": ruecksprung,
+                                   "client_id": client, "client_secret": secret, "code_verifier": pruef})
+    if code != 200 or not o.get("access_token") or not o.get("refresh_token"):
+        beschr = str(o.get("error_description") or o.get("error") or code)[:120]
+        raise Fehler("Google hat die Anmeldung abgelehnt (" + beschr + "). Stimmen Client-ID und Clientschlüssel, und ist die App vom Typ „Desktop-App“?",
+                     "Google rejected the sign-in (" + beschr + "). Are client ID and client secret right, and is the app of type “Desktop app”?")
+    return {"client": client, "secret": secret, "refresh": o["refresh_token"], "access": o["access_token"],
+            "bis": time.time() + int(o.get("expires_in") or 3600)}
+
+
+# Seiten beim Anbieter, die der Assistent zum Einrichten öffnet
+SEITEN = {"icloud": "https://account.apple.com/account/manage", "google": "https://console.cloud.google.com/apis/credentials",
+          "google-ical": "https://calendar.google.com/calendar/r/settings"}
+
+
+def b_seite(a):
+    adresse = SEITEN.get(a.get("anbieter", ""))
+    if not adresse:
+        raise Fehler("Diese Seite gibt es nicht.", "This page does not exist.")
+    _browser(adresse)
+    sag(ok=True, adresse=adresse)
+
+
+def b_google(a):
+    client = _google_client(a.get("clientId"))
+    secret = _sauber(a.get("clientSecret"))
+    if len(secret) < 8:
+        raise Fehler("Der Clientschlüssel fehlt. Er steht bei deinem Client in der Google Cloud Console (beginnt meist mit „GOCSPX-“).",
+                     "The client secret is missing. It is shown with your client in the Google Cloud Console (usually starts with “GOCSPX-”).")
+    z = _google_freigabe(client, secret, max(10, min(600, int(a.get("frist") or 300))))
+    k = {"_token": z["access"]}
+    code, _, inhalt = http("GET", GOOGLE_API + "/users/me/calendarList?maxResults=250", k, kopf={"Accept": "application/json"})
+    try:
+        liste = json.loads(inhalt or b"{}").get("items") or []
+    except (ValueError, AttributeError):
+        liste = []
+    if code == 403:
+        raise Fehler("Google verweigert den Zugriff. Sind „Google Calendar API“ und „CalDAV API“ in deinem Projekt aktiviert?",
+                     "Google denies access. Are “Google Calendar API” and “CalDAV API” enabled in your project?")
+    if code != 200 or not liste:
+        raise Fehler(f"Google liefert keine Kalender ({code}).", f"Google delivers no calendars ({code}).")
+    haupt = next((c.get("id", "") for c in liste if c.get("primary")), "")
+    gefunden = []
+    for c in sorted(liste, key=lambda c: (not c.get("primary"), str(c.get("summaryOverride") or c.get("summary") or "").lower())):
+        cid = str(c.get("id") or "")
+        if not cid or c.get("deleted"):
+            continue
+        farbe = str(c.get("backgroundColor") or "")[:7]
+        gefunden.append({"url": GOOGLE_CALDAV + "/" + urllib.parse.quote(cid, safe="") + "/events/",
+                         "name": str(c.get("summaryOverride") or c.get("summary") or cid)[:80],
+                         "farbe": farbe if re.fullmatch(r"#[0-9a-fA-F]{6}", farbe) else "", "termine": True, "aufgaben": False,
+                         "nurLesen": c.get("accessRole") not in ("owner", "writer")})
+    konto = {"id": "k" + uuid.uuid4().hex[:8], "name": (a.get("name") or "").strip() or ("Google · " + haupt if "@" in haupt else "Google"),
+             "art": "caldav", "url": GOOGLE_CALDAV + "/", "benutzer": "", "anbieter": "google", "zugang": "oauth"}
+    _lege_an(konto, gefunden, json.dumps(z))
 
 
 def b_konto_loesche(a):
@@ -1814,7 +2061,10 @@ def _gleiche_kalender(info, konto):
 
 
 def _gleiche_abo(info, konto):
-    code, _, inhalt = http("GET", info["url"], konto if konto.get("benutzer") else None)
+    url = info.get("url") or konto.get("_adresse") or ""
+    if not url:
+        raise Fehler("Die Adresse des Abos fehlt. Bitte das Konto neu anlegen.", "The subscription address is missing. Please add the account again.")
+    code, _, inhalt = http("GET", url, konto if konto.get("benutzer") else None)
     if code != 200:
         raise Fehler(f"Das Abo antwortet nicht ({code}).", f"The subscription does not answer ({code}).")
     vcal = next((t for t in lies_ics(inhalt.decode("utf-8", "replace")) if t.name == "VCALENDAR"), None)
@@ -1930,7 +2180,7 @@ BEFEHLE = {"kalender": b_kalender, "kalender_neu": b_kalender_neu, "kalender_aen
            "termine": b_termine, "speichere": b_speichere, "loesche": b_loesche, "aufgaben": b_aufgaben, "aufgabe": b_aufgabe,
            "erledigt": b_erledigt, "aufgabe_loesche": b_aufgabe_loesche, "suche": b_suche, "ueberblick": b_ueberblick,
            "import": b_import, "export": b_export, "konten": b_konten, "konto_neu": b_konto_neu, "konto_loesche": b_konto_loesche,
-           "abgleich": b_abgleich, "plane": b_plane, "zonen": b_zonen, "versatz": b_versatz}
+           "google": b_google, "seite": b_seite, "abgleich": b_abgleich, "plane": b_plane, "zonen": b_zonen, "versatz": b_versatz}
 
 
 def main():

@@ -36,7 +36,7 @@ FocusScope {
     readonly property var gruppen: {
         const g = [{ name: Sprache.t("Auf diesem Rechner", "On this computer"), kalender: kalender.filter(k => k.termine && !k.konto) }];
         for (const ko of konten)
-            g.push({ name: ko.name, kalender: kalender.filter(k => k.termine && k.konto === ko.id) });
+            g.push({ name: ko.name, fehler: ko.fehler ?? "", kalender: kalender.filter(k => k.termine && k.konto === ko.id) });
         return g.filter(x => x.kalender.length > 0);
     }
     readonly property string titel: {
@@ -268,11 +268,26 @@ FocusScope {
         kontoRuf.blatt = blatt;
         kontoRuf.rufe(["orchard-kalender", "konto_neu", "-"], JSON.stringify(a));
     }
+    // Google: der Helfer meldet zuerst den Freigabe-Link, wartet dann auf den Browser (Rückruf auf 127.0.0.1).
+    function googleVerbinden(a, blatt) {
+        kontoRuf.blatt = blatt;
+        kontoRuf.rufe(["orchard-kalender", "google", "-"], JSON.stringify(a));
+    }
+    function kontoAbbrechen() {
+        kontoRuf.blatt = null;
+        kontoRuf.abbrechen();
+    }
     Ruf {
         id: kontoRuf
         property var blatt: null
         property var antwort: null
-        onZeile: o => antwort = o
+        onZeile: o => {
+            if (o.adresse !== undefined && o.ok === undefined) {
+                if (blatt)
+                    blatt.adresse = o.adresse;
+            } else
+                antwort = o;
+        }
         onFertig: (code, m) => {
             blatt?.fertig(code === 0 && antwort ? antwort : { ok: false, fehler: m || "Das ging nicht.", error: m || "That did not work." });
             antwort = null;
@@ -311,9 +326,11 @@ FocusScope {
         meldung.text = text;
         meldung.zeit.restart();
     }
-    // Aufruf von außen: „tag:2026-12-24“, „aufgaben:…“, eine .ics-Datei oder ein Pfad dazu
+    // Aufruf von außen: „tag:2026-12-24“, „aufgaben:…“, „konto“ (Konto hinzufügen), eine .ics-Datei oder ein Pfad dazu
     function gerufen(arg) {
-        if (arg.startsWith("tag:")) {
+        if (arg === "konto")
+            kontoBlatt();
+        else if (arg.startsWith("tag:")) {
             const d = Z.lies(arg.slice(4));
             if (!isNaN(d))
                 zeigeTag(d);
