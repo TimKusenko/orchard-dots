@@ -96,6 +96,14 @@ def info(a):
         with open(p, "rb") as f:
             if f.read(5) != b"%PDF-":
                 raise Fehler("Das ist keine PDF-Datei.", "This is not a PDF file.")
+    liste, text = seitenmasse(p)
+    titel = (re.search(r"^Title:\s+(.*)$", text, re.M) or [None, ""])[1].strip()
+    sag(seiten=liste, titel=titel, formular=bool(re.search(r"^Form:\s+(AcroForm|XFA)", text, re.M)),
+        geschuetzt=bool(re.search(r"^Encrypted:\s+yes", text, re.M)))
+
+
+def seitenmasse(p):
+    """Größe jeder Seite in pt, so wie die Datei sie zeigt (/Rotate schon eingerechnet), dazu die pdfinfo-Ausgabe."""
     r = lauf([werkzeug("pdfinfo"), "-f", "1", "-l", "100000", p])
     text = r.stdout.decode("utf-8", "replace")
     if r.returncode != 0:
@@ -116,9 +124,7 @@ def info(a):
     if not liste:
         m = re.search(r"^Pages:\s+(\d+)", text, re.M)
         liste = [[612, 792]] * int(m.group(1) if m else 0)
-    titel = (re.search(r"^Title:\s+(.*)$", text, re.M) or [None, ""])[1].strip()
-    sag(seiten=liste, titel=titel, formular=bool(re.search(r"^Form:\s+(AcroForm|XFA)", text, re.M)),
-        geschuetzt=bool(re.search(r"^Encrypted:\s+yes", text, re.M)))
+    return liste, text
 
 
 def seitenbild(p, seite, breite):
@@ -195,10 +201,14 @@ def alle_woerter(p):
     r = lauf([werkzeug("pdftotext"), "-bbox", "-enc", "UTF-8", p, "-"], zeit=120)
     if r.returncode != 0:
         raise Fehler("Der Text dieser PDF lässt sich nicht lesen.", "The text of this PDF cannot be read.")
+    # pdftotext nennt die Seitengröße ungedreht, die Wörter aber schon gedreht: also durch die gezeigte Größe teilen.
+    masse = seitenmasse(p)[0]
     seiten = []
-    for teil in re.split(r"<page ", r.stdout.decode("utf-8", "replace"))[1:]:
+    for n, teil in enumerate(re.split(r"<page ", r.stdout.decode("utf-8", "replace"))[1:]):
         m = re.match(r'width="([\d.]+)" height="([\d.]+)"', teil)
         b, h = (float(m.group(1)), float(m.group(2))) if m else (612.0, 792.0)
+        if n < len(masse):
+            b, h = float(masse[n][0]), float(masse[n][1])
         w = []
         for x0, y0, x1, y1, t in re.findall(r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">(.*?)</word>', teil):
             x0, y0, x1, y1 = float(x0) / b, float(y0) / h, float(x1) / b, float(y1) / h

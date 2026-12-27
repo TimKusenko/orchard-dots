@@ -160,6 +160,10 @@ class Zeigen(unittest.TestCase):
         self.assertTrue(0 < x < 1 and 0 < y < 0.3 and 0 < b < 1 and 0 < h < 0.1, r)
         code, z = self.ruf("woerter", {"pfad": self.pdf, "seite": 3})
         self.assertEqual([w[0] for w in z[0]["woerter"]], ["Seite", "3", "Hallo", "Welt"])
+        # Gedrehte Seite 2: Lage auf der gezeigten Seite, also innerhalb 0…1
+        code, z = self.ruf("woerter", {"pfad": self.pdf, "seite": 2})
+        for w in z[0]["woerter"]:
+            self.assertTrue(0 <= w[1] and w[1] + w[3] <= 1.001 and 0 <= w[2] and w[2] + w[4] <= 1.001, w)
         code, z = self.ruf("suche", {"pfad": self.pdf, "text": "gibtsnicht"})
         self.assertEqual(z[0]["treffer"], [])
 
