@@ -9,7 +9,7 @@ import "zeit.js" as Z
 FocusScope {
     id: wurzel
 
-    property string ansicht: Einstellungen.wert("kalender.ansicht", "woche") // tag | woche | monat | jahr | aufgaben
+    property string ansicht: "" // tag | woche | monat | jahr | aufgaben
     property date datum: new Date()
     readonly property int wochenBeginn: Einstellungen.wert("uebersicht.woche", "mo") === "so" ? 0 : 1
     readonly property var raum: Z.bereich(ansicht === "aufgaben" ? "woche" : ansicht, datum, wochenBeginn)
@@ -55,13 +55,16 @@ FocusScope {
     readonly property string unterTitel: ansicht === "woche" ? Sprache.t("KW ", "Week ") + Z.kw(Z.plusTage(von, 3)) : ansicht === "tag" ? datum.toLocaleDateString(Sprache.gebiet, "dddd") : ""
 
     onAnsichtChanged: {
-        if (ansicht !== "aufgaben")
+        if (ansicht !== "aufgaben" && ansicht !== Einstellungen.wert("kalender.ansicht", ""))
             Einstellungen.setze("kalender.ansicht", ansicht);
         ladeTermine();
     }
     onVonChanged: ladeTermine()
     onSucheChanged: sucher.restart()
-    Component.onCompleted: lade()
+    Component.onCompleted: {
+        ansicht = Einstellungen.wert("kalender.ansicht", "woche");
+        lade();
+    }
 
     // ── Daten ──
     function lade() {

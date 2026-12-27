@@ -10,7 +10,7 @@ Item {
     required property var kal
     property date monat: new Date(kal.datum.getFullYear(), kal.datum.getMonth(), 1)
     readonly property date start: Z.wochenStart(monat, kal.wochenBeginn)
-    readonly property real z: (width - 24) / 7
+    readonly property real zelle: (width - 24) / 7
     Connections {
         target: wurzel.kal
         function onDatumChanged() {
@@ -66,7 +66,7 @@ Item {
                     model: 7
                     Schrift {
                         required property int index
-                        width: wurzel.z
+                        width: wurzel.zelle
                         height: 18
                         horizontalAlignment: Text.AlignHCenter
                         text: Sprache.gebiet.dayName((index + wurzel.kal.wochenBeginn) % 7, Locale.NarrowFormat)
@@ -83,7 +83,7 @@ Item {
                         readonly property bool heute: Z.gleicherTag(d, new Date())
                         readonly property bool gewaehlt: Z.gleicherTag(d, wurzel.kal.datum)
                         readonly property bool imBereich: d >= wurzel.kal.von && d < wurzel.kal.bis && wurzel.kal.ansicht === "woche"
-                        width: wurzel.z
+                        width: wurzel.zelle
                         height: 24
                         Rectangle {
                             anchors.fill: parent

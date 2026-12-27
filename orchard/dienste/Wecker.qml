@@ -299,7 +299,7 @@ Singleton {
     Process {
         id: ton
         running: wurzel.zustaendig && wurzel.klingelt.length > 0
-        command: ["mpv", "--no-video", "--really-quiet", "--no-terminal", "--loop-playlist=inf", "--loop-file=inf", "--volume=" + Math.round(Math.max(10, Math.min(100, Einstellungen.wert("uhr.lautstaerke", 70)))), "--", wurzel.tonDatei]
+        command: ["mpv", "--no-config", "--load-scripts=no", "--no-video", "--really-quiet", "--no-terminal", "--loop-playlist=inf", "--loop-file=inf", "--volume=" + Math.round(Math.max(10, Math.min(100, Einstellungen.wert("uhr.lautstaerke", 70)))), "--", wurzel.tonDatei]
     }
     Timer {
         // Niemand da: nach einer Weile still werden (Wecker schlummern, Timer aus).

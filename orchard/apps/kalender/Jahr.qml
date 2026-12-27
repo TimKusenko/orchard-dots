@@ -35,7 +35,7 @@ Item {
             required property int index
             readonly property date erster: new Date(wurzel.datum.getFullYear(), index, 1)
             readonly property date start: Z.wochenStart(erster, wurzel.kal.wochenBeginn)
-            readonly property real z: Math.min((width - 4) / 7, (height - 52) / 6)
+            readonly property real zelle: Math.min((width - 4) / 7, (height - 52) / 6)
             x: (index % wurzel.spalten) * (wurzel.feldB + 24)
             y: Math.floor(index / wurzel.spalten) * (wurzel.feldH + 20)
             width: wurzel.feldB
@@ -58,7 +58,7 @@ Item {
                     model: 7
                     Schrift {
                         required property int index
-                        width: monat.z
+                        width: monat.zelle
                         height: 16
                         horizontalAlignment: Text.AlignHCenter
                         text: Sprache.gebiet.dayName((index + wurzel.kal.wochenBeginn) % 7, Locale.NarrowFormat)
@@ -75,8 +75,8 @@ Item {
                         readonly property bool hier: d.getMonth() === monat.index
                         readonly property int n: hier ? (wurzel.dichte[Z.tagText(d)] ?? 0) : 0
                         readonly property bool heute: Z.gleicherTag(d, wurzel.jetzt)
-                        width: monat.z
-                        height: monat.z
+                        width: monat.zelle
+                        height: monat.zelle
                         Rectangle {
                             anchors.centerIn: parent
                             width: parent.width - 3

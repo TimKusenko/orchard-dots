@@ -54,10 +54,12 @@ Item {
                 height: kopf.height
                 Row {
                     anchors.centerIn: parent
-                    spacing: 6
+                    spacing: wurzel.spalteB < 84 ? 3 : 6
                     Schrift {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: kt.d.toLocaleDateString(Sprache.gebiet, wurzel.tage === 1 ? "dddd" : "ddd")
+                        // Schmale Spalten: nur der Anfangsbuchstabe, sehr schmale: nur die Zahl
+                        visible: wurzel.spalteB >= 56
+                        text: wurzel.spalteB < 84 ? Sprache.gebiet.dayName(kt.d.getDay(), Locale.NarrowFormat) : kt.d.toLocaleDateString(Sprache.gebiet, wurzel.tage === 1 ? "dddd" : "ddd")
                         leise: !kt.heute
                         color: kt.heute ? Optik.akzent : Optik.leise
                     }
