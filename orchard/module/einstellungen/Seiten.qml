@@ -11,7 +11,7 @@ Singleton {
     // mehr: steht zugeklappt unter „Mehr"; wenn: ["name", wert, …]: nur bei diesen Werten zeigen; gruppe: Zwischenüberschrift; bau: eigene Datei; reihe: Auswahl mit Reihenfolge
     readonly property var bereiche: ({ verbindungen: ["Verbindungen", "Connections"], optik: ["Optik", "Look"], flaechen: ["Oberfläche", "Desktop"], apps: ["Programme", "Apps"], system: ["System", "System"] })
     readonly property var _zuordnung: ({
-            wlan: ["verbindungen", "#2f8fef"], bluetooth: ["verbindungen", "#3b6ef0"],
+            wlan: ["verbindungen", "#2f8fef"], bluetooth: ["verbindungen", "#3b6ef0"], vpn: ["verbindungen", "#0f9d8a"],
             aussehen: ["optik", "#b05ce0"], schrift: ["optik", "#7c6cf0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"], symbole: ["optik", "#2f9e8f"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
             assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], musik: ["apps", "#f2545b"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"], vorschau: ["apps", "#3b7be8"], aufnahme: ["apps", "#4b5160"], passwoerter: ["apps", "#1d8fa3"],
@@ -26,6 +26,7 @@ Singleton {
     readonly property var _alle: [
         { id: "wlan", symbol: "wifi", de: "WLAN", en: "Wi-Fi", gruppe: "", punkte: [{ art: "bau", datei: "Wlan", de: "WLAN und Netzwerk", en: "Wi-Fi and network" }] },
         { id: "bluetooth", symbol: "bluetooth", de: "Bluetooth", en: "Bluetooth", gruppe: "", punkte: [{ art: "bau", datei: "Bluetooth", de: "Bluetooth-Geräte", en: "Bluetooth devices" }] },
+        { id: "vpn", symbol: "vpn_lock", de: "VPN", en: "VPN", gruppe: "", punkte: [{ art: "bau", datei: "Vpn", de: "VPN-Verbindungen", en: "VPN connections" }] },
         { id: "aussehen", symbol: "palette", de: "Aussehen", en: "Appearance", gruppe: "optik", punkte: [
             { w: "optik.modus", art: "wahl", de: "Modus", en: "Mode", hde: "Automatisch: hell zwischen Sonnenauf- und -untergang am Wetter-Ort, ohne Wetter von 7 bis 19 Uhr.", hen: "Automatic: light between sunrise and sunset at the weather location, without weather from 7 am to 7 pm.", werte: [["dunkel", "Dunkel", "Dark"], ["hell", "Hell", "Light"], ["automatisch", "Automatisch", "Automatic"]] },
             { art: "gruppe", de: "Themen", en: "Themes" },
@@ -235,6 +236,8 @@ Singleton {
             { w: "notizen.ordner", art: "text", leer: true, de: "Notizordner", en: "Notes folder", hde: "Leer = „Notizen“ im Dokumente-Ordner des Systems.", hen: "Empty = “Notizen” in the system’s documents folder." },
             { w: "fotos.ordner", art: "text", leer: true, de: "Bilderordner für Fotos", en: "Pictures folder for Photos", hde: "Leer = der Bilder-Ordner des Systems mit Unterordnern.", hen: "Empty = the system’s pictures folder with subfolders." },
             { w: "rechner.grad", art: "schalter", de: "Rechner in Grad", en: "Calculator in degrees" },
+            { art: "gruppe", de: "Programme holen", en: "Get programs" },
+            { w: "laden.bewertungen", art: "schalter", de: "Sterne zu Programmen zeigen", en: "Show star ratings for programs", hde: "Beim Öffnen eines Programms fragt der Laden die offene Bewertungs-Datenbank odrs.gnome.org nach den Sternen (nur die Kennung des Programms, eine Woche gemerkt).", hen: "When you open a program, the store asks the open ratings database odrs.gnome.org for its stars (only the program's ID, remembered for a week)." },
             { art: "gruppe", de: "Fotos", en: "Photos" },
             { w: "fotos.gliederung", art: "wahl", de: "Mediathek gliedern nach", en: "Group the library by", werte: [["tage", "Tagen", "Days"], ["monate", "Monaten", "Months"], ["jahre", "Jahren", "Years"]] },
             { w: "fotos.diashowTakt", art: "regler", de: "Diashow: Bild wechselt alle", en: "Slideshow: picture changes every", von: 2, bis: 15, schritt: 1, einheit: "s" },

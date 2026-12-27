@@ -121,7 +121,9 @@ def an(a):
         sag(fertig=True, uuid=u, aktiv=True)
         return
     text = (aus + fehler).lower()
-    if "secrets were required" in text or "no secrets" in text or "password" in text:
+    if "not authorized" in text or "insufficient privileges" in text:
+        raise Fehler("Keine Berechtigung, Verbindungen zu schalten.", "Not allowed to switch connections.")
+    if "secrets were required" or "no secrets" in text or "password" in text:
         raise Fehler("Diese Verbindung braucht ein Passwort.", "This connection needs a password.", passwort=True, uuid=u)
     if code == 124 or "timeout" in text:
         raise Fehler("Der VPN-Server antwortet nicht.", "The VPN server does not answer.")
@@ -157,6 +159,8 @@ def uebernimm(art, datei, name):
     m = re.search(r"\(([0-9a-fA-F-]{36})\)", aus_)
     if code != 0 or not m:
         t = (aus_ + fehler).lower()
+        if "insufficient privileges" in t or "not authorized" in t:
+            raise Fehler("Keine Berechtigung, Verbindungen anzulegen (NetworkManager erlaubt das nur in einer angemeldeten Sitzung).", "Not allowed to add connections (NetworkManager only allows it in a logged-in session).")
         if "plugin" in t or "not available" in t:
             raise Fehler("Für diese Art fehlt der Zusatz von NetworkManager.", "NetworkManager lacks the add-on for this kind.", fehlt=ZUSATZ.get(art, ("", ""))[1])
         raise Fehler("Die Datei ließ sich nicht übernehmen – ist sie vollständig?", "The file could not be imported – is it complete?")
@@ -262,7 +266,9 @@ def neu(a):
 
 def loesche(a):
     u = uuid_aus(a)
-    code, _, _ = nm("connection", "delete", "uuid", u, zeit=20)
+    code, _, fehler = nm("connection", "delete", "uuid", u, zeit=20)
+    if code != 0 and ("insufficient privileges" in fehler.lower() or "not authorized" in fehler.lower()):
+        raise Fehler("Keine Berechtigung, Verbindungen zu entfernen.", "Not allowed to remove connections.")
     if code != 0:
         raise Fehler("Entfernen hat nicht geklappt.", "Removing did not work.")
     sag(fertig=True, uuid=u, weg=True)

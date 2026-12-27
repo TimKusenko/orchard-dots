@@ -133,9 +133,9 @@ Lernen|kwordquiz|KWordQuiz|repo|kwordquiz
 Lernen|artikulate|Artikulate|repo|artikulate
 Lernen|zotero|Zotero|repo|zotero
 +VPN|wireguard|WireGuard-Werkzeuge|repo|wireguard-tools
-+VPN|nm-openvpn|OpenVPN für Netzwerkverbindungen|repo|networkmanager-openvpn
-+VPN|nm-openconnect|OpenConnect (Cisco, GlobalProtect …)|repo|networkmanager-openconnect
-+VPN|nm-vpnc|VPNC (Cisco-IPsec)|repo|networkmanager-vpnc
++VPN|nm-openvpn|OpenVPN|repo|networkmanager-openvpn
++VPN|nm-openconnect|OpenConnect|repo|networkmanager-openconnect
++VPN|nm-vpnc|VPNC|repo|networkmanager-vpnc
 +Drucker|cups|Druckdienst (CUPS)|repo|cups
 +Drucker|system-config-printer|Drucker einrichten|repo|system-config-printer
 +Drucker|cups-pdf|Als PDF drucken|repo|cups-pdf
@@ -143,7 +143,7 @@ Lernen|zotero|Zotero|repo|zotero
 +Drucker|gutenprint|Treiber für viele Drucker|repo|gutenprint
 +Drucker|hplip|HP-Drucker|repo|hplip
 +Drucker|sane-airscan|Scanner im Netzwerk|repo|sane-airscan
-+Schriften|noto-fonts-cjk|Noto CJK (Chinesisch, Japanisch, Koreanisch)|repo|noto-fonts-cjk
++Schriften|noto-fonts-cjk|Noto CJK|repo|noto-fonts-cjk
 +Schriften|noto-fonts-emoji|Noto Emoji|repo|noto-fonts-emoji
 +Schriften|inter-font|Inter|repo|inter-font
 +Schriften|ttf-roboto|Roboto|repo|ttf-roboto
@@ -152,7 +152,7 @@ Lernen|zotero|Zotero|repo|zotero
 +Schriften|ttf-jetbrains-mono|JetBrains Mono|repo|ttf-jetbrains-mono
 +Schriften|ttf-fira-code|Fira Code|repo|ttf-fira-code
 +Schriften|ttf-hack|Hack|repo|ttf-hack
-+Schriften|ttf-liberation|Liberation (wie Arial, Times)|repo|ttf-liberation
++Schriften|ttf-liberation|Liberation|repo|ttf-liberation
 +Schriften|ttf-ms-fonts|Microsoft-Schriften|aur|ttf-ms-fonts
 +Hintergründe|archlinux-wallpaper|Arch Linux|repo|archlinux-wallpaper
 +Hintergründe|gnome-backgrounds|GNOME|repo|gnome-backgrounds

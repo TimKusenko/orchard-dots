@@ -8,7 +8,7 @@ Klappe {
 
     readonly property string seite: Einstellungen.wert("schnellzugriff.seite", "rechts")
     readonly property int rand: 16
-    readonly property var seiten: ({ wlan: "Wlan", bluetooth: "Bluetooth", ton: "Ton", licht: "Licht", energie: "Energie", timer: "Timer" })
+    readonly property var seiten: ({ wlan: "Wlan", bluetooth: "Bluetooth", ton: "Ton", licht: "Licht", energie: "Energie", timer: "Timer", vpn: "Vpn" })
     property string ansicht: "" // "" = Kacheln
     property bool direkt: false // gleich mit einer Unterseite aufgegangen (z. B. aus der Leiste): Esc schließt
     onAnsichtChanged: if (ansicht === "") {
@@ -37,6 +37,9 @@ Klappe {
             ansicht = "";
     }
     onGeoeffnet: {
+        // VPN nur nachsehen, wenn die Kachel da ist (oder die Seite verlangt wird) – sonst kein Aufruf
+        if (Flaechen.seite === "vpn" || Katalog.gewaehlt.some(k => k.id === "vpn"))
+            Vpn.lies();
         zeige(Flaechen.seite);
         direkt = ansicht !== "";
         inhaltFokus.forceActiveFocus();

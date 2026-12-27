@@ -14,6 +14,7 @@ ColumnLayout {
         { w: "wetter.an", an: true, symbol: "partly_cloudy_day", de: "Wetter", en: "Weather", hde: "Ort (Stadt der Zeitzone oder deine Eingabe) an open-meteo.com. Keine Ortung übers Netz.", hen: "Place (time zone city or your entry) to open-meteo.com. No network location.", ziel: "uebersicht/wetter.ort" },
         { w: "musik.liedtextNetz", an: false, symbol: "lyrics", de: "Liedtexte", en: "Lyrics", hde: "Titel und Künstler an lrclib.net.", hen: "Title and artist to lrclib.net.", ziel: "uebersicht/musik.liedtextNetz" },
         { w: "aktualisierung.stunden", an: 12, wertAn: 12, wertAus: 0, symbol: "system_update_alt", de: "Nach Updates sehen", en: "Check for updates", hde: "Fragt regelmäßig die Paketquellen und GitHub nach neuen Versionen. Aus: nur von Hand.", hen: "Regularly asks the package mirrors and GitHub for new versions. Off: only by hand.", ziel: "aktualisierung/aktualisierung.stunden" },
+        { w: "laden.bewertungen", an: true, symbol: "star", de: "Sterne im Laden", en: "Store ratings", hde: "Kennung des geöffneten Programms an odrs.gnome.org.", hen: "ID of the opened program to odrs.gnome.org.", ziel: "programme/laden.bewertungen" },
         { w: "assistent.websuche", an: true, symbol: "travel_explore", de: "Websuche des Assistenten", en: "Assistant web search", hde: "Nur wenn du fragst und ein Anbieter gewählt ist.", hen: "Only when you ask and a provider is chosen.", ziel: "assistent/assistent.websuche" }
     ]
     Repeater {

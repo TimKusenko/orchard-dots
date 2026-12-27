@@ -16,7 +16,8 @@ Item {
         id: bild
         anchors.fill: parent
         sourceSize: Qt.size(wurzel.mass * 2, wurzel.mass * 2)
-        source: !wurzel.e || wurzel.e.programm === false ? "" : Quickshell.iconPath(wurzel.e.icon || wurzel.e.id || wurzel.e.paket, true) || Quickshell.iconPath(wurzel.e.paket, true)
+        // Erst das Symbol-Thema, sonst das mitgelieferte Symbol aus den AppStream-Daten (auch vor dem Installieren)
+        source: !wurzel.e || wurzel.e.programm === false ? "" : Quickshell.iconPath(wurzel.e.icon || wurzel.e.id || wurzel.e.paket, true) || Quickshell.iconPath(wurzel.e.paket, true) || (/^\/[^\0]+\.(png|svg)$/.test(wurzel.e.bilddatei ?? "") ? "file://" + wurzel.e.bilddatei : "")
         visible: status === Image.Ready
         asynchronous: true
     }

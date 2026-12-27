@@ -4,8 +4,8 @@ import qs.dienste
 import qs.bausteine
 
 // Ein Programm im Einzelnen: Symbol, Name, Kurzbeschreibung, großer Laden-Knopf mit Fortschritt,
-// Abzeichen (Quelle, Größe, Version) und ein Steckbrief. Entfernen läuft sichtbar im Terminal;
-// dort fragt pacman nach der Zustimmung (nie --noconfirm).
+// Abzeichen (Quelle, Sterne bzw. AUR-Stimmen, Größe, Version), Bildschirmfotos zum Durchblättern und ein Steckbrief.
+// Entfernen fragt erst hier nach und läuft dann sichtbar im Terminal; dort fragt pacman noch einmal (nie --noconfirm).
 Item {
     id: wurzel
 
@@ -17,6 +17,13 @@ Item {
     readonly property bool da: d ? d.da : e ? e.da === true : false
     readonly property bool aurOhneHelfer: e !== null && e.quelle === "aur" && laden.aur === ""
     readonly property var zeige: e ? Object.assign({}, e, { da: da }) : null
+    readonly property var bilder: (d?.bilder ?? []).filter(b => /^https:\/\//.test(b))
+    property int bildNr: 0
+    onDChanged: bildNr = 0
+    function sterne(n) {
+        const voll = Math.round(n);
+        return "★".repeat(voll) + "☆".repeat(5 - voll);
+    }
 
     Knopf {
         id: zurueckKnopf
@@ -50,7 +57,7 @@ Item {
                 height: 96
                 Symbolbild {
                     anchors.verticalCenter: parent.verticalCenter
-                    e: wurzel.e
+                    e: wurzel.e && wurzel.d?.bilddatei ? Object.assign({}, wurzel.e, { bilddatei: wurzel.d.bilddatei }) : wurzel.e
                     mass: 88
                 }
                 Column {
@@ -93,8 +100,11 @@ Item {
                 visible: wurzel.d !== null
                 spacing: 8
                 Repeater {
-                    model: !wurzel.d ? [] : [
+                    model: !wurzel.d || !wurzel.e ? [] : [
                         [wurzel.e.quelle === "aur" ? "group" : wurzel.e.quelle === "flatpak" ? "deployed_code" : "verified", wurzel.d.abzeichen ?? ""],
+                        ["star", wurzel.d.bewertung ? wurzel.d.bewertung.schnitt.toLocaleString(Sprache.gebiet, "f", 1) + "  ·  " + (wurzel.d.bewertung.anzahl === 1 ? Sprache.t("1 Bewertung", "1 rating") : Sprache.t("%1 Bewertungen", "%1 ratings").arg(wurzel.d.bewertung.anzahl)) : ""],
+                        ["thumb_up", wurzel.d.stimmen !== undefined && wurzel.d.stimmen !== null ? (wurzel.d.stimmen === 1 ? Sprache.t("1 Stimme", "1 vote") : Sprache.t("%1 Stimmen", "%1 votes").arg(wurzel.d.stimmen)) : ""],
+                        ["schedule", wurzel.d.veraltet === true ? Sprache.t("Als veraltet gemeldet", "Flagged out of date") : ""],
                         ["hard_drive", wurzel.d.groesse ?? ""],
                         ["tag", wurzel.d.version ?? ""]
                     ].filter(z => z[1] !== "")
@@ -125,9 +135,10 @@ Item {
                 }
             }
 
-            // Bildschirmfoto aus den AppStream-Daten: erst beim Öffnen der Seite geladen, weich eingeblendet
+            // Bildschirmfotos aus den AppStream-Daten: erst beim Öffnen der Seite geladen, weich eingeblendet,
+            // mehrere zum Durchblättern (Pfeile oder Punkte darunter)
             Rectangle {
-                visible: (wurzel.d?.bild ?? "") !== "" && foto.status !== Image.Error
+                visible: wurzel.bilder.length > 0 && foto.status !== Image.Error
                 width: parent.width
                 height: Math.min(360, width * 0.56)
                 radius: Optik.kartenRundung + 4
@@ -137,7 +148,7 @@ Item {
                     id: foto
                     anchors.fill: parent
                     anchors.margins: 1
-                    source: /^https:\/\//.test(wurzel.d?.bild ?? "") ? wurzel.d.bild : ""
+                    source: wurzel.bilder[Math.min(wurzel.bildNr, wurzel.bilder.length - 1)] ?? ""
                     sourceSize.width: 1000
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true
@@ -155,6 +166,104 @@ Item {
                     name: "image"
                     groesse: 32
                     color: Optik.leise
+                }
+                Repeater {
+                    model: wurzel.bilder.length > 1 ? [[-1, "chevron_left"], [1, "chevron_right"]] : []
+                    Knopf {
+                        required property var modelData
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: modelData[0] < 0 ? 10 : parent.width - width - 10
+                        width: 36
+                        height: 36
+                        radius: 18
+                        symbol: modelData[1]
+                        Accessible.name: modelData[0] < 0 ? Sprache.t("Voriges Bild", "Previous picture") : Sprache.t("Nächstes Bild", "Next picture")
+                        onGedrueckt: wurzel.bildNr = (wurzel.bildNr + modelData[0] + wurzel.bilder.length) % wurzel.bilder.length
+                    }
+                }
+            }
+            Row {
+                visible: wurzel.bilder.length > 1
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 8
+                Repeater {
+                    model: wurzel.bilder.length
+                    Rectangle {
+                        required property int index
+                        width: index === wurzel.bildNr ? 18 : 8
+                        height: 8
+                        radius: 4
+                        color: index === wurzel.bildNr ? Optik.akzent : Optik.linie
+                        Behavior on width {
+                            enabled: Bewegung.an
+                            NumberAnimation {
+                                duration: Bewegung.effekt
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: wurzel.bildNr = parent.index
+                        }
+                    }
+                }
+            }
+            // Sterne im Einzelnen: wie viele Leute wie viele Sterne gaben
+            Row {
+                visible: (wurzel.d?.bewertung?.anzahl ?? 0) > 0
+                spacing: 18
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    Schrift {
+                        text: wurzel.d?.bewertung ? wurzel.d.bewertung.schnitt.toLocaleString(Sprache.gebiet, "f", 1) : ""
+                        groesse: Optik.gross + 14
+                        font.weight: Font.Bold
+                    }
+                    Schrift {
+                        text: wurzel.sterne(wurzel.d?.bewertung?.schnitt ?? 0)
+                        color: Optik.warnung
+                    }
+                }
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 3
+                    Repeater {
+                        model: 5
+                        Row {
+                            required property int index
+                            readonly property int zahl: wurzel.d?.bewertung?.verteilung?.[4 - index] ?? 0
+                            spacing: 8
+                            Schrift {
+                                width: 12
+                                text: 5 - parent.index
+                                leise: true
+                                groesse: Optik.klein
+                            }
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 180
+                                height: 6
+                                radius: 3
+                                color: Optik.beruehrt
+                                Rectangle {
+                                    width: parent.width * (parent.parent.zahl / Math.max(1, wurzel.d?.bewertung?.anzahl ?? 1))
+                                    height: parent.height
+                                    radius: 3
+                                    color: Optik.warnung
+                                }
+                            }
+                        }
+                    }
+                }
+                Schrift {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 220
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    text: Sprache.t("Bewertungen aus der offenen Bewertungs-Datenbank (odrs.gnome.org).", "Ratings from the open ratings database (odrs.gnome.org).")
+                    leise: true
+                    groesse: Optik.klein
                 }
             }
             // Längere Beschreibung
@@ -229,6 +338,8 @@ Item {
                             [Sprache.t("Größe installiert", "Installed size"), wurzel.d.groesse],
                             [Sprache.t("Download", "Download"), wurzel.d.laden ?? ""],
                             [Sprache.t("Webseite", "Website"), wurzel.d.url],
+                            [Sprache.t("Lizenz", "License"), wurzel.d.lizenz ?? ""],
+                            [Sprache.t("Betreut von", "Maintained by"), wurzel.d.betreuer ?? ""],
                             [Sprache.t("Status", "Status"), wurzel.da ? Sprache.t("Installiert", "Installed") : Sprache.t("Nicht installiert", "Not installed")]
                         ].filter(z => z[1])
                         Item {
