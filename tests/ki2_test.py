@@ -241,6 +241,101 @@ alle = chat({"anbieter": "mac", "modell": "streng", "frage": "Hallo?"})
 posts = [x for x in anfragen if x[0] == "POST"][vorher:]
 pruefe("Chat: Server ohne chat_template_kwargs → zweiter Versuch ohne", len(posts) == 2 and "chat_template_kwargs" not in posts[1][3] and any("fertig" in o for o in alle), [p[3].keys() for p in posts])
 
+# ── Werkzeuge: Aufrufe im Text, knappe Auswahl, sanft/frage, Rückgängig ──────
+namen = set(ki.WERKZEUGE)
+rest, r = ki.aufrufe_aus_text('Mache ich.\n<tool_call>\n{"name": "lautstaerke", "arguments": {"prozent": 30}}\n</tool_call>', namen)
+pruefe("Text-Aufruf: <tool_call>", rest == "Mache ich." and [x["name"] for x in r] == ["lautstaerke"] and json.loads(r[0]["argumente"]) == {"prozent": 30}, (rest, r))
+rest, r = ki.aufrufe_aus_text('```json\n{"name": "timer", "parameters": {"minuten": 5}}\n```', namen)
+pruefe("Text-Aufruf: Codeblock mit parameters", rest == "" and r[0]["name"] == "timer" and json.loads(r[0]["argumente"]) == {"minuten": 5}, r)
+rest, r = ki.aufrufe_aus_text('{"name": "musik", "arguments": "{\\"was\\": \\"pause\\"}"}', namen)
+pruefe("Text-Aufruf: nacktes JSON, Argumente als Text", r and r[0]["name"] == "musik" and json.loads(r[0]["argumente"]) == {"was": "pause"}, r)
+rest, r = ki.aufrufe_aus_text('<tool_call>{"name": "rm_rf", "arguments": {}}</tool_call>', namen)
+pruefe("Text-Aufruf: unbekanntes Werkzeug bleibt Text", r == [] and "rm_rf" in rest, r)
+rest, r = ki.aufrufe_aus_text('Beispiel: {"name": "x"} ist JSON.', namen)
+pruefe("Text-Aufruf: normaler Text bleibt", r == [] and rest.startswith("Beispiel"), r)
+
+lokal_a = {"name": "Mac", "art": "mac", "lokal": True}
+cloud_a = {"name": "Cloud", "art": "openai", "lokal": False}
+gg = {"nachrichten": [{"rolle": "nutzer", "text": "Mach die Musik etwas lauter"}]}
+knapp_l = ki.werkzeug_namen(gg, lokal_a, "klein")
+pruefe("Knapp: lokales Modell bekommt Passendes", {"lautstaerke", "musik"} <= set(knapp_l) and "fenster_schliessen" not in knapp_l and len(knapp_l) < len(ki.WERKZEUGE), knapp_l)
+pruefe("Knapp: Cloud bekommt alle", ki.werkzeug_namen(gg, cloud_a, "x") == list(ki.WERKZEUGE))
+
+PY_LOG = "import json, os, sys\nopen(os.environ['HOME'] + '/%s.log', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+datei(BIN + "/wpctl", PY + PY_LOG % "wpctl" + """
+z = os.environ["HOME"] + "/laut"
+if sys.argv[1] == "get-volume":
+    print("Volume: " + (open(z).read() if os.path.exists(z) else "0.50"))
+elif sys.argv[1] == "set-volume":
+    open(z, "w").write(sys.argv[3])
+""", 0o755)
+datei(BIN + "/nmcli", PY + PY_LOG % "nmcli" + "print('enabled')\n", 0o755)
+datei(BIN + "/orchard-kalender", PY + PY_LOG % "kalender" + """
+a = json.loads(sys.stdin.read() or "{}") if len(sys.argv) > 2 else {}
+open(os.environ["HOME"] + "/kalender-ein.log", "a").write(json.dumps([sys.argv[1], a]) + "\\n")
+if sys.argv[1] == "kalender": print(json.dumps({"kalender": [{"id": "abo", "termine": True, "nurLesen": True}, {"id": "privat", "termine": True}]}))
+elif sys.argv[1] == "speichere": print(json.dumps({"ok": True, "uid": "UID-1", "kalender": a.get("kalender")}))
+else: print(json.dumps({"ok": True}))
+""", 0o755)
+einstellungen(ordner=[HEIM])
+anbieter({"id": "mac", "name": "Mac", "art": "mac", "adresse": "127.0.0.1:%d" % PORT, "lokal": True})
+
+drehbuch[:] = [[stueck(content='<tool_call>{"name": "lautstaerke", "arguments": {"prozent": 30}}</tool_call>')], [stueck(content="Leiser.")]]
+alle = chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Mach leiser", "agent": True})
+nachr = next((o["nachrichten"] for o in reversed(alle) if "nachrichten" in o), [])
+w = next((m for m in nachr if m.get("rolle") == "werkzeug"), {})
+pruefe("Agent: Aufruf aus dem Text ausgeführt, ohne Rückfrage", w.get("name") == "lautstaerke" and w.get("stand") == "ok" and not any("rueckfrage" in o for o in alle), alle[-6:])
+pruefe("Agent: Lautstärke gesetzt", open(HEIM + "/laut").read() == "0.30")
+pruefe("Agent: Rückgängig-Daten gespeichert", w.get("rueck") == {"prozent": 50, "stumm": False}, w)
+pruefe("Agent: Text ohne den Aufruf", not any("tool_call" in (m.get("text") or "") for m in nachr), nachr)
+gid = next(o["gespraech"]["id"] for o in alle if "gespraech" in o)
+code, z, _ = ruf("rueckgaengig", gid, w.get("id", "x"))
+pruefe("Rückgängig: alte Lautstärke zurück", code == 0 and open(HEIM + "/laut").read() == "0.50", z)
+code, z, _ = ruf("rueckgaengig", gid, w.get("id", "x"))
+pruefe("Rückgängig: nur einmal", code == 1 and "Schon" in z[0].get("fehler", ""), z)
+post = [x for x in anfragen if x[0] == "POST"][-2]
+angeboten = [x["function"]["name"] for x in post[3].get("tools", [])]
+pruefe("Agent: lokales Modell bekam eine knappe Auswahl", "lautstaerke" in angeboten and len(angeboten) < len(ki.WERKZEUGE), angeboten)
+
+drehbuch[:] = [[stueck(tool_calls=[{"index": 0, "id": "a1", "function": {"name": "termin_anlegen", "arguments": json.dumps({"titel": "Zahnarzt", "beginn": "2027-01-04T09:30", "ort": "Praxis"})}}])], [stueck(content="Eingetragen.")]]
+fragen = []
+alle = chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Trag Montag Zahnarzt ein", "agent": True}, lambda f: fragen.append(f) or True)
+nachr = next((o["nachrichten"] for o in reversed(alle) if "nachrichten" in o), [])
+w = next((m for m in nachr if m.get("rolle") == "werkzeug"), {})
+ein = [json.loads(z) for z in open(HEIM + "/kalender-ein.log").read().splitlines()]
+pruefe("Termin: fragt vorher, zeigt Wann und Ort", len(fragen) == 1 and fragen[0]["werkzeug"] == "termin_anlegen" and fragen[0]["wann"] == "2027-01-04 09:30" and fragen[0]["ort"] == "Praxis", fragen)
+pruefe("Termin: in den ersten beschreibbaren Kalender", ["speichere", {"titel": "Zahnarzt", "beginn": "2027-01-04T09:30", "ganztag": False, "ort": "Praxis", "kalender": "privat"}] in ein, ein)
+gid = next(o["gespraech"]["id"] for o in alle if "gespraech" in o)
+code, z, _ = ruf("rueckgaengig", gid, w.get("id", "x"))
+ein = [json.loads(z) for z in open(HEIM + "/kalender-ein.log").read().splitlines()]
+pruefe("Termin: Rückgängig löscht genau diesen", code == 0 and ein[-1] == ["loesche", {"kalender": "privat", "uid": "UID-1"}], ein[-1:])
+
+drehbuch[:] = [[stueck(tool_calls=[{"index": 0, "id": "a2", "function": {"name": "wlan", "arguments": '{"an": false}'}}])], [stueck(content="Gut.")]]
+fragen = []
+chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "WLAN aus", "agent": True}, lambda f: fragen.append(f) or False)
+nm = open(HEIM + "/nmcli.log").read() if os.path.exists(HEIM + "/nmcli.log") else ""
+pruefe("WLAN: fragt immer, Nein schaltet nichts", len(fragen) == 1 and fragen[0]["werkzeug"] == "wlan" and '"off"' not in nm and fragen[0].get("hinweis"), (fragen, nm))
+
+drehbuch[:] = [[stueck(tool_calls=[{"index": 0, "id": "a3", "function": {"name": "merken", "arguments": '{"text": "Mag Jazz"}'}}])], [stueck(content="Ok.")]]
+alle = chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Merk dir, dass ich Jazz mag", "agent": True})
+nachr = next((o["nachrichten"] for o in reversed(alle) if "nachrichten" in o), [])
+pruefe("Gedächtnis aus: nichts gemerkt", any(m.get("stand") == "gesperrt" for m in nachr) and not os.path.exists(HEIM + "/.local/share/orchard/assistent-gedaechtnis.json"), nachr)
+einstellungen(ordner=[HEIM], gedaechtnis=True, profil="Ich heiße Testi.")
+drehbuch[:] = [[stueck(tool_calls=[{"index": 0, "id": "a4", "function": {"name": "merken", "arguments": '{"text": "Mag Jazz"}'}}])], [stueck(content="Ok.")]]
+chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Merk dir, dass ich Jazz mag", "agent": True})
+code, z, _ = ruf("gedaechtnis")
+pruefe("Gedächtnis an: gemerkt", code == 0 and [x["text"] for x in z[0]["gedaechtnis"]] == ["Mag Jazz"], z)
+chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Was mag ich?"})
+system = [x for x in anfragen if x[0] == "POST"][-1][3]["messages"][0]["content"]
+pruefe("Gedächtnis und Profil stehen im Systemtext", "Mag Jazz" in system and "Testi" in system, system[-300:])
+drehbuch[:] = [[stueck(tool_calls=[{"index": 0, "id": "a5", "function": {"name": "merken", "arguments": '{"text": "Passwort: hunter2 password=hunter2"}'}}])], [stueck(content="Ok.")]]
+chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Merk dir mein Passwort", "agent": True})
+code, z, _ = ruf("gedaechtnis")
+pruefe("Gedächtnis: Geheimnisse nie", len(z[0]["gedaechtnis"]) == 1, z)
+code, z, _ = ruf("gedaechtnis", "leeren")
+pruefe("Gedächtnis: leeren", code == 0 and z[0]["gedaechtnis"] == [], z)
+einstellungen()
+
 # ── Kern: dieselben Antworten über jeden Weg ─────────────────────────────────
 KERN = os.path.join(ROOT, "bin/orchard-kern")
 KUMG = dict(UMGEBUNG, ORCHARD_KERN_LEERLAUF="3")

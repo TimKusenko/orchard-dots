@@ -190,9 +190,9 @@ rollen = [m["rolle"] for m in g["nachrichten"]]
 pruefe("Gespräch gespeichert mit Werkzeug", rollen == ["nutzer", "assistent", "werkzeug", "assistent"] and g["nachrichten"][1]["aufrufe"][0]["name"] == "system_zustand", rollen)
 pruefe("Dienst läuft zwischen zwei Fragen weiter", os.path.exists(SOCKEL))
 
-# Eine Aktion braucht das Ja des Nutzers – hier ein Nein.
-c = Chat({"frage": "Stell bitte einen Timer, rufe timer"}).lauf(antwort=False)
-pruefe("Rückfrage vor der Aktion", len(c.fragen) == 1 and c.fragen[0]["werkzeug"] == "timer" and c.fragen[0]["grund"] == "aktion", c.fragen)
+# Eine Aktion, die bleibt, braucht das Ja des Nutzers – hier ein Nein. (Timer sind harmlos und fragen nicht mehr.)
+c = Chat({"frage": "Stell bitte eine Erinnerung, rufe erinnerung"}).lauf(antwort=False)
+pruefe("Rückfrage vor der Aktion", len(c.fragen) == 1 and c.fragen[0]["werkzeug"] == "erinnerung" and c.fragen[0]["grund"] == "aktion", c.fragen)
 pruefe("Nein kommt beim Motor als Ablehnung an", "abgelehnt" in c.text(), c.text())
 prompts = [e["prompt"] for e in motor_log() if "prompt" in e]
 pruefe("neue Sitzung bekommt den Verlauf nicht doppelt", prompts[-1].startswith("Stell bitte") or prompts[-1].startswith("Bisheriges"), prompts)

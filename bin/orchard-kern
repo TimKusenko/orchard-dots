@@ -53,7 +53,7 @@ TOKEN_DATEI = os.path.join(KONFIG, "kern-token")
 FASSUNG = 1
 # Was die Oberfläche braucht. Anbieter einrichten und Schlüssel ablegen gehören nicht über das Netz.
 ERLAUBT = {"anbieter": (0, 0), "modelle": (1, 1), "gespraeche": (0, 0), "gespraech": (1, 1), "gespraech-setze": (1, 1),
-           "gespraech-loesche": (1, 1), "chat": (0, 0), "bilder": (1, 2), "rueckgaengig": (2, 2), "lage": (0, 0), "protokoll": (0, 0)}
+           "gespraech-loesche": (1, 1), "chat": (0, 0), "bilder": (1, 2), "rueckgaengig": (2, 2), "gedaechtnis": (0, 2), "lage": (0, 0), "protokoll": (0, 0)}
 ARG = re.compile(r"[A-Za-z0-9][\w./:@+-]{0,199}")
 GLEICHZEITIG = 6
 LEERLAUF = str(int(os.environ.get("ORCHARD_KERN_LEERLAUF") or 300))  # Sekunden ohne Verbindung, dann endet der lokale Dienst

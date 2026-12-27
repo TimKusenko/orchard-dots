@@ -103,8 +103,17 @@ FocusScope {
                             einstellung_aendern: Sprache.t("Diese Einstellung ändern?", "Change this setting?"),
                             timer: Sprache.t("Diesen Timer stellen?", "Set this timer?"),
                             befehl_vorschlagen: Sprache.t("Im Terminal vorschlagen?", "Suggest in the terminal?"),
+                            wlan: Sprache.t("WLAN schalten?", "Switch Wi-Fi?"),
+                            bluetooth: Sprache.t("Bluetooth schalten?", "Switch Bluetooth?"),
+                            termin_anlegen: Sprache.t("Diesen Termin eintragen?", "Add this event?"),
+                            erinnerung_anlegen: Sprache.t("Diese Erinnerung anlegen?", "Add this reminder?"),
+                            notiz_anlegen: Sprache.t("Diese Notiz anlegen?", "Create this note?"),
+                            fenster_schliessen: Sprache.t("Dieses Fenster schließen?", "Close this window?"),
+                            termine: Sprache.t("Deine Termine an die Cloud senden?", "Send your events to the cloud?"),
+                            notizen_suchen: Sprache.t("Treffer aus deinen Notizen an die Cloud senden?", "Send matches from your notes to the cloud?"),
+                            fenster_liste: Sprache.t("Titel deiner Fenster an die Cloud senden?", "Send your window titles to the cloud?"),
                             verlauf_senden: Sprache.t("Dieses Gespräch an die Cloud senden?", "Send this conversation to the cloud?")
-                        })[wurzel.art] ?? wurzel.art
+                        })[wurzel.art] ?? Werkzeuge.name(wurzel.art) + "?"
                 }
             }
             Schrift {
@@ -249,7 +258,22 @@ FocusScope {
                 Feld {
                     de: "Wann"
                     en: "When"
-                    wert: wurzel.f?.zeit ? new Date(wurzel.f.zeit * 1000).toLocaleString(Sprache.gebiet, "dddd, d. MMMM, HH:mm") : ""
+                    wert: wurzel.f?.zeit ? new Date(wurzel.f.zeit * 1000).toLocaleString(Sprache.gebiet, "dddd, d. MMMM, HH:mm") : wurzel.f?.wann ?? ""
+                }
+                Feld {
+                    de: "Ort"
+                    en: "Place"
+                    wert: wurzel.f?.ort ?? ""
+                }
+                Feld {
+                    de: "Inhalt"
+                    en: "Content"
+                    wert: wurzel.f?.inhalt ?? ""
+                }
+                Feld {
+                    de: "Achtung"
+                    en: "Note"
+                    wert: wurzel.f?.hinweis ?? ""
                 }
                 Schrift {
                     visible: diff.count > 0

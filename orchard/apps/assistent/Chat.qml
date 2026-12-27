@@ -309,6 +309,7 @@ Item {
             ruhig: wurzel.leitung.laeuft
             onVerweis: z => wurzel.oeffne(z)
             onNochmal: wurzel.leitung.wiederhole()
+            onZuruecknehmen: w => wurzel.leitung.zuruecknehmen(w)
             onBearbeiten: t => {
                 wurzel.bearbeitet = true;
                 wurzel.entwurf(t);

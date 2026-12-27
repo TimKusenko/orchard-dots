@@ -71,7 +71,7 @@ def frage(o):
     log({"fremd": r["result"]["outcome"]})
     wunsch = text.split("rufe ")[-1].split()[0] if "rufe " in text else ""
     if wunsch:
-        args = {"timer": {"minuten": 5}, "befehl_ausfuehren": {"befehl": ["sudo", "yay", "-S", "x"]}}.get(wunsch, {})
+        args = {"timer": {"minuten": 5}, "erinnerung": {"text": "Tee", "in_minuten": 5}, "befehl_ausfuehren": {"befehl": ["sudo", "yay", "-S", "x"]}}.get(wunsch, {})
         melde(sid, {"sessionUpdate": "tool_call", "toolCallId": "e1", "title": wunsch, "_meta": {"goose": {"toolCall": {"toolName": "orchard__" + wunsch}}}})
         r = frage_client("session/request_permission", {"sessionId": sid, "toolCall": {"toolCallId": "e1"}, "options": []})
         log({"eigen": r["result"]["outcome"]})

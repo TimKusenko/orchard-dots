@@ -20,6 +20,9 @@ Item {
     required property bool abgebrochen
     required property bool ohneWerkzeug
     required property bool live
+    required property string wid // Kennung des Werkzeugaufrufs
+    required property bool rueck // lässt sich rückgängig machen
+    required property bool rueckgaengig // schon rückgängig gemacht
     property bool offen: false
     property bool letzteFrage: false
     property bool ende: false
@@ -27,6 +30,7 @@ Item {
     signal verweis(string kodiert)
     signal nochmal
     signal bearbeiten(string text)
+    signal zuruecknehmen(string wid)
 
     readonly property var stil: ({
             akzent: String(Optik.akzent),
@@ -148,9 +152,9 @@ Item {
         }
         Schrift {
             x: 38
-            width: parent.width - 80
+            width: parent.width - 80 - (zurueck.visible ? zurueck.width + 8 : 0)
             height: 32
-            text: Werkzeuge.name(wurzel.name) + (wurzel.was !== "" ? "  " + wurzel.was : "") + (wurzel.stand === "abgelehnt" ? Sprache.t("  (abgelehnt)", "  (declined)") : wurzel.stand === "gesperrt" ? Sprache.t("  (gesperrt)", "  (blocked)") : "")
+            text: Werkzeuge.name(wurzel.name) + (wurzel.was !== "" ? "  " + wurzel.was : "") + (wurzel.stand === "abgelehnt" ? Sprache.t("  (abgelehnt)", "  (declined)") : wurzel.stand === "gesperrt" ? Sprache.t("  (gesperrt)", "  (blocked)") : wurzel.rueckgaengig ? Sprache.t("  (rückgängig gemacht)", "  (undone)") : "")
             font.family: wurzel.stil.mono
             groesse: Optik.klein
             leise: true
@@ -166,6 +170,19 @@ Item {
             width: parent.width
             height: 32
             onClicked: wurzel.offen = !wurzel.offen
+        }
+        // Harmlose Aktionen (Lautstärke, Termin, Notiz, Einstellung …) mit einem Klick zurücknehmen.
+        Knopf {
+            id: zurueck
+            anchors.right: parent.right
+            anchors.rightMargin: 34
+            y: 2
+            height: 28
+            visible: wurzel.rueck && !wurzel.rueckgaengig && wurzel.stand === "ok"
+            flach: true
+            symbol: "undo"
+            text: Sprache.t("Rückgängig", "Undo")
+            onGedrueckt: wurzel.zuruecknehmen(wurzel.wid)
         }
         Schrift {
             id: ergebnis

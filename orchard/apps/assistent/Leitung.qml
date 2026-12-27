@@ -92,6 +92,11 @@ Scope {
     function aendere(id, o) {
         setzRuf.rufe(["orchard-kern", "gespraech-setze", id], JSON.stringify(o));
     }
+    // Eine Aktion aus dem Chat zurücknehmen; der Kern macht das genau einmal und meldet das Gespräch neu.
+    function zuruecknehmen(wid) {
+        if (aktuell !== "" && wid !== "" && !laeuft)
+            rueckRuf.rufe(["orchard-kern", "rueckgaengig", aktuell, wid]);
+    }
     function loesche(id) {
         if (lauf === id)
             stopp();
@@ -166,7 +171,7 @@ Scope {
         const neu = [];
         for (const m of nachrichten)
             if (m.rolle !== "assistent" || (m.text ?? "") !== "")
-                neu.push({ rolle: m.rolle, text: m.text ?? "", bilder: (m.bilder ?? []).length > 0 ? JSON.stringify(m.bilder) : "", name: m.name ?? "", was: m.was ?? "", stand: m.stand ?? "", anbieter: m.anbieter ?? "", modell: m.modell ?? "", lokal: m.lokal === true, abgebrochen: m.abgebrochen === true, ohneWerkzeug: m.ohneWerkzeug === true, live: false });
+                neu.push({ rolle: m.rolle, text: m.text ?? "", bilder: (m.bilder ?? []).length > 0 ? JSON.stringify(m.bilder) : "", name: m.name ?? "", was: m.was ?? "", stand: m.stand ?? "", anbieter: m.anbieter ?? "", modell: m.modell ?? "", lokal: m.lokal === true, abgebrochen: m.abgebrochen === true, ohneWerkzeug: m.ohneWerkzeug === true, live: false, wid: m.rolle === "werkzeug" ? m.id ?? "" : "", rueck: m.rueck !== undefined && m.rueck !== null, rueckgaengig: m.rueckgaengig === true });
         if (dazu) {
             for (const n of neu)
                 zeilen.append(n);
@@ -194,7 +199,7 @@ Scope {
             _live();
     }
     function _live() {
-        zeilen.append({ rolle: "assistent", text: _strom, bilder: "", name: "", was: "", stand: "", anbieter: wahl?.name ?? "", modell: modell, lokal: lokal, abgebrochen: false, ohneWerkzeug: false, live: true });
+        zeilen.append({ rolle: "assistent", text: _strom, bilder: "", name: "", was: "", stand: "", anbieter: wahl?.name ?? "", modell: modell, lokal: lokal, abgebrochen: false, ohneWerkzeug: false, live: true, wid: "", rueck: false, rueckgaengig: false });
     }
 
     function _nimm(o) {
@@ -332,6 +337,17 @@ Scope {
             wurzel._zeige(g.nachrichten, false);
             if (wurzel.sicht && wurzel._strom !== "")
                 wurzel._live();
+        }
+        onFertig: (code, meldung) => {
+            if (code !== 0)
+                wurzel.fehler = meldung;
+        }
+    }
+    Ruf {
+        id: rueckRuf
+        onZeile: o => {
+            if (o.nachrichten !== undefined)
+                wurzel._zeige(o.nachrichten, false);
         }
         onFertig: (code, meldung) => {
             if (code !== 0)
