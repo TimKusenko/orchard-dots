@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import Quickshell
 import qs.dienste
 import qs.bausteine
@@ -124,9 +125,27 @@ FocusScope {
         const f = suche.text.trim().toLowerCase();
         const l = alle.filter(n => (filter === "" || n.ordner === filter || n.ordner.startsWith(filter + "/")) && (schlagwort === "" || (n.tags ?? []).indexOf(schlagwort) >= 0) && (f === "" || n.titel.toLowerCase().includes(f) || treffer !== null && treffer[n.pfad] !== undefined));
         const nachTitel = sortierung === "titel";
+        if (f !== "" && trefferReihe !== null) // Suche: Titeltreffer und häufige Treffer zuerst
+            return l.map(n => Object.assign({ gruppe: "b", abschnitt: "" }, n)).sort((a, b) => (trefferReihe[a.pfad] ?? (a.titel.toLowerCase().includes(f) ? -1 : 1e9)) - (trefferReihe[b.pfad] ?? (b.titel.toLowerCase().includes(f) ? -1 : 1e9)));
         return l.map(n => Object.assign({ gruppe: angeheftet.indexOf(n.pfad) >= 0 ? "a" : "b" }, n)).sort((a, b) => a.gruppe.localeCompare(b.gruppe) || (nachTitel ? a.titel.localeCompare(b.titel, Sprache.gebiet, { numeric: true }) : b.zeit - a.zeit)).map(n => Object.assign({ abschnitt: n.gruppe === "a" ? Sprache.t("Angeheftet", "Pinned") : nachTitel ? "" : abschnittVon(n.zeit) }, n));
     }
     readonly property string sortierung: String(Einstellungen.wert("notizen.sortierung", "geaendert"))
+    readonly property bool galerie: Einstellungen.wert("notizen.ansicht", "liste") === "galerie"
+    property var trefferReihe: null // Volltextsuche: pfad → Rang
+    readonly property string hervor: suche.text.trim()
+    onHervorChanged: if (hervor === "" && !suchtImText)
+        editor.suche("")
+    // Ansicht und Sortierung der Liste
+    function ansichtMenue(x, y) {
+        const an = b => b ? "radio_button_checked" : "radio_button_unchecked";
+        menue.zeige(x, y, [
+            { symbol: an(!galerie), text: Sprache.t("Als Liste", "As list"), tun: () => Einstellungen.setze("notizen.ansicht", "liste") },
+            { symbol: an(galerie), text: Sprache.t("Als Galerie", "As gallery"), tun: () => Einstellungen.setze("notizen.ansicht", "galerie") },
+            null,
+            { symbol: an(sortierung !== "titel"), text: Sprache.t("Nach Änderung sortieren", "Sort by date edited"), tun: () => Einstellungen.setze("notizen.sortierung", "geaendert") },
+            { symbol: an(sortierung === "titel"), text: Sprache.t("Nach Titel sortieren", "Sort by title"), tun: () => Einstellungen.setze("notizen.sortierung", "titel") }
+        ], 250);
+    }
     // Wie im Notizbuch: Heute, Gestern, Vorige 7 Tage, Vorige 30 Tage, dann Monate und Jahre.
     function abschnittVon(s) {
         const d = new Date(s * 1000), jetzt = new Date();
@@ -152,6 +171,10 @@ FocusScope {
         return n?.titel ?? "";
     }
     readonly property string titelText: notiz ? titelVon(notiz) : ""
+    readonly property bool titelDoppelt: {
+        const m = /^\s*#\s+(.+?)\s*$/m.exec(editor.md.slice(0, 400).replace(/^---\n[\s\S]*?\n---\n/, "").split("\n").find(z => z.trim() !== "") ?? "");
+        return m !== null && Schreiben.titelAus(m[1]).toLowerCase() === titelText.toLowerCase();
+    }
     readonly property bool titelLeer: notiz !== null && Schreiben.autoName(notiz.titel) && Schreiben.titelAus(editor.md) === ""
     readonly property string filterName: schlagwort !== "" ? "#" + schlagwort : filter !== "" ? filter.split("/").pop() : Sprache.t("Notizen", "Notes")
 
@@ -181,8 +204,16 @@ FocusScope {
         blatt.contentY = 0;
         geaendert = false;
         rueck.rufe(["orchard-notizen", "rueckverweise", "-"], JSON.stringify({ ordner: ordner, pfad: rel }));
+        if (t.trim() !== "")
+            fassung(rel); // Stand beim Öffnen (gleiche Stände legt der Helfer nicht doppelt ab)
         if (suchtImText)
             editor.suche(suchLeiste.frage);
+        else if (hervor !== "") {
+            const w = hervor.toLowerCase().split(/\s+/);
+            editor.suche(t.toLowerCase().includes(hervor.toLowerCase()) ? hervor : w.find(x => t.toLowerCase().includes(x)) ?? hervor);
+            if (editor.treffer.length > 0)
+                Qt.callLater(() => editor.zeige(editor.flaeche.positionToRectangle(editor.treffer[0] + 1)));
+        }
         if (t.trim() === "")
             Qt.callLater(() => editor.fokus());
     }
@@ -219,7 +250,52 @@ FocusScope {
         if (geaendert && offen !== "" && datei.speichere(editor.md, false)) {
             geaendert = false;
             merkeStand();
+            // Versionsverlauf: beim Schreiben höchstens alle 5 Minuten eine Fassung
+            if (Date.now() - (fassungZeit[offen] ?? 0) > 5 * 60000)
+                fassung(offen);
         }
+    }
+    // --- Versionsverlauf: Fassungen liegen als Markdown in .verlauf/ im Notizordner ---
+    property var fassungZeit: ({}) // pfad → letzte Fassung (ms)
+    function fassung(rel, text) {
+        if (rel === "")
+            return;
+        const z = Object.assign({}, fassungZeit);
+        z[rel] = Date.now();
+        fassungZeit = z;
+        const a = { ordner: ordner, pfad: rel };
+        if (text !== undefined)
+            a.text = text;
+        verlaufRuf.rufe(["orchard-notizen", "verlauf_sichere", "-"], JSON.stringify(a));
+    }
+    property var fassungen: []
+    property int fassungWahl: -1
+    property string fassungText: ""
+    function zeigeVerlauf() {
+        if (offen === "")
+            return;
+        sofort();
+        fassung(offen); // der jetzige Stand gehört dazu
+        fassungen = [];
+        fassungWahl = -1;
+        fassungText = "";
+        verlaufBlatt.auf();
+        Qt.callLater(() => verlaufListe.rufe(["orchard-notizen", "verlauf", "-"], JSON.stringify({ ordner: ordner, pfad: offen })));
+    }
+    function waehleFassung(i) {
+        fassungWahl = i;
+        fassungText = "";
+        if (i >= 0 && i < fassungen.length)
+            verlaufText.rufe(["orchard-notizen", "verlauf_lies", "-"], JSON.stringify({ ordner: ordner, pfad: offen, fassung: fassungen[i].fassung }));
+    }
+    function stelleWiederHer() {
+        if (fassungText === "" && fassungWahl < 0)
+            return;
+        const t = fassungText;
+        verlaufBlatt.zu();
+        fassung(offen, editor.md); // der Stand davor bleibt im Verlauf
+        editor.ersetze(0, editor.md.length, t, 0, 0); // mit Strg+Z rückgängig zu machen
+        melde(Sprache.t("Fassung wiederhergestellt – Strg+Z macht es rückgängig", "Version restored – Ctrl+Z undoes it"));
     }
     // Beim Verlassen der Notiz (Wechsel, neu, umbenennen, schließen): nie etwas verwerfen.
     function sofort() {
@@ -268,6 +344,52 @@ FocusScope {
     function umbenennen(name) {
         umbenenneDatei(offen, name);
     }
+    // Tagesnotiz (Strg+T): eine Notiz je Tag im Ordner „Tagebuch“, beim ersten Öffnen mit der Vorlage
+    readonly property string tagesOrdner: String(Einstellungen.wert("notizen.tagesordner", "")).trim() || Sprache.t("Tagebuch", "Journal")
+    function tagesnotiz() {
+        verlasse();
+        const d = new Date();
+        rufe.weiter = o => {
+            wurzel.schlagwort = "";
+            wurzel.imPapierkorb = false;
+            lies();
+            if (o.neu)
+                wurzel.alle = wurzel.alle.concat([{ pfad: o.pfad, titel: o.pfad.split("/").pop().replace(/\.md$/, ""), ordner: o.pfad.slice(0, Math.max(0, o.pfad.lastIndexOf("/"))), anfang: "", zeit: Math.floor(Date.now() / 1000), offen: 0, fertig: 0, tags: [] }]);
+            wurzel.oeffne(o.pfad);
+            editor.fokus();
+            const t = editor.md, h = Ed.ersteLuecke(t);
+            if (o.neu && h >= 0)
+                editor.flaeche.cursorPosition = h + 1;
+        };
+        rufe.rufe(["orchard-notizen", "tagesnotiz", "-"], JSON.stringify({ ordner: ordner, unter: tagesOrdner, titel: Qt.formatDate(d, "yyyy-MM-dd"), inhalt: Ed.vorlage("tagebuch", Sprache.deutsch, d) }));
+    }
+    // Fokus-Modus (Strg+Umschalt+F): nur der Text, Leiste und Liste treten zurück
+    property bool fokus: false
+    // Import: Markdown-/Textdateien in den gewählten Ordner holen
+    function importiere(urls) {
+        const l = urls.map(u => decodeURIComponent(String(u).replace(/^file:\/\//, "")));
+        if (l.length === 0)
+            return;
+        rufe.weiter = o => {
+            lies();
+            const n = (o.pfade ?? []).length;
+            wurzel.melde(n === 1 ? Sprache.t("1 Notiz importiert", "Imported 1 note") : Sprache.t("%1 Notizen importiert", "Imported %1 notes").arg(n));
+            if (n > 0)
+                Qt.callLater(() => wurzel.oeffne(o.pfade[0]));
+        };
+        rufe.rufe(["orchard-notizen", "importiere", "-"], JSON.stringify({ ordner: ordner, unter: filter, pfade: l, anhang: anhangName }));
+    }
+    function importieren() {
+        importWahl.open();
+    }
+    function drucke() {
+        if (offen === "" || pdf.laeuft)
+            return;
+        sofort();
+        melde(Sprache.t("Wird für den Drucker vorbereitet …", "Preparing for the printer …"));
+        pdf.drucken = true;
+        pdf.los(editor.md, ganz(offen), titelText, "");
+    }
     // Pfad in Anheften und offener Notiz nachziehen, wenn eine Datei umzieht
     function umgezogen(alt, neu) {
         if (angeheftet.indexOf(alt) >= 0)
@@ -285,8 +407,12 @@ FocusScope {
             return;
         if (rel === offen)
             sofort();
-        rufe.weiter = o => wurzel.umgezogen(rel, o.pfad);
-        rufe.rufe(["orchard-notizen", "benenne", "-"], JSON.stringify({ ordner: ordner, pfad: rel, titel: name }));
+        rufe.weiter = o => {
+            wurzel.umgezogen(rel, o.pfad);
+            if ((o.verweise ?? 0) > 0)
+                wurzel.melde(o.verweise === 1 ? Sprache.t("Verweis in 1 Notiz angepasst", "Updated links in 1 note") : Sprache.t("Verweise in %1 Notizen angepasst", "Updated links in %1 notes").arg(o.verweise));
+        };
+        rufe.rufe(["orchard-notizen", "benenne", "-"], JSON.stringify({ ordner: ordner, pfad: rel, titel: name, verweise: true }));
     }
     function fragUmbenennen(rel) {
         const n = alle.find(x => x.pfad === rel);
@@ -311,8 +437,8 @@ FocusScope {
         };
         rufe.rufe(["orchard-notizen", "verschiebe", "-"], JSON.stringify({ ordner: ordner, pfad: rel, nach: nach }));
     }
-    function neuerOrdner(dann) {
-        eingabe.frage(Sprache.t("Neuer Ordner", "New folder"), "", Sprache.t("Anlegen", "Create"), name => {
+    function neuerOrdner(dann, unter) {
+        eingabe.frage(unter ? Sprache.t("Neuer Ordner in „%1“", "New folder in “%1”").arg(unter.split("/").pop()) : Sprache.t("Neuer Ordner", "New folder"), "", Sprache.t("Anlegen", "Create"), name => {
             rufe.weiter = o => {
                 lies();
                 if (dann)
@@ -322,7 +448,7 @@ FocusScope {
                     wurzel.filter = o.ordner;
                 }
             };
-            rufe.rufe(["orchard-notizen", "neuer_ordner", "-"], JSON.stringify({ ordner: ordner, name: name }));
+            rufe.rufe(["orchard-notizen", "neuer_ordner", "-"], JSON.stringify({ ordner: ordner, name: name, unter: unter ?? "" }));
         });
     }
     function kopiereText(rel) {
@@ -356,8 +482,12 @@ FocusScope {
         menue.zeige(x, y, [
             { symbol: "groups", text: Sprache.t("Besprechung", "Meeting"), tun: () => wurzel.neu("besprechung") },
             { symbol: "auto_stories", text: Sprache.t("Tagebuch", "Journal"), tun: () => wurzel.neu("tagebuch") },
-            { symbol: "task_alt", text: Sprache.t("Aufgaben", "Tasks"), tun: () => wurzel.neu("aufgaben") }
-        ], 230);
+            { symbol: "task_alt", text: Sprache.t("Aufgaben", "Tasks"), tun: () => wurzel.neu("aufgaben") },
+            { symbol: "rocket_launch", text: Sprache.t("Projekt", "Project"), tun: () => wurzel.neu("projekt") },
+            null,
+            { symbol: "today", text: Sprache.t("Notiz für heute", "Today's note"), taste: Sprache.t("Strg+T", "Ctrl+T"), tun: () => wurzel.tagesnotiz() },
+            { symbol: "upload_file", text: Sprache.t("Markdown importieren …", "Import Markdown …"), tun: () => wurzel.importieren() }
+        ], 250);
     }
     // Export: Ordner (leer = der Ordner über dem Notizordner, meist „Dokumente“)
     property string exportArt: "pdf"
@@ -376,7 +506,11 @@ FocusScope {
         exportFrage.zu();
         if (exportArt === "pdf") {
             melde(Sprache.t("PDF wird erstellt …", "Creating PDF …"));
+            pdf.drucken = false;
             pdf.los(editor.md, ganz(offen), titelText, ordner);
+        } else if (exportArt === "html") {
+            rufe.weiter = o => wurzel.melde(Sprache.t("Gespeichert: %1", "Saved: %1").arg(o.pfad.replace(Quickshell.env("HOME"), "~")));
+            rufe.rufe(["orchard-notizen", "export_html", "-"], JSON.stringify({ notiz: ganz(offen), ziel: ordner, titel: titelText }));
         } else {
             rufe.weiter = o => wurzel.melde(Sprache.t("Gespeichert: %1", "Saved: %1").arg(o.pfad.replace(Quickshell.env("HOME"), "~")));
             rufe.rufe(["orchard-notizen", "export_md", "-"], JSON.stringify({ notiz: ganz(offen), ziel: ordner }));
@@ -390,10 +524,14 @@ FocusScope {
                 oeffne(n.pfad);
             else
                 melde(Sprache.t("Keine Notiz „%1“", "No note “%1”").arg(decodeURIComponent(z.slice(6))));
+        } else if (z.startsWith("#")) {
+            editor.springeAnker(z.slice(1)); // Inhaltsverzeichnis: zur Überschrift
         } else {
             const u = decodeURIComponent(z);
-            if (/^https?:\/\//i.test(u))
+            if (/^(https?|mailto):/i.test(u))
                 Qt.openUrlExternally(u);
+            else if (/^file:\/\//i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u))
+                Qt.openUrlExternally(editor.bildQuelle(z)); // Anhang neben der Notiz
         }
     }
     function anheften(rel) {
@@ -457,8 +595,10 @@ FocusScope {
         id: volltext
         interval: 250
         onTriggered: {
-            if (suche.text.trim() === "")
+            if (suche.text.trim() === "") {
                 wurzel.treffer = null;
+                wurzel.trefferReihe = null;
+            }
             else
                 sucher.rufe(["orchard-notizen", "suche", "-"], JSON.stringify({ ordner: wurzel.ordner, text: suche.text }));
         }
@@ -504,15 +644,48 @@ FocusScope {
                 if (wurzel.argument !== "") {
                     const a = wurzel.argument;
                     wurzel.argument = "";
-                    const n = wurzel.alle.find(x => wurzel.ganz(x.pfad) === a || x.pfad === a);
-                    if (n)
-                        wurzel.oeffne(n.pfad);
+                    if (a === ":neu") { // Schnellnotiz (Super+Umschalt+N): leere Notiz ganz oben
+                        wurzel.filter = "";
+                        wurzel.neu();
+                    } else if (a === ":heute")
+                        wurzel.tagesnotiz();
+                    else {
+                        const n = wurzel.alle.find(x => wurzel.ganz(x.pfad) === a || x.pfad === a);
+                        if (n)
+                            wurzel.oeffne(n.pfad);
+                    }
                 } else if (wurzel.offen === "" && wurzel.gezeigt.length > 0 && !wurzel.schreibt)
                     wurzel.oeffne(wurzel.gezeigt[0].pfad);
             }
         }
         onFertig: (code, m) => {
             neu = [];
+            if (code !== 0)
+                wurzel.melde(m);
+        }
+    }
+    Ruf {
+        id: verlaufRuf
+        reihe: true
+    }
+    Ruf {
+        id: verlaufListe
+        onZeile: o => {
+            wurzel.fassungen = o.fassungen ?? [];
+            if (wurzel.fassungen.length > 1)
+                wurzel.waehleFassung(1); // die neueste ist der jetzige Stand
+            else if (wurzel.fassungen.length === 1)
+                wurzel.waehleFassung(0);
+        }
+        onFertig: (code, m) => {
+            if (code !== 0)
+                wurzel.melde(m);
+        }
+    }
+    Ruf {
+        id: verlaufText
+        onZeile: o => wurzel.fassungText = o.text ?? ""
+        onFertig: (code, m) => {
             if (code !== 0)
                 wurzel.melde(m);
         }
@@ -534,9 +707,12 @@ FocusScope {
     Ruf {
         id: sucher
         onZeile: o => {
-            const t = {};
-            for (const x of o.treffer ?? [])
+            const t = {}, r = {};
+            (o.treffer ?? []).forEach((x, i) => {
                 t[x.pfad] = x.stelle;
+                r[x.pfad] = i;
+            });
+            wurzel.trefferReihe = r;
             wurzel.treffer = t;
         }
     }
@@ -582,6 +758,12 @@ FocusScope {
         const um = e.modifiers & Qt.ShiftModifier;
         if (strg && e.key === Qt.Key_N)
             neu();
+        else if (strg && um && e.key === Qt.Key_F)
+            fokus = !fokus;
+        else if (strg && !um && e.key === Qt.Key_T)
+            tagesnotiz();
+        else if (e.key === Qt.Key_Escape && fokus)
+            fokus = false;
         else if (strg && e.key === Qt.Key_F && !um && offen !== "") {
             suchtImText = true;
             suchLeiste.auf(editor.hatAuswahl ? editor.md.slice(editor.auswahlVon, editor.auswahlBis) : "");
@@ -603,7 +785,7 @@ FocusScope {
     // --- Ganz links: Ordner und Schlagwörter (nur, wenn das Fenster breit genug ist) ---
     Item {
         id: leiste
-        visible: wurzel.breit
+        visible: wurzel.breit && !wurzel.fokus
         x: 8
         y: 8
         width: visible ? Rahmen.leiste_ : 0
@@ -658,6 +840,7 @@ FocusScope {
                             wurzel.filter = o;
                             wurzel.neu();
                         } },
+                    { symbol: "create_new_folder", text: Sprache.t("Neuer Unterordner …", "New subfolder …"), tun: () => wurzel.neuerOrdner(null, o) },
                     { symbol: "folder_open", text: Sprache.t("Im Dateimanager zeigen", "Show in file manager"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", wurzel.ganz(o)]) },
                     null,
                     { symbol: "edit", text: Sprache.t("Umbenennen …", "Rename …"), tun: () => wurzel.ordnerUmbenennen(o) },
@@ -671,9 +854,10 @@ FocusScope {
     // Ist das Fenster schmal, übernimmt sie die Seitenleiste (Ordner dann als Knöpfe über der Liste).
     Item {
         id: seite
+        visible: !wurzel.fokus
         x: wurzel.breit ? leiste.x + leiste.width : 8
         y: 8
-        width: wurzel.breit ? 290 : Math.max(230, Math.min(280, wurzel.width * 0.3))
+        width: wurzel.breit ? (wurzel.galerie && !wurzel.imPapierkorb && wurzel.width >= 1280 ? 410 : 290) : Math.max(230, Math.min(280, wurzel.width * 0.3))
         height: parent.height - 16
         LeistenGrund {
             visible: !wurzel.breit
@@ -695,11 +879,25 @@ FocusScope {
             id: kopf
             x: 20
             y: 16 + wurzel.knopfTiefe
-            width: parent.width - 96
+            width: parent.width - 124
             height: 28
             text: wurzel.imPapierkorb ? Sprache.t("Zuletzt gelöscht", "Recently deleted") : wurzel.breit ? wurzel.filterName : Sprache.t("Notizen", "Notes")
             groesse: Optik.gross + (wurzel.breit ? 3 : 7)
             font.weight: Font.Bold
+        }
+        Knopf {
+            id: ansichtKnopf
+            visible: !wurzel.imPapierkorb
+            anchors.right: neuKnopf.left
+            anchors.verticalCenter: kopf.verticalCenter
+            flach: true
+            symbol: wurzel.galerie ? "grid_view" : "view_agenda"
+            symbolGroesse: 17
+            Accessible.name: Sprache.t("Ansicht und Sortierung", "View and sorting")
+            onGedrueckt: {
+                const p = ansichtKnopf.mapToItem(wurzel, -200, ansichtKnopf.height + 4);
+                wurzel.ansichtMenue(p.x, p.y);
+            }
         }
         Knopf {
             id: neuKnopf
@@ -765,8 +963,25 @@ FocusScope {
                 }
             }
         }
+        Galerie {
+            id: galerieAnsicht
+            visible: wurzel.galerie && !wurzel.imPapierkorb
+            anchors.fill: ansicht
+            model: visible ? wurzel.gezeigt : []
+            gewaehlt: wurzel.offen
+            stellen: wurzel.treffer ?? {}
+            hervor: wurzel.hervor
+            wurzelPfad: wurzel.wurzelPfad
+            titelVon: n => wurzel.titelVon(n)
+            onOeffne: p => wurzel.oeffne(p)
+            onMenue: (n, x, y) => {
+                const p = galerieAnsicht.mapToItem(wurzel, x, y);
+                wurzel.notizMenue(n, p.x, p.y);
+            }
+        }
         Liste {
             id: ansicht
+            visible: !galerieAnsicht.visible
             anchors {
                 top: ordnerWahl.visible ? ordnerWahl.bottom : suche.bottom
                 topMargin: 8
@@ -779,6 +994,7 @@ FocusScope {
             gewaehlt: wurzel.imPapierkorb ? wurzel.geloeschtWahl : wurzel.offen
             angeheftet: wurzel.angeheftet
             stellen: wurzel.treffer ?? {}
+            hervor: wurzel.imPapierkorb ? "" : wurzel.hervor
             titelVon: n => wurzel.titelVon(n)
             onOeffne: p => wurzel.imPapierkorb ? wurzel.geloeschtWahl = p : wurzel.oeffne(p)
             onMenue: (n, x, y) => {
@@ -805,7 +1021,7 @@ FocusScope {
     Item {
         id: rechts
         anchors {
-            left: seite.right
+            left: wurzel.fokus ? parent.left : seite.right
             right: parent.right
             top: parent.top
             bottom: parent.bottom
@@ -862,12 +1078,13 @@ FocusScope {
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 text: wurzel.titelText
-                color: wurzel.titelLeer && !activeFocus ? Optik.leise : Optik.text
+                // Steht derselbe Name schon als Überschrift im Text, wird der Kopf zur leisen Namenszeile
+                color: (wurzel.titelLeer || wurzel.titelDoppelt) && !activeFocus ? Optik.leise : Optik.text
                 selectionColor: Optik.akzent
                 selectedTextColor: Optik.aufAkzent
                 font.family: Optik.schriftKopf
-                font.pixelSize: 26
-                font.weight: Font.Bold
+                font.pixelSize: wurzel.titelDoppelt && !activeFocus ? 15 : 26
+                font.weight: wurzel.titelDoppelt && !activeFocus ? Font.DemiBold : Font.Bold
                 clip: true
                 selectByMouse: true
                 readOnly: datei.nurLesen
@@ -892,7 +1109,7 @@ FocusScope {
                 Schrift {
                     anchors.verticalCenter: parent.verticalCenter
                     rightPadding: 8
-                    text: (datei.nurLesen ? Sprache.t("Nur lesen", "Read-only") : wurzel.geaendert ? "…" : Sprache.t("Gespeichert", "Saved")) + " · " + (editor.hatAuswahl ? Sprache.t("%1 von %2 Wörtern", "%1 of %2 words").arg(editor.auswahlWoerter).arg(editor.woerter) : editor.woerter === 1 ? Sprache.t("1 Wort", "1 word") : Sprache.t("%1 Wörter", "%1 words").arg(editor.woerter))
+                    text: (datei.nurLesen ? Sprache.t("Nur lesen", "Read-only") : wurzel.geaendert ? "…" : Sprache.t("Gespeichert", "Saved")) + " · " + (editor.hatAuswahl ? Sprache.t("%1 von %2 Wörtern", "%1 of %2 words").arg(editor.auswahlWoerter).arg(editor.woerter) : (editor.woerter === 1 ? Sprache.t("1 Wort", "1 word") : Sprache.t("%1 Wörter", "%1 words").arg(editor.woerter)) + " · " + Sprache.t("%1 Zeichen", "%1 characters").arg(editor.zeichen))
                     leise: true
                     groesse: Optik.klein
                 }
@@ -943,9 +1160,14 @@ FocusScope {
                             { symbol: "content_copy", text: Sprache.t("Duplizieren", "Duplicate"), aus: !n, tun: () => wurzel.dupliziere(n.pfad) },
                             { symbol: "drive_file_move", text: Sprache.t("In Ordner verschieben …", "Move to folder …"), aus: !n, tun: () => wurzel.ordnerMenue(n, p.x - 250, p.y) },
                             { symbol: "assignment", text: Sprache.t("Text kopieren", "Copy text"), tun: () => wurzel.kopiereText(wurzel.offen) },
+                            { symbol: "history", text: Sprache.t("Versionsverlauf …", "Version history …"), tun: () => wurzel.zeigeVerlauf() },
                             null,
                             { symbol: "picture_as_pdf", text: Sprache.t("Als PDF exportieren …", "Export as PDF …"), taste: Sprache.t("Strg+P", "Ctrl+P"), aus: pdf.laeuft, tun: () => wurzel.exportiere("pdf") },
                             { symbol: "download", text: Sprache.t("Als Markdown exportieren …", "Export as Markdown …"), tun: () => wurzel.exportiere("md") },
+                            { symbol: "html", text: Sprache.t("Als Webseite exportieren …", "Export as web page …"), tun: () => wurzel.exportiere("html") },
+                            { symbol: "print", text: Sprache.t("Drucken", "Print"), aus: pdf.laeuft, tun: () => wurzel.drucke() },
+                            null,
+                            { symbol: "center_focus_strong", text: wurzel.fokus ? Sprache.t("Fokus beenden", "Leave focus") : Sprache.t("Fokus-Modus", "Focus mode"), taste: Sprache.t("Strg+Umschalt+F", "Ctrl+Shift+F"), tun: () => wurzel.fokus = !wurzel.fokus },
                             null,
                             { symbol: "folder_open", text: Sprache.t("Im Dateimanager zeigen", "Show in file manager"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", wurzel.ganz(wurzel.offen)]) },
                             { symbol: "drive_folder_upload", text: Sprache.t("Notizordner wählen …", "Choose notes folder …"), tun: () => wurzel.ordnerWaehlen() },
@@ -1203,12 +1425,12 @@ FocusScope {
     }
     D.Blatt {
         id: exportFrage
-        titel: wurzel.exportArt === "pdf" ? Sprache.t("Als PDF exportieren", "Export as PDF") : Sprache.t("Als Markdown exportieren", "Export as Markdown")
+        titel: wurzel.exportArt === "pdf" ? Sprache.t("Als PDF exportieren", "Export as PDF") : wurzel.exportArt === "html" ? Sprache.t("Als Webseite exportieren", "Export as web page") : Sprache.t("Als Markdown exportieren", "Export as Markdown")
         Schrift {
             width: parent.width
             wrapMode: Text.Wrap
             elide: Text.ElideNone
-            text: wurzel.exportArt === "pdf" ? Sprache.t("Die Notiz kommt als A4-PDF in diesen Ordner. Nichts wird überschrieben.", "The note is saved as an A4 PDF in this folder. Nothing gets overwritten.") : Sprache.t("Die Datei kommt samt Bildern in diesen Ordner. Nichts wird überschrieben.", "The file and its images are copied to this folder. Nothing gets overwritten.")
+            text: wurzel.exportArt === "pdf" ? Sprache.t("Die Notiz kommt als A4-PDF in diesen Ordner. Nichts wird überschrieben.", "The note is saved as an A4 PDF in this folder. Nothing gets overwritten.") : wurzel.exportArt === "html" ? Sprache.t("Die Notiz kommt als eine HTML-Datei mit eingebetteten Bildern in diesen Ordner. Nichts wird überschrieben.", "The note is saved as one HTML file with embedded images in this folder. Nothing gets overwritten.") : Sprache.t("Die Datei kommt samt Bildern in diesen Ordner. Nichts wird überschrieben.", "The file and its images are copied to this folder. Nothing gets overwritten.")
             leise: true
         }
         Ordnerwahl {
@@ -1234,11 +1456,124 @@ FocusScope {
     }
     PdfDruck {
         id: pdf
-        onFertig: p => wurzel.melde(Sprache.t("PDF gespeichert: %1", "PDF saved: %1").arg(p.replace(Quickshell.env("HOME"), "~")))
+        onFertig: p => wurzel.melde(p === "" ? Sprache.t("An den Drucker geschickt", "Sent to the printer") : Sprache.t("PDF gespeichert: %1", "PDF saved: %1").arg(p.replace(Quickshell.env("HOME"), "~")))
         onFehler: t => wurzel.melde(t)
     }
     D.Menue {
         id: menue
+    }
+    // Versionsverlauf: links die Fassungen, rechts der Text der gewählten
+    D.Blatt {
+        id: verlaufBlatt
+        titel: Sprache.t("Versionsverlauf", "Version history")
+        breite: 820
+        Schrift {
+            width: parent.width
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            leise: true
+            groesse: Optik.klein
+            text: Sprache.t("Beim Öffnen und alle paar Minuten beim Schreiben wird eine Fassung abgelegt (in „.verlauf“ im Notizordner). Ältere Tage behalten eine Fassung je Tag.", "A version is kept when you open a note and every few minutes while you write (in “.verlauf” in the notes folder). Older days keep one version per day.")
+        }
+        Item {
+            width: parent.width
+            height: Math.min(440, wurzel.height - 260)
+            ListView {
+                id: fassungsListe
+                width: 230
+                height: parent.height
+                clip: true
+                model: wurzel.fassungen
+                boundsBehavior: Flickable.StopAtBounds
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    height: 52
+                    radius: 8
+                    color: index === wurzel.fassungWahl ? Qt.alpha(Optik.akzent, Optik.dunkel ? 0.32 : 0.22) : fMaus.containsMouse ? Optik.beruehrt : "transparent"
+                    Schrift {
+                        x: 10
+                        y: 8
+                        width: parent.width - 20
+                        text: (index === 0 ? Sprache.t("Jetzt · ", "Now · ") : "") + Qt.formatDateTime(new Date(modelData.zeit * 1000), "dd.MM.yyyy  HH:mm")
+                        font.weight: Font.DemiBold
+                        groesse: Optik.klein + 1
+                        font.features: ({ tnum: 1 })
+                    }
+                    Schrift {
+                        x: 10
+                        y: 28
+                        width: parent.width - 20
+                        text: modelData.anfang || Sprache.t("(leer)", "(empty)")
+                        groesse: Optik.klein
+                        leise: true
+                    }
+                    MouseArea {
+                        id: fMaus
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: wurzel.waehleFassung(index)
+                    }
+                }
+            }
+            Schrift {
+                visible: wurzel.fassungen.length === 0
+                width: fassungsListe.width
+                y: 10
+                text: Sprache.t("Noch keine Fassungen", "No versions yet")
+                leise: true
+            }
+            Rectangle {
+                x: fassungsListe.width + 12
+                width: parent.width - x
+                height: parent.height
+                radius: 8
+                color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.03)
+                border.width: 1
+                border.color: Optik.linie
+                Flickable {
+                    id: fassungsRolle
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    clip: true
+                    contentHeight: fassungsVorschau.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    Text {
+                        id: fassungsVorschau
+                        width: fassungsRolle.width
+                        text: wurzel.fassungText
+                        textFormat: Text.MarkdownText
+                        wrapMode: Text.Wrap
+                        color: Optik.text
+                        font.family: Optik.schrift
+                        font.pixelSize: Optik.gross
+                    }
+                }
+            }
+        }
+        Row {
+            anchors.right: parent.right
+            spacing: 8
+            Knopf {
+                text: Sprache.t("Schließen", "Close")
+                onGedrueckt: verlaufBlatt.zu()
+            }
+            Knopf {
+                aktiv: true
+                text: Sprache.t("Diese Fassung wiederherstellen", "Restore this version")
+                enabled: wurzel.fassungWahl > 0 && wurzel.fassungText !== "" && wurzel.schreibt
+                opacity: enabled ? 1 : 0.5
+                onGedrueckt: wurzel.stelleWiederHer()
+            }
+        }
+    }
+    FileDialog {
+        id: importWahl
+        title: Sprache.t("Markdown importieren", "Import Markdown")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [Sprache.t("Markdown und Text (*.md *.markdown *.txt)", "Markdown and text (*.md *.markdown *.txt)")]
+        onAccepted: wurzel.importiere(selectedFiles)
     }
     D.Eingabe {
         id: eingabe

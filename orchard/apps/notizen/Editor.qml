@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import Quickshell
 import qs.dienste
 import qs.bausteine
@@ -41,6 +42,10 @@ Item {
     readonly property int woerter: {
         _ruhig;
         return E.woerter(md);
+    }
+    readonly property int zeichen: {
+        _ruhig;
+        return E.zeichen(md);
     }
     // Sichtbarer Bereich (px im Editor), Deko gibt es nur dort; beim Drucken überall
     property real sichtOben: 0
@@ -94,6 +99,7 @@ Item {
             mark: String(Qt.alpha(Optik.akzent, 0.28)),
             fest: Optik.schriftFest,
             groesse: flaeche.font.pixelSize,
+            abstand: ({ eng: 0.9, normal: 1, luftig: 1.15 })[String(Einstellungen.wert("notizen.abstand", "normal"))] ?? 1,
             titel: [1.9, 1.5, 1.25, 1.1, 1, 1].map(x => Math.round(flaeche.font.pixelSize * x))
         })
     onFarbwerteChanged: Qt.callLater(ed.voll, undefined)
@@ -289,6 +295,13 @@ Item {
         _aktivZeile = E.zeileVon(anf, cursor);
         _behutsam(() => _setzeZeilen(a, b, !umbruch));
         _pruefe(a, b);
+        // Markdown-Kürzel: „[] “ am Zeilenanfang wird eine Aufgabe
+        const k = einzeilig ? E.kurz(md, anf, d) : null;
+        if (k) {
+            _nachAenderung(d, false);
+            ersetze(k.von, k.bis, k.neu, k.a, k.b);
+            return;
+        }
         // Struktur gleich (gleiche Zeilen, gleiche Arten): die Deko bleibt, wie sie ist
         let gleich = !umbruch;
         for (let i = a; gleich && i <= b; i++)
@@ -460,6 +473,108 @@ Item {
         aenderung(E.umschalte(md, auswahlVon, auswahlBis, z));
         fokus();
     }
+    function unterstreiche() {
+        aenderung(E.umschalteTag(md, auswahlVon, auswahlBis, "<u>", "</u>"));
+        fokus();
+    }
+    // art: „farbe“ (Text) oder „mark“ (Marker); wert "" nimmt die Farbe weg
+    function faerbe(art, wert) {
+        aenderung(E.faerbe(md, auswahlVon, auswahlBis, art, wert));
+        _farbenAuf = false;
+        fokus();
+    }
+    property bool _farbenAuf: false
+    // Aufklapp-Block auf/zu; steht der Cursor im Inhalt, der zugeht, kommt er ans Ende des Titels
+    function klappe(zeile) {
+        abgleichJetzt();
+        const r = E.klappUm(md, info, anf, zeile);
+        if (!r)
+            return;
+        const k = info[zeile]?.art === "klappkopf" ? zeile - 1 : zeile;
+        const u = E.blockUmfang(info, k);
+        const d = r.neu.length - (r.bis - r.von);
+        let c = cursor;
+        const cz = E.zeileVon(anf, c);
+        if (u && info[k].offen && cz > k + 1 && cz <= u[1] && info[k + 1]?.art === "klappkopf")
+            c = anf[k + 1] + info[k + 1].ende;
+        const neu = c > r.von ? c + d : c;
+        ersetze(r.von, r.bis, r.neu, neu, neu);
+    }
+    function springeAnker(name) {
+        const p = E.ankerStelle(md, info, name);
+        if (p >= 0)
+            geheZu(p);
+        else
+            meldung(Sprache.t("Keine Überschrift „%1“", "No heading “%1”").arg(name));
+    }
+    // Menü am Griff für den Block mit den Zeilen a..b
+    function blockMenue(a, b, x, y) {
+        const x0 = info[a] ?? { art: "leer" };
+        const umwandelbar = /^(absatz|titel|punkt|nummer|aufgabe|zitat)$/.test(x0.art);
+        const an = anf[a];
+        const umwandeln = [["absatz", "notes", Sprache.t("Text", "Text")], ["titel1", "format_h1", Sprache.t("Überschrift 1", "Heading 1")], ["titel2", "format_h2", Sprache.t("Überschrift 2", "Heading 2")], ["titel3", "format_h3", Sprache.t("Überschrift 3", "Heading 3")], ["punkt", "format_list_bulleted", Sprache.t("Liste", "Bulleted list")], ["nummer", "format_list_numbered", Sprache.t("Nummerierte Liste", "Numbered list")], ["aufgabe", "checklist", Sprache.t("Checkliste", "Checklist")], ["zitat", "format_quote", Sprache.t("Zitat", "Quote")]].map(w => ({
+                    symbol: w[1],
+                    text: w[2],
+                    aus: (x0.art === "titel" ? "titel" + x0.ebene : x0.art) === w[0],
+                    tun: () => ed.aenderung(E.setzeArt(ed.md, an, an, w[0]))
+                }));
+        const l = [];
+        if (umwandelbar)
+            l.push({ symbol: "swap_horiz", text: Sprache.t("Umwandeln in …", "Turn into …"), tun: () => Qt.callLater(() => ed.menue(x, y, umwandeln)) }, null);
+        if (x0.art === "klapp")
+            l.push({ symbol: x0.offen ? "unfold_less" : "unfold_more", text: x0.offen ? Sprache.t("Zuklappen", "Collapse") : Sprache.t("Aufklappen", "Expand"), tun: () => ed.klappe(a) }, { symbol: "format_indent_decrease", text: Sprache.t("Aufklapp-Block auflösen", "Remove toggle"), tun: () => ed.aenderung(E.klappWeg(ed.md, ed.info, ed.anf, a)) }, null);
+        if (x0.art === "zaun")
+            l.push({ symbol: "content_copy", text: Sprache.t("Code kopieren", "Copy code"), tun: () => ed.kopiereCode(a, b) }, null);
+        const davor = a > 0 ? (E.blockUmfang(info, a - 1) ?? [a - 1, a - 1])[0] : 0;
+        const danach = b + 1 < anf.length ? (E.blockUmfang(info, b + 1) ?? [b + 1, b + 1])[1] + 1 : b + 1;
+        l.push({ symbol: "add", text: Sprache.t("Darunter einfügen", "Insert below"), tun: () => ed.darunter(b) }, { symbol: "library_add", text: Sprache.t("Duplizieren", "Duplicate"), tun: () => ed.aenderung(E.dupliziereBlock(ed.md, a, b)) }, { symbol: "arrow_upward", text: Sprache.t("Nach oben", "Move up"), aus: a === 0, tun: () => ed._ziehe(a, b, davor) }, { symbol: "arrow_downward", text: Sprache.t("Nach unten", "Move down"), aus: b + 1 >= anf.length, tun: () => ed._ziehe(a, b, danach) }, null, { symbol: "delete", text: Sprache.t("Löschen", "Delete"), gefahr: true, tun: () => ed.aenderung(E.loescheBlock(ed.md, a, b)) });
+        menue(x, y, l);
+    }
+    function _ziehe(a, b, ziel) {
+        abgleichJetzt();
+        aenderung(E.verschiebeBlock(md, a, b, ziel));
+    }
+    // Neue leere Zeile hinter Zeile b, der Cursor steht darin
+    function darunter(b) {
+        abgleichJetzt();
+        const ende = b + 1 < anf.length ? anf[b + 1] - 1 : md.length;
+        ersetze(ende, ende, "\n", ende + 1, ende + 1);
+        fokus();
+    }
+    function kopiereCode(a, b) {
+        const zu = info[b]?.art === "zaun" && b > a ? b - 1 : b;
+        const t = zu >= a + 1 ? md.slice(anf[a + 1], zu + 1 < anf.length ? anf[zu + 1] - 1 : md.length) : "";
+        ablage.text = t;
+        ablage.selectAll();
+        ablage.copy();
+        ablage.text = "";
+        meldung(Sprache.t("Code kopiert", "Code copied"));
+    }
+    // Enter mit Sonderfall → true, wenn erledigt
+    function _sonderEnter() {
+        abgleichJetzt();
+        const z = E.zeileVon(anf, cursor), x = info[z];
+        if (!x)
+            return false;
+        if (x.art === "klappkopf" || x.art === "datei") {
+            // Neue Zeile hinter dem Titel (in den Block hinein) oder hinter dem Anhang; zugeklappt erst aufklappen
+            if (x.art === "klappkopf" && !x.offen)
+                klappe(z);
+            const ende = z + 1 < anf.length ? anf[z + 1] - 1 : md.length;
+            ersetze(ende, ende, "\n", ende + 1, ende + 1);
+            return true;
+        }
+        const r = E.zaunZu(md, info, anf, z);
+        if (r && cursor === (z + 1 < anf.length ? anf[z + 1] - 1 : md.length)) {
+            aenderung(r);
+            return true;
+        }
+        return false;
+    }
+    function _amEndeVersteckt() {
+        const z = E.zeileVon(anf, cursor), x = info[z];
+        return !!x && (x.art === "klappkopf" || x.art === "datei") && cursor === anf[z] + x.ende;
+    }
     function verlinke() {
         aenderung(E.verlinke(md, auswahlVon, auswahlBis));
         fokus();
@@ -493,9 +608,18 @@ Item {
             block(E.neueTabelle(de), 2);
         else if (id === "linie")
             block("---\n", 4);
-        else if (id === "bild") {
-            block("![]()", 4);
-            meldung(Sprache.t("Bilder auch einfach hineinziehen oder einfügen (Strg+V)", "You can also drop or paste images (Ctrl+V)"));
+        else if (id === "bild")
+            bildWahl.open();
+        else if (id === "datei")
+            dateiWahl.open();
+        else if (id === "aufklapp")
+            block(E.aufklappText(), E.aufklappCursor());
+        else if (id === "inhalt") {
+            const t = E.inhaltsverzeichnis(md, info);
+            if (t === "")
+                meldung(Sprache.t("Noch keine Überschriften für ein Inhaltsverzeichnis", "No headings for a table of contents yet"));
+            else
+                block(t + "\n", t.length + 1);
         } else if (id === "verweis") {
             setzeEin("[[");
             _oeffneMenue("verweis", cursor);
@@ -534,6 +658,7 @@ Item {
         abgleichJetzt();
         einfueger.stelle = wo !== undefined ? [wo, wo] : [auswahlVon, auswahlBis];
         einfueger.primaer = !!primaer;
+        einfueger.alsBlock = false;
         einfueger.rufe(["orchard-notizen", "einfuegen", "-"], JSON.stringify({ notiz: notizPfad, primaer: !!primaer, anhang: anhang }));
     }
     function _einfuegenSchlicht() { // Rückfall ohne wl-paste: über ein unsichtbares Textfeld
@@ -641,17 +766,23 @@ Item {
         target: flaeche
         function onSelectionStartChanged() {
             leisteRuhe.restart();
+            ed._farbenAuf = false;
         }
         function onSelectionEndChanged() {
             leisteRuhe.restart();
+            ed._farbenAuf = false;
         }
     }
 
     // --- Hintergrund-Deko: Code, Tabellen, Zitate, Suchtreffer ---
     Repeater {
-        model: ed._dekoSicht.filter(d => d.art === "code" || d.art === "tabelle" || d.art === "zitat")
+        model: ed._dekoSicht.filter(d => d.art === "code" || d.art === "tabelle" || d.art === "zitat" || d.art === "datei")
         Rectangle {
             required property var modelData
+            readonly property real links: modelData.links || 0
+            readonly property bool istDatei: modelData.art === "datei"
+            // Anhang: Karte bis hinter den Namen (dort sitzt der Knopf zum Öffnen)
+            readonly property real dateiEnde: istDatei ? ed._rect(modelData.zeile, modelData.stelle).x + 40 : 0
             readonly property rect a: ed._rect(modelData.zeile)
             readonly property rect b: ed._rect(modelData.bisZeile)
             readonly property real unten: {
@@ -666,13 +797,13 @@ Item {
                 return modelData.art === "tabelle" ? (modelData.rohr || []).map(k => ed._rect(modelData.zeile, k).x) : [];
             }
             readonly property real halb: modelData.art === "tabelle" ? flaeche.font.pixelSize * 0.3 : 0
-            x: modelData.art === "zitat" ? 4 : modelData.art === "tabelle" && striche.length > 1 ? striche[0] + halb - 6 : 0
-            y: a.y - (modelData.art === "zitat" ? 0 : 4)
-            width: modelData.art === "zitat" ? 3 : modelData.art === "tabelle" && striche.length > 1 ? striche[striche.length - 1] - striche[0] + 12 : ed.width
-            height: Math.max(4, (modelData.art === "zitat" ? b.y + b.height : Math.min(unten, b.y + b.height + 4)) - y)
+            x: istDatei ? links : modelData.art === "zitat" ? 4 + links : modelData.art === "tabelle" && striche.length > 1 ? striche[0] + halb - 6 : links
+            y: a.y - (modelData.art === "zitat" ? 0 : istDatei ? 7 : 4)
+            width: istDatei ? Math.min(ed.width - links, Math.max(160, dateiEnde - links)) : modelData.art === "zitat" ? 3 : modelData.art === "tabelle" && striche.length > 1 ? striche[striche.length - 1] - striche[0] + 12 : ed.width - links
+            height: istDatei ? a.height + 14 : Math.max(4, (modelData.art === "zitat" ? b.y + b.height : Math.min(unten, b.y + b.height + 4)) - y)
             radius: modelData.art === "zitat" ? 1.5 : modelData.art === "tabelle" ? 8 : 10
             color: modelData.art === "zitat" ? Qt.alpha(Optik.akzent, 0.7) : modelData.art === "tabelle" ? "transparent" : ed.druck ? Qt.rgba(0, 0, 0, 0.045) : Qt.alpha(Optik.text, Optik.dunkel ? 0.06 : 0.04)
-            border.width: modelData.art === "tabelle" ? 1 : 0
+            border.width: modelData.art === "tabelle" || istDatei ? 1 : 0
             border.color: ed.druck ? Qt.rgba(0, 0, 0, 0.25) : Qt.alpha(Optik.text, 0.22)
             // Kopfzeile leicht hinterlegt, Linie darunter, Spalten- und Zeilenlinien
             Rectangle {
@@ -742,8 +873,9 @@ Item {
         color: ed.farbwerte.text
         selectionColor: Qt.alpha(Optik.akzent, 0.38)
         selectedTextColor: ed.farbwerte.text
-        font.family: Optik.schrift
-        font.pixelSize: Optik.gross + 2
+        // Einstellungen → Notizen: Schriftart und -größe des Textes (0 = wie die Oberfläche)
+        font.family: ({ serif: "serif", fest: Optik.schriftFest })[String(Einstellungen.wert("notizen.schrift", "standard"))] ?? Optik.schrift
+        font.pixelSize: Number(Einstellungen.wert("notizen.groesse", 0)) > 0 ? Number(Einstellungen.wert("notizen.groesse", 0)) : Optik.gross + 2
         selectByMouse: !ed.druck
         persistentSelection: false
         readOnly: ed.nurLesen || ed.druck
@@ -806,6 +938,8 @@ Item {
                 ed.format("**");
             } else if (strg && !um && e.key === Qt.Key_I) {
                 ed.format("*");
+            } else if (strg && !um && e.key === Qt.Key_U) {
+                ed.unterstreiche();
             } else if (strg && um && e.key === Qt.Key_X) {
                 ed.format("~~");
             } else if (strg && um && e.key === Qt.Key_H) {
@@ -819,6 +953,8 @@ Item {
             } else if (alt && (e.key === Qt.Key_Up || e.key === Qt.Key_Down)) {
                 ed.abgleichJetzt();
                 ed.aenderung(E.verschiebe(ed.md, ed.auswahlVon, ed.auswahlBis, e.key === Qt.Key_Down));
+            } else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !um && !ed.hatAuswahl && ed._sonderEnter()) {
+                // Aufklapp-Titel, Anhang, Codezaun: erledigt
             } else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !um) {
                 ed.abgleichJetzt();
                 const z = E.zeileVon(ed.anf, ed.cursor), s = ed.zeile(z), x = ed.info[z];
@@ -834,10 +970,16 @@ Item {
                     ed.ersetze(ed.cursor, ed.cursor, w.neu);
                 }
                 // Tabelle beim Verlassen ordnen
+            } else if (e.key === Qt.Key_Delete && !ed.hatAuswahl && ed._amEndeVersteckt()) {
+                // am Ende eines Aufklapp-Titels oder Anhangs: nichts von den versteckten Zeichen löschen
             } else if (e.key === Qt.Key_Backspace && !ed.hatAuswahl) {
                 ed.abgleichJetzt();
                 const z = E.zeileVon(ed.anf, ed.cursor), x = ed.info[z];
-                if (x && x.marke && x.art !== "titel" && ed.cursor === ed.anf[z] + x.marke) {
+                if (x && x.art === "klappkopf" && ed.cursor === ed.anf[z] + x.marke) {
+                    ed.aenderung(E.klappWeg(ed.md, ed.info, ed.anf, z)); // Rücktaste am Titelanfang: Block auflösen
+                } else if (x && x.art === "datei" && ed.cursor === ed.anf[z] + x.marke) {
+                    ed.aenderung(E.loescheBlock(ed.md, z, z)); // Anhang-Zeile ganz weg (Strg+Z holt sie zurück)
+                } else if (x && x.marke && x.art !== "titel" && ed.cursor === ed.anf[z] + x.marke) {
                     const s = ed.zeile(z);
                     if (/^\s/.test(s))
                         ed.aenderung(E.einruecken(ed.md, ed.cursor, ed.cursor, true));
@@ -897,6 +1039,7 @@ Item {
                     null,
                     { symbol: "format_bold", text: Sprache.t("Fett", "Bold"), taste: "Strg+B", aus: !schreib, tun: () => ed.format("**") },
                     { symbol: "format_italic", text: Sprache.t("Kursiv", "Italic"), taste: "Strg+I", aus: !schreib, tun: () => ed.format("*") },
+                    { symbol: "format_underlined", text: Sprache.t("Unterstrichen", "Underline"), taste: "Strg+U", aus: !schreib, tun: () => ed.unterstreiche() },
                     { symbol: "link", text: Sprache.t("Link", "Link"), taste: "Strg+K", aus: !schreib, tun: () => ed.verlinke() },
                     null,
                     { symbol: "select_all", text: Sprache.t("Alles auswählen", "Select all"), taste: "Strg+A", tun: () => flaeche.select(1, flaeche.length) }
@@ -930,10 +1073,10 @@ Item {
             id: dk
             required property var modelData
             readonly property rect r: ed._rect(modelData.zeile, modelData.marke)
-            readonly property real links: modelData.art === "linie" || modelData.art === "bild" ? 0 : 28 * modelData.ebene
+            readonly property real links: (modelData.links || 0) + (modelData.art === "linie" || modelData.art === "bild" || modelData.art === "klapp" || modelData.art === "datei" ? 0 : 28 * modelData.ebene)
             x: links
             y: r.y
-            width: modelData.art === "linie" || modelData.art === "bild" ? ed.width : 28
+            width: modelData.art === "linie" || modelData.art === "bild" ? ed.width - links : modelData.art === "datei" ? 38 : modelData.art === "klapp" ? 26 : 28
             height: modelData.art === "bild" ? (ed._bildH[modelData.ziel] ?? 200) + r.height + 12 : r.height
             // Punkt
             Rectangle {
@@ -955,7 +1098,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: dk.modelData.text
                 color: ed.druck ? ed.farbwerte.text : Optik.akzent
-                font.family: Optik.schrift
+                font.family: flaeche.font.family
                 font.pixelSize: flaeche.font.pixelSize
                 font.features: { "tnum": 1 }
             }
@@ -987,6 +1130,64 @@ Item {
                     onClicked: ed.haken(dk.modelData.zeile, dk.modelData.stelle)
                 }
             }
+            // Aufklapp-Block: Dreieck (Klick klappt), leerer Titel zeigt einen Hinweis
+            Symbol {
+                visible: dk.modelData.art === "klapp"
+                anchors.verticalCenter: parent.verticalCenter
+                x: 1
+                name: "arrow_right"
+                groesse: 24
+                rotation: dk.modelData.an ? 90 : 0
+                color: klappMaus.containsMouse ? Optik.akzent : ed.druck ? ed.farbwerte.text : Optik.leise
+                Behavior on rotation {
+                    NumberAnimation {
+                        duration: Bewegung.effekt
+                    }
+                }
+                MouseArea {
+                    id: klappMaus
+                    anchors.fill: parent
+                    anchors.margins: -4
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    enabled: !ed.druck && !ed.gesperrt
+                    onClicked: ed.klappe(dk.modelData.zeile)
+                }
+            }
+            Text {
+                visible: dk.modelData.art === "klapp" && dk.modelData.text === "leer" && !ed.druck
+                x: 26
+                anchors.verticalCenter: parent.verticalCenter
+                text: Sprache.t("Titel zum Aufklappen", "Toggle title")
+                color: Optik.leise
+                font.family: flaeche.font.family
+                font.pixelSize: flaeche.font.pixelSize
+                font.weight: Font.DemiBold
+            }
+            // Anhang: Symbol nach Dateiart, rechts hinter dem Namen ein Knopf zum Öffnen
+            Symbol {
+                visible: dk.modelData.art === "datei"
+                x: 10
+                anchors.verticalCenter: parent.verticalCenter
+                name: {
+                    const z = dk.modelData.ziel.toLowerCase();
+                    return /\.pdf$/.test(z) ? "picture_as_pdf" : /\.(zip|tar|gz|xz|7z|rar)$/.test(z) ? "folder_zip" : /\.(mp3|ogg|flac|wav|m4a|opus)$/.test(z) ? "audio_file" : /\.(mp4|mkv|webm|mov)$/.test(z) ? "video_file" : /\.(txt|odt|doc|docx|rtf)$/.test(z) ? "description" : /\.(ods|xls|xlsx|csv)$/.test(z) ? "table_view" : "draft";
+                }
+                groesse: 20
+                color: ed.druck ? ed.farbwerte.text : Optik.akzent
+            }
+            Knopf {
+                visible: dk.modelData.art === "datei" && !ed.druck
+                x: ed._rect(dk.modelData.zeile, dk.modelData.stelle).x - dk.links + 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: 26
+                height: 26
+                flach: true
+                symbol: "open_in_new"
+                symbolGroesse: 16
+                Accessible.name: Sprache.t("Öffnen", "Open")
+                onGedrueckt: Qt.openUrlExternally(ed.bildQuelle(dk.modelData.ziel))
+            }
             // Trennlinie
             Rectangle {
                 visible: dk.modelData.art === "linie"
@@ -1002,7 +1203,7 @@ Item {
                 property size natur: Qt.size(0, 0)
                 visible: dk.modelData.art === "bild"
                 y: dk.r.height + 4
-                width: natur.width > 0 ? Math.min(ed.width, natur.width) : ed.width
+                width: natur.width > 0 ? Math.min(ed.width - dk.links, natur.width) : ed.width - dk.links
                 height: ed._bildH[dk.modelData.ziel] ?? 200
                 fillMode: Image.PreserveAspectFit
                 horizontalAlignment: Image.AlignLeft
@@ -1046,6 +1247,139 @@ Item {
         }
     }
 
+    // Kopf eines Codeblocks: Sprache und Kopieren
+    Repeater {
+        model: ed.druck ? [] : ed._dekoSicht.filter(d => d.art === "code" && ed.info[d.zeile]?.art === "zaun" && !ed.info[d.zeile].ende)
+        Row {
+            required property var modelData
+            readonly property rect r: ed._rect(modelData.zeile)
+            anchors.right: parent.right
+            anchors.rightMargin: 6
+            y: r.y - 3
+            spacing: 2
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: parent.modelData.text
+                color: Optik.leise
+                font.family: Optik.schriftFest
+                font.pixelSize: Optik.klein
+            }
+            Knopf {
+                width: 24
+                height: 24
+                flach: true
+                symbol: "content_copy"
+                symbolGroesse: 14
+                Accessible.name: Sprache.t("Code kopieren", "Copy code")
+                onGedrueckt: {
+                    const u = E.blockUmfang(ed.info, parent.modelData.zeile);
+                    if (u)
+                        ed.kopiereCode(u[0], u[1]);
+                }
+            }
+        }
+    }
+
+    // --- Griff links neben dem Block unter der Maus: ziehen verschiebt den Block, Klick öffnet sein Menü ---
+    property var _griff: null // [a, b]: Zeilen des Blocks unter der Maus
+    property int _ziel: -1 // beim Ziehen: Zeile, vor die der Block kommt
+    function _zeileBeiY(y) {
+        return E.zeileVon(anf, Math.max(0, flaeche.positionAt(Math.min(60, flaeche.width), Math.max(0, y)) - 1));
+    }
+    function _griffBei(y) {
+        const u = E.blockUmfang(info, _zeileBeiY(y));
+        if (!u)
+            _griff = null;
+        else if (!_griff || _griff[0] !== u[0] || _griff[1] !== u[1])
+            _griff = u;
+    }
+    function _zielBei(y) {
+        const z = _zeileBeiY(y);
+        const u = E.blockUmfang(info, z) ?? [z, z];
+        const oben = _rect(u[0]).y, unten = u[1] + 1 < anf.length ? _rect(u[1] + 1).y : flaeche.contentHeight;
+        return y < (oben + unten) / 2 ? u[0] : u[1] + 1;
+    }
+    HoverHandler {
+        id: schwebe
+        enabled: !ed.druck && !flaeche.readOnly
+        onPointChanged: if (hovered && !griffMaus.pressed)
+            ed._griffBei(point.position.y)
+    }
+    Item {
+        id: griff
+        readonly property int zeile: ed._griff ? (ed.info[ed._griff[0]]?.art === "klapp" ? ed._griff[0] + 1 : ed._griff[0]) : -1
+        readonly property rect r: zeile >= 0 && zeile < ed.anf.length ? ed._rect(zeile) : Qt.rect(0, 0, 0, 0)
+        readonly property var x0: ed.info[zeile] ?? { art: "leer" }
+        visible: !ed.druck && !flaeche.readOnly && zeile >= 0 && (schwebe.hovered || griffMaus.containsMouse || griffMaus.pressed)
+        x: 26 * (x0.klapp || 0) + (/^(punkt|nummer|aufgabe)$/.test(x0.art) ? 28 * x0.ebene : 0) - 30
+        y: r.y + Math.max(0, (Math.min(r.height, 40) - height) / 2)
+        width: 22
+        height: 26
+        Rectangle {
+            anchors.fill: parent
+            radius: 6
+            color: griffMaus.containsMouse || griffMaus.pressed ? Optik.beruehrt : "transparent"
+        }
+        Symbol {
+            anchors.centerIn: parent
+            name: "drag_indicator"
+            groesse: 18
+            color: griffMaus.containsMouse ? Optik.text : Optik.leise
+        }
+        MouseArea {
+            id: griffMaus
+            property real start: 0
+            property bool zieht: false
+            property var quelle: null
+            anchors.fill: parent
+            hoverEnabled: true
+            preventStealing: true
+            cursorShape: zieht ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            Accessible.name: Sprache.t("Block verschieben oder Blockmenü", "Move block or block menu")
+            onPressed: m => {
+                ed.abgleichJetzt();
+                start = mapToItem(flaeche, m.x, m.y).y;
+                zieht = false;
+                quelle = ed._griff ? ed._griff.slice() : null;
+            }
+            onPositionChanged: m => {
+                if (!pressed || !quelle)
+                    return;
+                const y = mapToItem(flaeche, m.x, m.y).y;
+                if (!zieht && Math.abs(y - start) > 5)
+                    zieht = true;
+                if (zieht) {
+                    ed._ziel = ed._zielBei(y);
+                    ed.zeige(Qt.rect(0, y - 40, 1, 80));
+                }
+            }
+            onReleased: {
+                if (zieht && quelle && ed._ziel >= 0)
+                    ed._ziehe(quelle[0], quelle[1], ed._ziel);
+                else if (!zieht && quelle) {
+                    const p = griff.mapToItem(ed.ueber, 0, griff.height + 2);
+                    ed.blockMenue(quelle[0], quelle[1], p.x, p.y);
+                }
+                ed._ziel = -1;
+                zieht = false;
+            }
+            onCanceled: {
+                ed._ziel = -1;
+                zieht = false;
+            }
+        }
+    }
+    // Wohin der gezogene Block kommt
+    Rectangle {
+        visible: ed._ziel >= 0
+        x: 0
+        y: (ed._ziel >= 0 && ed._ziel < ed.anf.length ? ed._rect(ed._ziel).y : flaeche.contentHeight) - 2
+        width: ed.width
+        height: 3
+        radius: 1.5
+        color: Optik.akzent
+    }
+
     // Ziehen und Ablegen: Bilder kommen in den Anhang-Ordner, Text als reiner Text
     DropArea {
         anchors.fill: parent
@@ -1055,6 +1389,7 @@ Item {
             if (d.hasUrls) {
                 const pfade = d.urls.map(u => decodeURIComponent(String(u).replace(/^file:\/\//, ""))).filter(x => x.startsWith("/"));
                 if (pfade.length > 0) {
+                    einfueger.alsBlock = false;
                     einfueger.stelle = [p, p];
                     einfueger.rufe(["orchard-notizen", "anhang", "-"], JSON.stringify({ notiz: ed.notizPfad, pfade: pfade, anhang: ed.anhang }));
                 }
@@ -1070,12 +1405,38 @@ Item {
         visible: false
         textFormat: TextEdit.PlainText
     }
+    // Bild oder Datei aus dem „/“-Menü: kommt in den Anhang-Ordner und als eigener Block in die Notiz
+    function _haengeAn(urls) {
+        const pfade = urls.map(u => decodeURIComponent(String(u).replace(/^file:\/\//, ""))).filter(x => x.startsWith("/"));
+        if (pfade.length === 0 || notizPfad === "")
+            return;
+        einfueger.alsBlock = true;
+        einfueger.stelle = [cursor, cursor];
+        einfueger.rufe(["orchard-notizen", "anhang", "-"], JSON.stringify({ notiz: notizPfad, pfade: pfade, anhang: anhang }));
+    }
+    FileDialog {
+        id: bildWahl
+        title: Sprache.t("Bild einfügen", "Insert image")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [Sprache.t("Bilder", "Images") + " (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.avif)"]
+        onAccepted: ed._haengeAn(selectedFiles)
+    }
+    FileDialog {
+        id: dateiWahl
+        title: Sprache.t("Datei anhängen", "Attach file")
+        fileMode: FileDialog.OpenFiles
+        onAccepted: ed._haengeAn(selectedFiles)
+    }
     Ruf {
         id: einfueger
         property var stelle: [0, 0]
         property bool primaer: false
+        property bool alsBlock: false
         onZeile: o => {
-            if (o.markdown !== undefined && o.markdown !== "")
+            if (o.markdown !== undefined && o.markdown !== "" && alsBlock) {
+                alsBlock = false;
+                ed.block(o.markdown + "\n");
+            } else if (o.markdown !== undefined && o.markdown !== "")
                 ed.ersetze(stelle[0], stelle[1], o.markdown);
             else if (o.leer && !primaer)
                 ed._einfuegenSchlicht();
@@ -1083,8 +1444,11 @@ Item {
                 ed.meldung(Sprache.deutsch ? o.meldung : (o.message ?? o.meldung));
         }
         onFertig: (code, m) => {
-            if (code !== 0 && !primaer)
+            if (code !== 0 && alsBlock)
+                ed.meldung(m);
+            else if (code !== 0 && !primaer)
                 ed._einfuegenSchlicht();
+            alsBlock = false;
         }
     }
 
@@ -1096,6 +1460,8 @@ Item {
         readonly property bool soll: ed.hatAuswahl && flaeche.activeFocus && !flaeche.readOnly && !leisteRuhe.running && ed._menueArt === ""
         readonly property point ort: {
             ed._lage;
+            if (!ed.hatAuswahl)
+                return Qt.point(0, 0);
             const r = flaeche.positionToRectangle(flaeche.selectionStart);
             return flaeche.mapToItem(ed.ueber, r.x, r.y);
         }
@@ -1122,10 +1488,12 @@ Item {
                 model: [
                     ["format_bold", Sprache.t("Fett (Strg+B)", "Bold (Ctrl+B)"), () => ed.format("**")],
                     ["format_italic", Sprache.t("Kursiv (Strg+I)", "Italic (Ctrl+I)"), () => ed.format("*")],
+                    ["format_underlined", Sprache.t("Unterstrichen (Strg+U)", "Underline (Ctrl+U)"), () => ed.unterstreiche()],
                     ["strikethrough_s", Sprache.t("Durchgestrichen (Strg+Umschalt+X)", "Strikethrough (Ctrl+Shift+X)"), () => ed.format("~~")],
                     ["ink_highlighter", Sprache.t("Markieren (Strg+Umschalt+H)", "Highlight (Ctrl+Shift+H)"), () => ed.format("==")],
                     ["code", Sprache.t("Code", "Code"), () => ed.format("`")],
                     ["link", Sprache.t("Link (Strg+K)", "Link (Ctrl+K)"), () => ed.verlinke()],
+                    ["palette", Sprache.t("Farbe und Marker", "Colour and highlight"), () => ed._farbenAuf = !ed._farbenAuf],
                     null,
                     ["format_h1", Sprache.t("Überschrift (Strg+1)", "Heading (Ctrl+1)"), () => ed.art("titel1")],
                     ["format_h2", Sprache.t("Zwischenüberschrift (Strg+2)", "Subheading (Ctrl+2)"), () => ed.art("titel2")],
@@ -1158,6 +1526,82 @@ Item {
         }
     }
 
+    // Farben für Text und Marker (aus der Formatleiste)
+    Rectangle {
+        id: farbLeiste
+        parent: ed.ueber
+        z: 52
+        visible: ed._farbenAuf && leiste.visible
+        x: leiste.x
+        y: leiste.y - height - 6 > 8 ? leiste.y - height - 6 : leiste.y + leiste.height + 6
+        width: farbSpalte.implicitWidth + 20
+        height: farbSpalte.implicitHeight + 16
+        radius: 14
+        color: Optik.dunkel ? Qt.tint(Rahmen.inhalt, Qt.rgba(1, 1, 1, 0.08)) : Rahmen.inhalt
+        border.width: 1
+        border.color: Optik.linie
+        Column {
+            id: farbSpalte
+            x: 10
+            y: 8
+            spacing: 6
+            Repeater {
+                model: [["farbe", Sprache.t("Text", "Text")], ["mark", Sprache.t("Marker", "Highlight")]]
+                Row {
+                    id: farbReihe
+                    required property var modelData
+                    spacing: 4
+                    Text {
+                        width: 58
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: farbReihe.modelData[1]
+                        color: Optik.leise
+                        font.family: Optik.schrift
+                        font.pixelSize: Optik.klein
+                    }
+                    Repeater {
+                        model: E.farben()
+                        Rectangle {
+                            required property var modelData
+                            width: 24
+                            height: 24
+                            radius: 12
+                            color: farbReihe.modelData[0] === "mark" ? Qt.alpha(modelData.wert, 0.35) : "transparent"
+                            border.width: farbMaus.containsMouse ? 2 : 1
+                            border.color: farbMaus.containsMouse ? Optik.akzent : Optik.linie
+                            Text {
+                                anchors.centerIn: parent
+                                visible: farbReihe.modelData[0] === "farbe"
+                                text: "A"
+                                color: parent.modelData.wert
+                                font.family: Optik.schrift
+                                font.pixelSize: 14
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: farbMaus
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                Accessible.name: Sprache.deutsch ? parent.modelData.de : parent.modelData.en
+                                onClicked: ed.faerbe(farbReihe.modelData[0], parent.modelData.wert)
+                            }
+                        }
+                    }
+                    Knopf {
+                        width: 26
+                        height: 26
+                        flach: true
+                        symbol: "format_color_reset"
+                        symbolGroesse: 16
+                        Accessible.name: Sprache.t("Ohne Farbe", "No colour")
+                        onGedrueckt: ed.faerbe(farbReihe.modelData[0], "")
+                    }
+                }
+            }
+        }
+    }
+
     // --- Menü für „/“ (Blöcke) und [[ (Verweise) ---
     Rectangle {
         id: befehlsMenue
@@ -1166,7 +1610,9 @@ Item {
         readonly property point ort: {
             ed._lage;
             ed.version;
-            const r = flaeche.positionToRectangle(Math.max(1, ed._menueVon));
+            if (ed._menueArt === "" || flaeche.length < 1)
+                return Qt.point(0, 0);
+            const r = flaeche.positionToRectangle(Math.min(flaeche.length, Math.max(1, ed._menueVon)));
             return flaeche.mapToItem(ed.ueber, r.x, r.y + r.height);
         }
         visible: ed._menueArt !== "" && ed._menuePunkte.length > 0 && flaeche.activeFocus

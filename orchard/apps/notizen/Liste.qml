@@ -1,6 +1,7 @@
 import QtQuick
 import qs.dienste
 import qs.bausteine
+import "Schreiben.js" as Schreiben
 
 // Die Notizen links: Angeheftetes zuerst, dann die zuletzt geänderten.
 ListView {
@@ -9,6 +10,7 @@ ListView {
     property string gewaehlt: ""
     property var angeheftet: []
     property var stellen: ({}) // Treffer der Volltextsuche: pfad → Textstelle
+    property string hervor: "" // Suchwörter, die in Titel und Vorschau hervorgehoben werden
     signal oeffne(string pfad)
     property var titelVon: n => n.titel // die App zeigt bei neuen Notizen schon die erste Zeile
     signal menue(var notiz, real x, real y)
@@ -55,7 +57,8 @@ ListView {
             x: 14
             y: 10 + zeile.oben
             width: parent.width - 28 - (stift.visible ? 20 : 0) - (aufg.visible ? aufg.implicitWidth + 8 : 0)
-            text: wurzel.titelVon(zeile.n)
+            text: wurzel.hervor === "" ? wurzel.titelVon(zeile.n) : Schreiben.markiere(wurzel.titelVon(zeile.n), wurzel.hervor, Optik.akzent)
+            textFormat: wurzel.hervor === "" ? Text.PlainText : Text.StyledText
             font.weight: Font.DemiBold
         }
         Schrift {
@@ -96,7 +99,9 @@ ListView {
             anchors.right: parent.right
             anchors.rightMargin: 14
             anchors.verticalCenter: datum.verticalCenter
-            text: wurzel.stellen[zeile.n.pfad] || zeile.n.anfang || Sprache.t("Kein weiterer Text", "No additional text")
+            readonly property string roh: wurzel.stellen[zeile.n.pfad] || zeile.n.anfang || Sprache.t("Kein weiterer Text", "No additional text")
+            text: wurzel.hervor === "" ? roh : Schreiben.markiere(roh, wurzel.hervor, Optik.akzent)
+            textFormat: wurzel.hervor === "" ? Text.PlainText : Text.StyledText
             groesse: Optik.klein
             leise: true
         }

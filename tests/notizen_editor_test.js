@@ -140,4 +140,101 @@ const dk = deko(info);
 gleich("Deko", dk.map(d => d.art), ["aufgabe", "aufgabe", "nummer", "zitat", "code", "tabelle", "linie", "bild"]);
 gleich("Deko Code-Bereich", [dk[4].zeile, dk[4].bisZeile], [9, 12]);
 gleich("Zwei Codeblöcke getrennt", deko(analysiere("```\na\n```\n```\nb\n```")).map(d => [d.zeile, d.bisZeile]), [[0, 2], [3, 5]]);
+// --- Welle 7b: Aufklapp-Blöcke, Anhänge, Unterstreichen/Farbe, Blöcke, Kürzel ---
+{
+    const k = "Vorher\n<details>\n<summary>Mehr **dazu**</summary>\n\n- innen\n```\ncode\n```\n</details>\nDanach";
+    const ki = analysiere(k);
+    gleich("Aufklapp: Arten", ki.map(x => x.art), ["absatz", "klapp", "klappkopf", "leer", "punkt", "zaun", "code", "zaun", "klappende", "absatz"]);
+    gleich("Aufklapp: zu versteckt Inhalt", ki.map(x => !!x.zu), [false, false, false, true, true, true, true, true, true, false]);
+    gleich("Aufklapp: Kopf", [ki[2].marke, ki[2].ende, ki[2].offen, ki[2].klapp], [9, 22, false, undefined]);
+    gleich("Aufklapp: Inhalt eingerückt", blockStil(ki[4], f).includes("margin-left:"), true);
+    gleich("Aufklapp: zu ist winzig", blockStil(ki[4], f).includes("font-size:0.1pt"), true);
+    for (const c of [-1, 0, 10, 20, 30, k.length])
+        gleich("Aufklapp Rundreise " + c, rein(dokument(k, ki, c, f).replace(KOPF, "")), k);
+    const ka = anfaenge(k);
+    gleich("Aufklapp: Deko ohne zugeklappten Inhalt", deko(ki).map(d => d.art), ["klapp"]);
+    gleich("Aufklapp: umschalten", klappUm(k, ki, ka, 2), { von: 7, bis: 16, neu: "<details open>" });
+    const auf = k.replace("<details>", "<details open>"), ai = analysiere(auf);
+    gleich("Aufklapp: offen zeigt Inhalt", ai.filter(x => x.zu).length, 0);
+    gleich("Aufklapp: offen Deko", deko(ai).map(d => d.art), ["klapp", "punkt", "code"]);
+    // Cursor: über den zugeklappten Inhalt springen
+    const ende = ka[2] + ki[2].ende;
+    gleich("schnapp: nach rechts aus dem Titel in die nächste sichtbare Zeile", schnapp(k, ki, ka, ende, ende + 1), ka[9]);
+    gleich("schnapp: hoch aus „Danach“ ans Titelende", schnapp(k, ki, ka, ka[9], ka[8]), ende);
+    gleich("schnapp: nicht in <summary>", schnapp(k, ki, ka, ka[2] + 9, ka[2] + 3), ka[2] + 9);
+    gleich("Block: ganzer Aufklapp-Block", [blockUmfang(ki, 1), blockUmfang(ki, 2), blockUmfang(ki, 8)], [[1, 8], [1, 8], [1, 8]]);
+    const w = klappWeg(k, ki, ka, 2);
+    gleich("Aufklapp auflösen", k.slice(0, w.von) + w.neu + k.slice(w.bis), "Vorher\nMehr **dazu**\n\n- innen\n```\ncode\n```\nDanach");
+    gleich("aendereZeile im Aufklapp: Flags bleiben", aendereZeile(ai, auf.replace("- innen", "- innen2"), anfaenge(auf.replace("- innen", "- innen2")), 4)[4], { art: "punkt", ebene: 0, marke: 2, klapp: 1 });
+    gleich("aendereZeile auf summary: alles neu", aendereZeile(ai, auf, ka, 2), null);
+    const neuK = aufklappText();
+    gleich("neuer Aufklapp-Block", analysiere(neuK).map(x => x.art), ["klapp", "klappkopf", "leer", "klappende"]);
+    gleich("neuer Aufklapp-Block: Cursor im Titel", neuK.slice(0, aufklappCursor()).endsWith("<summary>"), true);
+    gleich("Aufklapp ohne Ende: kein Absturz", analysiere("<details>\n<summary>x</summary>\na").map(x => x.art), ["klapp", "klappkopf", "absatz"]);
+}
+{
+    const d = "[Rechnung.pdf](Anh%C3%A4nge/Rechnung.pdf)";
+    gleich("Datei-Zeile", zeileArt(d), { art: "datei", ziel: "Anh%C3%A4nge/Rechnung.pdf", marke: 1, ende: 13 });
+    gleich("Netz-Link ist keine Datei", zeileArt("[Seite](https://a.de/x.pdf)").art, "absatz");
+    gleich("Notiz-Link ist keine Datei", zeileArt("[Plan](Plan.md)").art, "absatz");
+    gleich("Datei Rundreise", rein(dokument(d, analysiere(d), -1, f).replace(KOPF, "")), d);
+    gleich("Datei Deko", deko(analysiere(d))[0].art, "datei");
+}
+{
+    const u = "ein <u>Wort</u> und <span style=\"color:#e5484d\">rot</span> mit <mark style=\"background:#30a46c\">grün</mark>";
+    gleich("HTML-Elemente", elemente(u).map(e => [e.art, e.farbe || ""]), [["unter", ""], ["farbe", "#e5484d"], ["mark", "#30a46c"]]);
+    const h = zeileHtml(u, analysiere(u)[0], 0, 6, f);
+    gleich("Tags bleiben am Cursor versteckt", [h.aktiv, h.html.includes("text-decoration:underline"), h.html.includes("color:#e5484d"), h.html.includes("background-color:#5530a46c")], ["", true, true, true]);
+    gleich("HTML Rundreise", rein(dokument(u, analysiere(u), 6, f).replace(KOPF, "")), u);
+    const ui = analysiere(u), ua = anfaenge(u);
+    gleich("schnapp über <u> nach rechts", schnapp(u, ui, ua, 4, 5), 7);
+    gleich("schnapp über </u> nach links", schnapp(u, ui, ua, 15, 14), 11);
+    gleich("unterstreichen an", umschalteTag("ein Wort", 4, 8, "<u>", "</u>"), { von: 4, bis: 8, neu: "<u>Wort</u>", a: 7, b: 11 });
+    gleich("unterstreichen aus", umschalteTag("ein <u>Wort</u>", 7, 11, "<u>", "</u>"), { von: 4, bis: 15, neu: "Wort", a: 4, b: 8 });
+    gleich("unterstreichen am Wort", umschalteTag("ein Wort", 6, 6, "<u>", "</u>").neu, "<u>Wort</u>");
+    gleich("färben", faerbe("ein Wort", 4, 8, "farbe", "#e5484d"), { von: 4, bis: 8, neu: "<span style=\"color:#e5484d\">Wort</span>", a: 32, b: 36 });
+    const g = "<span style=\"color:#e5484d\">Wort</span>";
+    gleich("Farbe tauschen", faerbe(g, 28, 32, "farbe", "#3e7bfa").neu, "<span style=\"color:#3e7bfa\">");
+    gleich("Farbe weg", faerbe(g, 28, 32, "farbe", ""), { von: 0, bis: 39, neu: "Wort", a: 0, b: 4 });
+    gleich("Marker", faerbe("x", 0, 1, "mark", "#d6a10b").neu, "<mark style=\"background:#d6a10b\">x</mark>");
+    gleich("Farben in der Auswahl gehen auf", faerbe("a " + g + " b", 0, 45, "farbe", "#30a46c").neu, "<span style=\"color:#30a46c\">a Wort b</span>");
+    gleich("Zeichen", zeichen("# Titel\n- [ ] **ab** <u>c</u>"), 9);
+}
+{
+    const b = "# T\n- a\n  - a1\n- b\n\n```\nx\n```\n| a |\n| - |";
+    const bi = analysiere(b);
+    gleich("Blockumfang", [blockUmfang(bi, 1), blockUmfang(bi, 2), blockUmfang(bi, 6), blockUmfang(bi, 7), blockUmfang(bi, 8), blockUmfang(bi, 4)], [[1, 2], [2, 2], [5, 7], [5, 7], [8, 9], null]);
+    const ziehe = (md, a, c, z) => {
+        const r = verschiebeBlock(md, a, c, z);
+        return r ? md.slice(0, r.von) + r.neu + md.slice(r.bis) : null;
+    };
+    gleich("Block nach unten ziehen", ziehe(b, 1, 2, 4), "# T\n- b\n- a\n  - a1\n\n```\nx\n```\n| a |\n| - |");
+    gleich("Block nach oben ziehen", ziehe(b, 5, 7, 0), "```\nx\n```\n# T\n- a\n  - a1\n- b\n\n| a |\n| - |");
+    gleich("Block ans Ende", ziehe("a\nb\nc", 0, 0, 3), "b\nc\na");
+    gleich("Block auf sich selbst", verschiebeBlock(b, 1, 2, 2), null);
+    const du = dupliziereBlock("a\nb", 0, 0);
+    gleich("Block duplizieren", "a\nb".slice(0, du.von) + du.neu + "a\nb".slice(du.bis), "a\na\nb");
+    const lo = (md, a, c) => {
+        const r = loescheBlock(md, a, c);
+        return md.slice(0, r.von) + r.neu + md.slice(r.bis);
+    };
+    gleich("Block löschen", [lo("a\nb\nc", 1, 1), lo("a\nb", 1, 1), lo("a", 0, 0)], ["a\nc", "a", ""]);
+}
+{
+    gleich("Kürzel [] → Aufgabe", kurz("[] ", anfaenge("[] "), { pos: 2, alt: "", neu: " " }), { von: 0, bis: 3, neu: "- [ ] ", a: 6, b: 6 });
+    gleich("Kürzel [ ] eingerückt", kurz("a\n  [ ] ", anfaenge("a\n  [ ] "), { pos: 7, alt: "", neu: " " }).neu, "  - [ ] ");
+    gleich("Kürzel nur am Anfang", kurz("x [] ", anfaenge("x [] "), { pos: 4, alt: "", neu: " " }), null);
+    const zt = "```js";
+    gleich("Codezaun schließt sich", zaunZu(zt, analysiere(zt), anfaenge(zt), 0), { von: 5, bis: 5, neu: "\n\n```", a: 6, b: 6 });
+    const zz = "```\nx\n```";
+    gleich("Codezaun schon zu", zaunZu(zz, analysiere(zz), anfaenge(zz), 0), null);
+}
+{
+    const t = "# Erste Sache\n## Größe & Form\ntext";
+    const ti2 = analysiere(t);
+    gleich("Inhaltsverzeichnis", inhaltsverzeichnis(t, ti2), "- [Erste Sache](#erste-sache)\n  - [Größe & Form](#größe--form)");
+    gleich("Anker finden", [ankerStelle(t, ti2, "gr%C3%B6%C3%9Fe--form"), ankerStelle(t, ti2, "nichts")], [14, -1]);
+    gleich("Befehl Aufklapp und Datei", ["aufklapp", "datei", "inhalt", "vorlage:projekt"].every(id => befehle().some(b => b.id === id)), true);
+    gleich("Vorlage Projekt", vorlage("projekt", true, new Date(2026, 11, 25)).split("\n")[0], "# Projekt ");
+}
 console.log(fehler.length ? fehler.join("\n") : "gut");

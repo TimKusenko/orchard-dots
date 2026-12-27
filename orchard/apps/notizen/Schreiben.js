@@ -16,7 +16,7 @@ function titelAus(text) {
     if (z[0] === "---" && z.indexOf("---", 1) > 0)
         z = z.slice(z.indexOf("---", 1) + 1);
     for (let s of z) {
-        s = s.replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|\d{1,9}[.)]\s+|>\s?)/, "").replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`=]/g, "").replace(/[\\/:*?"<>|#^\[\]]/g, " ").replace(/\s+/g, " ").trim();
+        s = s.replace(/<\/?(u|ins|span|mark|details|summary)\b[^>]*>/g, "").replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|\d{1,9}[.)]\s+|>\s?)/, "").replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`=]/g, "").replace(/[\\/:*?"<>|#^\[\]]/g, " ").replace(/\s+/g, " ").trim();
         if (s !== "")
             return s.length > 80 ? s.slice(0, 80).replace(/\s+\S*$/, "") || s.slice(0, 80) : s;
     }
@@ -48,5 +48,28 @@ function vorschau(text, titel) {
     z = z.map(s => s.trim()).filter(s => s !== "");
     if (z.length > 0 && z[0].toLowerCase() === String(titel).toLowerCase())
         z = z.slice(1);
-    return z.filter(s => !/^(#{1,6}\s|```|~~~|---+$|\|)/.test(s)).map(s => s.replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "").replace(/^>\s?/, "").replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`]/g, "")).join(" ").slice(0, 200);
+    return z.filter(s => !/^(#{1,6}\s|```|~~~|---+$|\|)/.test(s)).map(s => s.replace(/<\/?(u|ins|span|mark|details|summary)\b[^>]*>/g, "")).filter(s => s.trim() !== "" && !/^\s*([-*+]|\d+[.)])(\s+\[[ xX]\])?\s*$/.test(s)).map(s => s.replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "").replace(/^>\s?/, "").replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`]/g, "")).join(" ").slice(0, 200);
+}
+
+// Suchwörter in einem Vorschautext hervorheben (für Text.StyledText): alles andere wird maskiert.
+function markiere(text, frage, farbe) {
+    const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const worte = String(frage || "").toLowerCase().split(/\s+/).filter(w => w !== "");
+    const t = String(text || "");
+    if (worte.length === 0)
+        return esc(t);
+    const klein = t.toLowerCase(), an = new Array(t.length).fill(false);
+    for (const w of worte)
+        for (let i = klein.indexOf(w); i >= 0; i = klein.indexOf(w, i + w.length))
+            for (let k = i; k < i + w.length; k++)
+                an[k] = true;
+    let aus = "", i = 0;
+    while (i < t.length) {
+        let j = i;
+        while (j < t.length && an[j] === an[i])
+            j++;
+        aus += an[i] ? "<b><font color=\"" + farbe + "\">" + esc(t.slice(i, j)) + "</font></b>" : esc(t.slice(i, j));
+        i = j;
+    }
+    return aus;
 }

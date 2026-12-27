@@ -37,6 +37,158 @@ class Notizen(unittest.TestCase):
         with open(os.path.join(self.w, rel), "w", encoding="utf-8") as f:
             f.write(text)
 
+    def lies(self, rel):
+        with open(os.path.join(self.w, rel), encoding="utf-8", newline="") as f:
+            return f.read()
+
+    def test_unterordner_auch_leer(self):
+        code, z = rufe("neuer_ordner", dict(self.a, name="Kunden", unter="Arbeit"))
+        self.assertEqual((code, z[-1]["ordner"]), (0, "Arbeit/Kunden"))
+        code, z = rufe("neuer_ordner", dict(self.a, name="x", unter="../"))
+        self.assertNotEqual(code, 0)
+        os.makedirs(os.path.join(self.w, "Arbeit", "Anhänge"))
+        _, z = rufe("liste", self.a)
+        self.assertEqual(z[-1]["ordner"], ["Arbeit", "Arbeit/Kunden"])  # Anhang- und versteckte Ordner fehlen
+
+    def test_umbenennen_zieht_verweise_mit(self):
+        self.schreib("Idee.md", "Siehe [[Einkauf]], [[einkauf|die Liste]] und [[Einkauf#Milch]].\nNicht: [[Einkaufen]] und Einkauf\r\n")
+        self.schreib("Arbeit/Plan.md", "Ein Plan mit Kaffee\n")
+        code, z = rufe("benenne", dict(self.a, pfad="Einkauf.md", titel="Wocheneinkauf", verweise=True))
+        self.assertEqual((code, z[-1]["pfad"], z[-1]["verweise"]), (0, "Wocheneinkauf.md", 1))
+        self.assertEqual(self.lies("Idee.md"), "Siehe [[Wocheneinkauf]], [[Wocheneinkauf|die Liste]] und [[Wocheneinkauf#Milch]].\nNicht: [[Einkaufen]] und Einkauf\r\n")
+        self.assertEqual(self.lies("Arbeit/Plan.md"), "Ein Plan mit Kaffee\n")
+        # ohne verweise bleibt alles, wie es ist
+        code, z = rufe("benenne", dict(self.a, pfad="Wocheneinkauf.md", titel="Einkauf"))
+        self.assertEqual(z[-1]["verweise"], 0)
+        self.assertIn("[[Wocheneinkauf]]", self.lies("Idee.md"))
+
+    def test_verlauf_zieht_beim_umbenennen_mit(self):
+        os.makedirs(os.path.join(self.w, ".verlauf", "Einkauf.md"))
+        self.schreib(".verlauf/Einkauf.md/1.md", "alt")
+        rufe("benenne", dict(self.a, pfad="Einkauf.md", titel="Markt"))
+        self.assertEqual(self.lies(".verlauf/Markt.md/1.md"), "alt")
+        rufe("verschiebe", dict(self.a, pfad="Markt.md", nach="Arbeit"))
+        self.assertEqual(self.lies(".verlauf/Arbeit/Markt.md/1.md"), "alt")
+
+    def test_erstes_bild_fuer_galerie(self):
+        self.schreib("Reise.md", "# Reise\n\n![Strand](Anh%C3%A4nge/strand.jpg)\n![x](https://a.b/c.png)\n")
+        self.schreib("Netz.md", "![x](https://a.b/c.png)\n![[foto.webp|200]]\n")
+        _, z = rufe("liste", self.a)
+        n = {e["titel"]: e for t in z if "teil" in t for e in t["teil"]}
+        self.assertEqual((n["Reise"]["bild"], n["Netz"]["bild"], n["Einkauf"]["bild"]), ("Anh%C3%A4nge/strand.jpg", "foto.webp", ""))
+
+    def test_suche_titel_zuerst_und_lesbare_stelle(self):
+        self.schreib("Kaffee.md", "Bohnen\n")
+        self.schreib("Notiz.md", "## Wichtig\nMehr **Kaffee** kaufen, Kaffee!\n")
+        _, z = rufe("suche", dict(self.a, text="kaffee"))
+        t = z[-1]["treffer"]
+        self.assertEqual(t[0]["pfad"], "Kaffee.md")
+        self.assertEqual([x["pfad"] for x in t[1:]], ["Notiz.md", "Arbeit/Plan.md"])  # zwei Treffer vor einem
+        self.assertEqual(t[1]["stelle"], "Mehr Kaffee kaufen, Kaffee!")
+
+    def test_tagesnotiz_holen_oder_anlegen(self):
+        code, z = rufe("tagesnotiz", dict(self.a, unter="Tagebuch", titel="2026-12-27", inhalt="# Sonntag\n\n"))
+        self.assertEqual((code, z[-1]["pfad"], z[-1]["neu"]), (0, "Tagebuch/2026-12-27.md", True))
+        self.schreib("Tagebuch/2026-12-27.md", "# Sonntag\n\nschon geschrieben\n")
+        code, z = rufe("tagesnotiz", dict(self.a, unter="Tagebuch", titel="2026-12-27", inhalt="# neu\n"))
+        self.assertEqual((code, z[-1]["neu"]), (0, False))
+        self.assertEqual(self.lies("Tagebuch/2026-12-27.md"), "# Sonntag\n\nschon geschrieben\n")  # nie überschrieben
+
+    def test_export_html(self):
+        os.makedirs(os.path.join(self.w, "Anhänge"))
+        with open(os.path.join(self.w, "Anhänge", "a.png"), "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\nxx")
+        self.schreib("Bericht.md", "---\ntags: [x]\n---\n# Bericht <b>\n\nText **fett**, *schräg*, `a<b`, <u>unter</u>, <span style=\"color:#e5484d\">rot</span> und <script>x</script>.\n\n- eins\n  - zwei\n- [x] erledigt\n1. erst\n\n> Zitat\n\n```py\nprint(\"<hi>\")\n```\n\n| A | B |\n| - | - |\n| 1 | [[Plan\\|P]] |\n\n<details>\n<summary>Mehr</summary>\n\ninnen\n</details>\n\n![Bild](Anh%C3%A4nge/a.png) [Netz](https://a.b) [böse](javascript:alert(1))\n")
+        ziel = os.path.join(self.tmp.name, "aus")
+        os.makedirs(ziel)
+        code, z = rufe("export_html", {"notiz": os.path.join(self.w, "Bericht.md"), "ziel": ziel, "titel": "Bericht"})
+        self.assertEqual(code, 0, z)
+        with open(z[-1]["pfad"], encoding="utf-8") as f:
+            t = f.read()
+        self.assertTrue(z[-1]["pfad"].endswith("Bericht.html"))
+        for teil in ['<h1 id="bericht-b">Bericht &lt;b&gt;</h1>', "<strong>fett</strong>", "<em>schräg</em>", "<code>a&lt;b</code>", "<u>unter</u>", '<span style="color:#e5484d">rot</span>', "&lt;script&gt;x&lt;/script&gt;",
+                     "<ul>\n<li>eins\n<ul>\n<li>zwei\n</li></ul>", 'checked> erledigt', "<ol>", "<blockquote><p>Zitat</p></blockquote>", '<pre><code class="sprache-py">print(&quot;&lt;hi&gt;&quot;)</code></pre>',
+                     "<th>A</th>", "<details>", "<summary>Mehr</summary>", 'src="data:image/png;base64,', '<a href="https://a.b">Netz</a>', '<a href="#">böse</a>']:
+            self.assertIn(teil, t)
+        self.assertNotIn("tags: [x]", t)
+        self.assertNotIn("<script>", t)
+        code, z = rufe("export_html", {"notiz": os.path.join(self.w, "Bericht.md"), "ziel": ziel})
+        self.assertTrue(z[-1]["pfad"].endswith("Bericht 2.html"))  # nie überschreiben
+
+    def test_import_markdown_mit_bildern(self):
+        q = os.path.join(self.tmp.name, "quelle")
+        os.makedirs(os.path.join(q, "bilder"))
+        with open(os.path.join(q, "bilder", "x y.png"), "wb") as f:
+            f.write(b"png")
+        with open(os.path.join(q, "Einkauf.md"), "w", encoding="utf-8") as f:
+            f.write("# Fremd\n![a](bilder/x%20y.png) ![b](https://a.b/c.png) ![c](fehlt.png)\n")
+        with open(os.path.join(q, "bild.png"), "wb") as f:
+            f.write(b"x")
+        code, z = rufe("importiere", dict(self.a, unter="Arbeit", pfade=[os.path.join(q, "Einkauf.md"), os.path.join(q, "bild.png")]))
+        self.assertEqual((code, z[-1]["pfade"], z[-1]["uebersprungen"]), (0, ["Arbeit/Einkauf.md"], 1))
+        self.assertEqual(self.lies("Arbeit/Einkauf.md"), "# Fremd\n![a](Anh%C3%A4nge/x%20y.png) ![b](https://a.b/c.png) ![c](fehlt.png)\n")
+        with open(os.path.join(self.w, "Arbeit", "Anhänge", "x y.png"), "rb") as f:
+            self.assertEqual(f.read(), b"png")
+        code, z = rufe("importiere", dict(self.a, pfade=[os.path.join(q, "Einkauf.md")]))
+        self.assertEqual(z[-1]["pfade"], ["Einkauf 2.md"])  # die vorhandene Einkauf.md bleibt
+        self.assertIn("Milch", self.lies("Einkauf.md"))
+
+    def test_drucken_mit_lp_attrappe(self):
+        bin_ = os.path.join(self.tmp.name, "bin")
+        os.makedirs(bin_)
+        protokoll = os.path.join(self.tmp.name, "lp.txt")
+        with open(os.path.join(bin_, "lp"), "w") as f:
+            f.write("#!/bin/sh\nfor a; do last=$a; done\nhead -c 8 \"$last\" > %s\necho \"$@\" >> %s\n" % (protokoll, protokoll))
+        os.chmod(os.path.join(bin_, "lp"), 0o755)
+        seite = os.path.join(self.tmp.name, "s.jpg")
+        with open(seite, "wb") as f:  # kleinstes JPEG mit SOF0 (1×1, grau)
+            f.write(bytes.fromhex("ffd8ffc0000b080001000101011100ffd9"))
+        r = subprocess.run([sys.executable, HELFER, "pdf", "-"], input=json.dumps({"seiten": [seite], "drucken": True, "name": "Plan"}), capture_output=True, text=True, env=dict(os.environ, PATH=bin_ + os.pathsep + "/usr/bin:/bin", ORCHARD_LANG="de"))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        with open(protokoll) as f:
+            t = f.read()
+        self.assertTrue(t.startswith("%PDF-1.4"))
+        self.assertIn("-t Plan --", t)
+        self.assertFalse(os.path.exists(seite))
+        r = subprocess.run([sys.executable, HELFER, "pdf", "-"], input=json.dumps({"seiten": [seite], "drucken": True}), capture_output=True, text=True, env=dict(os.environ, PATH="/nirgends", ORCHARD_LANG="de"))
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_versionsverlauf(self):
+        code, z = rufe("verlauf_sichere", dict(self.a, pfad="Einkauf.md"))
+        self.assertEqual((code, z[-1]["neu"]), (0, True))
+        code, z = rufe("verlauf_sichere", dict(self.a, pfad="Einkauf.md"))
+        self.assertEqual(z[-1]["neu"], False)  # gleicher Stand: keine zweite Fassung
+        code, z = rufe("verlauf_sichere", dict(self.a, pfad="Einkauf.md", text="# Einkauf\n\n- [ ] Käse\n"))
+        self.assertEqual(z[-1]["neu"], True)
+        code, z = rufe("verlauf", dict(self.a, pfad="Einkauf.md"))
+        f = z[-1]["fassungen"]
+        self.assertEqual(len(f), 2)
+        self.assertEqual(f[0]["anfang"], "Käse")  # neueste zuerst
+        code, z = rufe("verlauf_lies", dict(self.a, pfad="Einkauf.md", fassung=f[1]["fassung"]))
+        self.assertEqual(z[-1]["text"], "# Einkauf\n\n- [ ] Milch\n- [x] Brot\n")
+        self.assertEqual(self.lies("Einkauf.md"), "# Einkauf\n\n- [ ] Milch\n- [x] Brot\n")  # die Notiz selbst bleibt
+        # der Verlauf taucht nicht als Notiz auf
+        _, z = rufe("liste", self.a)
+        self.assertFalse(any(".verlauf" in e["pfad"] for t in z if "teil" in t for e in t["teil"]))
+        self.assertNotIn(".verlauf", z[-1]["ordner"])
+        # nichts außerhalb lesen
+        code, z = rufe("verlauf_lies", dict(self.a, pfad="Einkauf.md", fassung="../../Einkauf.md"))
+        self.assertNotEqual(code, 0)
+        code, z = rufe("verlauf", dict(self.a, pfad=".verlauf/Einkauf.md/x.md"))
+        self.assertNotEqual(code, 0)
+
+    def test_verlauf_ausduennen(self):
+        d = os.path.join(self.w, ".verlauf", "Einkauf.md")
+        os.makedirs(d)
+        for tag in range(1, 4):
+            for stunde in range(3):
+                with open(os.path.join(d, "202001%02d-%02d0000.md" % (tag, stunde)), "w") as f:
+                    f.write("alt %d %d" % (tag, stunde))
+        rufe("verlauf_sichere", dict(self.a, pfad="Einkauf.md"))
+        namen = sorted(os.listdir(d))
+        self.assertEqual(len(namen), 4)  # je alter Tag die letzte, dazu die neue
+        self.assertEqual(namen[:3], ["20200101-020000.md", "20200102-020000.md", "20200103-020000.md"])
+
     def test_ordner_benennen_nie_ueberschreiben(self):
         os.makedirs(os.path.join(self.w, "Schule"))
         code, z = rufe("ordner_benennen", dict(self.a, pfad="Arbeit", name="Schule"))
@@ -101,6 +253,12 @@ class Notizen(unittest.TestCase):
         _, z = rufe("liste", self.a)
         alle = {e["pfad"]: e["anfang"] for o in z if "teil" in o for e in o["teil"]}
         self.assertEqual(alle["Plan.md"], "Plan für die Woche")
+
+    def test_vorschau_ohne_html(self):
+        self.schreib("Farbe.md", "<details>\n<summary>Mehr</summary>\n\nText <u>unter</u> <span style=\"color:#e5484d\">rot</span>\n</details>\n")
+        _, z = rufe("liste", self.a)
+        n = next(e for t in z if "teil" in t for e in t["teil"] if e["titel"] == "Farbe")
+        self.assertEqual(n["anfang"], "Mehr Text unter rot")
 
     def test_dupliziere_ueberschreibt_nie(self):
         _, z1 = rufe("dupliziere", dict(self.a, pfad="Einkauf.md"))
@@ -282,6 +440,17 @@ class Editorhilfen(unittest.TestCase):
         # zweimal: nie überschreiben
         _, z = rufe("anhang", {"notiz": os.path.join(self.w, "Arbeit", "Idee.md"), "pfade": [bild], "anhang": "Anhänge"})
         self.assertEqual(z[0]["markdown"], "![Urlaub am See](Anhänge/Urlaub%20am%20See%202.png)")
+
+    def test_anhang_kopiert_dateien(self):
+        pdf = os.path.join(self.tmp.name, "Rechnung März.pdf")
+        with open(pdf, "wb") as f:
+            f.write(b"%PDF-1.4 probe")
+        for erwartet in ("Rechnung März.pdf", "Rechnung März 2.pdf"):
+            code, z = rufe("anhang", {"notiz": os.path.join(self.w, "Plan.md"), "pfade": [pdf], "anhang": "Anhänge"})
+            self.assertEqual(code, 0)
+            self.assertEqual(z[0]["markdown"], "[%s](Anhänge/%s)" % (erwartet, erwartet.replace(" ", "%20")))
+            with open(os.path.join(self.w, "Anhänge", erwartet), "rb") as f:
+                self.assertEqual(f.read(), b"%PDF-1.4 probe")
 
     def test_export_md_mit_bildern(self):
         ziel = os.path.join(self.tmp.name, "raus")

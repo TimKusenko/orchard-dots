@@ -9,17 +9,23 @@ nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atom
   (ordner leer = „Notizen" im Dokumente-Ordner, siehe orchard-ordner)
   suche      {ordner, text}            Notizen, in denen der Text vorkommt
   neu        {ordner, unter?, titel?}  leere Notiz mit freiem Namen anlegen
-  benenne    {ordner, pfad, titel}     Datei umbenennen, nie überschreiben
+  benenne    {ordner, pfad, titel, verweise?}  Datei umbenennen, nie überschreiben; verweise: [[Alt]] in anderen Notizen mitziehen
   sichere    {ordner, pfad, text}      Text als Kopie neben die Notiz legen (Konflikt)
   papierkorb {ordner, pfad}            in den Papierkorb (orchard-dateien), sonst nichts
   dupliziere {ordner, pfad}            Kopie „Name Kopie.md“ daneben, nie überschreiben
   verschiebe {ordner, pfad, nach}      in einen Unterordner („“ = oberste Ebene), nie überschreiben
-  neuer_ordner {ordner, name}          Unterordner anlegen
+  neuer_ordner {ordner, name, unter?}  Unterordner anlegen (unter = in diesem Ordner)
+  verlauf_sichere {ordner, pfad, text?}  Fassung in den Versionsverlauf (.verlauf/ im Notizordner), gleiche Fassungen nur einmal
+  verlauf    {ordner, pfad}            Fassungen einer Notiz, neueste zuerst
+  verlauf_lies {ordner, pfad, fassung} Text einer Fassung
+  tagesnotiz {ordner, unter, titel, inhalt}  Notiz „titel.md“ in „unter“ holen, sonst mit inhalt anlegen
+  export_html {notiz, ziel, titel?}    Notiz als eigenständige HTML-Datei (Bilder eingebettet), nie überschreiben
+  importiere {ordner, unter?, pfade}   Markdown-/Textdateien samt Bildern in den Notizordner holen, nie überschreiben
   einfuegen  {notiz, primaer?, anhang?} Zwischenablage als Markdown: Bild → Anhang-Ordner, HTML → Markdown
   anhang     {notiz, pfade, anhang?}   abgelegte Dateien: Bilder in den Anhang-Ordner kopieren → Markdown
   rueckverweise {ordner, pfad}         Notizen, die mit [[Name]] oder (Name.md) auf diese zeigen
   export_md  {notiz, ziel}             Notiz samt Bildern in einen Ordner kopieren, nie überschreiben
-  pdf        {seiten, ziel, name}      Seitenbilder (JPEG) zu einer PDF zusammenfügen
+  pdf        {seiten, ziel, name, drucken?}      Seitenbilder (JPEG) zu einer PDF zusammenfügen
   ordner_benennen {ordner, pfad, name} Unterordner umbenennen, nie überschreiben
   ordner_weg {ordner, pfad}            Unterordner samt Notizen in den Papierkorb
   geloescht  {ordner}                  Notizen aus diesem Ordner, die im Papierkorb liegen (neueste zuerst)
@@ -41,6 +47,7 @@ AUSLASSEN = {".obsidian", ".trash", ".git", ".stfolder", "node_modules"}
 GRENZE = 20000  # so viele Notizen höchstens
 ANHANG = "Anhänge" if DE else "Attachments"
 BILDER = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif")
+GROSS = 512 * 1024 * 1024  # größere Anhänge werden nur verlinkt, nicht kopiert
 
 
 class Fehler(Exception):
@@ -115,10 +122,18 @@ def anfang(text):
         z = z.strip()
         if not z or re.match(r"^(#{1,6}\s|```|~~~|---+$|\|)", z):
             continue
+        if re.match(r"^\s*([-*+]|\d+[.)])(\s+\[[ xX]\])?\s*$", z):
+            continue  # leerer Listenpunkt (z. B. aus einer Vorlage)
         z = re.sub(r"^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?", "", z)
         z = re.sub(r"^>\s?", "", z)
-        z = re.sub(r"!?\[\[([^\]|]*)\|?([^\]]*)\]\]", lambda m: m.group(2) or m.group(1), z)
-        z = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", z)
+        z = re.sub(r"</?(u|ins|span|mark|details|summary)\b[^>]*>", "", z)  # Formatierung als HTML
+        if not z.strip():
+            continue
+        z = re.sub(r"!\[[^\]]*\]\([^)]*\)|!\[\[[^\]]*\]\]", "", z)  # Bilder zeigt die Galerie, nicht die Vorschau
+        if not z.strip():
+            continue
+        z = re.sub(r"\[\[([^\]|]*)\|?([^\]]*)\]\]", lambda m: m.group(2) or m.group(1), z)
+        z = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", z)
         z = re.sub(r"[*_~`]", "", z)
         zeilen.append(z)
         if sum(len(x) for x in zeilen) > 180:
@@ -177,7 +192,32 @@ def eintrag(w, p):
     vorn = anfang(text)
     if erste.lower() == titel.lower() and vorn.lower().startswith(titel.lower()):
         vorn = vorn[len(titel):].strip()  # erste Zeile = Name: die Vorschau zeigt, was danach kommt
-    return {"pfad": rel, "titel": titel, "ordner": os.path.dirname(rel), "anfang": vorn, "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig, "tags": schlagwoerter(text)}
+    return {"pfad": rel, "titel": titel, "ordner": os.path.dirname(rel), "anfang": vorn, "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig, "tags": schlagwoerter(text), "bild": erstes_bild(text)}
+
+
+def erstes_bild(text):
+    """Erstes Bild mit Pfad neben der Notiz (für die Galerie), sonst „“."""
+    muster = re.finditer(r"!\[[^\]]*\]\(<?([^)<>\s]+?)>?(?:\s+\"[^\"]*\")?\)|!\[\[([^\]|]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif))(?:\|[^\]]*)?\]\]", text[:200_000], re.I)
+    for m in muster:
+        z = m.group(1) or m.group(2)
+        if not re.match(r"^[a-z][a-z0-9+.-]*:", z, re.I) and not z.startswith("/"):
+            return z
+    return ""
+
+
+ANHANG_NAMEN = {"Anhänge", "Attachments", "attachments"}
+
+
+def unterordner(w, grenze=2000):
+    """Alle Unterordner (auch leere), ohne versteckte und ohne Anhang-Ordner."""
+    aus = []
+    for oben, ordner, _ in os.walk(w):
+        ordner[:] = sorted(o for o in ordner if o not in AUSLASSEN and o not in ANHANG_NAMEN and not o.startswith("."))
+        for o in ordner:
+            aus.append(os.path.relpath(os.path.join(oben, o), w))
+        if len(aus) >= grenze:
+            break
+    return aus[:grenze]
 
 
 def liste(a):
@@ -193,8 +233,7 @@ def liste(a):
             l.append(eintrag(w, p))
         except OSError:
             continue
-    anhang = {"Anhänge", "Attachments", "attachments"}
-    ordner = sorted({e["ordner"] for e in l if e["ordner"]} | {os.path.relpath(os.path.join(o, n), w) for o, ns, _ in [next(os.walk(w))] for n in ns if n not in AUSLASSEN and n not in anhang and not n.startswith(".")})
+    ordner = sorted({e["ordner"] for e in l if e["ordner"]} | set(unterordner(w)), key=lambda o: [t.lower() for t in o.split("/")])
     for i in range(0, len(l), 400):
         sag(teil=l[i : i + 400])
     sag(fertig=True, anzahl=len(l), ordner=ordner, wurzel=w)
@@ -213,13 +252,23 @@ def suche(a):
             text = lies(p, 2_000_000)
         except OSError:
             continue
-        klein = (os.path.basename(p) + "\n" + text).lower()
+        rel = os.path.relpath(p, w)
+        name = os.path.splitext(os.path.basename(p))[0]
+        klein = (rel + "\n" + text).lower()
         if all(x in klein for x in worte):
-            i = klein.find(worte[0]) - len(os.path.basename(p)) - 1
-            stelle = text[max(0, i - 40) : i + 120].replace("\n", " ").strip() if i >= 0 else ""
-            treffer.append({"pfad": os.path.relpath(p, w), "stelle": stelle})
+            # Fundstelle im Text (nicht im Namen); ohne Markdown-Zeichen, damit sie sich lesen lässt
+            t = text.lower()
+            i = min((t.find(x) for x in worte if t.find(x) >= 0), default=-1)
+            stelle = ""
+            if i >= 0:
+                a = text.rfind("\n", 0, i) + 1
+                a = max(a, i - 50)
+                stelle = re.sub(r"\s+", " ", re.sub(r"</?(u|ins|span|mark|details|summary)\b[^>]*>|[*_~`=]|^#+\s|\[\[|\]\]", "", text[a : i + 140], flags=re.M)).strip()
+            rang = 0 if all(x in name.lower() for x in worte) else 1
+            treffer.append({"pfad": rel, "stelle": stelle, "rang": rang, "anzahl": sum(t.count(x) for x in worte)})
         if len(treffer) >= 500:
             break
+    treffer.sort(key=lambda x: (x["rang"], -x["anzahl"]))
     sag(treffer=treffer)
 
 
@@ -284,7 +333,71 @@ def benenne(a):
         if os.path.lexists(ziel):
             raise Fehler("Eine Notiz mit diesem Namen gibt es schon.", "A note with this name already exists.")
         os.rename(alt, ziel)
-    sag(pfad=os.path.relpath(ziel, w))
+    verlauf_umziehen(w, alt, ziel)
+    n = verweise_umbenennen(w, os.path.splitext(os.path.basename(alt))[0], os.path.splitext(os.path.basename(ziel))[0], ziel) if a.get("verweise") else 0
+    sag(pfad=os.path.relpath(ziel, w), verweise=n)
+
+
+VERLAUF = ".verlauf"
+
+
+def verlauf_ordner(w, p):
+    """Fassungen der Notiz p liegen in <Notizordner>/.verlauf/<Pfad der Notiz>/ (versteckt, zieht mit um)."""
+    if os.path.relpath(p, w).split(os.sep)[0] == VERLAUF:
+        raise Fehler("Dieser Pfad liegt nicht im Notizordner.", "This path is not inside the notes folder.")
+    return os.path.join(w, VERLAUF, os.path.relpath(p, w))
+
+
+def verlauf_umziehen(w, alt, neu):
+    q, z = verlauf_ordner(w, alt), verlauf_ordner(w, neu)
+    if os.path.isdir(q) and not os.path.lexists(z):
+        try:
+            os.makedirs(os.path.dirname(z), exist_ok=True)
+            os.rename(q, z)
+        except OSError:
+            pass
+
+
+def schreibe_atomar(p, text):
+    """Datei sicher ersetzen: erst daneben schreiben, auf die Platte bringen, dann umbenennen."""
+    tmp = os.path.join(os.path.dirname(p), ".%s.orchard-%d" % (os.path.basename(p), os.getpid()))
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.chmod(tmp, os.stat(p).st_mode & 0o7777)
+    except OSError:
+        pass
+    os.replace(tmp, p)
+
+
+def verweise_umbenennen(w, alt, neu, ausser):
+    """[[Alt]], [[Alt|Text]], [[Alt#Abschnitt]] in allen anderen Notizen auf den neuen Namen setzen.
+    Nur die Verweise ändern sich, der Rest jeder Datei bleibt Byte für Byte. → Anzahl der Dateien"""
+    if alt == neu:
+        return 0
+    muster = re.compile(r"(!?\[\[\s*)((?:[^\]|#]*/)?)" + re.escape(alt) + r"(\s*(?:\.md)?\s*(?:[|#][^\]]*)?\]\])", re.I)
+    zahl = 0
+    for q in notizen(w):
+        if os.path.realpath(q) == os.path.realpath(ausser):
+            continue
+        try:
+            with open(q, "rb") as f:
+                roh = f.read(4_000_000)
+            text = roh.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if alt.lower() not in text.lower():
+            continue
+        neu_text = muster.sub(lambda m: m.group(1) + m.group(2) + neu + m.group(3), text)
+        if neu_text != text:
+            try:
+                schreibe_atomar(q, neu_text)
+                zahl += 1
+            except OSError:
+                continue
+    return zahl
 
 
 def sichere(a):
@@ -457,6 +570,7 @@ def verschiebe(a):
         if os.path.lexists(ziel):
             raise Fehler("Dort gibt es schon eine Notiz mit diesem Namen.", "A note with this name already exists there.")
         os.rename(p, ziel)
+    verlauf_umziehen(w, p, ziel)
     sag(pfad=os.path.relpath(ziel, w))
 
 
@@ -465,7 +579,10 @@ def neuer_ordner(a):
     name = sauberer_name(a.get("name"))
     if not name or name.startswith("."):
         raise Fehler("Der Name ist leer.", "The name is empty.")
-    p = innen(w, name)
+    oben = innen(w, a.get("unter") or "")
+    if not os.path.isdir(oben):
+        raise Fehler("Diesen Ordner gibt es nicht.", "This folder does not exist.")
+    p = innen(oben, name)
     if os.path.exists(p):
         raise Fehler("Diesen Ordner gibt es schon.", "This folder already exists.")
     os.makedirs(p)
@@ -710,6 +827,15 @@ def anhang(a):
             teile.append(f"![{name}]({link_ziel(anh + '/' + os.path.basename(ziel))})")
         elif endung.lower() in ENDUNGEN:
             teile.append(f"[[{name}]]")
+        elif os.path.getsize(q) <= GROSS:
+            # Andere Dateien kommen als Kopie in den Anhang-Ordner: die Notiz bleibt mit ihren Anhängen beisammen
+            anh, ordner = anhangordner(notiz, a)
+            os.makedirs(ordner, exist_ok=True)
+            ziel = freier_pfad(ordner, sauberer_name(name) or "datei", endung.lower())
+            fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            with os.fdopen(fd, "wb") as f, open(q, "rb") as quelle:
+                shutil.copyfileobj(quelle, f, 1 << 20)
+            teile.append(f"[{os.path.basename(ziel)}]({link_ziel(anh + '/' + os.path.basename(ziel))})")
         else:
             teile.append(f"[{os.path.basename(q)}](<file://{q}>)")
     sag(markdown="\n".join(teile))
@@ -742,6 +868,387 @@ def rueckverweise(a):
         if len(aus) >= 200:
             break
     sag(verweise=aus, pfad=rel)
+
+
+VERLAUF_MAX = 200  # Fassungen je Notiz
+
+
+def verlauf_liste(d):
+    try:
+        namen = [n for n in os.listdir(d) if re.fullmatch(r"\d{8}-\d{6}(-\d+)?\.md", n)]
+    except OSError:
+        return []
+    # gleiche Sekunde: „…-2.md“ ist jünger als „….md“
+    return sorted(namen, key=lambda n: (n[:15], int(n[16:-3] or 1) if n[15] == "-" else 1), reverse=True)
+
+
+
+def verlauf_sichere(a):
+    """Eine Fassung ablegen. Ohne text: der Stand der Datei. Ist die neueste Fassung gleich, passiert nichts.
+    Ältere Fassungen werden ausgedünnt: alles von heute, sonst eine je Tag, höchstens VERLAUF_MAX."""
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    if a.get("text") is not None:
+        daten = str(a.get("text")).encode("utf-8")
+    else:
+        if not os.path.isfile(p):
+            raise Fehler("Die Notiz gibt es nicht mehr.", "The note no longer exists.")
+        with open(p, "rb") as f:
+            daten = f.read(50_000_000)
+    d = verlauf_ordner(w, p)
+    alle = verlauf_liste(d)
+    if alle:
+        try:
+            with open(os.path.join(d, alle[0]), "rb") as f:
+                if f.read() == daten:
+                    sag(fassung=alle[0], neu=False)
+                    return
+        except OSError:
+            pass
+    if not daten.strip():
+        sag(fassung="", neu=False)  # leere Stände sind keine Fassung wert
+        return
+    os.makedirs(d, exist_ok=True)
+    stempel = time.strftime("%Y%m%d-%H%M%S")
+    name = stempel + ".md"
+    for i in range(2, 100):
+        try:
+            neu_anlegen_bytes(os.path.join(d, name), daten)
+            break
+        except FileExistsError:
+            name = "%s-%d.md" % (stempel, i)
+    # Ausdünnen
+    alle = verlauf_liste(d)
+    heute = time.strftime("%Y%m%d")
+    tage, weg = set(), []
+    for n in alle:
+        tag = n[:8]
+        if tag == heute:
+            continue
+        if tag in tage:
+            weg.append(n)
+        else:
+            tage.add(tag)
+    rest = [n for n in alle if n not in weg]
+    weg += rest[VERLAUF_MAX:]
+    for n in weg:
+        try:
+            os.unlink(os.path.join(d, n))
+        except OSError:
+            pass
+    sag(fassung=name, neu=True)
+
+
+def verlauf(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    d = verlauf_ordner(w, p)
+    aus = []
+    for n in verlauf_liste(d):
+        q = os.path.join(d, n)
+        try:
+            st = os.stat(q)
+            text = lies(q, 400)
+        except OSError:
+            continue
+        zeit = int(time.mktime(time.strptime(n[:15], "%Y%m%d-%H%M%S")))
+        aus.append({"fassung": n, "zeit": zeit, "groesse": st.st_size, "anfang": anfang(text)[:120]})
+    sag(fassungen=aus)
+
+
+def verlauf_lies(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    n = str(a.get("fassung") or "")
+    if not re.fullmatch(r"\d{8}-\d{6}(-\d+)?\.md", n):
+        raise Fehler("Diese Fassung gibt es nicht.", "This version does not exist.")
+    q = os.path.join(verlauf_ordner(w, p), n)
+    if not os.path.isfile(q):
+        raise Fehler("Diese Fassung gibt es nicht.", "This version does not exist.")
+    sag(text=lies(q, 50_000_000))
+
+
+def tagesnotiz(a):
+    """Die Notiz des Tages: gibt es sie schon, wird sie nur geöffnet – sonst mit der Vorlage angelegt."""
+    w = wurzel(a)
+    ordner = innen(w, a.get("unter") or "")
+    stamm = sauberer_name(a.get("titel"))
+    if not stamm:
+        raise Fehler("Der Name ist leer.", "The name is empty.")
+    p = os.path.join(ordner, stamm + ".md")
+    neu_da = False
+    if not os.path.isfile(p):
+        os.makedirs(ordner, exist_ok=True)
+        try:
+            neu_anlegen(p, str(a.get("inhalt") or ""))
+            neu_da = True
+        except FileExistsError:
+            pass
+    sag(pfad=os.path.relpath(p, w), neu=neu_da)
+
+
+# --- HTML-Export: eigener kleiner Umsetzer für das Markdown der Notizen ---
+ERLAUBT = re.compile(r"</?(u|ins|mark|summary)>|<mark style=\"background:#[0-9a-fA-F]{3,8}\">|<span style=\"color:#[0-9a-fA-F]{3,8}\">|</span>|</mark>", re.I)
+
+
+def html_zeile(t, bild):
+    """Inline-Markdown einer Zeile → HTML. Alles außer den eigenen Farb-/Unterstrich-Tags wird maskiert."""
+    import html as h
+    teile, i = [], 0
+    for m in ERLAUBT.finditer(t):
+        teile.append(("text", t[i:m.start()]))
+        teile.append(("tag", m.group(0)))
+        i = m.end()
+    teile.append(("text", t[i:]))
+    aus = []
+    for art, x in teile:
+        if art == "tag":
+            aus.append(x)
+            continue
+        codes = []
+        def merk(m):
+            codes.append("<code>" + h.escape(m.group(1)) + "</code>")
+            return "\x00%d\x00" % (len(codes) - 1)
+        x = re.sub(r"`([^`]+)`", merk, x)
+        x = h.escape(x, quote=False)
+        x = re.sub(r"!\[([^\]]*)\]\((?:&lt;)?([^)\s]+?)(?:&gt;)?(?:\s+&quot;[^&]*&quot;)?\)", lambda m: '<img alt="%s" src="%s">' % (m.group(1).replace('"', "&quot;"), bild(m.group(2))), x)
+        x = re.sub(r"!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]", lambda m: '<img alt="" src="%s">' % bild(m.group(1)), x)
+        x = re.sub(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]", lambda m: '<span class="verweis">%s</span>' % (m.group(2) or m.group(1)), x)
+        x = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", lambda m: '<a href="%s">%s</a>' % (m.group(2).replace('"', "%22") if not re.match(r"^\s*javascript:", m.group(2), re.I) else "#", m.group(1)), x)
+        x = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: "<strong>" + (m.group(1) or m.group(2)) + "</strong>", x)
+        x = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?!\w)", lambda m: "<em>" + (m.group(1) or m.group(2)) + "</em>", x)
+        x = re.sub(r"~~(.+?)~~", r"<del>\1</del>", x)
+        x = re.sub(r"==(.+?)==", r"<mark>\1</mark>", x)
+        x = re.sub(r"\x00(\d+)\x00", lambda m: codes[int(m.group(1))], x)
+        aus.append(x)
+    return "".join(aus)
+
+
+def md_zu_html(text, bild=lambda z: z):
+    """Blöcke: Überschriften, Absätze, Listen (verschachtelt), Aufgaben, Zitate, Code, Tabellen, Linien, Aufklapp-Blöcke."""
+    import html as h
+    zeilen = re.sub(r"^---\n.*?\n---\n", "", text.replace("\r\n", "\n"), count=1, flags=re.S).split("\n")
+    aus, absatz, listen = [], [], []  # listen: Stapel aus (einzug, art)
+    i = 0
+
+    def absatz_zu():
+        if absatz:
+            aus.append("<p>" + "<br>".join(html_zeile(z, bild) for z in absatz) + "</p>")
+            absatz.clear()
+
+    def listen_zu(bis=-1):
+        while listen and listen[-1][0] > bis:
+            aus.append("</li></%s>" % listen.pop()[1])
+
+    while i < len(zeilen):
+        z = zeilen[i]
+        m_zaun = re.match(r"^\s*(```+|~~~+)\s*([\w+#.-]*)", z)
+        if m_zaun:
+            absatz_zu()
+            listen_zu()
+            zaun, sprache, code = m_zaun.group(1), m_zaun.group(2), []
+            i += 1
+            while i < len(zeilen) and not zeilen[i].strip().startswith(zaun[:3]):
+                code.append(zeilen[i])
+                i += 1
+            aus.append('<pre><code%s>%s</code></pre>' % (' class="sprache-%s"' % h.escape(sprache) if sprache else "", h.escape("\n".join(code))))
+            i += 1
+            continue
+        if not z.strip():
+            absatz_zu()
+            i += 1
+            continue
+        if re.match(r"^\s*<details(\s+open)?\s*>\s*$", z, re.I):
+            absatz_zu()
+            listen_zu()
+            aus.append("<details open>" if "open" in z.lower() else "<details>")
+            i += 1
+            continue
+        if re.match(r"^\s*</details>\s*$", z, re.I):
+            absatz_zu()
+            listen_zu()
+            aus.append("</details>")
+            i += 1
+            continue
+        m = re.match(r"^\s*<summary>(.*?)</summary>\s*$", z, re.I)
+        if m:
+            aus.append("<summary>" + html_zeile(m.group(1), bild) + "</summary>")
+            i += 1
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", z)
+        if m:
+            absatz_zu()
+            listen_zu()
+            n = len(m.group(1))
+            aus.append('<h%d id="%s">%s</h%d>' % (n, h.escape(anker(m.group(2))), html_zeile(m.group(2), bild), n))
+            i += 1
+            continue
+        if re.match(r"^\s*([-*_])(\s*\1){2,}\s*$", z):
+            absatz_zu()
+            listen_zu()
+            aus.append("<hr>")
+            i += 1
+            continue
+        if z.lstrip().startswith(">"):
+            absatz_zu()
+            listen_zu()
+            teil = []
+            while i < len(zeilen) and zeilen[i].lstrip().startswith(">"):
+                teil.append(re.sub(r"^\s*>\s?", "", zeilen[i]))
+                i += 1
+            aus.append("<blockquote>" + md_zu_html("\n".join(teil), bild) + "</blockquote>")
+            continue
+        if z.lstrip().startswith("|") and i + 1 < len(zeilen) and re.match(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$", zeilen[i + 1]):
+            absatz_zu()
+            listen_zu()
+            zellen = lambda r: [c.strip() for c in r.strip().strip("|").split("|")]
+            kopf = zellen(z)
+            aus.append("<table><thead><tr>" + "".join("<th>%s</th>" % html_zeile(c, bild) for c in kopf) + "</tr></thead><tbody>")
+            i += 2
+            while i < len(zeilen) and zeilen[i].lstrip().startswith("|"):
+                aus.append("<tr>" + "".join("<td>%s</td>" % html_zeile(c, bild) for c in zellen(zeilen[i])) + "</tr>")
+                i += 1
+            aus.append("</tbody></table>")
+            continue
+        m = re.match(r"^(\s*)([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?(.*)$", z)
+        if m:
+            absatz_zu()
+            einzug, art = len(m.group(1).replace("\t", "    ")), "ol" if m.group(2)[0].isdigit() else "ul"
+            if listen and einzug > listen[-1][0]:
+                listen.append((einzug, art))
+                aus.append("<%s>" % art)
+            else:
+                listen_zu(einzug)
+                if listen and listen[-1][0] == einzug and listen[-1][1] == art:
+                    aus.append("</li>")
+                else:
+                    if listen and listen[-1][0] == einzug:
+                        aus.append("</li></%s>" % listen.pop()[1])
+                    listen.append((einzug, art))
+                    aus.append("<%s>" % art)
+            inhalt = html_zeile(m.group(4), bild)
+            if m.group(3):
+                fertig = m.group(3)[1] in "xX"
+                aus.append('<li class="aufgabe%s"><input type="checkbox" disabled%s> %s' % (" fertig" if fertig else "", " checked" if fertig else "", inhalt))
+            else:
+                aus.append("<li>" + inhalt)
+            i += 1
+            continue
+        if listen and z.startswith(" "):  # Fortsetzung eines Listenpunkts
+            aus.append("<br>" + html_zeile(z.strip(), bild))
+            i += 1
+            continue
+        listen_zu()
+        absatz.append(z.strip())
+        i += 1
+    absatz_zu()
+    listen_zu()
+    return "\n".join(aus)
+
+
+def anker(t):
+    """Wie Editor.js: klein, ohne Satzzeichen, Leerzeichen → „-“ (Links aus dem Inhaltsverzeichnis)."""
+    t = str(t).lower().strip()
+    t = re.sub(r"[^0-9a-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\s_-]", "", t)
+    return re.sub(r"\s", "-", t)
+
+
+HTML_STIL = """body{max-width:760px;margin:40px auto;padding:0 20px;font:16px/1.6 system-ui,sans-serif;color:#1d1d1f;background:#fff}
+h1,h2,h3{line-height:1.25}h1{font-size:2em}code{font:.9em ui-monospace,monospace;background:#f2f2f4;padding:.1em .3em;border-radius:4px}
+pre{background:#f2f2f4;padding:12px 14px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}
+blockquote{margin:0;padding-left:14px;border-left:3px solid #d0d0d6;color:#555}img{max-width:100%;border-radius:6px}
+table{border-collapse:collapse}th,td{border:1px solid #d0d0d6;padding:6px 10px}li.aufgabe{list-style:none;margin-left:-1.2em}
+li.fertig{color:#888;text-decoration:line-through}.verweis{color:#b4632f}hr{border:0;border-top:1px solid #ddd}
+details{border:1px solid #e3e3e8;border-radius:8px;padding:6px 12px;margin:8px 0}summary{font-weight:600;cursor:pointer}
+@media (prefers-color-scheme:dark){body{background:#1c1c1e;color:#ececf0}code,pre{background:#2a2a2e}blockquote{color:#aaa;border-color:#444}th,td{border-color:#444}details{border-color:#3a3a40}}
+@media print{body{margin:0}}"""
+
+
+def export_html(a):
+    import base64
+    import html as h
+    import mimetypes
+    import urllib.parse
+    notiz = notizdatei(a)
+    ziel = os.path.realpath(os.path.expanduser(str(a.get("ziel") or "")))
+    if not os.path.isdir(ziel):
+        raise Fehler("Diesen Ordner gibt es nicht.", "This folder does not exist.")
+    text = lies(notiz, 20_000_000)
+    oben = os.path.dirname(notiz)
+
+    def bild(z):
+        z = h.unescape(z)
+        if re.match(r"^(https?|data):", z, re.I):
+            return h.escape(z)
+        q = os.path.realpath(os.path.join(oben, urllib.parse.unquote(z.replace("file://", "", 1) if z.startswith("file://") else z)))
+        if not os.path.isfile(q) or os.path.getsize(q) > 25 * 1024 * 1024:
+            return h.escape(z)
+        art = mimetypes.guess_type(q)[0] or "application/octet-stream"
+        if not art.startswith("image/"):
+            return h.escape(z)
+        with open(q, "rb") as f:
+            return "data:%s;base64,%s" % (art, base64.b64encode(f.read()).decode("ascii"))
+
+    stamm = os.path.splitext(os.path.basename(notiz))[0]
+    titel = str(a.get("titel") or stamm)
+    seite = '<!DOCTYPE html>\n<html lang="%s">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>%s</title>\n<style>\n%s\n</style>\n</head>\n<body>\n%s\n</body>\n</html>\n' % ("de" if DE else "en", h.escape(titel), HTML_STIL, md_zu_html(text, bild))
+    aus = freier_pfad(ziel, stamm, ".html")
+    neu_anlegen_bytes(aus, seite.encode("utf-8"))
+    sag(pfad=aus)
+
+
+def importiere(a):
+    """Markdown- und Textdateien in den Notizordner holen. Bilder mit relativem Pfad kommen in den
+    Anhang-Ordner daneben, die Links werden angepasst. Nichts wird überschrieben."""
+    import urllib.parse
+    w = wurzel(a)
+    ordner = innen(w, a.get("unter") or "")
+    os.makedirs(ordner, exist_ok=True)
+    anhang_name = sauberer_name(a.get("anhang")) or ("Anhänge" if DE else "Attachments")
+    pfade, fehlt = [], 0
+    for q in a.get("pfade") or []:
+        q = os.path.realpath(os.path.expanduser(str(q).replace("file://", "", 1)))
+        stamm, endung = os.path.splitext(os.path.basename(q))
+        if endung.lower() not in (".md", ".markdown", ".txt") or not os.path.isfile(q) or os.path.getsize(q) > 20_000_000:
+            fehlt += 1
+            continue
+        try:
+            text = lies(q, 20_000_000)
+        except (OSError, UnicodeDecodeError):
+            fehlt += 1
+            continue
+        quelle = os.path.dirname(q)
+
+        def bild(m):
+            vorn, z, hinten = m.group(1), m.group(2), m.group(3)
+            if re.match(r"^[a-z][a-z0-9+.-]*:", z, re.I) or z.startswith("/"):
+                return m.group(0)
+            b = os.path.realpath(os.path.join(quelle, urllib.parse.unquote(z)))
+            if not os.path.isfile(b) or os.path.getsize(b) > GROSS:
+                return m.group(0)
+            ad = os.path.join(ordner, anhang_name)
+            os.makedirs(ad, exist_ok=True)
+            bs, be = os.path.splitext(os.path.basename(b))
+            for _ in range(5):
+                zp = freier_pfad(ad, bs, be)
+                try:
+                    with open(b, "rb") as f:
+                        neu_anlegen_bytes(zp, f.read())
+                    break
+                except FileExistsError:
+                    continue
+            return vorn + urllib.parse.quote(anhang_name + "/" + os.path.basename(zp)) + hinten
+
+        text = re.sub(r"(!\[[^\]]*\]\(<?)([^)<>\s]+?)(>?(?:\s+\"[^\"]*\")?\))", bild, text)
+        for _ in range(5):
+            p = freier_pfad(ordner, stamm)
+            try:
+                neu_anlegen(p, text)
+                break
+            except FileExistsError:
+                continue
+        pfade.append(os.path.relpath(p, w))
+    sag(pfade=pfade, uebersprungen=fehlt)
 
 
 def export_md(a):
@@ -816,7 +1323,7 @@ def pdf_bauen(seiten):
 
 def pdf(a):
     ziel = os.path.realpath(os.path.expanduser(str(a.get("ziel") or "")))
-    if not os.path.isdir(ziel):
+    if not a.get("drucken") and not os.path.isdir(ziel):
         raise Fehler("Diesen Ordner gibt es nicht.", "This folder does not exist.")
     seiten = []
     for q in a.get("seiten") or []:
@@ -824,17 +1331,40 @@ def pdf(a):
             seiten.append(f.read())
     if not seiten:
         raise Fehler("Keine Seiten zum Drucken.", "No pages to print.")
+    if a.get("drucken"):
+        druck(seiten, a)
+        return
     aus = freier_pfad(ziel, sauberer_name(a.get("name")) or "Notiz", ".pdf")
     neu_anlegen_bytes(aus, pdf_bauen(seiten))
+    weg_seiten(a)
+    sag(pfad=aus)
+
+
+def weg_seiten(a):
     for q in a.get("seiten") or []:  # Seitenbilder liegen nur vorübergehend da
         try:
             os.unlink(str(q))
         except OSError:
             pass
-    sag(pfad=aus)
 
 
-BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf,
+def druck(seiten, a):
+    """PDF an den Standarddrucker (CUPS: lp). Die PDF liegt nur kurz in einem eigenen Temp-Ordner."""
+    import tempfile
+    weg_seiten(a)
+    lp = shutil.which("lp")
+    if not lp:
+        raise Fehler("Kein Druckdienst gefunden (lp fehlt). Exportiere die Notiz als PDF und drucke sie von dort.", "No print service found (lp is missing). Export the note as PDF and print it from there.")
+    with tempfile.TemporaryDirectory(prefix="orchard-druck-") as t:
+        p = os.path.join(t, (sauberer_name(a.get("name")) or "Notiz") + ".pdf")
+        neu_anlegen_bytes(p, pdf_bauen(seiten))
+        r = subprocess.run([lp, "-t", sauberer_name(a.get("name")) or "Notiz", "--", p], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise Fehler("Drucken ging nicht: " + (r.stderr.strip() or "lp"), "Printing failed: " + (r.stderr.strip() or "lp"))
+    sag(gedruckt=True, pfad="")
+
+
+BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf, "tagesnotiz": tagesnotiz, "verlauf_sichere": verlauf_sichere, "verlauf": verlauf, "verlauf_lies": verlauf_lies, "export_html": export_html, "importiere": importiere,
             "ordner_benennen": ordner_benennen, "ordner_weg": ordner_weg, "geloescht": geloescht, "zurueck": zurueck, "vernichte": vernichte}
 
 
