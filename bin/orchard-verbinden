@@ -320,8 +320,9 @@ def suche_einschalten(_):
 
 def gio_fehler(fehl, art):
     t = fehl.lower()
-    if any(x in t for x in ("not supported", "not mountable", "no such mountable")):
-        p = PAKET.get(art, "gvfs")
+    # Ohne gvfs (oder ohne das Backend) antwortet gio nur „volume doesn't implement mount“.
+    if any(x in t for x in ("not supported", "not mountable", "no such mountable", "implement mount")):
+        p = " ".join(dict.fromkeys(["gvfs", PAKET.get(art, "gvfs")]))
         return Fehler(f"Für diese Art Server fehlt ein Teil. Installieren: sudo pacman -S {p}", f"A part for this kind of server is missing. Install it: sudo pacman -S {p}", "paket")
     if any(x in t for x in ("permission denied", "login", "authenticat", "access denied", "logon failure", "password")):
         return Fehler("Die Anmeldung wurde abgelehnt. Stimmen Benutzer und Passwort?", "The login was refused. Are user and password correct?", "passwort")

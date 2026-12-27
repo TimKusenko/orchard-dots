@@ -55,6 +55,8 @@ if args[0] == "mount":
         print(f"gio: {url}: Failed to mount Windows share: Connection refused", file=sys.stderr); sys.exit(2)
     if modus == "fehlt":
         print(f"gio: {url}: Location is not mountable", file=sys.stderr); sys.exit(2)
+    if modus == "ohne-gvfs":
+        print(f"gio: {url}: volume doesn’t implement mount", file=sys.stderr); sys.exit(2)
     if modus == "schluessel":
         print("The identity of the remote computer (host) is unknown.")
         print("[1] Log In Anyway"); print("[2] Cancel")
@@ -278,7 +280,10 @@ class Server(Basis):
         z = self.ruf("verbinde", {"url": "smb://nas/fotos"}, FAKE_GIO="aus")[1]
         self.assertIn("nicht erreichbar", z[-1]["fehler"])
         z = self.ruf("verbinde", {"url": "dav://nas/"}, FAKE_GIO="fehlt")[1]
-        self.assertIn("gvfs-dnssd", z[-1]["fehler"])
+        self.assertIn("gvfs gvfs-dnssd", z[-1]["fehler"])
+        z = self.ruf("verbinde", {"url": "smb://nas/"}, FAKE_GIO="ohne-gvfs")[1]
+        self.assertIn("sudo pacman -S gvfs gvfs-smb", z[-1]["fehler"])
+        self.assertIn({"braucht": "paket"}, z)
         z = self.ruf("verbinde", {"url": "gopher://nas/"})[1]
         self.assertIn("smb://", z[-1]["fehler"])
         z = self.ruf("trenne", {"pfad": "/etc"})[1]

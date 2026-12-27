@@ -191,7 +191,7 @@ ColumnLayout {
         text: Sprache.t("Nach Art", "By type")
     }
     Repeater {
-        model: (wurzel.kategorien ?? []).slice().sort((a, b) => b.groesse - a.groesse)
+        model: (wurzel.kategorien ?? []).filter(k => k.groesse > 0).sort((a, b) => b.groesse - a.groesse)
         Zeile {
             id: z
             required property var modelData

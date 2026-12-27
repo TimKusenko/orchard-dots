@@ -102,7 +102,7 @@ Blatt {
             width: parent.width
             leise: true
             wrapMode: Text.Wrap
-            text: Sprache.t("Der Speicher erscheint danach links unter „Cloud“ und als Ordner in ~/Cloud. Dateien werden erst beim Öffnen geladen.", "The storage then appears on the left under “Cloud” and as a folder in ~/Cloud. Files are only downloaded when opened.")
+            text: Sprache.t("Der Speicher erscheint danach links unter „Cloud“ und als Ordner in ~/\u2060Cloud. Dateien werden erst beim Öffnen geladen.", "The storage then appears on the left under “Cloud” and as a folder in ~/\u2060Cloud. Files are only downloaded when opened.")
         }
         Repeater {
             model: [["icloud", "cloud", Sprache.t("Apple-ID mit Passwort und Bestätigungscode", "Apple ID with password and verification code")], ["google", "add_to_drive", Sprache.t("Anmeldung im Browser", "Sign in in the browser")], ["onedrive", "cloud_circle", Sprache.t("Anmeldung im Browser", "Sign in in the browser")]]
