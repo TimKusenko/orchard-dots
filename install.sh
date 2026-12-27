@@ -379,6 +379,10 @@ fi
 if command -v xdg-mime >/dev/null 2>&1 && [ -z "$(xdg-mime query default x-scheme-handler/mailto 2>/dev/null)" ]; then
   xdg-mime default orchard-mail.desktop x-scheme-handler/mailto || true
 fi
+# Ebenso Video für Videos.
+if command -v xdg-mime >/dev/null 2>&1 && [ -z "$(xdg-mime query default video/mp4 2>/dev/null)" ]; then
+  xdg-mime default orchard-video.desktop video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg video/ogg video/x-m4v || true
+fi
 # Ersatz für fremde Einträge (Terminal-Symbol, doppelte Dateimanager): nie über einen eigenen des Nutzers.
 for f in "$REPO"/menue/ersatz/*.desktop; do
   z="$HOME/.local/share/applications/${f##*/}"

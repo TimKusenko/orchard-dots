@@ -20,7 +20,7 @@ Baustein {
     // „orchard-rechner“ → „rechner“; nur Programme, die es wirklich gibt (die Datei liegt neben der Shell).
     readonly property string orchard: {
         const m = /^orchard-([a-z]+)$/.exec(appId);
-        return m && ["dateien", "assistent", "infrastruktur", "geschaeft", "notizen", "rechner", "monitor", "fotos", "laden", "musik", "vorschau", "aufnahme", "passwoerter", "mail"].indexOf(m[1]) >= 0 ? m[1] : "";
+        return m && ["dateien", "assistent", "infrastruktur", "geschaeft", "notizen", "rechner", "monitor", "fotos", "laden", "musik", "vorschau", "aufnahme", "passwoerter", "mail", "video", "kamera"].indexOf(m[1]) >= 0 ? m[1] : "";
     }
     readonly property var eintrag: fenster ? Programme.eintrag(appId) : null
     readonly property string appName: fenster ? eintrag?.name || fenster.title || appId : ""

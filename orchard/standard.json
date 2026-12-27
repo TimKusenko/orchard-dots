@@ -18,6 +18,8 @@
   "vorschau": { "sichern": "frage", "seitenleiste": true, "anpassen": "breite", "markierFarbe": "#ffd84a", "stiftFarbe": "#e5484d" },
   "aufnahme": { "art": "foto", "wo": "bereich", "verzoegerung": 0, "ordner": "", "videoOrdner": "", "kopieren": true, "vorschauBild": true, "ton": "aus", "zeiger": false, "bilder": 30, "klang": true },
   "mail": { "abruf": 10, "mitteilungen": true, "bilder": false, "unterhaltungen": true, "vorschau": 2, "signatur": "", "vorhalten": 500, "gelesen": true, "fragen": true, "listenBreite": 360 },
+  "video": { "ordner": "", "fortsetzen": true, "weiter": true, "lautstaerke": 80, "sprung": 10, "untertitel": "automatisch", "untertitelSprache": "", "untertitelGroesse": 100, "untertitelStil": "kasten", "untertitelVersatz": 0, "tonSprache": "", "streamHoehe": 720 },
+  "kamera": { "geraet": "", "aufloesung": "mittel", "spiegeln": true, "selbstausloeser": 0, "ton": true, "raster": false, "klang": true, "filter": "keiner" },
   "anzeige": { "an": true, "dauer": 1600, "art": "pille", "lage": "rechts", "prozent": true },
   "suche": { "an": true, "lage": "mitte", "breite": 780, "symbolGroesse": 44, "vorschau": true, "haftet": false, "emojis": true, "treffer": 6, "gruppen": ["rechnen", "programme", "fenster", "aktionen", "einstellungen", "dateien", "assistent", "web"], "webSeite": "https://duckduckgo.com/?q=%s", "genutzt": {}, "zuletzt": [] },
   "mitteilungen": { "an": true, "dauer": 6000, "verlauf": 50, "ruhe": false, "lage": "obenrechts", "breite": 360, "gruppieren": true, "vorschau": true },

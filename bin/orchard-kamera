@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# orchard-kamera ordner foto|video   Zielordner der Kamera (Bilder/Kamera, Videos/Kamera), wird angelegt
+# orchard-kamera testbild            Pfad zu einem Testvideo (für Rechner ohne Kamera, z. B. die Test-VM)
+# orchard-kamera letzte              die neueste Aufnahme der Kamera (Pfad) oder nichts
+set -uo pipefail
+hier="$(dirname "$(readlink -f "$0")")"
+ordner() { # ordner PICTURES|VIDEOS
+  local o
+  o="$("$hier/orchard-ordner" "$1" --anlegen 2>/dev/null)" || o="$HOME/$([ "$1" = PICTURES ] && echo Bilder || echo Videos)"
+  mkdir -p "$o/Kamera" && printf '%s\n' "$o/Kamera"
+}
+case "${1:-}" in
+  ordner)
+    case "${2:-}" in
+      foto) ordner PICTURES ;;
+      video) ordner VIDEOS ;;
+      *) echo "orchard-kamera ordner foto|video" >&2; exit 64 ;;
+    esac
+    ;;
+  testbild)
+    ziel="${XDG_CACHE_HOME:-$HOME/.cache}/orchard/kamera-testbild.mp4"
+    if [ ! -s "$ziel" ]; then
+      mkdir -p "$(dirname "$ziel")"
+      command -v ffmpeg >/dev/null 2>&1 || { echo "ffmpeg fehlt" >&2; exit 1; }
+      ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=1280x720:rate=24" -t 12 -c:v libx264 -preset veryfast \
+        -pix_fmt yuv420p "$ziel.tmp.mp4" && mv -f "$ziel.tmp.mp4" "$ziel" || { rm -f "$ziel.tmp.mp4"; exit 1; }
+    fi
+    printf '%s\n' "$ziel"
+    ;;
+  letzte)
+    { ls -t "$(ordner PICTURES)"/*.jpg "$(ordner VIDEOS)"/*.mp4 2>/dev/null || true; } | head -n 1
+    ;;
+  *)
+    sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'
+    exit 64
+    ;;
+esac

@@ -15,6 +15,7 @@ Singleton {
             aussehen: ["optik", "#b05ce0"], schrift: ["optik", "#7c6cf0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"], symbole: ["optik", "#2f9e8f"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
             assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], musik: ["apps", "#f2545b"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"], vorschau: ["apps", "#3b7be8"], aufnahme: ["apps", "#4b5160"], passwoerter: ["apps", "#1d8fa3"],
+            video: ["apps", "#e2453c"], kamera: ["apps", "#4b5563"],
             aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], bildschirm: ["system", "#3f7fe0"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], anmeldung: ["system", "#f0803c"], tasten: ["system", "#6b7280"], maus: ["system", "#7a8594"],
             datumzeit: ["system", "#ef5b4c"], benutzer: ["system", "#8b5cf6"], standardapps: ["system", "#14a3a3"], speicher: ["system", "#8a94a6"], datenschutz: ["system", "#3b82f6"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
         })
@@ -378,6 +379,26 @@ Singleton {
             { art: "gruppe", de: "Ablage", en: "Storage" },
             { w: "aufnahme.ordner", art: "text", de: "Ordner für Fotos", en: "Folder for screenshots", hde: "Leer: Bilder/Screenshots.", hen: "Empty: Pictures/Screenshots." },
             { w: "aufnahme.videoOrdner", art: "text", de: "Ordner für Videos", en: "Folder for videos", hde: "Leer: Videos/Bildschirmaufnahmen.", hen: "Empty: Videos/Screen recordings." }] },
+        { id: "video", symbol: "movie", de: "Video", en: "Video", gruppe: "video", punkte: [
+            { w: "video.ordner", art: "text", de: "Videoordner", en: "Videos folder", hde: "Leer: der Videoordner des Systems (~/Videos). Unterordner zählen mit.", hen: "Empty: the system's videos folder (~/Videos). Subfolders are included." },
+            { w: "video.fortsetzen", art: "schalter", de: "Dort weiterschauen, wo ich aufgehört habe", en: "Resume where I left off" },
+            { w: "video.weiter", art: "schalter", de: "Nächstes Video im Ordner abspielen", en: "Play the next video in the folder", hde: "Am Ende zählt eine Karte 8 Sekunden herunter – praktisch für Serien.", hen: "At the end a card counts down 8 seconds – handy for series." },
+            { w: "video.sprung", art: "wahl", de: "Spulen mit J und L", en: "Skip with J and L", werte: [[5, "5 s", "5 s"], [10, "10 s", "10 s"], [15, "15 s", "15 s"], [30, "30 s", "30 s"]] },
+            { art: "gruppe", de: "Untertitel", en: "Subtitles" },
+            { w: "video.untertitel", art: "wahl", de: "Untertitel einschalten", en: "Turn on subtitles", werte: [["aus", "Nie von selbst", "Never by itself"], ["automatisch", "Passende Sprache und Dateien daneben", "Matching language and files next to it"], ["immer", "Immer, wenn es welche gibt", "Always, if there are any"]] },
+            { w: "video.untertitelSprache", art: "text", de: "Bevorzugte Sprache", en: "Preferred language", hde: "Zum Beispiel „de“ oder „Englisch“. Leer: nur Untertitel-Dateien neben dem Video.", hen: "For example “en” or “English”. Empty: only subtitle files next to the video." },
+            { w: "video.untertitelGroesse", art: "regler", de: "Größe", en: "Size", von: 50, bis: 250, schritt: 10, einheit: "%" },
+            { w: "video.untertitelStil", art: "wahl", de: "Darstellung", en: "Style", werte: [["kasten", "Dunkler Kasten", "Dark box"], ["rand", "Schwarzer Rand", "Black outline"]] },
+            { w: "video.untertitelVersatz", mehr: true, art: "regler", de: "Versatz", en: "Delay", hde: "Wenn Untertitel zu früh oder zu spät kommen.", hen: "When subtitles come too early or too late.", von: -5000, bis: 5000, schritt: 250, einheit: " ms" },
+            { w: "video.tonSprache", mehr: true, art: "text", de: "Bevorzugte Tonspur", en: "Preferred audio track", hde: "Sprache wie „de“ oder „Englisch“. Leer: die Tonspur, die das Video vorgibt.", hen: "Language like “en” or “English”. Empty: the video's default track." },
+            { w: "video.streamHoehe", mehr: true, art: "wahl", de: "Qualität von Videoseiten", en: "Quality of video pages", werte: [[480, "480p (sparsam)", "480p (light)"], [720, "720p", "720p"], [1080, "1080p", "1080p"]] }] },
+        { id: "kamera", symbol: "photo_camera", de: "Kamera", en: "Camera", gruppe: "kamera", punkte: [
+            { w: "kamera.aufloesung", art: "wahl", de: "Auflösung", en: "Resolution", hde: "Höher braucht mehr Rechenzeit; auf schwachen Rechnern ist 720p am flüssigsten.", hen: "Higher needs more processing; 720p is smoothest on slower computers.", werte: [["sparsam", "480p (sparsam)", "480p (light)"], ["mittel", "720p", "720p"], ["hoch", "1080p", "1080p"]] },
+            { w: "kamera.spiegeln", art: "schalter", de: "Bild spiegeln", en: "Mirror image", hde: "Wie ein Spiegel – gilt auch für Fotos. Videos bleiben ungespiegelt.", hen: "Like a mirror – also applies to photos. Videos stay unmirrored." },
+            { w: "kamera.selbstausloeser", art: "wahl", de: "Selbstauslöser", en: "Self-timer", werte: [[0, "Aus", "Off"], [3, "3 s", "3 s"], [10, "10 s", "10 s"]] },
+            { w: "kamera.ton", art: "schalter", de: "Videos mit Ton", en: "Record videos with sound" },
+            { w: "kamera.raster", art: "schalter", de: "Raster (Drittel)", en: "Grid (thirds)" },
+            { w: "kamera.klang", mehr: true, art: "schalter", de: "Auslöseklang", en: "Shutter sound" }] },
         { id: "dateien", symbol: "folder", de: "Dateien", en: "Files", gruppe: "dateien", punkte: [
             { w: "dateien.ansicht", art: "wahl", werte: [["symbole", "Symbole", "Icons"], ["liste", "Liste", "List"], ["spalten", "Spalten", "Columns"]], de: "Ansicht", en: "View" },
             { w: "dateien.ansichtJeOrdner", art: "schalter", de: "Ansicht je Ordner merken", en: "Remember the view per folder", hde: "Jeder Ordner behält Symbole, Liste oder Spalten, wie du ihn zuletzt gesehen hast.", hen: "Each folder keeps icons, list or columns the way you last saw it." },

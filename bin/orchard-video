@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""orchard-video <befehl> -
+
+Rechnet für die Video-App. Auftrag als JSON auf stdin, Antwort als JSON-Zeilen.
+Abgespielt wird in der App selbst (Qt Multimedia mit FFmpeg); hier nur, was Werkzeuge braucht:
+ffprobe/ffmpeg für Angaben, Vorschaubilder und Untertitel, yt-dlp für Adressen von Videoseiten.
+Originale werden nie verändert, alles Errechnete liegt im Zwischenspeicher (~/.cache/orchard/video).
+
+  liste      {ordner, flach?}    alle Videos (auch Unterordner, außer flach), mit dem, was schon bekannt ist
+  vorschau   [pfad, …]           Länge, Bildmaße und Vorschaubild, je Video eine Zeile, sobald fertig
+  info       {pfad}              Tonspuren, Untertitel in der Datei und Untertitel-Dateien daneben
+  untertitel {pfad, spur?|datei?} Untertitel als [[von_ms, bis_ms, text], …] (Text mit <i>/<b>/<u>)
+  stream     {url, hoehe?}       Adresse zum Abspielen: direkte Mediendatei oder über yt-dlp aufgelöst
+"""
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ENDUNGEN = (".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".m2ts",
+            ".ogv", ".3gp", ".divx")
+UT_ENDUNGEN = (".srt", ".vtt", ".ass", ".ssa", ".sub")
+TEXT_UT = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "microdvd", "subviewer", "jacosub", "sami",
+           "realtext", "mpl2", "pjs", "vplayer", "stl", "eia_608", "ttml"}
+DE = os.environ.get("ORCHARD_LANG", "de") == "de"
+TIEFE = 5
+
+
+class Fehler(Exception):
+    def __init__(self, de, en):
+        super().__init__(de)
+        self.de, self.en = de, en
+
+
+def sag(**o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def zwischenspeicher():
+    basis = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    o = os.path.join(basis, "orchard", "video")
+    os.makedirs(o, exist_ok=True)
+    return o
+
+
+def ordner_modul():
+    """bin/orchard-ordner aus demselben Ordner: dort steht, wo Videos liegen (deutsch zuerst)."""
+    import importlib.machinery
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-ordner")
+    lader = importlib.machinery.SourceFileLoader("orchard_ordner", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_ordner", lader))
+    lader.exec_module(m)
+    return m
+
+
+def videoordner(w):
+    w = str(w or "").strip()
+    if w == "":
+        try:
+            return ordner_modul().standardordner("VIDEOS")
+        except Exception:  # noqa: BLE001 – ohne orchard-ordner gilt der übliche Name
+            return os.path.join(os.path.expanduser("~"), "Videos")
+    return os.path.expanduser(w)
+
+
+def schluessel(p, st):
+    """Datei + Größe + Änderungszeit: ändert sich die Datei, gilt das Errechnete nicht mehr."""
+    return hashlib.sha1(f"{p}\0{st.st_size}\0{int(st.st_mtime)}".encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def index_pfad():
+    return os.path.join(zwischenspeicher(), "angaben.json")
+
+
+def lies_index():
+    try:
+        with open(index_pfad(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def schreibe_index(d):
+    ziel = index_pfad()
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(ziel), prefix=".angaben-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, ziel)
+
+
+def schoener_name(datei):
+    """„Mein.Film_2019.mkv“ → „Mein Film 2019“ – Punkte und Striche zwischen Wörtern sind meist Leerzeichen."""
+    n = os.path.splitext(datei)[0]
+    if " " not in n:
+        n = re.sub(r"[._]+", " ", n)
+    return re.sub(r"\s+", " ", n).strip() or datei
+
+
+def natuerlich(s):
+    return [int(t) if t.isdigit() else t.casefold() for t in re.split(r"(\d+)", s)]
+
+
+def liste(auftrag):
+    wurzel = os.path.realpath(videoordner(auftrag.get("ordner")))
+    if not os.path.isdir(wurzel):
+        sag(ordner=wurzel, teil=[], fertig=True, fehlt=True)
+        return
+    index = lies_index()
+    vorschau_ordner = zwischenspeicher()
+    funde = []
+    flach = bool(auftrag.get("flach"))
+    for ort, ordner, dateien in os.walk(wurzel):
+        tiefe = ort[len(wurzel):].count(os.sep)
+        ordner[:] = sorted((o for o in ordner if not o.startswith(".")), key=natuerlich) if tiefe < TIEFE and not flach else []
+        for n in dateien:
+            if n.startswith(".") or not n.lower().endswith(ENDUNGEN):
+                continue
+            p = os.path.join(ort, n)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            k = schluessel(p, st)
+            a = index.get(k) or {}
+            bild = os.path.join(vorschau_ordner, k + ".jpg")
+            rel = os.path.relpath(ort, wurzel)
+            funde.append({"p": p, "n": schoener_name(n), "o": "" if rel == "." else rel, "g": st.st_size,
+                          "z": int(st.st_mtime), "d": a.get("d", 0), "b": a.get("b", 0), "h": a.get("h", 0),
+                          "v": bild if os.path.isfile(bild) else "", "neu": not a})
+    funde.sort(key=lambda e: (natuerlich(e["o"]), natuerlich(e["n"])))
+    for i in range(0, len(funde), 200):
+        sag(teil=funde[i:i + 200])
+    sag(ordner=wurzel, fertig=True)
+
+
+def probe(p):
+    """Angaben über ffprobe; None, wenn es die Datei nicht lesen kann."""
+    if not shutil.which("ffprobe"):
+        return None
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "--", p],
+                           capture_output=True, timeout=20, check=False)
+        return json.loads(r.stdout or b"{}") if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def angaben(d):
+    dauer = 0.0
+    try:
+        dauer = float((d.get("format") or {}).get("duration") or 0)
+    except ValueError:
+        pass
+    b = h = 0
+    for s in d.get("streams") or []:
+        if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic"):
+            b, h = int(s.get("width") or 0), int(s.get("height") or 0)
+            if not dauer:
+                try:
+                    dauer = float(s.get("duration") or 0)
+                except ValueError:
+                    pass
+            break
+    return int(dauer * 1000), b, h
+
+
+def vorschau(pfade):
+    index = lies_index()
+    ziel = zwischenspeicher()
+    geaendert = 0
+    for p in pfade[:2000]:
+        if not isinstance(p, str):
+            continue
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        k = schluessel(os.path.realpath(p), st)  # wie in liste(): derselbe Schlüssel über Verknüpfungen hinweg
+        bild = os.path.join(ziel, k + ".jpg")
+        a = index.get(k)
+        if a is None:
+            d = probe(p)
+            ms, b, h = angaben(d) if d else (0, 0, 0)
+            a = index[k] = {"d": ms, "b": b, "h": h}
+            geaendert += 1
+        if not os.path.isfile(bild) and shutil.which("ffmpeg") and a.get("b", 0) > 0:
+            # Ein Bild aus dem ersten Zehntel, aber nicht aus dem Vorspann-Schwarz der ersten Sekunden.
+            stelle = max(1.0, min(a["d"] / 1000 * 0.1, 90.0)) if a["d"] > 4000 else 0.0
+            tmp = bild + ".tmp.jpg"
+            try:
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{stelle:.2f}", "-i", p,
+                                "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", tmp],
+                               capture_output=True, timeout=30, check=False)
+                if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+                    os.replace(tmp, bild)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+        sag(p=p, d=a.get("d", 0), b=a.get("b", 0), h=a.get("h", 0), v=bild if os.path.isfile(bild) else "")
+        if geaendert >= 20:  # zwischendurch sichern, falls die App vorher schließt
+            schreibe_index(index)
+            geaendert = 0
+    if geaendert:
+        schreibe_index(index)
+    sag(fertig=True)
+
+
+def sprache_name(code):
+    namen = {"de": ("Deutsch", "German"), "ger": ("Deutsch", "German"), "deu": ("Deutsch", "German"),
+             "en": ("Englisch", "English"), "eng": ("Englisch", "English"), "fr": ("Französisch", "French"),
+             "fre": ("Französisch", "French"), "fra": ("Französisch", "French"), "es": ("Spanisch", "Spanish"),
+             "spa": ("Spanisch", "Spanish"), "it": ("Italienisch", "Italian"), "ita": ("Italienisch", "Italian"),
+             "ja": ("Japanisch", "Japanese"), "jpn": ("Japanisch", "Japanese"), "ru": ("Russisch", "Russian"),
+             "rus": ("Russisch", "Russian"), "tr": ("Türkisch", "Turkish"), "tur": ("Türkisch", "Turkish"),
+             "pl": ("Polnisch", "Polish"), "pol": ("Polnisch", "Polish"), "nl": ("Niederländisch", "Dutch"),
+             "nld": ("Niederländisch", "Dutch"), "dut": ("Niederländisch", "Dutch"), "pt": ("Portugiesisch", "Portuguese"),
+             "por": ("Portugiesisch", "Portuguese"), "ko": ("Koreanisch", "Korean"), "kor": ("Koreanisch", "Korean"),
+             "zh": ("Chinesisch", "Chinese"), "chi": ("Chinesisch", "Chinese"), "zho": ("Chinesisch", "Chinese"),
+             "ar": ("Arabisch", "Arabic"), "ara": ("Arabisch", "Arabic"), "uk": ("Ukrainisch", "Ukrainian"),
+             "ukr": ("Ukrainisch", "Ukrainian")}
+    c = (code or "").lower()
+    if c in ("", "und"):
+        return ""
+    n = namen.get(c)
+    return (n[0] if DE else n[1]) if n else c
+
+
+def externe(p):
+    """Untertitel-Dateien neben dem Video: „Film.srt“, „Film.de.srt“, „Film.German.forced.srt“ …"""
+    ordner, datei = os.path.split(p)
+    stamm = os.path.splitext(datei)[0].casefold()
+    funde = []
+    try:
+        namen = sorted(os.listdir(ordner or "."), key=natuerlich)
+    except OSError:
+        return []
+    for n in namen:
+        s, e = os.path.splitext(n)
+        if e.lower() in UT_ENDUNGEN and (s.casefold() == stamm or s.casefold().startswith(stamm + ".")):
+            rest = s[len(stamm):].strip(".")
+            funde.append({"datei": os.path.join(ordner, n), "titel": rest or e[1:].upper(),
+                          "sprache": sprache_name(rest.split(".")[0]) if rest else ""})
+    # Ein Ordner „Subs“/„Untertitel“ daneben, wie ihn viele Downloads haben.
+    gesehen = set()
+    for u in ("Subs", "subs", "Untertitel", "Subtitles"):
+        o = os.path.join(ordner, u)
+        if not os.path.isdir(o):
+            continue
+        kenn = (os.stat(o).st_dev, os.stat(o).st_ino)  # „Subs“ und „subs“ sind auf manchen Platten derselbe
+        if kenn not in gesehen:
+            gesehen.add(kenn)
+            for n in sorted(os.listdir(o), key=natuerlich):
+                if os.path.splitext(n)[1].lower() in UT_ENDUNGEN:
+                    funde.append({"datei": os.path.join(o, n), "titel": os.path.splitext(n)[0], "sprache": ""})
+    return funde[:40]
+
+
+def info(auftrag):
+    p = str(auftrag.get("pfad") or "")
+    ton, ut = [], []
+    d = probe(p) if p and not re.match(r"^[a-z]+://", p) else None
+    ti = ui = 0
+    for s in (d or {}).get("streams") or []:
+        t = s.get("tags") or {}
+        if s.get("codec_type") == "audio":
+            ton.append({"i": ti, "sprache": sprache_name(t.get("language")), "titel": t.get("title", ""),
+                        "codec": s.get("codec_name", ""), "kanaele": s.get("channels", 0)})
+            ti += 1
+        elif s.get("codec_type") == "subtitle":
+            ut.append({"i": ui, "sprache": sprache_name(t.get("language")), "titel": t.get("title", ""),
+                       "codec": s.get("codec_name", ""), "text": s.get("codec_name", "") in TEXT_UT,
+                       "erzwungen": bool((s.get("disposition") or {}).get("forced"))})
+            ui += 1
+    ms, b, h = angaben(d) if d else (0, 0, 0)
+    titel = ((d or {}).get("format") or {}).get("tags", {}).get("title", "")
+    sag(ton=ton, untertitel=ut, extern=externe(p) if p.startswith("/") else [], dauer=ms, b=b, h=h, titel=titel)
+
+
+ZEIT = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})")
+
+
+def zeit_ms(m):
+    return ((int(m[1]) * 60 + int(m[2])) * 60 + int(m[3])) * 1000 + int(m[4].ljust(3, "0"))
+
+
+def sauber_text(t):
+    """Nur <i>, <b>, <u> bleiben; alles andere wird Text. ASS-Steuerzeichen ({\\an8} …) fallen weg."""
+    t = re.sub(r"\{\\[^}]*\}", "", t).replace("\\N", "\n").replace("\\n", "\n")
+    t = re.sub(r"</?font[^>]*>", "", t, flags=re.I)
+    t = html.escape(html.unescape(t), quote=False)
+    t = re.sub(r"&lt;(/?)([ibu])&gt;", r"<\1\2>", t, flags=re.I)
+    return t.strip().replace("\n", "<br>")
+
+
+def lies_srt(text):
+    cues = []
+    for block in re.split(r"\r?\n\s*\r?\n", text.replace("\ufeff", "")):
+        zeilen = [z for z in block.strip().splitlines()]
+        for i, z in enumerate(zeilen):
+            if "-->" in z:
+                teile = z.split("-->")
+                a, b = ZEIT.search(teile[0]), ZEIT.search(teile[1])
+                if a and b:
+                    t = sauber_text("\n".join(zeilen[i + 1:]))
+                    if t:
+                        cues.append([zeit_ms(a), zeit_ms(b), t])
+                break
+    cues.sort(key=lambda c: c[0])
+    return cues
+
+
+def lies_vtt(text):
+    # WebVTT erlaubt Zeiten ohne Stunden: „01:02.500“ → „00:01:02.500“.
+    text = re.sub(r"(?m)(^|\s)(\d{2}:\d{2}\.\d{3})", r"\g<1>00:\2", text)
+    return lies_srt(text)
+
+
+def dekodiere(roh):
+    for k in ("utf-8-sig", "cp1252"):
+        try:
+            return roh.decode(k)
+        except UnicodeDecodeError:
+            continue
+    return roh.decode("latin-1")
+
+
+def untertitel(auftrag):
+    p = str(auftrag.get("pfad") or "")
+    datei = auftrag.get("datei")
+    if datei:
+        datei = str(datei)
+        e = os.path.splitext(datei)[1].lower()
+        try:
+            with open(datei, "rb") as f:
+                roh = f.read(8 * 1024 * 1024)
+        except OSError:
+            raise Fehler("Die Untertitel-Datei lässt sich nicht lesen.", "The subtitle file can't be read.")
+        if e == ".srt":
+            sag(cues=lies_srt(dekodiere(roh)))
+            return
+        if e == ".vtt":
+            sag(cues=lies_vtt(dekodiere(roh)))
+            return
+        quelle, karte = datei, "0:s:0"
+    else:
+        quelle, karte = p, f"0:s:{int(auftrag.get('spur') or 0)}"
+    if not shutil.which("ffmpeg"):
+        raise Fehler("Für diese Untertitel fehlt ffmpeg.", "ffmpeg is needed for these subtitles.")
+    try:
+        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", quelle, "-map", karte, "-f", "srt", "-"],
+                           capture_output=True, timeout=60, check=False)
+    except subprocess.TimeoutExpired:
+        raise Fehler("Die Untertitel brauchen zu lange.", "The subtitles take too long.")
+    if r.returncode != 0:
+        raise Fehler("Diese Untertitel sind Bilder und lassen sich nur ohne Größenwahl zeigen.",
+                     "These subtitles are images and can only be shown without size options.")
+    sag(cues=lies_srt(dekodiere(r.stdout)))
+
+
+MEDIEN = re.compile(r"\.(mp4|m4v|mkv|webm|mov|avi|m3u8|mpd|ts|ogv|flv|mp3|ogg|opus)$", re.I)
+
+
+def stream(auftrag):
+    url = str(auftrag.get("url") or "").strip()
+    if not re.match(r"^(https?|rtsp|rtmp)://[^\s]+$", url, re.I):
+        raise Fehler("Das ist keine Adresse (sie beginnt mit https://).", "That's not an address (it starts with https://).")
+    pfad = re.sub(r"[?#].*$", "", url)
+    if MEDIEN.search(pfad) or not url.lower().startswith("http"):
+        sag(url=url, titel=schoener_name(os.path.basename(pfad)) or url, seite=url)
+        return
+    if not shutil.which("yt-dlp"):
+        raise Fehler("Für Videoseiten fehlt yt-dlp.", "yt-dlp is needed for video pages.")
+    hoehe = int(auftrag.get("hoehe") or 720)
+    # Ein Format mit Bild und Ton zusammen (die App spielt genau eine Adresse), höchstens so hoch wie eingestellt.
+    wahl = f"best[height<=?{hoehe}][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/best"
+    try:
+        r = subprocess.run(["yt-dlp", "--no-playlist", "--no-warnings", "-f", wahl, "--print", "title",
+                            "--print", "urls", "--print", "duration", "--", url],
+                           capture_output=True, text=True, timeout=50, check=False)
+    except subprocess.TimeoutExpired:
+        raise Fehler("Die Seite antwortet nicht rechtzeitig.", "The page doesn't answer in time.")
+    zeilen = [z for z in r.stdout.splitlines() if z.strip()]
+    if r.returncode != 0 or len(zeilen) < 2:
+        raise Fehler("Auf dieser Seite wurde kein Video gefunden.", "No video was found on this page.")
+    dauer = 0
+    try:
+        dauer = int(float(zeilen[2]) * 1000) if len(zeilen) > 2 else 0
+    except ValueError:
+        pass
+    sag(url=zeilen[1].split("\n")[0], titel=zeilen[0], seite=url, dauer=dauer)
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        sys.stdout.write(__doc__)
+        return 0 if len(sys.argv) >= 2 else 2
+    befehl = sys.argv[1]
+    try:
+        roh = sys.stdin.read() if len(sys.argv) > 2 and sys.argv[2] == "-" else "{}"
+        auftrag = json.loads(roh or "{}")
+    except ValueError:
+        sag(fehler="Auftrag ist kein JSON.", error="Request is not JSON.")
+        return 2
+    try:
+        if befehl == "liste":
+            liste(auftrag)
+        elif befehl == "vorschau":
+            vorschau(auftrag if isinstance(auftrag, list) else auftrag.get("pfade", []))
+        elif befehl == "info":
+            info(auftrag)
+        elif befehl == "untertitel":
+            untertitel(auftrag)
+        elif befehl == "stream":
+            stream(auftrag)
+        else:
+            sag(fehler="Unbekannter Befehl.", error="Unknown command.")
+            return 2
+    except Fehler as f:
+        sag(fehler=f.de, error=f.en)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

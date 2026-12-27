@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Prüft die Kamera-App: Einbindung, Einstellungen, Filter.js, Shader und bin/orchard-kamera.
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+. "$ROOT/tests/lib.sh"
+cd "$ROOT" || exit 1
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+ja() { "$@" >/dev/null 2>&1 && echo ja || echo nein; }
+
+for f in orchard/kamera.qml orchard/apps/kamera/Kamera.qml orchard/apps/kamera/Filter.js bin/orchard-kamera \
+  menue/orchard-kamera.desktop menue/symbole/orchard-kamera.svg orchard/bilder/einstellungen/kamera.svg \
+  orchard/shader/kamera.frag orchard/shader/kamera.frag.qsb; do
+  assert_file "$f"
+done
+assert_eq "Shader übersetzt" "ja" "$(ja test ! orchard/shader/kamera.frag -nt orchard/shader/kamera.frag.qsb)"
+assert_eq "orchard-kamera ausführbar" "ja" "$(ja test -x bin/orchard-kamera)"
+assert_eq "orchard-app kennt kamera" "ja" "$(ja grep -q '| kamera)' bin/orchard-app)"
+assert_eq "Menüleiste kennt kamera" "ja" "$(ja grep -q '"kamera"\]' orchard/module/leiste/teile/TeilAppmenue.qml)"
+for w in aufloesung spiegeln selbstausloeser ton raster klang; do
+  assert_eq "Vorgabe kamera.$w" "ja" "$(ja python3 -c 'import json,sys; json.load(open("orchard/standard.json"))["kamera"][sys.argv[1]]' "$w")"
+  assert_eq "Zeile kamera.$w" "1" "$(grep -c "w: \"kamera.$w\"" orchard/module/einstellungen/Seiten.qml)"
+done
+
+if command -v node >/dev/null 2>&1; then
+  sed 's/^\.pragma library//' orchard/apps/kamera/Filter.js >"$T/f.js"
+  cat >>"$T/f.js" <<'JS'
+const an = (m, rgb) => m.map(z => z[0] * rgb[0] + z[1] * rgb[1] + z[2] * rgb[2] + z[3]);
+const nah = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-6);
+const f = [
+  [werte("keiner").join(), "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1"],
+  [werte("gibtsnicht").join(), werte("keiner").join()],
+  [werte("sepia").length, 16],
+  // Schwarzweiß: alle drei Kanäle gleich
+  [(() => { const r = an(finde("sw").m, [0.9, 0.2, 0.1]); return Math.abs(r[0] - r[1]) < 1e-9 && Math.abs(r[1] - r[2]) < 1e-9; })(), true],
+  // Grau bleibt bei Lebhaft grau (nur Sättigung und Kontrast um die Mitte)
+  [nah(an(finde("lebhaft").m, [0.5, 0.5, 0.5]), [0.5, 0.5, 0.5]), true],
+  [liste.map(x => x.id).join(), "keiner,lebhaft,warm,kuehl,drama,verblasst,sw,sepia"]
+];
+const i = f.findIndex(([ist, soll]) => ist !== soll);
+console.log(i < 0 ? "gut" : "Fall " + i + ": " + JSON.stringify(f[i][0]));
+JS
+  assert_eq "Filter.js rechnet richtig" "gut" "$(node "$T/f.js" 2>&1)"
+else
+  echo "Hinweis: node fehlt – Filter.js übersprungen"
+fi
+
+H="$T/heim"
+mkdir -p "$H"
+ok() { env HOME="$H" XDG_CACHE_HOME="$H/.cache" XDG_CONFIG_HOME="$H/.config" ORCHARD_LANG=de bash bin/orchard-kamera "$@"; }
+assert_eq "ordner foto: Bilder/Kamera" "$H/Bilder/Kamera" "$(ok ordner foto)"
+assert_eq "ordner video: Videos/Kamera" "$H/Videos/Kamera" "$(ok ordner video)"
+assert_eq "ordner angelegt" "ja" "$(ja test -d "$H/Videos/Kamera")"
+assert_eq "letzte: leer ohne Aufnahmen" "" "$(ok letzte)"
+: >"$H/Bilder/Kamera/Foto 1.jpg"
+sleep 1
+: >"$H/Videos/Kamera/Video 2.mp4"
+assert_eq "letzte: die neueste" "$H/Videos/Kamera/Video 2.mp4" "$(ok letzte)"
+ok quatsch >/dev/null 2>&1
+assert_eq "unbekannter Befehl: Exit 64" "64" "$?"
+if command -v ffmpeg >/dev/null 2>&1; then
+  p="$(ok testbild)"
+  assert_eq "testbild: Datei im Zwischenspeicher" "$H/.cache/orchard/kamera-testbild.mp4" "$p"
+  assert_eq "testbild: nicht leer" "ja" "$(ja test -s "$p")"
+else
+  echo "Hinweis: ffmpeg fehlt – Testbild übersprungen"
+fi
+finish

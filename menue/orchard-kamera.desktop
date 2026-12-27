@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kamera
+Name[en]=Camera
+Comment=Fotos und Videos mit der Webcam
+Comment[en]=Photos and videos with the webcam
+Exec=orchard-app kamera
+Icon=orchard-kamera
+Categories=AudioVideo;Video;Recorder;
+Keywords=camera;webcam;photo;selfie;Kamera;Foto;
+StartupWMClass=orchard-kamera
