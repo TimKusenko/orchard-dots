@@ -328,6 +328,7 @@ pruefe("Gedächtnis an: gemerkt", code == 0 and [x["text"] for x in z[0]["gedaec
 chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Was mag ich?"})
 system = [x for x in anfragen if x[0] == "POST"][-1][3]["messages"][0]["content"]
 pruefe("Gedächtnis und Profil stehen im Systemtext", "Mag Jazz" in system and "Testi" in system, system[-300:])
+pruefe("Uhrzeit am Ende des Systemtexts (gleicher Anfang für den Zwischenspeicher)", system.rstrip().endswith(" Uhr.") and system.index("Testi") < system.index("Jetzt ist"), system[-120:])
 drehbuch[:] = [[stueck(tool_calls=[{"index": 0, "id": "a5", "function": {"name": "merken", "arguments": '{"text": "Passwort: hunter2 password=hunter2"}'}}])], [stueck(content="Ok.")]]
 chat({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Merk dir mein Passwort", "agent": True})
 code, z, _ = ruf("gedaechtnis")

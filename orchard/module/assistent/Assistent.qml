@@ -62,21 +62,12 @@ Klappe {
         id: kopf
         width: parent.width
         height: 58
-        Rectangle {
+        Leuchtzeichen {
             id: zeichen
             x: 16
             anchors.verticalCenter: parent.verticalCenter
-            width: 34
-            height: 34
-            radius: 17
-            color: Optik.akzent
-            Symbol {
-                anchors.centerIn: parent
-                name: "auto_awesome"
-                groesse: 19
-                voll: true
-                color: Optik.aufAkzent
-            }
+            groesse: 34
+            aktiv: fenster.leitung?.laeuft ?? false
         }
         Column {
             anchors {

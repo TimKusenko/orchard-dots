@@ -52,5 +52,7 @@ assert_eq "Eingabe zeigt das leuchtende Orchard-Zeichen" "1" "$(grep -c 'Leuchtz
 assert_eq "Eingabe fragt vor Riskantem" "1" "$(grep -c 'Freigabe {' "$G")"
 assert_eq "Zeichen ohne fremdes Symbol" "0" "$(grep -ci 'auto_awesome\|siri\|apple' "$G" "$ROOT/orchard/bausteine/Leuchtzeichen.qml" | awk -F: '{s+=$2} END {print s}')"
 assert_eq "Zeichen läuft nur sichtbar und aktiv" "1" "$(grep -c 'laeuft: visible && (aktiv || hoert)' "$ROOT/orchard/bausteine/Leuchtzeichen.qml")"
+assert_eq "Chat zeigt das eigene Zeichen (leer und beim Denken)" "2" "$(grep -c 'Leuchtzeichen {' "$ROOT/orchard/apps/assistent/Chat.qml")"
+assert_eq "Seitenleiste mit eigenem Zeichen statt Funkeln" "0" "$(grep -c 'auto_awesome' "$ROOT/orchard/module/assistent/Assistent.qml")"
 assert_eq "Seitenleiste kennt die Rückgängig-Rollen" "1" "$(grep -c 'rueckgaengig: eintrag.rueckgaengig' "$ROOT/orchard/module/assistent/Assistent.qml")"
 finish

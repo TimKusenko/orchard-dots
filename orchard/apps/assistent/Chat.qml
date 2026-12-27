@@ -340,9 +340,16 @@ Item {
                 spacing: 8
                 Symbol {
                     anchors.verticalCenter: parent.verticalCenter
-                    name: wurzel.leitung.frage !== null ? "front_hand" : wurzel.leitung.tut !== "" ? "build" : "more_horiz"
+                    visible: wurzel.leitung.frage !== null || wurzel.leitung.tut !== ""
+                    name: wurzel.leitung.frage !== null ? "front_hand" : "build"
                     groesse: 16
                     color: Optik.akzent
+                }
+                Leuchtzeichen {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: wurzel.leitung.frage === null && wurzel.leitung.tut === ""
+                    groesse: 18
+                    aktiv: true
                 }
                 Schrift {
                     width: Math.min(implicitWidth, verlauf.width - 30)
@@ -360,11 +367,17 @@ Item {
         width: Math.min(520, verlauf.width)
         visible: !wurzel.einrichten && verlauf.count === 0 && !wurzel.leitung.laeuft && wurzel.leitung.geladen && verlauf.height > leer.implicitHeight
         spacing: 12
+        // Das eigene Zeichen des Assistenten statt eines Sprechblasen-Symbols.
+        Leuchtzeichen {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: verlauf.height >= 360 && !wurzel.leitung.programm
+            groesse: 52
+        }
         Leer {
             id: leer
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width
-            symbol: verlauf.height < 360 ? "" : wurzel.leitung.programm ? "terminal" : "forum"
+            symbol: verlauf.height < 360 || !wurzel.leitung.programm ? "" : "terminal"
             titel: Sprache.t("Worum geht es?", "What is it about?")
             text: {
                 const l = wurzel.leitung, a = l.wahl;
@@ -388,7 +401,13 @@ Item {
             visible: verlauf.height > leer.implicitHeight + implicitHeight + 40
             readonly property real breit: columns === 2 ? (parent.width - 8) / 2 : parent.width
             Repeater {
-                model: [
+                // Darf er handeln, zeigen die Anfänge, was er tun kann; sonst, wobei er hilft.
+                model: wurzel.leitung.agent && !wurzel.leitung.programm ? [
+                    ["volume_down", Sprache.t("Musik leiser", "Music quieter"), Sprache.t("Mach die Musik etwas leiser", "Turn the music down a bit")],
+                    ["event", Sprache.t("Termin eintragen", "Add an event"), Sprache.t("Trag morgen um 9 Uhr ein: ", "Add tomorrow at 9: ")],
+                    ["timer", Sprache.t("Timer stellen", "Set a timer"), Sprache.t("Stell einen Timer auf 10 Minuten", "Set a timer for 10 minutes")],
+                    ["monitor_heart", Sprache.t("Wie geht es dem Rechner?", "How is the computer?"), Sprache.t("Wie geht es meinem Rechner gerade?", "How is my computer doing right now?")]
+                ] : [
                     ["bug_report", Sprache.t("Fehlermeldung erklären", "Explain an error"), Sprache.t("Was bedeutet diese Fehlermeldung, und was kann ich tun?\n\n", "What does this error mean, and what can I do?\n\n")],
                     ["edit_note", Sprache.t("Text verbessern", "Improve a text"), Sprache.t("Verbessere bitte diesen Text, ohne den Sinn zu ändern:\n\n", "Please improve this text without changing its meaning:\n\n")],
                     ["format_list_bulleted", Sprache.t("Zusammenfassen", "Summarize"), Sprache.t("Fasse das in drei Punkten zusammen:\n\n", "Summarize this in three points:\n\n")],
