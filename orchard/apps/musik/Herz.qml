@@ -9,17 +9,31 @@ Item {
     property string ziel: ""
     property bool an: false
     property int groesse: 18
+    // Gleich nach dem Tippen zeigt das Herz den neuen Stand, bis die Daten nachkommen (bei Spotify dauert das einen Moment).
+    // Kommt nichts (Fehler), gilt nach kurzer Zeit wieder der gemeldete Stand.
+    property int _getippt: -1
+    readonly property bool zeigt: _getippt >= 0 ? _getippt === 1 : an
+    onAnChanged: _getippt = -1
+    onZielChanged: _getippt = -1
+    Timer {
+        id: nachsehen
+        interval: 8000
+        onTriggered: wurzel._getippt = -1
+    }
 
     implicitWidth: groesse + 14
     implicitHeight: groesse + 14
     activeFocusOnTab: true
     Accessible.role: Accessible.CheckBox
     Accessible.name: Sprache.t("Favorit", "Favourite")
-    Accessible.checked: an
+    Accessible.checked: zeigt
     Keys.onSpacePressed: umschalten()
     function umschalten() {
-        Klang.spiele(an ? "aus" : "an");
-        Bibliothek.tue("favorit", { id: ziel, an: !an });
+        const neu = !zeigt;
+        Klang.spiele(neu ? "an" : "aus");
+        Bibliothek.tue("favorit", { id: ziel, an: neu });
+        _getippt = neu === an ? -1 : (neu ? 1 : 0);
+        nachsehen.restart();
     }
 
     Rectangle {
@@ -32,9 +46,9 @@ Item {
     Symbol {
         anchors.centerIn: parent
         name: "favorite"
-        voll: wurzel.an
+        voll: wurzel.zeigt
         groesse: wurzel.groesse
-        color: wurzel.an ? Optik.akzent : Optik.text
+        color: wurzel.zeigt ? Optik.akzent : Optik.text
         scale: maus.pressed ? 0.85 : 1
         Behavior on scale {
             NumberAnimation {
