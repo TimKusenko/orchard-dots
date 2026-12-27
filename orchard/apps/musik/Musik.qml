@@ -11,13 +11,14 @@ FocusScope {
     // Aus der Suche geöffnete Alben und Künstler liegen über der Suche; Zurück führt wieder zu ihr.
     readonly property string seite: Ansicht.oben ? "detail" : Ansicht.suche !== "" ? "suche" : Ansicht.seite
     // Suche und Seiten aus dem Netz gehen auch ohne eigene Quellen.
-    readonly property bool ohneQuellenOk: seite === "einrichten" || seite === "suche" || seite === "detail" || seite === "spotify"
+    readonly property bool ohneQuellenOk: seite === "einrichten" || seite === "suche" || seite === "detail" || seite === "spotify" || seite === "offline" || seite === "frei"
 
     Component.onCompleted: {
         Ansicht.menue = menue;
         Ansicht.listenWahl = listenWahl;
         Ansicht.frage = frage;
         Ansicht.nachtragen = nachtragen;
+        Ansicht.quelleWahl = quelleWahl;
     }
 
     // Oben: Zurück, Hinweis ohne Netz und Suche stehen in der Werkzeugleiste des Fensters (musik.qml).
@@ -227,6 +228,9 @@ FocusScope {
     }
     Nachtragen {
         id: nachtragen
+    }
+    QuelleWahl {
+        id: quelleWahl
     }
     Menue {
         id: menue

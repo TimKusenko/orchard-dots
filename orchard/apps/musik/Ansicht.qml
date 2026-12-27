@@ -19,6 +19,7 @@ Singleton {
     property Item listenWahl: null
     property Item frage: null
     property Item nachtragen: null
+    property Item quelleWahl: null
 
     // Neu getippt: zurück zur Suche, auch wenn gerade ein Album aus ihr offen ist.
     onSucheChanged: if (suche !== "" && weg.length > 0)
@@ -68,12 +69,25 @@ Singleton {
             { symbol: "playlist_add", text: Sprache.t("Zu einer Liste …", "Add to playlist …"), tun: () => listenWahl.zeige([t.id]) },
             null,
             { symbol: "favorite", text: t.favorit ? Sprache.t("Kein Favorit mehr", "Remove favourite") : Sprache.t("Favorit", "Favourite"), tun: () => Bibliothek.tue("favorit", { id: t.id, an: !t.favorit }) },
-            { symbol: "download", text: Sprache.t("Herunterladen", "Download"), aus: !offline || t.offline === "da", tun: () => laden("titel", t.id) },
+            { symbol: "download", text: Sprache.t("Herunterladen", "Download"), aus: !offline || t.offline === "da" || t.offline === "fehlt", tun: () => laden("titel", t.id) },
             { symbol: "delete", text: Sprache.t("Vom Computer löschen", "Remove download"), aus: t.offline !== "da", gefahr: true, tun: () => Bibliothek.tue("offline_loesche", { art: "titel", id: t.id }) },
             null,
             { symbol: "album", text: Sprache.t("Zum Album", "Go to album"), aus: !t.album_id, tun: () => oeffne("album", t.album_id) },
             { symbol: "person", text: Sprache.t("Zum Künstler", "Go to artist"), aus: !t.kuenstler_id, tun: () => oeffne("kuenstler", t.kuenstler_id) }
-        ].concat(mehr ?? []));
+        ].concat(nichtVerfuegbar(t)).concat(mehr ?? []));
+    }
+    // Nicht gefunden oder nicht ladbar: erneut suchen; Musik aus dem Netz: selbst ein anderes Video wählen.
+    function nichtVerfuegbar(t) {
+        const weg = t.offline === "fehlt" || t.offline === "fehler";
+        const p = [];
+        if (weg)
+            p.push({ symbol: "refresh", text: Sprache.t("Erneut suchen", "Search again"), tun: () => erneut(t.id) });
+        if (t.quelle === "netz" && quelleWahl)
+            p.push({ symbol: "swap_horiz", text: Sprache.t("Andere Quelle wählen …", "Choose another source …"), tun: () => quelleWahl.zeige(t) });
+        return p.length > 0 ? [null].concat(p) : [];
+    }
+    function erneut(id) {
+        Bibliothek.tue("laden_erneut", id ? { id: id } : { alle: true }, () => Bibliothek.melde(Sprache.t("Wird noch einmal gesucht.", "Searching again."), true));
     }
     function albumMenue(von, x, y, a, art) {
         if (!menue || !a)

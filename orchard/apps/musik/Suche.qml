@@ -58,6 +58,7 @@ Flickable {
             const q = wurzel.text.trim();
             const k = ++wurzel._nn;
             if (q.length < 2) {
+                ++wurzel._ns; // späte Spotify-Antworten der alten Suche verwerfen
                 wurzel.n = { titel: [], alben: [], kuenstler: [], oben: null };
                 wurzel.sp = { titel: [], alben: [], kuenstler: [], listen: [], oben: null };
                 wurzel.netzSucht = false;
@@ -81,9 +82,10 @@ Flickable {
                     return;
                 wurzel.netzSucht = false;
                 wurzel.netzAus = o.aus === true;
-                if (o.fehler !== undefined)
+                if (o.fehler !== undefined) {
                     wurzel.netzFehler = true;
-                else
+                    wurzel.n = { titel: [], alben: [], kuenstler: [], oben: null }; // keine Treffer der vorigen Suche stehen lassen
+                } else
                     wurzel.n = o;
             });
         }

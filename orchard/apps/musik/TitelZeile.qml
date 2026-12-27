@@ -12,6 +12,7 @@ Item {
     property bool gerade: false
     readonly property bool laeuftHier: titel !== null && Bibliothek.titel?.id === titel.id
     readonly property bool spielbar: titel?.spielbar ?? true
+    readonly property bool fehlt: titel?.offline === "fehlt" // nicht gefunden: wird beim Laden übersprungen
     signal spielen
     signal menue(real x, real y)
 
@@ -74,8 +75,8 @@ Item {
         }
         Schrift {
             width: parent.width
-            text: wurzel.titel?.kuenstler ?? ""
-            leise: true
+            text: (wurzel.fehlt ? Sprache.t("Nicht verfügbar", "Not available") + " · " : "") + (wurzel.titel?.kuenstler ?? "")
+            color: wurzel.fehlt ? Optik.warnung : Optik.leise
             groesse: Optik.klein
         }
     }
@@ -99,11 +100,12 @@ Item {
         Symbol {
             anchors.verticalCenter: parent.verticalCenter
             opacity: (wurzel.titel?.offline ?? "") !== "" ? 1 : 0
-            name: wurzel.titel?.offline === "da" ? "download_done" : wurzel.titel?.offline === "fehler" ? "error" : "downloading"
+            readonly property bool weg: wurzel.titel?.offline === "fehler" || wurzel.fehlt
+            name: wurzel.titel?.offline === "da" ? "download_done" : wurzel.fehlt ? "block" : weg ? "error" : "downloading"
             groesse: 17
-            color: wurzel.titel?.offline === "da" ? Optik.akzent : wurzel.titel?.offline === "fehler" ? Optik.warnung : Optik.leise
+            color: wurzel.titel?.offline === "da" ? Optik.akzent : weg ? Optik.warnung : Optik.leise
             Accessible.ignored: false
-            Accessible.name: Sprache.t("Heruntergeladen", "Downloaded")
+            Accessible.name: wurzel.titel?.offline === "da" ? Sprache.t("Heruntergeladen", "Downloaded") : weg ? Sprache.t("Nicht verfügbar: ", "Not available: ") + Sprache.t(wurzel.titel?.grund?.de ?? "", wurzel.titel?.grund?.en ?? "") : Sprache.t("Wird geladen", "Downloading")
         }
         Herz {
             anchors.verticalCenter: parent.verticalCenter

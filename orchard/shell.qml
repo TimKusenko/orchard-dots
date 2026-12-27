@@ -47,7 +47,7 @@ ShellRoot {
         model: Einstellungen.wert("dock.an", true) ? Quickshell.screens : []
         Dock {}
     }
-    // Lichtband im Takt der Musik am unteren Rand: nur geladen, solange Musik spielt (Einstellung bewegung.musikWelle).
+    // Wellen am Bildschirmrand im Takt der Musik: nur geladen, solange Musik spielt (Einstellung bewegung.musikWelle).
     LazyLoader {
         active: Einstellungen.wert("bewegung.musikWelle", true) === true && Spektrum.spielt
         RandWelle {}

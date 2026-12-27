@@ -10,8 +10,9 @@ Flickable {
     property var d: ({ alben: [] })
     readonly property var l: Bibliothek.laden
     function lade() {
+        // Nicht an „fehler“ erkennen: die Antwort trägt den Zähler fehler (Anzahl fehlgeschlagener Downloads) mit.
         Bibliothek.rufe("offline", {}, o => {
-            if (o.fehler === undefined)
+            if (Array.isArray(o.alben))
                 d = o;
         });
     }
@@ -26,7 +27,14 @@ Flickable {
             if (Bibliothek.bereit)
                 wurzel.lade();
         }
+        // Ein Titel wurde gerade als nicht gefunden übersprungen (oder wieder angestellt): Liste neu holen.
+        function onLadenChanged() {
+            if ((Bibliothek.laden.fehlt ?? 0) !== (wurzel.d.fehlt_liste ?? []).length || (Bibliothek.laden.da ?? 0) !== wurzel.zuletztDa)
+                wurzel.lade();
+        }
     }
+    property int zuletztDa: 0
+    onDChanged: zuletztDa = l.da ?? 0
 
     clip: true
     contentHeight: spalte.height + 40
@@ -103,6 +111,136 @@ Flickable {
                         text: wurzel.l.pause || (wurzel.l.fehler ?? 0) > 0 ? Sprache.t("Fortsetzen", "Resume") : Sprache.t("Pause", "Pause")
                         onGedrueckt: Bibliothek.tue("laden_pause", { an: !(wurzel.l.pause || (wurzel.l.fehler ?? 0) > 0) })
                     }
+                }
+            }
+        }
+        // Nicht gefunden: diese Titel wurden übersprungen, alles andere lädt weiter.
+        Karte {
+            id: fehltKarte
+            readonly property var liste: wurzel.d.fehlt_liste ?? []
+            property bool alle: false
+            visible: liste.length > 0
+            width: parent.width
+            height: fehlt.height + 28
+            Column {
+                id: fehlt
+                x: 18
+                y: 14
+                width: parent.width - 36
+                spacing: 6
+                Item {
+                    width: parent.width
+                    height: 34
+                    Symbol {
+                        id: fehltZeichen
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "block"
+                        color: Optik.warnung
+                    }
+                    Column {
+                        anchors.left: fehltZeichen.right
+                        anchors.leftMargin: 10
+                        anchors.right: alleErneut.left
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        Schrift {
+                            width: parent.width
+                            text: fehltKarte.liste.length === 1 ? Sprache.t("1 Titel nicht gefunden", "1 song not found") : Sprache.t(fehltKarte.liste.length + " Titel nicht gefunden", fehltKarte.liste.length + " songs not found")
+                            font.weight: Font.Medium
+                        }
+                        Schrift {
+                            width: parent.width
+                            text: Sprache.t("Übersprungen – der Rest lädt weiter.", "Skipped – everything else keeps downloading.")
+                            leise: true
+                            groesse: Optik.klein
+                        }
+                    }
+                    Knopf {
+                        id: alleErneut
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 32
+                        symbol: "refresh"
+                        text: Sprache.t("Alle erneut suchen", "Search all again")
+                        onGedrueckt: Ansicht.erneut("")
+                    }
+                }
+                Repeater {
+                    model: fehltKarte.alle ? fehltKarte.liste : fehltKarte.liste.slice(0, 4)
+                    Item {
+                        id: fz
+                        required property var modelData
+                        width: parent.width
+                        height: 48
+                        Cover {
+                            id: fzBild
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 36
+                            height: 36
+                            radius: 8
+                            mass: 300
+                            cover: fz.modelData.cover ?? ""
+                            symbol: "music_note"
+                            opacity: 0.6
+                        }
+                        Column {
+                            anchors.left: fzBild.right
+                            anchors.leftMargin: 10
+                            anchors.right: fzKnoepfe.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 1
+                            Schrift {
+                                width: parent.width
+                                text: fz.modelData.titel + " · " + fz.modelData.kuenstler
+                            }
+                            Schrift {
+                                width: parent.width
+                                text: Sprache.t(fz.modelData.grund || "Nicht verfügbar", fz.modelData.reason || "Not available")
+                                color: Optik.warnung
+                                groesse: Optik.klein
+                            }
+                        }
+                        Row {
+                            id: fzKnoepfe
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            Knopf {
+                                width: 32
+                                height: 32
+                                flach: true
+                                symbol: "refresh"
+                                Accessible.name: Sprache.t("Erneut suchen", "Search again")
+                                onGedrueckt: Ansicht.erneut(fz.modelData.id)
+                            }
+                            Knopf {
+                                visible: fz.modelData.quelle === "netz"
+                                width: 32
+                                height: 32
+                                flach: true
+                                symbol: "swap_horiz"
+                                Accessible.name: Sprache.t("Andere Quelle wählen", "Choose another source")
+                                onGedrueckt: Ansicht.quelleWahl?.zeige(fz.modelData)
+                            }
+                            Knopf {
+                                width: 32
+                                height: 32
+                                flach: true
+                                symbol: "close"
+                                Accessible.name: Sprache.t("Nicht mehr laden", "Stop trying")
+                                onGedrueckt: Bibliothek.tue("offline_loesche", { art: "titel", id: fz.modelData.id })
+                            }
+                        }
+                    }
+                }
+                Knopf {
+                    visible: fehltKarte.liste.length > 4
+                    height: 30
+                    flach: true
+                    symbol: fehltKarte.alle ? "expand_less" : "expand_more"
+                    text: fehltKarte.alle ? Sprache.t("Weniger zeigen", "Show less") : Sprache.t("Alle " + fehltKarte.liste.length + " zeigen", "Show all " + fehltKarte.liste.length)
+                    onGedrueckt: fehltKarte.alle = !fehltKarte.alle
                 }
             }
         }

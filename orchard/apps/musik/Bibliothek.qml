@@ -31,7 +31,9 @@ Singleton {
     readonly property real laenge: stand.laenge ?? 0
     readonly property bool hatServer: quellen.some(q => q.art === "server")
     readonly property bool ohneNetz: quellen.some(q => q.art === "server" && !q.online) || Einstellungen.wert("musik.nurOffline", false)
-    readonly property bool leer: bereit && quellen.length === 0 && (stand.anzahl ?? 0) === 0
+    // Titel aus dem Netz mit Herz oder heruntergeladen: dann ist die Mediathek auch ohne eigene Quellen nicht leer.
+    property int netzTitel: 0
+    readonly property bool leer: bereit && quellen.length === 0 && (stand.anzahl ?? 0) === 0 && netzTitel === 0
     property var _warte: ({})
     // Zähler als Objekt: Hochzählen aus einer Bindung heraus löst keine Schleife aus.
     readonly property var _zaehler: ({ n: 0 })
@@ -102,8 +104,10 @@ Singleton {
             stand = o;
             _empfangen = Date.now();
             ort = o.ort ?? 0;
-        } else if (o.e === "bibliothek")
+        } else if (o.e === "bibliothek") {
             version = o.v;
+            netzTitel = o.netz ?? netzTitel;
+        }
         else if (o.e === "quellen")
             quellen = o.liste;
         else if (o.e === "laden")
@@ -150,6 +154,7 @@ Singleton {
                     wurzel.laden = o.laden ?? {};
                     wurzel.musikordner = o.musikordner ?? "";
                     wurzel.version = o.v ?? 0;
+                    wurzel.netzTitel = o.netz ?? 0;
                     wurzel.bereit = true;
                     wurzel.spotifyNeu();
                 });

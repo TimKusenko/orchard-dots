@@ -19,7 +19,10 @@ pro Gegenstelle höchstens eine Anfrage je Sekunde (auch über mehrere Aufrufe h
   katalog-album    {id}                        Album mit Titeln, Label, Jahr, Genre
   katalog-kuenstler {id}                       Künstler: Bild, beliebte Titel, Alben, Ähnliche
   angaben          {art, upc|isrc, ...}        Songwriter, Komponist, Produzent, Label aus MusicBrainz
-  yt-finden        {kuenstler, titel, dauer}   passendes YouTube-Video zu einem Katalogtitel
+  yt-finden        {kuenstler, titel, dauer, album, ausser}
+                                               passendes YouTube-Video zu einem Katalogtitel; versucht
+                                               mehrere Suchanfragen und gleicht die Dauer ab
+  yt-kandidaten    {kuenstler, titel, dauer, album}  alle passenden Videos (zum Auswählen)
   yt-strom         {video}                     Adresse und Kopfzeilen des Tonstroms (yt-dlp)
 
 Der Katalog liefert immer echte Liedangaben (Titel, Künstler, Album, Jahr, Cover); YouTube liefert nur den Ton.
@@ -39,6 +42,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -64,9 +68,12 @@ FREI = ("creativecommons.org/", "publicdomain")
 
 
 class Fehler(Exception):
-    def __init__(self, de, en):
+    """art: „netz“ (keine Verbindung, überlastet – später noch einmal), „fehlt“ (nichts Passendes gefunden),
+    „gesperrt“ (dieses eine Video gibt es nicht heraus – ein anderes kann gehen), sonst leer."""
+
+    def __init__(self, de, en, art=""):
         super().__init__(de)
-        self.de, self.en = de, en
+        self.de, self.en, self.art = de, en, art
 
 
 def sag(**o):
@@ -139,14 +146,14 @@ def oeffne(url, art="application/json"):
         except (urllib.error.URLError, OSError) as e:
             if isinstance(e, Fehler):
                 raise
-            raise Fehler("Keine Verbindung. Ist das Netz da?", "No connection. Is the network up?") from None
+            raise Fehler("Keine Verbindung. Ist das Netz da?", "No connection. Is the network up?", "netz") from None
 
 
 def fehler_von(e):
     if e.code == 404:
         raise Fehler("Dazu gibt es dort nichts.", "Nothing found there.") from None
     if e.code in (429, 503):
-        raise Fehler("Der Dienst ist gerade überlastet. Bitte gleich noch einmal.", "The service is busy right now. Please try again shortly.") from None
+        raise Fehler("Der Dienst ist gerade überlastet. Bitte gleich noch einmal.", "The service is busy right now. Please try again shortly.", "netz") from None
     raise Fehler(f"Der Dienst antwortet mit Fehler {e.code}.", f"The service answers with error {e.code}.") from None
 
 
@@ -790,6 +797,24 @@ SCHLECHT = ("live", "cover", "remix", "sped up", "speed up", "slowed", "nightcor
             "tutorial", "lesson", "piano version", "acoustic", "bass boosted", "mashup", "extended", "1 hour", "loop")
 
 
+# yt-dlp schreibt Fehler auf Englisch nach stderr; daraus wird die Art: Netz (später noch einmal) oder nur dieses Video.
+YT_NETZ = ("not a bot", "unable to download api page", "unable to download webpage", "getaddrinfo", "name or service not known",
+           "temporary failure in name resolution", "network is unreachable", "no route to host", "timed out", "connection refused",
+           "connection reset", "remote end closed", "http error 429", "too many requests", "http error 5", "ssl", "unable to connect")
+YT_GESPERRT = ("video unavailable", "private video", "sign in to confirm your age", "age-restricted", "inappropriate", "not available in your country",
+               "not made this video available", "has been removed", "copyright", "members-only", "join this channel", "premieres in",
+               "live event", "requested format is not available", "no video formats", "blocked", "terminated", "this video is not available")
+
+
+def yt_fehlerart(meldung):
+    m = str(meldung or "").lower()
+    if any(w in m for w in YT_NETZ):
+        return "netz"
+    if any(w in m for w in YT_GESPERRT):
+        return "gesperrt"
+    return ""
+
+
 def ytdlp(argumente, frist=40):
     if not shutil.which(YTDLP) and not os.path.isfile(YTDLP):
         raise Fehler("yt-dlp fehlt: sudo pacman -S --needed yt-dlp", "yt-dlp is missing: sudo pacman -S --needed yt-dlp")
@@ -797,9 +822,16 @@ def ytdlp(argumente, frist=40):
         p = subprocess.run([YTDLP, "--no-update", "--no-warnings", "--ignore-config", "--no-playlist", *argumente],
                            capture_output=True, text=True, timeout=frist, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        raise Fehler("YouTube antwortet nicht.", "YouTube is not answering.") from None
-    if p.returncode != 0 or not p.stdout.strip():
-        raise Fehler("YouTube liefert dazu nichts.", "YouTube returns nothing for this.")
+        raise Fehler("YouTube antwortet nicht.", "YouTube is not answering.", "netz") from None
+    if p.returncode != 0:
+        art = yt_fehlerart(p.stderr)
+        if art == "netz":
+            raise Fehler("YouTube ist gerade nicht erreichbar.", "YouTube cannot be reached right now.", "netz")
+        if art == "gesperrt":
+            raise Fehler("YouTube gibt dieses Video nicht heraus.", "YouTube does not hand out this video.", "gesperrt")
+        raise Fehler("YouTube liefert dazu nichts.", "YouTube returns nothing for this.", "gesperrt")
+    if not p.stdout.strip():
+        raise Fehler("YouTube liefert dazu nichts.", "YouTube returns nothing for this.", "fehlt")
     try:
         return json.loads(p.stdout)
     except ValueError:
@@ -815,6 +847,14 @@ def yt_treffer(q, n=8):
     return [e for e in o.get("entries") or [] if isinstance(e, dict) and video_kennung(e.get("id"))]
 
 
+def ohne_zusatz(titel):
+    """„Lied (feat. X) [Remastered 2011] - Radio Edit“ → „Lied“: so findet die Suche auch anders benannte Hochladungen."""
+    t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", str(titel or ""))
+    t = re.sub(r"\s+(feat\.?|ft\.?|featuring|with)\s.*$", "", t, flags=re.I)
+    t = re.sub(r"\s+[-–—]\s+.*\b(remaster(ed)?|version|edit|mix|mono|stereo|live|single|bonus)\b.*$", "", t, flags=re.I)
+    return t.strip() or str(titel or "").strip()
+
+
 def punkte(e, kuenstler, titel, dauer):
     name, kanal = falte_kurz(e.get("title")), falte_kurz(e.get("channel") or e.get("uploader"))
     p = 0.0
@@ -822,7 +862,7 @@ def punkte(e, kuenstler, titel, dauer):
     if dauer and isinstance(d, (int, float)):
         diff = abs(d - dauer)
         p -= diff * 1.5 + (100 if diff > 25 else 0)
-    woerter = [w for w in falte_kurz(titel).split() if len(w) > 1]
+    woerter = [w for w in falte_kurz(ohne_zusatz(titel)).split() if len(w) > 1]
     if woerter:
         p += 30 * sum(w in name for w in woerter) / len(woerter)
     k = falte_kurz(kuenstler.split(",")[0])
@@ -838,15 +878,71 @@ def punkte(e, kuenstler, titel, dauer):
     return p
 
 
-def yt_finden(a):
-    kuenstler, titel, dauer = text(a.get("kuenstler")), text(a.get("titel")), float(a.get("dauer") or 0)
+def passt(e, titel, dauer):
+    """Dauer-Abgleich und Titel: ein Treffer, der fast ein anderes Lied ist, wird nie genommen."""
+    d = e.get("duration")
+    if dauer and isinstance(d, (int, float)) and abs(d - dauer) > max(30, 0.2 * dauer):
+        return False
+    woerter = [w for w in falte_kurz(ohne_zusatz(titel)).split() if len(w) > 1]
+    name = falte_kurz(e.get("title"))
+    if woerter and sum(w in name for w in woerter) / len(woerter) < 0.5:
+        return False
+    for w in SCHLECHT:
+        if re.search(r"\b" + re.escape(w) + r"\b", name) and not re.search(r"\b" + re.escape(w) + r"\b", falte_kurz(titel)):
+            return False
+    return True
+
+
+GUT_GENUG = 40  # ab hier wird nicht weiter gesucht (Topic-Kanal, passende Dauer, Titel und Künstler im Namen)
+
+
+def yt_kandidaten(a, alle=False):
+    """Passende Videos, bestes zuerst. Erst „Künstler - Titel“; reicht das nicht: ohne feat./Klammern mit „audio“,
+    dann mit Album. Netzfehler gehen nach oben (≠ nicht gefunden), solange noch nichts Passendes da ist."""
+    kuenstler, titel, album, dauer = text(a.get("kuenstler")), text(a.get("titel")), text(a.get("album")), float(a.get("dauer") or 0)
     if not titel:
         raise Fehler("Ohne Titel lässt sich nichts finden.", "Without a title there is nothing to find.")
-    treffer = yt_treffer(f"{kuenstler.split(',')[0]} - {titel}".strip(" -"))
-    if not treffer:
-        raise Fehler("Dazu gibt es bei YouTube nichts.", "YouTube has nothing for this.")
-    bester = max(treffer, key=lambda e: punkte(e, kuenstler, titel, dauer))
-    return {"video": bester["id"], "punkte": round(punkte(bester, kuenstler, titel, dauer), 1)}
+    ausser = {str(x) for x in a.get("ausser") or []}
+    k = kuenstler.split(",")[0].strip()
+    kurz = ohne_zusatz(titel)
+    anfragen = []
+    for q in (f"{k} - {titel}", f"{k} {kurz} audio", f"{k} {kurz} {album}" if album and falte_kurz(album) != falte_kurz(kurz) else ""):
+        q = re.sub(r"\s+", " ", q).strip(" -")
+        if q and q not in anfragen:
+            anfragen.append(q)
+    gesehen, gut = {}, []
+    for q in anfragen:
+        try:
+            treffer = yt_treffer(q)
+        except Fehler as f:
+            if gut or f.art != "netz":
+                continue
+            raise
+        for e in treffer:
+            if e["id"] not in ausser:
+                gesehen.setdefault(e["id"], e)
+        gut = sorted((e for e in gesehen.values() if passt(e, titel, dauer)), key=lambda e: -punkte(e, kuenstler, titel, dauer))
+        if gut and punkte(gut[0], kuenstler, titel, dauer) >= GUT_GENUG and not alle:
+            break
+    if alle:
+        # Zum Auswählen auch Unpassendes zeigen, aber hinten
+        rest = sorted((e for e in gesehen.values() if e not in gut), key=lambda e: -punkte(e, kuenstler, titel, dauer))
+        gut = gut + rest
+    return [{"video": e["id"], "name": text(e.get("title")), "kanal": text(e.get("channel") or e.get("uploader")),
+             "dauer": e.get("duration") if isinstance(e.get("duration"), (int, float)) else 0,
+             "punkte": round(punkte(e, kuenstler, titel, dauer), 1), "passt": passt(e, titel, dauer)} for e in gut[:12]]
+
+
+def yt_finden(a):
+    gut = [k for k in yt_kandidaten(a) if k["passt"]]
+    if not gut:
+        raise Fehler("Bei YouTube gibt es dazu nichts Passendes (Titel oder Dauer stimmen nicht).",
+                     "YouTube has nothing that matches (title or length differ).", "fehlt")
+    return {"video": gut[0]["video"], "punkte": gut[0]["punkte"], "weitere": [k["video"] for k in gut[1:5]]}
+
+
+def yt_auswahl(a):
+    return {"kandidaten": yt_kandidaten(a, alle=True)}
 
 
 KLAMMER_WEG = re.compile(r"\s*[\(\[][^\)\]]*(official|offiziell|video|audio|lyrics?|visuali[sz]er|hd|4k|prod)[^\)\]]*[\)\]]", re.I)
@@ -882,40 +978,71 @@ def yt_strom(a):
     o = ytdlp(["-J", "-f", "bestaudio[acodec=opus]/bestaudio/best", f"https://www.youtube.com/watch?v={v}"])
     url = text(o.get("url"), 4000)
     if not erlaubt(url):
-        raise Fehler("Für dieses Video gibt es keinen Tonstrom.", "There is no audio stream for this video.")
+        raise Fehler("Für dieses Video gibt es keinen Tonstrom.", "There is no audio stream for this video.", "gesperrt")
     kopf = {str(k)[:60]: str(w)[:400] for k, w in (o.get("http_headers") or {}).items() if isinstance(k, str)}
     m = re.search(r"[?&]expire=(\d+)", url)
     bis = int(m.group(1)) - 300 if m else int(time.time()) + 3600
     return {"url": url, "kopf": kopf, "bis": bis, "endung": text(o.get("ext"), 8), "groesse": int(o.get("filesize") or o.get("filesize_approx") or 0)}
 
 
-def yt_laden(video, ziel_ohne_endung, melde=None):
-    """Lädt den Ton (ohne Umrechnen) als <ziel>.<webm|m4a>; Rückgabe: Pfad der Teil-Datei."""
+STILL = float(os.environ.get("ORCHARD_YT_STILL", "90"))  # so lange ohne Fortschritt: yt-dlp hängt, abbrechen
+
+
+def yt_laden(video, ziel_ohne_endung, melde=None, still=None):
+    """Lädt den Ton (ohne Umrechnen) als <ziel>.<webm|m4a>; Rückgabe: Pfad der Teil-Datei.
+    Hängt yt-dlp (kein Fortschritt für STILL Sekunden), wird es beendet – das Laden hängt nie fest."""
     if not video_kennung(video):
-        raise Fehler("Unbekanntes Video.", "Unknown video.")
+        raise Fehler("Unbekanntes Video.", "Unknown video.", "gesperrt")
     if not shutil.which(YTDLP) and not os.path.isfile(YTDLP):
         raise Fehler("yt-dlp fehlt: sudo pacman -S --needed yt-dlp", "yt-dlp is missing: sudo pacman -S --needed yt-dlp")
     befehl = [YTDLP, "--no-update", "--no-warnings", "--ignore-config", "--no-playlist", "--newline", "--no-part", "-f", "bestaudio[acodec=opus]/bestaudio",
               "--progress-template", "download:%(progress.downloaded_bytes)s %(progress.total_bytes)s", "-o", ziel_ohne_endung + ".%(ext)s",
               "--print", "after_move:filepath", f"https://www.youtube.com/watch?v={video}"]
-    p = subprocess.Popen(befehl, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, stdin=subprocess.DEVNULL)
-    pfad = ""
-    try:
-        for z in p.stdout:
-            z = z.strip()
-            if m := re.fullmatch(r"(\d+) (\d+|NA|None)", z):
-                if melde:
-                    melde(int(m.group(1)), int(m.group(2)) if m.group(2).isdigit() else 0)
-            elif z.startswith(ziel_ohne_endung):
-                pfad = z
-        p.wait(timeout=600)
-    finally:
-        if p.poll() is None:
-            p.kill()
-            p.wait()
-        p.stdout.close()
+    still = STILL if still is None else still
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as fehlerausgabe:
+        p = subprocess.Popen(befehl, stdout=subprocess.PIPE, stderr=fehlerausgabe, text=True, stdin=subprocess.DEVNULL)
+        zuletzt = [time.monotonic()]
+        haengt = [False]
+        fertig = threading.Event()
+
+        def wache():
+            while not fertig.wait(min(5.0, still / 3)):
+                if time.monotonic() - zuletzt[0] > still and p.poll() is None:
+                    haengt[0] = True
+                    p.kill()
+                    return
+        threading.Thread(target=wache, daemon=True).start()
+        pfad = ""
+        try:
+            for z in p.stdout:
+                zuletzt[0] = time.monotonic()
+                z = z.strip()
+                if m := re.fullmatch(r"(\d+) (\d+|NA|None)", z):
+                    if melde:
+                        melde(int(m.group(1)), int(m.group(2)) if m.group(2).isdigit() else 0)
+                elif z.startswith(ziel_ohne_endung):
+                    pfad = z
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            haengt[0] = True
+        finally:
+            fertig.set()
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            p.stdout.close()
+        fehlerausgabe.seek(0)
+        meldung = fehlerausgabe.read(20000)
+    if haengt[0]:
+        with contextlib.suppress(OSError):
+            if pfad:
+                os.unlink(pfad)
+        raise Fehler("Das Laden kam nicht voran und wurde abgebrochen.", "The download made no progress and was stopped.", "netz")
     if p.returncode != 0 or not pfad or not os.path.isfile(pfad):
-        raise Fehler("YouTube gibt diesen Titel nicht heraus.", "YouTube does not hand out this track.")
+        art = yt_fehlerart(meldung)
+        if art == "netz":
+            raise Fehler("YouTube ist gerade nicht erreichbar.", "YouTube cannot be reached right now.", "netz")
+        raise Fehler("YouTube gibt dieses Video nicht heraus.", "YouTube does not hand out this video.", "gesperrt")
     return pfad
 
 
@@ -926,7 +1053,7 @@ def mit_sag(f):
 BEFEHLE = {"mb-suche": mb_suche, "mb-vorschau": mb_vorschau, "nachtragen": nachtragen, "ia-suche": ia_suche, "ia-dateien": ia_dateien,
            "ia-laden": ia_laden, "jamendo-suche": jamendo_suche, "jamendo-laden": jamendo_laden,
            "katalog-suche": mit_sag(katalog_suche), "katalog-album": mit_sag(katalog_album), "katalog-kuenstler": mit_sag(katalog_kuenstler),
-           "angaben": mit_sag(angaben), "yt-finden": mit_sag(yt_finden), "yt-strom": mit_sag(yt_strom)}
+           "angaben": mit_sag(angaben), "yt-finden": mit_sag(yt_finden), "yt-kandidaten": mit_sag(yt_auswahl), "yt-strom": mit_sag(yt_strom)}
 
 
 def main():
@@ -940,7 +1067,7 @@ def main():
         BEFEHLE[sys.argv[1]](a)
         return 0
     except Fehler as e:
-        sag(fehler=e.de, error=e.en)
+        sag(fehler=e.de, error=e.en, art=e.art)
     except ValueError:
         sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
     except OSError as e:
