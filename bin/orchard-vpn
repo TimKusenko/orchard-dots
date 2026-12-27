@@ -230,7 +230,7 @@ def neu(a):
     try:
         adresse = adressen(a.get("adresse"))
     except ValueError:
-        raise Fehler("Die Adresse sieht nicht richtig aus (z. B. 10.0.0.2/32).", "The address does not look right (e.g. 10.0.0.2/32).", feld="adresse")
+        raise Fehler("Die Adresse sieht nicht richtig aus (z. B. 192.0.2.2/32).", "The address does not look right (e.g. 192.0.2.2/32).", feld="adresse")
     try:
         dns = adressen(a.get("dns"), pflicht=False)
     except ValueError:

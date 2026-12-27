@@ -91,7 +91,7 @@ class Vpn(unittest.TestCase):
         self.assertEqual(self.befehle(), "")
 
     def test_neu_wireguard_baut_datei_ohne_schluessel_im_protokoll(self):
-        code, z = self.rufe("neu", {"name": "Mein VPN (Urlaub)", "privat": PRIV, "peer": PEER, "adresse": "10.0.0.2/32", "dns": "1.1.1.1", "endpunkt": "vpn.example.org:51820", "wach": 25})
+        code, z = self.rufe("neu", {"name": "Mein VPN (Urlaub)", "privat": PRIV, "peer": PEER, "adresse": "192.0.2.2/32", "dns": "1.1.1.1", "endpunkt": "vpn.example.org:51820", "wach": 25})
         self.assertEqual(code, 0, z)
         with open(self.prot + ".conf") as f:
             conf = f.read()
@@ -107,10 +107,10 @@ class Vpn(unittest.TestCase):
         self.assertEqual(z[-1]["uuid"], NEU)
 
     def test_neu_prueft_felder(self):
-        code, z = self.rufe("neu", {"name": "x", "privat": "kurz", "peer": PEER, "adresse": "10.0.0.2/32", "endpunkt": "a:1"})
+        code, z = self.rufe("neu", {"name": "x", "privat": "kurz", "peer": PEER, "adresse": "192.0.2.2/32", "endpunkt": "a:1"})
         self.assertEqual(code, 1)
         self.assertEqual(z[0]["feld"], "privat")
-        code, z = self.rufe("neu", {"name": "x", "privat": PRIV, "peer": PEER, "adresse": "10.0.0.2/32", "endpunkt": "a;rm:1"})
+        code, z = self.rufe("neu", {"name": "x", "privat": PRIV, "peer": PEER, "adresse": "192.0.2.2/32", "endpunkt": "a;rm:1"})
         self.assertEqual(z[0]["feld"], "endpunkt")
         code, z = self.rufe("neu", {"name": "x", "privat": PRIV, "peer": PEER, "adresse": "nix", "endpunkt": "a:1"})
         self.assertEqual(z[0]["feld"], "adresse")
@@ -119,7 +119,7 @@ class Vpn(unittest.TestCase):
     def test_import_wireguard_und_openvpn(self):
         d = os.path.join(self.tmp.name, "Mein Büro-Zugang!.conf")
         with open(d, "w") as f:
-            f.write("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = %s\nEndpoint = a:1\nAllowedIPs = 0.0.0.0/0\n" % (PRIV, PEER))
+            f.write("[Interface]\nPrivateKey = %s\nAddress = 192.0.2.2/32\n\n[Peer]\nPublicKey = %s\nEndpoint = a:1\nAllowedIPs = 0.0.0.0/0\n" % (PRIV, PEER))
         code, z = self.rufe("importiere", {"datei": d})
         self.assertEqual(code, 0, z)
         with open(self.prot + ".namen") as f:

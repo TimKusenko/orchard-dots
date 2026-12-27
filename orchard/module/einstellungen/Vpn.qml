@@ -166,7 +166,7 @@ ColumnLayout {
             id: adresseFeld
             schluessel: "adresse"
             symbol: "lan"
-            hinweis: Sprache.t("Adresse, z. B. 10.0.0.2/32", "Address, e.g. 10.0.0.2/32")
+            hinweis: Sprache.t("Adresse, z. B. 192.0.2.2/32", "Address, e.g. 192.0.2.2/32")
         }
         Feld {
             id: dnsFeld
