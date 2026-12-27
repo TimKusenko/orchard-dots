@@ -50,3 +50,26 @@ function vorschau(text, titel) {
         z = z.slice(1);
     return z.filter(s => !/^(#{1,6}\s|```|~~~|---+$|\|)/.test(s)).map(s => s.replace(/<\/?(u|ins|span|mark|details|summary)\b[^>]*>/g, "")).filter(s => s.trim() !== "").map(s => s.replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "").replace(/^>\s?/, "").replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`]/g, "")).join(" ").slice(0, 200);
 }
+
+// Suchwörter in einem Vorschautext hervorheben (für Text.StyledText): alles andere wird maskiert.
+function markiere(text, frage, farbe) {
+    const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const worte = String(frage || "").toLowerCase().split(/\s+/).filter(w => w !== "");
+    const t = String(text || "");
+    if (worte.length === 0)
+        return esc(t);
+    const klein = t.toLowerCase(), an = new Array(t.length).fill(false);
+    for (const w of worte)
+        for (let i = klein.indexOf(w); i >= 0; i = klein.indexOf(w, i + w.length))
+            for (let k = i; k < i + w.length; k++)
+                an[k] = true;
+    let aus = "", i = 0;
+    while (i < t.length) {
+        let j = i;
+        while (j < t.length && an[j] === an[i])
+            j++;
+        aus += an[i] ? "<b><font color=\"" + farbe + "\">" + esc(t.slice(i, j)) + "</font></b>" : esc(t.slice(i, j));
+        i = j;
+    }
+    return aus;
+}

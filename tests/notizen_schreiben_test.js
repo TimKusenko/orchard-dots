@@ -14,4 +14,7 @@ gleich("verweis", [verweisBei("a [[Plan|P]] b", 4), verweisBei("x [Netz](https:/
 gleich("vorschau", [vorschau("# Einkauf\n\n- [ ] **Milch**\n", "Einkauf"), vorschau("Ideen\nmehr [[Schlaf|schlafen]]", "Ideen"), vorschau("Plan für heute", "Plan")], ["Milch", "mehr schlafen", "Plan für heute"]);
 gleich("vorschau ohne HTML", vorschau("Text <u>unter</u> und <span style=\"color:#e5484d\">rot</span>\n<details>\n<summary>Mehr</summary>", "x"), "Text unter und rot Mehr");
 gleich("titel ohne HTML", titelAus("<u>Plan</u> B"), "Plan B");
+gleich("markiere", markiere("Milch <b> & Brot, milch", "milch", "#f00"), "<b><font color=\"#f00\">Milch</font></b> &lt;b&gt; &amp; Brot, <b><font color=\"#f00\">milch</font></b>");
+gleich("markiere zwei Wörter", markiere("Plan B", "b plan", "#0"), "<b><font color=\"#0\">Plan</font></b> <b><font color=\"#0\">B</font></b>");
+gleich("markiere ohne Frage", markiere("a<b", "", "#0"), "a&lt;b");
 console.log(fehler.length ? fehler.join("\n") : "gut");

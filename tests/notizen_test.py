@@ -37,6 +37,55 @@ class Notizen(unittest.TestCase):
         with open(os.path.join(self.w, rel), "w", encoding="utf-8") as f:
             f.write(text)
 
+    def lies(self, rel):
+        with open(os.path.join(self.w, rel), encoding="utf-8", newline="") as f:
+            return f.read()
+
+    def test_unterordner_auch_leer(self):
+        code, z = rufe("neuer_ordner", dict(self.a, name="Kunden", unter="Arbeit"))
+        self.assertEqual((code, z[-1]["ordner"]), (0, "Arbeit/Kunden"))
+        code, z = rufe("neuer_ordner", dict(self.a, name="x", unter="../"))
+        self.assertNotEqual(code, 0)
+        os.makedirs(os.path.join(self.w, "Arbeit", "Anhänge"))
+        _, z = rufe("liste", self.a)
+        self.assertEqual(z[-1]["ordner"], ["Arbeit", "Arbeit/Kunden"])  # Anhang- und versteckte Ordner fehlen
+
+    def test_umbenennen_zieht_verweise_mit(self):
+        self.schreib("Idee.md", "Siehe [[Einkauf]], [[einkauf|die Liste]] und [[Einkauf#Milch]].\nNicht: [[Einkaufen]] und Einkauf\r\n")
+        self.schreib("Arbeit/Plan.md", "Ein Plan mit Kaffee\n")
+        code, z = rufe("benenne", dict(self.a, pfad="Einkauf.md", titel="Wocheneinkauf", verweise=True))
+        self.assertEqual((code, z[-1]["pfad"], z[-1]["verweise"]), (0, "Wocheneinkauf.md", 1))
+        self.assertEqual(self.lies("Idee.md"), "Siehe [[Wocheneinkauf]], [[Wocheneinkauf|die Liste]] und [[Wocheneinkauf#Milch]].\nNicht: [[Einkaufen]] und Einkauf\r\n")
+        self.assertEqual(self.lies("Arbeit/Plan.md"), "Ein Plan mit Kaffee\n")
+        # ohne verweise bleibt alles, wie es ist
+        code, z = rufe("benenne", dict(self.a, pfad="Wocheneinkauf.md", titel="Einkauf"))
+        self.assertEqual(z[-1]["verweise"], 0)
+        self.assertIn("[[Wocheneinkauf]]", self.lies("Idee.md"))
+
+    def test_verlauf_zieht_beim_umbenennen_mit(self):
+        os.makedirs(os.path.join(self.w, ".verlauf", "Einkauf.md"))
+        self.schreib(".verlauf/Einkauf.md/1.md", "alt")
+        rufe("benenne", dict(self.a, pfad="Einkauf.md", titel="Markt"))
+        self.assertEqual(self.lies(".verlauf/Markt.md/1.md"), "alt")
+        rufe("verschiebe", dict(self.a, pfad="Markt.md", nach="Arbeit"))
+        self.assertEqual(self.lies(".verlauf/Arbeit/Markt.md/1.md"), "alt")
+
+    def test_erstes_bild_fuer_galerie(self):
+        self.schreib("Reise.md", "# Reise\n\n![Strand](Anh%C3%A4nge/strand.jpg)\n![x](https://a.b/c.png)\n")
+        self.schreib("Netz.md", "![x](https://a.b/c.png)\n![[foto.webp|200]]\n")
+        _, z = rufe("liste", self.a)
+        n = {e["titel"]: e for t in z if "teil" in t for e in t["teil"]}
+        self.assertEqual((n["Reise"]["bild"], n["Netz"]["bild"], n["Einkauf"]["bild"]), ("Anh%C3%A4nge/strand.jpg", "foto.webp", ""))
+
+    def test_suche_titel_zuerst_und_lesbare_stelle(self):
+        self.schreib("Kaffee.md", "Bohnen\n")
+        self.schreib("Notiz.md", "## Wichtig\nMehr **Kaffee** kaufen, Kaffee!\n")
+        _, z = rufe("suche", dict(self.a, text="kaffee"))
+        t = z[-1]["treffer"]
+        self.assertEqual(t[0]["pfad"], "Kaffee.md")
+        self.assertEqual([x["pfad"] for x in t[1:]], ["Notiz.md", "Arbeit/Plan.md"])  # zwei Treffer vor einem
+        self.assertEqual(t[1]["stelle"], "Mehr Kaffee kaufen, Kaffee!")
+
     def test_ordner_benennen_nie_ueberschreiben(self):
         os.makedirs(os.path.join(self.w, "Schule"))
         code, z = rufe("ordner_benennen", dict(self.a, pfad="Arbeit", name="Schule"))

@@ -9,12 +9,12 @@ nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atom
   (ordner leer = „Notizen" im Dokumente-Ordner, siehe orchard-ordner)
   suche      {ordner, text}            Notizen, in denen der Text vorkommt
   neu        {ordner, unter?, titel?}  leere Notiz mit freiem Namen anlegen
-  benenne    {ordner, pfad, titel}     Datei umbenennen, nie überschreiben
+  benenne    {ordner, pfad, titel, verweise?}  Datei umbenennen, nie überschreiben; verweise: [[Alt]] in anderen Notizen mitziehen
   sichere    {ordner, pfad, text}      Text als Kopie neben die Notiz legen (Konflikt)
   papierkorb {ordner, pfad}            in den Papierkorb (orchard-dateien), sonst nichts
   dupliziere {ordner, pfad}            Kopie „Name Kopie.md“ daneben, nie überschreiben
   verschiebe {ordner, pfad, nach}      in einen Unterordner („“ = oberste Ebene), nie überschreiben
-  neuer_ordner {ordner, name}          Unterordner anlegen
+  neuer_ordner {ordner, name, unter?}  Unterordner anlegen (unter = in diesem Ordner)
   einfuegen  {notiz, primaer?, anhang?} Zwischenablage als Markdown: Bild → Anhang-Ordner, HTML → Markdown
   anhang     {notiz, pfade, anhang?}   abgelegte Dateien: Bilder in den Anhang-Ordner kopieren → Markdown
   rueckverweise {ordner, pfad}         Notizen, die mit [[Name]] oder (Name.md) auf diese zeigen
@@ -121,8 +121,11 @@ def anfang(text):
         z = re.sub(r"</?(u|ins|span|mark|details|summary)\b[^>]*>", "", z)  # Formatierung als HTML
         if not z.strip():
             continue
-        z = re.sub(r"!?\[\[([^\]|]*)\|?([^\]]*)\]\]", lambda m: m.group(2) or m.group(1), z)
-        z = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", z)
+        z = re.sub(r"!\[[^\]]*\]\([^)]*\)|!\[\[[^\]]*\]\]", "", z)  # Bilder zeigt die Galerie, nicht die Vorschau
+        if not z.strip():
+            continue
+        z = re.sub(r"\[\[([^\]|]*)\|?([^\]]*)\]\]", lambda m: m.group(2) or m.group(1), z)
+        z = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", z)
         z = re.sub(r"[*_~`]", "", z)
         zeilen.append(z)
         if sum(len(x) for x in zeilen) > 180:
@@ -181,7 +184,32 @@ def eintrag(w, p):
     vorn = anfang(text)
     if erste.lower() == titel.lower() and vorn.lower().startswith(titel.lower()):
         vorn = vorn[len(titel):].strip()  # erste Zeile = Name: die Vorschau zeigt, was danach kommt
-    return {"pfad": rel, "titel": titel, "ordner": os.path.dirname(rel), "anfang": vorn, "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig, "tags": schlagwoerter(text)}
+    return {"pfad": rel, "titel": titel, "ordner": os.path.dirname(rel), "anfang": vorn, "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig, "tags": schlagwoerter(text), "bild": erstes_bild(text)}
+
+
+def erstes_bild(text):
+    """Erstes Bild mit Pfad neben der Notiz (für die Galerie), sonst „“."""
+    muster = re.finditer(r"!\[[^\]]*\]\(<?([^)<>\s]+?)>?(?:\s+\"[^\"]*\")?\)|!\[\[([^\]|]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif))(?:\|[^\]]*)?\]\]", text[:200_000], re.I)
+    for m in muster:
+        z = m.group(1) or m.group(2)
+        if not re.match(r"^[a-z][a-z0-9+.-]*:", z, re.I) and not z.startswith("/"):
+            return z
+    return ""
+
+
+ANHANG_NAMEN = {"Anhänge", "Attachments", "attachments"}
+
+
+def unterordner(w, grenze=2000):
+    """Alle Unterordner (auch leere), ohne versteckte und ohne Anhang-Ordner."""
+    aus = []
+    for oben, ordner, _ in os.walk(w):
+        ordner[:] = sorted(o for o in ordner if o not in AUSLASSEN and o not in ANHANG_NAMEN and not o.startswith("."))
+        for o in ordner:
+            aus.append(os.path.relpath(os.path.join(oben, o), w))
+        if len(aus) >= grenze:
+            break
+    return aus[:grenze]
 
 
 def liste(a):
@@ -197,8 +225,7 @@ def liste(a):
             l.append(eintrag(w, p))
         except OSError:
             continue
-    anhang = {"Anhänge", "Attachments", "attachments"}
-    ordner = sorted({e["ordner"] for e in l if e["ordner"]} | {os.path.relpath(os.path.join(o, n), w) for o, ns, _ in [next(os.walk(w))] for n in ns if n not in AUSLASSEN and n not in anhang and not n.startswith(".")})
+    ordner = sorted({e["ordner"] for e in l if e["ordner"]} | set(unterordner(w)), key=lambda o: [t.lower() for t in o.split("/")])
     for i in range(0, len(l), 400):
         sag(teil=l[i : i + 400])
     sag(fertig=True, anzahl=len(l), ordner=ordner, wurzel=w)
@@ -217,13 +244,23 @@ def suche(a):
             text = lies(p, 2_000_000)
         except OSError:
             continue
-        klein = (os.path.basename(p) + "\n" + text).lower()
+        rel = os.path.relpath(p, w)
+        name = os.path.splitext(os.path.basename(p))[0]
+        klein = (rel + "\n" + text).lower()
         if all(x in klein for x in worte):
-            i = klein.find(worte[0]) - len(os.path.basename(p)) - 1
-            stelle = text[max(0, i - 40) : i + 120].replace("\n", " ").strip() if i >= 0 else ""
-            treffer.append({"pfad": os.path.relpath(p, w), "stelle": stelle})
+            # Fundstelle im Text (nicht im Namen); ohne Markdown-Zeichen, damit sie sich lesen lässt
+            t = text.lower()
+            i = min((t.find(x) for x in worte if t.find(x) >= 0), default=-1)
+            stelle = ""
+            if i >= 0:
+                a = text.rfind("\n", 0, i) + 1
+                a = max(a, i - 50)
+                stelle = re.sub(r"\s+", " ", re.sub(r"</?(u|ins|span|mark|details|summary)\b[^>]*>|[*_~`=]|^#+\s|\[\[|\]\]", "", text[a : i + 140], flags=re.M)).strip()
+            rang = 0 if all(x in name.lower() for x in worte) else 1
+            treffer.append({"pfad": rel, "stelle": stelle, "rang": rang, "anzahl": sum(t.count(x) for x in worte)})
         if len(treffer) >= 500:
             break
+    treffer.sort(key=lambda x: (x["rang"], -x["anzahl"]))
     sag(treffer=treffer)
 
 
@@ -288,7 +325,69 @@ def benenne(a):
         if os.path.lexists(ziel):
             raise Fehler("Eine Notiz mit diesem Namen gibt es schon.", "A note with this name already exists.")
         os.rename(alt, ziel)
-    sag(pfad=os.path.relpath(ziel, w))
+    verlauf_umziehen(w, alt, ziel)
+    n = verweise_umbenennen(w, os.path.splitext(os.path.basename(alt))[0], os.path.splitext(os.path.basename(ziel))[0], ziel) if a.get("verweise") else 0
+    sag(pfad=os.path.relpath(ziel, w), verweise=n)
+
+
+VERLAUF = ".verlauf"
+
+
+def verlauf_ordner(w, p):
+    """Fassungen der Notiz p liegen in <Notizordner>/.verlauf/<Pfad der Notiz>/ (versteckt, zieht mit um)."""
+    return os.path.join(w, VERLAUF, os.path.relpath(p, w))
+
+
+def verlauf_umziehen(w, alt, neu):
+    q, z = verlauf_ordner(w, alt), verlauf_ordner(w, neu)
+    if os.path.isdir(q) and not os.path.lexists(z):
+        try:
+            os.makedirs(os.path.dirname(z), exist_ok=True)
+            os.rename(q, z)
+        except OSError:
+            pass
+
+
+def schreibe_atomar(p, text):
+    """Datei sicher ersetzen: erst daneben schreiben, auf die Platte bringen, dann umbenennen."""
+    tmp = os.path.join(os.path.dirname(p), ".%s.orchard-%d" % (os.path.basename(p), os.getpid()))
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.chmod(tmp, os.stat(p).st_mode & 0o7777)
+    except OSError:
+        pass
+    os.replace(tmp, p)
+
+
+def verweise_umbenennen(w, alt, neu, ausser):
+    """[[Alt]], [[Alt|Text]], [[Alt#Abschnitt]] in allen anderen Notizen auf den neuen Namen setzen.
+    Nur die Verweise ändern sich, der Rest jeder Datei bleibt Byte für Byte. → Anzahl der Dateien"""
+    if alt == neu:
+        return 0
+    muster = re.compile(r"(!?\[\[\s*)((?:[^\]|#]*/)?)" + re.escape(alt) + r"(\s*(?:\.md)?\s*(?:[|#][^\]]*)?\]\])", re.I)
+    zahl = 0
+    for q in notizen(w):
+        if os.path.realpath(q) == os.path.realpath(ausser):
+            continue
+        try:
+            with open(q, "rb") as f:
+                roh = f.read(4_000_000)
+            text = roh.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if alt.lower() not in text.lower():
+            continue
+        neu_text = muster.sub(lambda m: m.group(1) + m.group(2) + neu + m.group(3), text)
+        if neu_text != text:
+            try:
+                schreibe_atomar(q, neu_text)
+                zahl += 1
+            except OSError:
+                continue
+    return zahl
 
 
 def sichere(a):
@@ -461,6 +560,7 @@ def verschiebe(a):
         if os.path.lexists(ziel):
             raise Fehler("Dort gibt es schon eine Notiz mit diesem Namen.", "A note with this name already exists there.")
         os.rename(p, ziel)
+    verlauf_umziehen(w, p, ziel)
     sag(pfad=os.path.relpath(ziel, w))
 
 
@@ -469,7 +569,10 @@ def neuer_ordner(a):
     name = sauberer_name(a.get("name"))
     if not name or name.startswith("."):
         raise Fehler("Der Name ist leer.", "The name is empty.")
-    p = innen(w, name)
+    oben = innen(w, a.get("unter") or "")
+    if not os.path.isdir(oben):
+        raise Fehler("Diesen Ordner gibt es nicht.", "This folder does not exist.")
+    p = innen(oben, name)
     if os.path.exists(p):
         raise Fehler("Diesen Ordner gibt es schon.", "This folder already exists.")
     os.makedirs(p)

@@ -124,9 +124,27 @@ FocusScope {
         const f = suche.text.trim().toLowerCase();
         const l = alle.filter(n => (filter === "" || n.ordner === filter || n.ordner.startsWith(filter + "/")) && (schlagwort === "" || (n.tags ?? []).indexOf(schlagwort) >= 0) && (f === "" || n.titel.toLowerCase().includes(f) || treffer !== null && treffer[n.pfad] !== undefined));
         const nachTitel = sortierung === "titel";
+        if (f !== "" && trefferReihe !== null) // Suche: Titeltreffer und häufige Treffer zuerst
+            return l.map(n => Object.assign({ gruppe: "b", abschnitt: "" }, n)).sort((a, b) => (trefferReihe[a.pfad] ?? (a.titel.toLowerCase().includes(f) ? -1 : 1e9)) - (trefferReihe[b.pfad] ?? (b.titel.toLowerCase().includes(f) ? -1 : 1e9)));
         return l.map(n => Object.assign({ gruppe: angeheftet.indexOf(n.pfad) >= 0 ? "a" : "b" }, n)).sort((a, b) => a.gruppe.localeCompare(b.gruppe) || (nachTitel ? a.titel.localeCompare(b.titel, Sprache.gebiet, { numeric: true }) : b.zeit - a.zeit)).map(n => Object.assign({ abschnitt: n.gruppe === "a" ? Sprache.t("Angeheftet", "Pinned") : nachTitel ? "" : abschnittVon(n.zeit) }, n));
     }
     readonly property string sortierung: String(Einstellungen.wert("notizen.sortierung", "geaendert"))
+    readonly property bool galerie: Einstellungen.wert("notizen.ansicht", "liste") === "galerie"
+    property var trefferReihe: null // Volltextsuche: pfad → Rang
+    readonly property string hervor: suche.text.trim()
+    onHervorChanged: if (hervor === "" && !suchtImText)
+        editor.suche("")
+    // Ansicht und Sortierung der Liste
+    function ansichtMenue(x, y) {
+        const an = b => b ? "radio_button_checked" : "radio_button_unchecked";
+        menue.zeige(x, y, [
+            { symbol: an(!galerie), text: Sprache.t("Als Liste", "As list"), tun: () => Einstellungen.setze("notizen.ansicht", "liste") },
+            { symbol: an(galerie), text: Sprache.t("Als Galerie", "As gallery"), tun: () => Einstellungen.setze("notizen.ansicht", "galerie") },
+            null,
+            { symbol: an(sortierung !== "titel"), text: Sprache.t("Nach Änderung sortieren", "Sort by date edited"), tun: () => Einstellungen.setze("notizen.sortierung", "geaendert") },
+            { symbol: an(sortierung === "titel"), text: Sprache.t("Nach Titel sortieren", "Sort by title"), tun: () => Einstellungen.setze("notizen.sortierung", "titel") }
+        ], 250);
+    }
     // Wie im Notizbuch: Heute, Gestern, Vorige 7 Tage, Vorige 30 Tage, dann Monate und Jahre.
     function abschnittVon(s) {
         const d = new Date(s * 1000), jetzt = new Date();
@@ -183,6 +201,12 @@ FocusScope {
         rueck.rufe(["orchard-notizen", "rueckverweise", "-"], JSON.stringify({ ordner: ordner, pfad: rel }));
         if (suchtImText)
             editor.suche(suchLeiste.frage);
+        else if (hervor !== "") {
+            const w = hervor.toLowerCase().split(/\s+/);
+            editor.suche(t.toLowerCase().includes(hervor.toLowerCase()) ? hervor : w.find(x => t.toLowerCase().includes(x)) ?? hervor);
+            if (editor.treffer.length > 0)
+                Qt.callLater(() => editor.zeige(editor.flaeche.positionToRectangle(editor.treffer[0] + 1)));
+        }
         if (t.trim() === "")
             Qt.callLater(() => editor.fokus());
     }
@@ -285,8 +309,12 @@ FocusScope {
             return;
         if (rel === offen)
             sofort();
-        rufe.weiter = o => wurzel.umgezogen(rel, o.pfad);
-        rufe.rufe(["orchard-notizen", "benenne", "-"], JSON.stringify({ ordner: ordner, pfad: rel, titel: name }));
+        rufe.weiter = o => {
+            wurzel.umgezogen(rel, o.pfad);
+            if ((o.verweise ?? 0) > 0)
+                wurzel.melde(o.verweise === 1 ? Sprache.t("Verweis in 1 Notiz angepasst", "Updated links in 1 note") : Sprache.t("Verweise in %1 Notizen angepasst", "Updated links in %1 notes").arg(o.verweise));
+        };
+        rufe.rufe(["orchard-notizen", "benenne", "-"], JSON.stringify({ ordner: ordner, pfad: rel, titel: name, verweise: true }));
     }
     function fragUmbenennen(rel) {
         const n = alle.find(x => x.pfad === rel);
@@ -311,8 +339,8 @@ FocusScope {
         };
         rufe.rufe(["orchard-notizen", "verschiebe", "-"], JSON.stringify({ ordner: ordner, pfad: rel, nach: nach }));
     }
-    function neuerOrdner(dann) {
-        eingabe.frage(Sprache.t("Neuer Ordner", "New folder"), "", Sprache.t("Anlegen", "Create"), name => {
+    function neuerOrdner(dann, unter) {
+        eingabe.frage(unter ? Sprache.t("Neuer Ordner in „%1“", "New folder in “%1”").arg(unter.split("/").pop()) : Sprache.t("Neuer Ordner", "New folder"), "", Sprache.t("Anlegen", "Create"), name => {
             rufe.weiter = o => {
                 lies();
                 if (dann)
@@ -322,7 +350,7 @@ FocusScope {
                     wurzel.filter = o.ordner;
                 }
             };
-            rufe.rufe(["orchard-notizen", "neuer_ordner", "-"], JSON.stringify({ ordner: ordner, name: name }));
+            rufe.rufe(["orchard-notizen", "neuer_ordner", "-"], JSON.stringify({ ordner: ordner, name: name, unter: unter ?? "" }));
         });
     }
     function kopiereText(rel) {
@@ -356,7 +384,8 @@ FocusScope {
         menue.zeige(x, y, [
             { symbol: "groups", text: Sprache.t("Besprechung", "Meeting"), tun: () => wurzel.neu("besprechung") },
             { symbol: "auto_stories", text: Sprache.t("Tagebuch", "Journal"), tun: () => wurzel.neu("tagebuch") },
-            { symbol: "task_alt", text: Sprache.t("Aufgaben", "Tasks"), tun: () => wurzel.neu("aufgaben") }
+            { symbol: "task_alt", text: Sprache.t("Aufgaben", "Tasks"), tun: () => wurzel.neu("aufgaben") },
+            { symbol: "rocket_launch", text: Sprache.t("Projekt", "Project"), tun: () => wurzel.neu("projekt") }
         ], 230);
     }
     // Export: Ordner (leer = der Ordner über dem Notizordner, meist „Dokumente“)
@@ -461,8 +490,10 @@ FocusScope {
         id: volltext
         interval: 250
         onTriggered: {
-            if (suche.text.trim() === "")
+            if (suche.text.trim() === "") {
                 wurzel.treffer = null;
+                wurzel.trefferReihe = null;
+            }
             else
                 sucher.rufe(["orchard-notizen", "suche", "-"], JSON.stringify({ ordner: wurzel.ordner, text: suche.text }));
         }
@@ -538,9 +569,12 @@ FocusScope {
     Ruf {
         id: sucher
         onZeile: o => {
-            const t = {};
-            for (const x of o.treffer ?? [])
+            const t = {}, r = {};
+            (o.treffer ?? []).forEach((x, i) => {
                 t[x.pfad] = x.stelle;
+                r[x.pfad] = i;
+            });
+            wurzel.trefferReihe = r;
             wurzel.treffer = t;
         }
     }
@@ -662,6 +696,7 @@ FocusScope {
                             wurzel.filter = o;
                             wurzel.neu();
                         } },
+                    { symbol: "create_new_folder", text: Sprache.t("Neuer Unterordner …", "New subfolder …"), tun: () => wurzel.neuerOrdner(null, o) },
                     { symbol: "folder_open", text: Sprache.t("Im Dateimanager zeigen", "Show in file manager"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", wurzel.ganz(o)]) },
                     null,
                     { symbol: "edit", text: Sprache.t("Umbenennen …", "Rename …"), tun: () => wurzel.ordnerUmbenennen(o) },
@@ -677,7 +712,7 @@ FocusScope {
         id: seite
         x: wurzel.breit ? leiste.x + leiste.width : 8
         y: 8
-        width: wurzel.breit ? 290 : Math.max(230, Math.min(280, wurzel.width * 0.3))
+        width: wurzel.breit ? (wurzel.galerie && !wurzel.imPapierkorb && wurzel.width >= 1280 ? 410 : 290) : Math.max(230, Math.min(280, wurzel.width * 0.3))
         height: parent.height - 16
         LeistenGrund {
             visible: !wurzel.breit
@@ -699,11 +734,25 @@ FocusScope {
             id: kopf
             x: 20
             y: 16 + wurzel.knopfTiefe
-            width: parent.width - 96
+            width: parent.width - 124
             height: 28
             text: wurzel.imPapierkorb ? Sprache.t("Zuletzt gelöscht", "Recently deleted") : wurzel.breit ? wurzel.filterName : Sprache.t("Notizen", "Notes")
             groesse: Optik.gross + (wurzel.breit ? 3 : 7)
             font.weight: Font.Bold
+        }
+        Knopf {
+            id: ansichtKnopf
+            visible: !wurzel.imPapierkorb
+            anchors.right: neuKnopf.left
+            anchors.verticalCenter: kopf.verticalCenter
+            flach: true
+            symbol: wurzel.galerie ? "grid_view" : "view_agenda"
+            symbolGroesse: 17
+            Accessible.name: Sprache.t("Ansicht und Sortierung", "View and sorting")
+            onGedrueckt: {
+                const p = ansichtKnopf.mapToItem(wurzel, -200, ansichtKnopf.height + 4);
+                wurzel.ansichtMenue(p.x, p.y);
+            }
         }
         Knopf {
             id: neuKnopf
@@ -769,8 +818,25 @@ FocusScope {
                 }
             }
         }
+        Galerie {
+            id: galerieAnsicht
+            visible: wurzel.galerie && !wurzel.imPapierkorb
+            anchors.fill: ansicht
+            model: visible ? wurzel.gezeigt : []
+            gewaehlt: wurzel.offen
+            stellen: wurzel.treffer ?? {}
+            hervor: wurzel.hervor
+            wurzelPfad: wurzel.wurzelPfad
+            titelVon: n => wurzel.titelVon(n)
+            onOeffne: p => wurzel.oeffne(p)
+            onMenue: (n, x, y) => {
+                const p = galerieAnsicht.mapToItem(wurzel, x, y);
+                wurzel.notizMenue(n, p.x, p.y);
+            }
+        }
         Liste {
             id: ansicht
+            visible: !galerieAnsicht.visible
             anchors {
                 top: ordnerWahl.visible ? ordnerWahl.bottom : suche.bottom
                 topMargin: 8
@@ -783,6 +849,7 @@ FocusScope {
             gewaehlt: wurzel.imPapierkorb ? wurzel.geloeschtWahl : wurzel.offen
             angeheftet: wurzel.angeheftet
             stellen: wurzel.treffer ?? {}
+            hervor: wurzel.imPapierkorb ? "" : wurzel.hervor
             titelVon: n => wurzel.titelVon(n)
             onOeffne: p => wurzel.imPapierkorb ? wurzel.geloeschtWahl = p : wurzel.oeffne(p)
             onMenue: (n, x, y) => {
