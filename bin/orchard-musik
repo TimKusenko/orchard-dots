@@ -23,6 +23,7 @@ import shutil
 import signal
 import socket
 import sqlite3
+import struct
 import ssl
 import subprocess
 import sys
@@ -61,7 +62,7 @@ BILDER = {b"\xff\xd8\xff": "jpg", b"\x89PNG": "png", b"RIFF": "webp", b"GIF8": "
 VORGABEN = {
     "ordner": "", "qualitaet": "original", "qualitaetGetaktet": "128", "ladenQualitaet": "original",
     "normalisieren": "album", "ueberblenden": 0, "lueckenlos": True, "platz": 20, "favoritenOffline": False,
-    "nurOffline": False, "scrobbeln": True, "weiterhoeren": True, "netzSuche": True, "liedtextNetz": False,
+    "nurOffline": False, "scrobbeln": True, "weiterhoeren": True, "netzSuche": True, "liedtextNetz": True,
 }
 _NETZ = None
 
@@ -101,6 +102,23 @@ def spotify_modul():
         lader.exec_module(m)
         _SPOTIFY = m
     return _SPOTIFY
+
+
+_MPRIS = None
+
+
+def mpris_modul():
+    """bin/orchard-musik-mpris erst laden, wenn zum ersten Mal etwas spielt."""
+    global _MPRIS
+    if _MPRIS is None:
+        import importlib.machinery
+        import importlib.util
+        p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-musik-mpris")
+        lader = importlib.machinery.SourceFileLoader("orchard_musik_mpris", p)
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_musik_mpris", lader))
+        lader.exec_module(m)
+        _MPRIS = m
+    return _MPRIS
 
 
 def ist_spotify(i):
@@ -505,6 +523,47 @@ def ffprobe(pfad):
                 tags.setdefault(k.lower(), v)
     return f, tags, bild
 
+def bild_block(jpg, breite=300, hoehe=300):
+    """Cover für Ogg/Opus: FLAC-Bildblock (Typ 3 = Vorderseite) in Base64, wie METADATA_BLOCK_PICTURE es will."""
+    import base64
+    with open(jpg, "rb") as f:
+        daten = f.read(256 * 1024)
+    mime = b"image/jpeg"
+    roh = struct.pack(">II", 3, len(mime)) + mime + struct.pack(">IIIIII", 0, breite, hoehe, 24, 0, len(daten)) + daten
+    return base64.b64encode(roh).decode()
+
+
+def beschriften(quelle, ziel, werte, cover=None):
+    """Liedangaben (und Cover, wenn da) in die Datei schreiben, ohne den Ton umzurechnen: Kopie von quelle nach ziel.
+    So zeigen auch andere Player Titel, Künstler und Bild. True, wenn ziel geschrieben wurde."""
+    endung = os.path.splitext(ziel)[1].lower()
+    ogg = endung in (".opus", ".ogg", ".oga")
+    werte = {k: str(v) for k, v in werte.items() if v not in (None, "")}
+    versuche = []
+    if cover and os.path.exists(cover):
+        if ogg:
+            with contextlib.suppress(OSError):
+                versuche.append((["-map", "0:a"], dict(werte, METADATA_BLOCK_PICTURE=bild_block(cover))))
+        elif endung in (".m4a", ".mp4", ".mp3", ".flac"):
+            versuche.append((["-i", cover, "-map", "0:a", "-map", "1:0", "-disposition:v:0", "attached_pic"], werte))
+    versuche.append((["-map", "0:a"] + ([] if ogg else ["-map", "0:v?"]), werte))  # ohne Bild, falls das nicht geht
+    for zusatz, w in versuche:
+        befehl = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", quelle] + zusatz + ["-c", "copy"]
+        for k, v in w.items():
+            befehl += ["-metadata", f"{k}={v}"]
+        if endung == ".mp3":
+            befehl += ["-id3v2_version", "3"]
+        try:
+            p = subprocess.run(befehl + [ziel], capture_output=True, timeout=120)
+            if p.returncode == 0 and os.path.getsize(ziel) > 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+        with contextlib.suppress(OSError):
+            os.unlink(ziel)
+    return False
+
+
 # ---------- Playlist aus Text: unscharfer Abgleich ----------
 
 KLAMMERN = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
@@ -647,6 +706,8 @@ class Dienst:
         self.netz_sperren_je = {}
         self.netz_sperre = threading.Lock()
         self._sp = None  # Spotify-Steuerung, erst bei Bedarf (orchard-spotify)
+        self._mpris = None  # eigene MPRIS-Schnittstelle „Musik“ (orchard-musik-mpris), ab dem ersten Abspielen
+        self._mpris_cover = {}  # Cover-Kennung → lokale Datei ("" = keins)
         self.sp_wache_an = False
 
     # ----- Hilfen -----
@@ -1630,16 +1691,16 @@ class Dienst:
         isrc = (self.m.eins("SELECT isrc FROM netz WHERE id=?", tid) or {}).get("isrc")
         if isrc:
             werte["isrc"] = isrc
-        befehl = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", roh, "-map", "0:a", "-c", "copy"]
-        for k, v in werte.items():
-            befehl += ["-metadata", f"{k}={v}"]
+        # Cover vorher holen: es kommt in die Datei (Ogg/Opus klein) und als cover.jpg in den Ordner.
+        c = None
+        if t.get("cover"):
+            with contextlib.suppress(Exception):
+                c = self.cover_datei(t["cover"], 300 if ziel.endswith(".opus") else 600)
         neu = stamm + ".orchard-neu" + os.path.splitext(ziel)[1]
         try:
-            p = subprocess.run(befehl + [neu], capture_output=True, timeout=120)
-            os.replace(neu if p.returncode == 0 and os.path.getsize(neu) > 0 else roh, ziel)
-        except (OSError, subprocess.SubprocessError):
-            with contextlib.suppress(OSError):
-                os.replace(roh, ziel)
+            os.replace(neu if beschriften(roh, neu, werte, c) else roh, ziel)
+        except OSError:
+            pass
         finally:
             for x in (roh, neu):
                 with contextlib.suppress(OSError):
@@ -1754,6 +1815,20 @@ class Dienst:
         if os.path.exists(ziel):
             return ziel
         os.makedirs(os.path.dirname(ziel), exist_ok=True)
+        # Geht es aus dem Netz nicht (offline, Server weg), hilft der heruntergeladene Titel: Bild in der Datei
+        # oder cover.jpg im Ordner daneben.
+        return self._cover_holen(cid, ziel, groesse) or self._cover_aus_offline(cid, ziel, groesse)
+
+    def _cover_aus_offline(self, cid, ziel, groesse):
+        o = self.m.eins("SELECT o.datei FROM offline o JOIN titel t ON t.id=o.titel WHERE t.cover=? AND o.zustand='da' LIMIT 1", cid)
+        if not o or not o["datei"] or not os.path.exists(o["datei"]):
+            return None
+        bild = os.path.join(os.path.dirname(o["datei"]), "cover.jpg")
+        if os.path.exists(bild):
+            return self._verkleinere(bild, ziel, groesse, True)
+        return self._verkleinere(o["datei"], ziel, groesse, True)
+
+    def _cover_holen(self, cid, ziel, groesse):
         if cid.startswith("l:"):
             t = self.m.eins("SELECT pfad FROM titel WHERE id=?", cid[2:])
             if not t:
@@ -2328,6 +2403,8 @@ class Dienst:
             return fehler(Fehler("Die Verbindung brach mitten im Laden ab. Es geht an derselben Stelle weiter.",
                                  "The connection broke during the download. It continues where it stopped.", "netz"), True)
         os.replace(teil, ziel)
+        with contextlib.suppress(Exception):
+            groesse = self.nachbeschriften(ziel, t) or groesse
         self.versuche.pop(tid, None)
         self.m.tue("UPDATE offline SET zustand='da', groesse=?, geladen=?, fehler='' WHERE titel=?", groesse, int(time.time()), tid)
         with contextlib.suppress(Exception):
@@ -2336,6 +2413,29 @@ class Dienst:
         if t.get("cover"):
             with contextlib.suppress(Exception):
                 self.cover_datei(t["cover"], 300)
+
+    def nachbeschriften(self, ziel, t):
+        """Vom Server geladene Datei: fehlen Titel, Künstler oder Bild, kommen sie aus der Mediathek dazu. → neue Größe oder None."""
+        r = ffprobe(ziel)
+        if not r:
+            return None
+        _, tags, bild = r
+        werte = {}
+        for k, v in (("title", t["titel"]), ("artist", t["kuenstler"]), ("album", t["album"])):
+            if v and not tags.get(k):
+                werte[k] = v
+        c = None
+        if not bild and t.get("cover"):
+            with contextlib.suppress(Exception):
+                c = self.cover_datei(t["cover"], 300 if ziel.lower().endswith((".opus", ".ogg", ".oga")) else 600)
+        if not werte and not c:
+            return None
+        stamm, endung = os.path.splitext(ziel)
+        neu = stamm + ".orchard-neu" + endung
+        if not beschriften(ziel, neu, werte, c):
+            return None
+        os.replace(neu, ziel)
+        return os.path.getsize(ziel)
 
     def platz_schaffen(self, noetig):
         """Automatisch Vorgehaltenes (älteste zuerst) weichen lassen."""
@@ -2385,7 +2485,9 @@ class Dienst:
         with open(haken, "w") as f:
             f.write(UMLEITUNG)
         befehl.append("--script=" + haken)
-        if os.path.exists("/usr/lib/mpv-mpris/mpris.so"):
+        # Eigene MPRIS-Schnittstelle: „Musik“ mit Angaben und Cover aus der Mediathek. Nur wenn sie nicht geht,
+        # meldet sich mpv selbst (mpv-mpris) – dann mit dem, was in der Datei steht.
+        if not await self.mpris_an() and os.path.exists("/usr/lib/mpv-mpris/mpris.so"):
             befehl.append("--script=/usr/lib/mpv-mpris/mpris.so")
         self.mpv = await asyncio.create_subprocess_exec(*befehl, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                                         start_new_session=True)
@@ -2596,6 +2698,8 @@ class Dienst:
         if isinstance(r.get("data"), (int, float)):
             abweichung = abs(self._ort_jetzt() - float(r["data"]))
             self.ort, self.ort_zeit = float(r["data"]), time.time()
+            if abweichung > 1.5 and self._mpris:  # gesprungen (Medientaste, Liedtext-Klick, Pufferpause)
+                self._mpris.gesprungen(self.ort)
             if senden or abweichung > 1.5:
                 self.stand()
 
@@ -2724,10 +2828,12 @@ class Dienst:
 
     def stand(self):
         if self.sp_aktiv():
+            self.mpris_melden(None)
             self.sende(dict(self.spotify().stand(), e="stand", v=self.version,
                             schlaf=max(0, int(self.schlaf_bis - time.time())) if self.schlaf else 0))
             return
         t = self.aktuell()
+        self.mpris_melden(t)
         if t:
             t = dict(t)
             t.pop("pfad", None)
@@ -2737,6 +2843,85 @@ class Dienst:
                     "laenge": self.laenge or (t or {}).get("dauer") or 0, "lautstaerke": self.lautstaerke, "zufall": self.zufall,
                     "wiederholen": self.wiederholen, "platz": self.platz, "anzahl": len(self.schlange), "v": self.version,
                     "schlaf": max(0, int(self.schlaf_bis - time.time())) if self.schlaf else 0})
+
+    # ----- MPRIS „Musik“ -----
+
+    async def mpris_an(self):
+        if self._mpris is not None:
+            return self._mpris.w is not None
+        if os.environ.get("ORCHARD_MUSIK_MPRIS") == "0":
+            return False
+        try:
+            m = mpris_modul()
+        except Exception as e:  # Datei fehlt oder kaputt: dann mpv-mpris
+            print("orchard-musik: orchard-musik-mpris fehlt:", repr(e), file=sys.stderr)
+            return False
+        self._mpris = m.Schnittstelle(self._mpris_steuern, self._ort_jetzt, self._mpris_heben,
+                                      name="Musik" if deutsch() else "Music", desktop="orchard-musik")
+        if not await self._mpris.start():
+            return False
+        self.stand()
+        return True
+
+    def _mpris_steuern(self, a):
+        async def los():
+            try:
+                await self.befehl(a)
+            except Fehler as f:
+                self.melde(f.de, f.en)
+            except Exception as e:  # Medientaste darf den Dienst nie stören
+                print("orchard-musik: MPRIS:", repr(e), file=sys.stderr)
+        asyncio.ensure_future(los())
+
+    def _mpris_heben(self):
+        app = shutil.which("orchard-app") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "orchard-app")
+        with contextlib.suppress(OSError):
+            subprocess.Popen([app, "musik", "laeuft"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+
+    def _mpris_cover_holen(self, cid):
+        pfad = ""
+        with contextlib.suppress(Exception):
+            pfad = self.cover_datei(cid, 600) or ""
+        def da():
+            self._mpris_cover[cid] = pfad
+            if len(self._mpris_cover) > 200:
+                self._mpris_cover.pop(next(iter(self._mpris_cover)))
+            self.mpris_melden(self.aktuell())
+        self.aus_thread(da)
+
+    def mpris_melden(self, t):
+        """Was gerade läuft, als MPRIS: Angaben aus der Mediathek, Cover als lokale Datei, Länge, Stelle."""
+        s = self._mpris
+        if not s or s.w is None:
+            return
+        if t is None or self.sp_aktiv():
+            # Nichts in der Schlange oder Spotify spielt (meldet sich selbst als „Spotify“).
+            s.melde({"PlaybackStatus": "Stopped", "CanSeek": False, "CanGoNext": False, "CanGoPrevious": False}, {})
+            return
+        radio = t["quelle"] == "radio"
+        laenge = float(self.laenge or t.get("dauer") or 0)
+        meta = {"mpris:trackid": "/org/orchard/Musik/titel/t" + hashlib.sha1(str(t["id"]).encode()).hexdigest()[:20],
+                "xesam:title": t.get("titel") or "", "xesam:artist": [t["kuenstler"]] if t.get("kuenstler") else [],
+                "xesam:album": t.get("album") or ""}
+        if laenge > 0 and not radio:
+            meta["mpris:length"] = int(laenge * 1e6)
+        cid = t.get("cover") or ""
+        if cid:
+            if cid in self._mpris_cover:
+                if self._mpris_cover[cid]:
+                    meta["mpris:artUrl"] = "file://" + quote(self._mpris_cover[cid])
+            else:
+                self._mpris_cover[cid] = ""  # wird gerade geholt
+                self.arbeit.submit(self._mpris_cover_holen, cid)
+        # Nur echte Dateien als Adresse (Liedtext-Datei daneben); nie die Weitergabe mit Schlüssel.
+        datei = t.get("pfad") if t["quelle"] == "lokal" else (self.m.eins("SELECT datei FROM offline WHERE titel=? AND zustand='da'", t["id"]) or {}).get("datei")
+        if datei and datei.startswith("/"):
+            meta["xesam:url"] = "file://" + quote(datei)
+        s.melde({"PlaybackStatus": "Playing" if self.laeuft else "Paused",
+                 "LoopStatus": {"eins": "Track", "alle": "Playlist"}.get(self.wiederholen, "None"), "Shuffle": bool(self.zufall),
+                 "Volume": round(self.lautstaerke / 100, 2), "CanSeek": laenge > 0 and not radio,
+                 "CanGoNext": self.naechster_platz(self.platz) is not None, "CanGoPrevious": self.platz >= 0}, meta)
 
     def version_schlange(self):
         self.version += 1
@@ -3085,6 +3270,8 @@ class Dienst:
         else:
             await self.mpv_ruf(["seek", s, "absolute"])
             self.ort, self.ort_zeit = s, time.time()
+            if self._mpris:
+                self._mpris.gesprungen(s)
         self.stand()
         return {"ok": True}
 
@@ -3348,6 +3535,8 @@ class Dienst:
         self.laden_weckruf.set()
         if self._sp:
             self._sp.beenden()
+        if self._mpris:
+            self._mpris.beenden()
         for p in (self.mpv, self.helfer):
             if p and p.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
