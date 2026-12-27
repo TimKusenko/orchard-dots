@@ -185,6 +185,49 @@ class MailTest(unittest.TestCase):
         self.assertEqual(w["betreff"], "Fwd: Rechnung")
         self.assertEqual([os.path.basename(a) for a in w["anhaenge"]], ["rechnung.pdf"])
 
+    def test_09b_formatiert_senden(self):
+        import email
+        import email.policy
+        kid = self.konto()
+        x = next(x for x in self.liste(ansicht="eingang", flach=True) if x["betreff"] == "Treffen morgen")
+        v = self.letzte(self.lauf("vorbereiten", {"konto": kid, "ordner": "INBOX", "uid": x["u"], "art": "antwort"}), "vorlage")["vorlage"]
+        text = ("Hallo **Anna**, das ist *wichtig*.\n- eins\n- zwei <b>roh</b>\n"
+                "[Plan](https://example.net/a?b=1&c=2) und [böse](javascript:alert(1)) <script>x()</script>\n" + v["text"])
+        self.lauf("senden", dict(v, text=text, format="formatiert"))
+        m = email.message_from_bytes(self.d.gesendet[-1]["roh"], policy=email.policy.default)
+        self.assertEqual(m.get_content_type(), "multipart/alternative")
+        klar = m.get_body(("plain",)).get_content()
+        h = m.get_body(("html",)).get_content()
+        self.assertIn("*Anna*", klar)
+        self.assertIn("Plan <https://example.net/a?b=1&c=2>", klar)
+        self.assertIn("<b>Anna</b>", h)
+        self.assertIn("<i>wichtig</i>", h)
+        self.assertIn("<li>eins</li>", h)
+        self.assertIn('<a href="https://example.net/a?b=1&amp;c=2">Plan</a>', h)
+        self.assertIn("&lt;b&gt;roh&lt;/b&gt;", h, "Nutzer-HTML bleibt Text")
+        self.assertNotIn("<script", h)
+        self.assertNotIn('href="javascript', h)
+        self.assertIn("<blockquote", h, "Antwort zitiert formatiert")
+        self.assertIn("Treffen um 10?", h.split("<blockquote", 1)[1])
+        # Einstellung „reiner Text“ und kein Format aus der App → nur Text
+        os.makedirs(self.umg["XDG_CONFIG_HOME"] + "/orchard", exist_ok=True)
+        with open(self.umg["XDG_CONFIG_HOME"] + "/orchard/einstellungen.json", "w") as f:
+            json.dump({"mail": {"format": "text"}}, f)
+        try:
+            self.lauf("senden", {"konto": kid, "an": "anna@example.net", "betreff": "Nur Text", "text": "**so** bleibt es"})
+        finally:
+            os.remove(self.umg["XDG_CONFIG_HOME"] + "/orchard/einstellungen.json")
+        m = email.message_from_bytes(self.d.gesendet[-1]["roh"], policy=email.policy.default)
+        self.assertEqual(m.get_content_type(), "text/plain")
+        self.assertIn("**so** bleibt es", m.get_content())
+        # Mit Anhang: mixed, darin die Alternative
+        datei = self.tmp + "/notiz.txt"
+        open(datei, "w").write("x")
+        self.lauf("senden", {"konto": kid, "an": "anna@example.net", "betreff": "Mit Anhang", "text": "**fett**", "format": "formatiert", "anhaenge": [datei]})
+        m = email.message_from_bytes(self.d.gesendet[-1]["roh"], policy=email.policy.default)
+        self.assertEqual(m.get_content_type(), "multipart/mixed")
+        self.assertIn("<b>fett</b>", m.get_body(("html",)).get_content())
+
     def test_10_falscher_empfaenger(self):
         kid = self.konto()
         z = self.lauf("senden", {"konto": kid, "an": "kein-at-zeichen", "betreff": "x", "text": "y"}, code=1)

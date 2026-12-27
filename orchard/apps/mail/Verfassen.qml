@@ -20,6 +20,10 @@ FloatingWindow {
     property string fehler: ""
     property bool kopie: (vorlage.cc ?? "") !== "" || (vorlage.bcc ?? "") !== ""
     readonly property var kontoDaten: mail.konten.find(k => k.id === konto) ?? null
+    // „formatiert“: die Leiste setzt eine kleine Auszeichnung (**fett**, *kursiv*, - Liste, [Text](Link), > Zitat);
+    // orchard-mail macht daraus Text + eigenes, sicheres HTML. „text“: nur Text.
+    property string format: (vorlage.bezug ?? {}).format ?? Einstellungen.wert("mail.format", "formatiert")
+    readonly property bool formatiert: format === "formatiert"
 
     title: betreff.text !== "" ? betreff.text : Sprache.t("Neue E-Mail", "New Email")
     implicitWidth: 680
@@ -48,7 +52,7 @@ FloatingWindow {
         sichernSpaeter.restart();
     }
     function daten() {
-        return { konto: konto, an: an.text, cc: cc.text, bcc: bcc.text, betreff: betreff.text, text: koerper.text, anhaenge: anhaenge, bezug: vorlage.bezug ?? {} };
+        return { konto: konto, an: an.text, cc: cc.text, bcc: bcc.text, betreff: betreff.text, text: koerper.text, anhaenge: anhaenge, format: format, bezug: Object.assign({}, vorlage.bezug ?? {}, { format: format }) };
     }
     function sichern() {
         if (gesendet || (!geaendert && entwurf === 0))
@@ -99,6 +103,47 @@ FloatingWindow {
             });
         visible = false;
     }
+    // Auszeichnung um die Auswahl legen (oder an der Schreibmarke einfügen, Marke dazwischen).
+    function umschliesse(vor, nach) {
+        const a = koerper.selectionStart, b = koerper.selectionEnd;
+        const sel = koerper.selectedText;
+        koerper.remove(a, b);
+        koerper.insert(a, vor + sel + nach);
+        if (sel === "")
+            koerper.cursorPosition = a + vor.length;
+        else
+            koerper.select(a + vor.length, a + vor.length + sel.length);
+        koerper.forceActiveFocus();
+    }
+    // Jede Zeile der Auswahl (oder die Zeile der Schreibmarke) bekommt ein Zeichen vorn; noch einmal nimmt es weg.
+    function zeilenAnfang(zeichen) {
+        const t = koerper.text;
+        const a = koerper.selectionStart === 0 ? 0 : t.lastIndexOf("\n", koerper.selectionStart - 1) + 1;
+        let b = t.indexOf("\n", Math.max(koerper.selectionEnd - (koerper.selectionEnd > koerper.selectionStart ? 1 : 0), a));
+        if (b < 0)
+            b = t.length;
+        const zeilen = t.slice(a, b).split("\n");
+        const weg = zeilen.every(z => z.startsWith(zeichen));
+        const neu = zeilen.map(z => weg ? z.slice(zeichen.length) : zeichen + z).join("\n");
+        koerper.remove(a, b);
+        koerper.insert(a, neu);
+        koerper.cursorPosition = a + neu.length;
+        koerper.forceActiveFocus();
+    }
+    function verlinke() {
+        const sel = koerper.selectedText;
+        const istZiel = /^(https?:\/\/|mailto:)\S+$/.test(sel);
+        if (istZiel)
+            umschliesse("[", "](" + sel + ")");
+        else {
+            const a = koerper.selectionStart, b = koerper.selectionEnd;
+            koerper.remove(a, b);
+            const vor = "[" + (sel || Sprache.t("Text", "Text")) + "](https://";
+            koerper.insert(a, vor + ")");
+            koerper.cursorPosition = a + vor.length;
+            koerper.forceActiveFocus();
+        }
+    }
     function haengeAn(urls) {
         const neu = [];
         for (const u of urls) {
@@ -139,6 +184,12 @@ FloatingWindow {
                 wurzel.geaendert = true;
                 wurzel.sichern();
                 wurzel.mail.melde(Sprache.t("Entwurf gesichert", "Draft saved"));
+                e.accepted = true;
+            } else if (wurzel.formatiert && (e.modifiers & Qt.ControlModifier) && e.key === Qt.Key_B) {
+                wurzel.umschliesse("**", "**");
+                e.accepted = true;
+            } else if (wurzel.formatiert && (e.modifiers & Qt.ControlModifier) && e.key === Qt.Key_I) {
+                wurzel.umschliesse("*", "*");
                 e.accepted = true;
             } else if (e.key === Qt.Key_Escape && !vorschlaege.visible) {
                 wurzel.visible = false;
@@ -325,6 +376,69 @@ FloatingWindow {
                     }
                 }
             }
+            // Formatleiste
+            Item {
+                width: parent.width
+                height: 40
+                Row {
+                    x: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+                    opacity: wurzel.formatiert ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Bewegung.effekt
+                        }
+                    }
+                    Format {
+                        symbol: "format_bold"
+                        tipp: Sprache.t("Fett (Strg+B)", "Bold (Ctrl+B)")
+                        onGedrueckt: wurzel.umschliesse("**", "**")
+                    }
+                    Format {
+                        symbol: "format_italic"
+                        tipp: Sprache.t("Kursiv (Strg+I)", "Italic (Ctrl+I)")
+                        onGedrueckt: wurzel.umschliesse("*", "*")
+                    }
+                    Format {
+                        symbol: "format_list_bulleted"
+                        tipp: Sprache.t("Liste", "List")
+                        onGedrueckt: wurzel.zeilenAnfang("- ")
+                    }
+                    Format {
+                        symbol: "link"
+                        tipp: Sprache.t("Link", "Link")
+                        onGedrueckt: wurzel.verlinke()
+                    }
+                    Format {
+                        symbol: "format_quote"
+                        tipp: Sprache.t("Zitat", "Quote")
+                        onGedrueckt: wurzel.zeilenAnfang("> ")
+                    }
+                }
+                Knopf {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    flach: true
+                    implicitHeight: 28
+                    symbol: wurzel.formatiert ? "text_format" : "notes"
+                    text: wurzel.formatiert ? Sprache.t("Formatiert", "Formatted") : Sprache.t("Reiner Text", "Plain text")
+                    Accessible.name: Sprache.t("Zwischen formatiert und reinem Text wechseln", "Switch between formatted and plain text")
+                    onGedrueckt: {
+                        wurzel.format = wurzel.formatiert ? "text" : "formatiert";
+                        wurzel.aenderung();
+                    }
+                }
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    x: 20
+                    width: parent.width - 40
+                    height: 1
+                    color: Optik.linie
+                }
+            }
         }
 
         Flickable {
@@ -418,6 +532,15 @@ FloatingWindow {
         title: Sprache.t("Dateien anhängen", "Attach files")
         fileMode: FileDialog.OpenFiles
         onAccepted: wurzel.haengeAn(selectedFiles)
+    }
+
+    component Format: Knopf {
+        property string tipp: ""
+        flach: true
+        implicitHeight: 30
+        implicitWidth: 34
+        symbolGroesse: 19
+        Accessible.name: tipp
     }
 
     component Kopfzeile: Item {

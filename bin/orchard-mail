@@ -63,7 +63,7 @@ LOKAL = ("127.0.0.1", "localhost", "::1")
 # Im SMTP-Gruß kein Rechnername (verrät ihn und ist auf manchen Systemen langsam nachzuschlagen).
 EHLO = "[127.0.0.1]"
 VORGABEN = {"abruf": 10, "mitteilungen": True, "bilder": False, "unterhaltungen": True, "vorschau": 2,
-            "signatur": "", "vorhalten": 500, "gelesen": True, "fragen": True}
+            "signatur": "", "vorhalten": 500, "gelesen": True, "fragen": True, "format": "formatiert"}
 
 
 class Fehler(Exception):
@@ -839,6 +839,82 @@ def text_zu_html(text):
     return '<div style="white-space:pre-wrap">' + "<br>".join(zeilen) + "</div>"
 
 
+# ── Formatiert schreiben ──
+# Die App schreibt eine kleine Auszeichnung: **fett**, *kursiv*, Zeilen mit „- “ oder „1. “ als Liste,
+# [Text](https://…) als Link, „> “ als Zitat. Daraus entsteht hier eigenes HTML: jeder Text wird zuerst maskiert,
+# danach kommen nur feste Tags dazu (b, i, a mit http/https/mailto, ul/ol/li, blockquote, br). Kein Nutzer-HTML.
+
+MD_LINK = re.compile(r"\[([^\]\n]+)\]\(((?:https?://|mailto:)[^\s()<>\"']+)\)")
+FETT = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
+KURSIV = re.compile(r"(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])")
+LISTE = re.compile(r"^\s*(?:([-*•])|(\d{1,3})[.)])\s+(.*)$")
+ZITAT_STIL = "margin:4px 0 4px 2px;padding:0 0 0 10px;border-left:3px solid #c3c7cf;color:#5f6368"
+
+
+def zeile_zu_html(z):
+    platz = []
+
+    def merke(s):
+        platz.append(s)
+        return "\x00%d\x00" % (len(platz) - 1)
+    def a(ziel, text):
+        return merke('<a href="%s">%s</a>' % (html.escape(ziel, True), html.escape(text, False)))
+    # Links zuerst im Rohtext suchen (sonst hingen maskierte Zeichen wie &gt; am Ziel), dann den Rest maskieren.
+    e = MD_LINK.sub(lambda m: a(m.group(2), m.group(1)), z.replace("\x00", ""))
+    e = LINK.sub(lambda m: a(m.group(1) if m.group(1) else "mailto:" + m.group(2), m.group(0)), e)
+    e = html.escape(e, quote=False)
+    e = FETT.sub(r"<b>\1</b>", e)
+    e = KURSIV.sub(r"<i>\1</i>", e)
+    return re.sub("\x00(\\d+)\x00", lambda m: platz[int(m.group(1))], e)
+
+
+def auszeichnung_zu_html(text):
+    aus, tiefe, liste = [], 0, None
+
+    def liste_zu():
+        nonlocal liste
+        if liste:
+            aus.append("</%s>" % liste)
+            liste = None
+    for roh in (text or "").splitlines():
+        m = re.match(r"^((?:\s*>)*)\s?(.*)$", roh)
+        t, rest = m.group(1).count(">"), m.group(2)
+        while tiefe < t:
+            liste_zu()
+            aus.append('<blockquote style="%s">' % ZITAT_STIL)
+            tiefe += 1
+        while tiefe > t:
+            liste_zu()
+            aus.append("</blockquote>")
+            tiefe -= 1
+        lm = LISTE.match(rest)
+        if lm:
+            art = "ul" if lm.group(1) else "ol"
+            if liste != art:
+                liste_zu()
+                aus.append('<%s style="margin:4px 0;padding-left:24px">' % art)
+                liste = art
+            aus.append("<li>%s</li>" % zeile_zu_html(lm.group(3)))
+        else:
+            liste_zu()
+            aus.append(zeile_zu_html(rest) + "<br>")
+    liste_zu()
+    aus.extend(["</blockquote>"] * tiefe)
+    return ('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'
+            '<div style="font-family:sans-serif;font-size:14px;line-height:1.45">' + "".join(aus) + "</div></body></html>")
+
+
+def auszeichnung_zu_text(text):
+    """Die Textfassung: lesbar ohne Sternchen-Paare und mit ausgeschriebenen Links."""
+    aus = []
+    for z in (text or "").splitlines():
+        z = MD_LINK.sub(lambda m: m.group(1) if m.group(1) == m.group(2) else "%s <%s>" % (m.group(1), m.group(2)), z)
+        z = KURSIV.sub(r"_\1_", z)
+        z = FETT.sub(r"*\1*", z)
+        aus.append(z)
+    return "\n".join(aus)
+
+
 # ── Ordner und Abgleich ──
 
 ROLLEN_NAMEN = {
@@ -1569,6 +1645,12 @@ def b_vorbereiten(d, aus):
                      "bezug": {"k": k["id"], "o": d["ordner"], "u": int(d["uid"]), "art": art}}})
 
 
+def formatiert(d):
+    """„formatiert“ oder „text“ kommt aus der App; fehlt es, gilt die Einstellung mail.format."""
+    f = d.get("format") or (d.get("bezug") or {}).get("format") or einstellungen()["format"]
+    return f == "formatiert"
+
+
 def baue(k, d):
     msg = EmailMessage()
     an, cc, bcc = adressliste(d.get("an")), adressliste(d.get("cc")), adressliste(d.get("bcc"))
@@ -1591,7 +1673,13 @@ def baue(k, d):
             refs = msgids(alt.get("References")) if alt is not None else []
             msg["In-Reply-To"] = r["msgid"]
             msg["References"] = " ".join((refs + [r["msgid"]])[-20:])
-    msg.set_content(str(d.get("text", "")))
+    text = str(d.get("text", ""))
+    if formatiert(d):
+        # multipart/alternative: Textfassung zuerst, dann das selbst erzeugte HTML
+        msg.set_content(auszeichnung_zu_text(text))
+        msg.add_alternative(auszeichnung_zu_html(text), subtype="html")
+    else:
+        msg.set_content(text)
     gesamt = 0
     for p in d.get("anhaenge") or []:
         p = os.path.expanduser(str(p))

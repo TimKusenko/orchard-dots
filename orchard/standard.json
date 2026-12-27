@@ -17,7 +17,7 @@
   "fotos": { "ordner": "~/Pictures", "gliederung": "monate", "diashowTakt": 4 },
   "vorschau": { "sichern": "frage", "seitenleiste": true, "anpassen": "breite", "markierFarbe": "#ffd84a", "stiftFarbe": "#e5484d" },
   "aufnahme": { "art": "foto", "wo": "bereich", "verzoegerung": 0, "ordner": "", "videoOrdner": "", "kopieren": true, "vorschauBild": true, "ton": "aus", "zeiger": false, "bilder": 30, "klang": true },
-  "mail": { "abruf": 10, "mitteilungen": true, "bilder": false, "unterhaltungen": true, "vorschau": 2, "signatur": "", "vorhalten": 500, "gelesen": true, "fragen": true, "listenBreite": 360 },
+  "mail": { "abruf": 10, "mitteilungen": true, "bilder": false, "unterhaltungen": true, "vorschau": 2, "signatur": "", "vorhalten": 500, "gelesen": true, "fragen": true, "format": "formatiert", "listenBreite": 360 },
   "video": { "ordner": "", "fortsetzen": true, "weiter": true, "lautstaerke": 80, "sprung": 10, "untertitel": "automatisch", "untertitelSprache": "", "untertitelGroesse": 100, "untertitelStil": "kasten", "untertitelVersatz": 0, "tonSprache": "", "streamHoehe": 720 },
   "kamera": { "geraet": "", "aufloesung": "mittel", "spiegeln": true, "selbstausloeser": 0, "ton": true, "raster": false, "klang": true, "filter": "keiner" },
   "kalender": { "ansicht": "woche", "standard": "", "dauer": 60, "erinnerung": 15, "erinnerungGanztag": -540, "mitteilungen": true, "abgleichMinuten": 15, "stundenHoehe": 48 },
