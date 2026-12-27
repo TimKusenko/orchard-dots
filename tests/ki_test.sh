@@ -8,6 +8,9 @@ trap 'rm -rf "$TMP"' EXIT
 aus="$(PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tests/ki_test.py" "$ROOT" "$TMP" 2>&1)"
 assert_eq "Helfer des Assistenten" "0" "$?"
 printf '%s\n' "$aus"
+aus="$(PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tests/ki2_test.py" "$ROOT" "$TMP" 2>&1)"
+assert_eq "Assistent: Verbindung, Werkzeuge, Kern" "0" "$?"
+printf '%s\n' "$aus"
 aus="$(PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tests/ki_waechter_test.py" "$ROOT" "$TMP" 2>&1)"
 assert_eq "Wächter des Assistenten" "0" "$?"
 printf '%s\n' "$aus"
@@ -28,4 +31,11 @@ assert_eq "Leitung reicht Bilder weiter" "1" "$(grep -c 'frage: text, bilder: b'
 for d in orchard/apps/assistent/Nachricht.qml orchard/module/assistent/Assistent.qml; do
   assert_eq "Bilder im Verlauf: $d" "1" "$(grep -c 'required property string bilder' "$ROOT/$d")"
 done
+# Einrichtung: erst prüfen, dann speichern; kurze Adressen wie „mein-mac“ sperren den Knopf nicht.
+E="$ROOT/orchard/apps/assistent/Einrichtung.qml"
+M="$ROOT/orchard/apps/assistent/MacServer.qml"
+assert_eq "Einrichtung prüft vor dem Speichern" "1" "$(grep -c '"orchard-ki", "pruefe"' "$E")"
+assert_eq "Mac-Seite prüft vor dem Speichern" "1" "$(grep -c '"orchard-ki", "pruefe"' "$M")"
+assert_eq "Prüfliste in Einrichtung (Server, Mac)" "2" "$(grep -c 'Pruefliste {' "$E")"
+assert_eq "Keine Mindestlänge für Adressen" "0" "$(grep -c 'length > 8' "$E" "$M" | awk -F: '{s+=$2} END {print s}')"
 finish

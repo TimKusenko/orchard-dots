@@ -29,6 +29,7 @@ Item {
     function gehe(s) {
         _zurueck = _zurueck.concat([schritt]);
         fehler = "";
+        pruefung = [];
         schritt = s;
     }
     function zurueck() {
@@ -174,6 +175,35 @@ Item {
             else
                 weiter();
         });
+    }
+    // Vor dem Speichern prüfen: Schritt für Schritt, mit genauem Grund, wenn es hakt. Nichts wird gesendet außer GET /models.
+    property var pruefung: []
+    readonly property bool prueft: pruefer.laeuft
+    function pruefeErst(neu, schluessel, dann) {
+        pruefung = [];
+        fehler = "";
+        pruefer._dann = dann;
+        pruefer.rufe(["orchard-ki", "pruefe"], JSON.stringify(Object.assign({}, neu, { schluessel: schluessel })));
+    }
+    Ruf {
+        id: pruefer
+        property var _dann: null
+        onZeile: o => {
+            if (o.schritt)
+                wurzel.pruefung = wurzel.pruefung.concat([o.schritt]);
+            else if (o.pruefung) {
+                const d = _dann;
+                _dann = null;
+                if (o.pruefung.ok && d)
+                    d(o.pruefung);
+                else if (!o.pruefung.ok && o.pruefung.schritte.some(x => x.id === "schluessel"))
+                    wurzel.schluesselZeigen = true; // der Grund steht in der Prüfliste
+            }
+        }
+        onFertig: (code, meldung) => {
+            if (code !== 0)
+                wurzel.fehler = meldung || Sprache.t("Die Prüfung hat nicht geklappt.", "The test failed.");
+        }
     }
     // Mac: speichern, Schlüssel, bei Bedarf den Tunnel-Dienst starten, dann die Modelle holen.
     function verbindeMac(neu, schluessel) {
@@ -417,20 +447,26 @@ Item {
             nummer: 1
             von: 3
             symbol: "dns"
-            beschaeftigt: wurzel.beschaeftigt
             fehler: wurzel.fehler
             frage: Sprache.t("Wo läuft dein Server?", "Where is your server?")
             text: Sprache.t("Die Adresse der OpenAI-Schnittstelle, sie endet meist auf /v1. Ollama nutzt Port 11434, llama.cpp 8080.", "The address of the OpenAI-compatible interface, it usually ends in /v1. Ollama uses port 11434, llama.cpp 8080.")
             haupt: Sprache.t("Verbinden", "Connect")
             hauptSymbol: "link"
-            hauptGeht: adresse.text.trim().length > 8
-            onWeiter: wurzel.verbinde({ id: alt?.id, art: "eigen", name: adresse.text.replace(/^https?:\/\//, "").split("/")[0].slice(0, 60), adresse: adresse.text.trim(), lokal: true }, schluessel.text.trim())
+            beschaeftigt: wurzel.beschaeftigt || wurzel.prueft
+            hauptGeht: adresse.text.trim().length > 0 && !wurzel.prueft
+            onWeiter: {
+                const neu = { id: alt?.id, art: "eigen", name: adresse.text.replace(/^https?:\/\//, "").split(/[/:]/)[0].slice(0, 60) || "Server", adresse: adresse.text.trim(), lokal: true }, k = schluessel.text.trim();
+                wurzel.pruefeErst(neu, k, p => {
+                    adresse.text = p.adresse;
+                    wurzel.verbinde(Object.assign(neu, { adresse: p.adresse }), k);
+                });
+            }
             Suchfeld {
                 id: adresse
                 width: parent.width
                 implicitHeight: 42
                 symbol: "link"
-                hinweis: "http://rechner.local:8080/v1"
+                hinweis: Sprache.t("z. B. 192.168.1.20:8080 oder rechner:8080", "e.g. 192.168.1.20:8080 or computer:8080")
                 text: alt?.adresse ?? ""
                 onAngenommen: if (s.hauptGeht)
                     s.weiter()
@@ -452,6 +488,11 @@ Item {
                 text: Sprache.t("Der Server braucht einen Schlüssel", "The server needs a key")
                 onGedrueckt: wurzel.schluesselZeigen = true
             }
+            Pruefliste {
+                width: parent.width
+                schritte: wurzel.pruefung
+                laeuft: wurzel.prueft
+            }
         }
     }
 
@@ -466,13 +507,13 @@ Item {
             nummer: 1
             von: 3
             symbol: "laptop"
-            beschaeftigt: wurzel.beschaeftigt
+            beschaeftigt: wurzel.beschaeftigt || wurzel.prueft
             fehler: wurzel.fehler
             frage: Sprache.t("Wie erreicht Orchard deinen Mac?", "How does Orchard reach your Mac?")
             text: tunnelArt ? Sprache.t("Ein Name aus deiner SSH-Konfiguration. Orchard hält den Tunnel als eigenen Dienst offen; die Anmeldung muss ohne Passwort klappen.", "A name from your SSH configuration. Orchard keeps the tunnel open as its own service; signing in must work without a password.") : Sprache.t("Die Adresse des Servers, sie endet auf /v1. Mit Tailscale reicht der Name des Mac im Tailnetz.", "The server address, it ends in /v1. With Tailscale the Mac's name in your tailnet is enough.")
             haupt: Sprache.t("Verbinden", "Connect")
             hauptSymbol: "link"
-            hauptGeht: tunnelArt ? ziel.text.trim() !== "" : ziel.text.trim().length > 8
+            hauptGeht: ziel.text.trim() !== "" && !wurzel.prueft
             neben: tunnelArt ? Sprache.t("Adresse eingeben", "Enter an address") : Sprache.t("SSH-Tunnel nehmen", "Use an SSH tunnel")
             onNebenGewaehlt: {
                 tunnelArt = !tunnelArt;
@@ -482,18 +523,24 @@ Item {
                 const k = schluessel.text.trim();
                 schluessel.text = "";
                 const neu = { id: alt?.id, art: "mac", name: alt?.name ?? "Mac", lokal: true, angeboten: alt?.angeboten ?? [], modell: alt?.modell ?? "" };
-                if (tunnelArt)
+                if (tunnelArt) {
                     neu.dienst = ziel.text.trim();
-                else
-                    neu.adresse = ziel.text.trim();
-                wurzel.verbindeMac(neu, k);
+                    wurzel.verbindeMac(neu, k);
+                    return;
+                }
+                // Erst prüfen: so steht beim Fehler gleich da, ob Name, Port, Schlüssel oder Modell fehlt.
+                neu.adresse = ziel.text.trim();
+                wurzel.pruefeErst(neu, k, p => {
+                    ziel.text = p.adresse;
+                    wurzel.verbindeMac(Object.assign(neu, { adresse: p.adresse }), k);
+                });
             }
             Suchfeld {
                 id: ziel
                 width: parent.width
                 implicitHeight: 42
                 symbol: s.tunnelArt ? "vpn_key" : "link"
-                hinweis: s.tunnelArt ? "mein-mac" : "http://mein-mac:8080/v1"
+                hinweis: s.tunnelArt ? "mein-mac" : Sprache.t("z. B. 192.168.1.20 oder mein-mac:8080", "e.g. 192.168.1.20 or my-mac:8080")
                 text: s.tunnelArt ? (s.alt?.dienst ?? "") : (s.alt && !s.alt.dienst ? s.alt.adresse : "")
                 onAngenommen: if (s.hauptGeht)
                     s.weiter()
@@ -508,6 +555,11 @@ Item {
                 hinweis: s.alt?.schluessel ? Sprache.t("Schlüssel gespeichert, leer lassen zum Behalten", "Key stored, leave empty to keep it") : Sprache.t("Schlüssel des Servers, wird verschlüsselt abgelegt", "Server key, stored encrypted")
                 onAngenommen: if (s.hauptGeht)
                     s.weiter()
+            }
+            Pruefliste {
+                width: parent.width
+                schritte: wurzel.pruefung
+                laeuft: wurzel.prueft
             }
         }
     }

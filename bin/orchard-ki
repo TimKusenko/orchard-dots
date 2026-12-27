@@ -5,6 +5,7 @@
   orchard-ki schluessel <id> (Wert über stdin) | schluessel-loesche <id> | modelle <id>
   orchard-ki ollama <id> | ollama-terminal installieren|starten | ollama-lade <id> <modell> | projekte
   orchard-ki probe ({"anbieter", "modell"} über stdin) – schickt einen festen Satz, speichert nichts
+  orchard-ki pruefe ({"art", "adresse", "schluessel"?} über stdin) – Verbindung Schritt für Schritt prüfen, vor dem Speichern
   orchard-ki gespraeche (Suchtext über stdin) | gespraech <id> | gespraech-setze <id> (JSON über stdin) | gespraech-loesche <id>
   orchard-ki chat (erste Zeile: Auftrag als JSON, danach {"antwort": {"id", "ja"}} oder {"stopp": true})
   orchard-ki bilder <id> [modell] – kann dieses Modell Bilder ansehen? (Ollama fragt nach, sonst nach dem Namen)
@@ -182,6 +183,9 @@ def geheim(art, kennung, wert=None):
 
 def hole_schluessel(a):
     global _schluessel
+    if isinstance(a.get("_probe"), str):  # Prüfung vor dem Speichern: Schlüssel kam über stdin
+        _schluessel = a["_probe"]
+        return a["_probe"]
     if a["art"] in ("claude", "codex") or not geheim("da", a["id"])[0]:
         if a["art"] == "openai":
             raise Fehler("Für OpenAI ist noch kein Schlüssel hinterlegt.", "No key is stored for OpenAI yet.")
@@ -269,6 +273,37 @@ def zerlege(adresse):
     return u.scheme, u.hostname, port, u.path.rstrip("/")
 
 
+STANDARD_PORT = {"ollama": 11434, "mac": 8080, "eigen": 8080}  # mlx_lm.server und llama.cpp: 8080
+
+
+def glaette_adresse(roh, art):
+    """Macht aus dem, was Menschen eintippen („192.168.1.5:8080“, „mein-mac“, „…/v1/models“), eine volle Adresse."""
+    if not isinstance(roh, str):
+        return roh
+    s = roh.strip().strip("<>\"'")
+    if not s or not re.fullmatch(r"[!-~]{1,300}", s):
+        return roh
+    if "://" not in s:
+        s = "http://" + s
+    try:
+        u = urlsplit(s)
+        port = u.port
+    except ValueError:
+        return roh
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return roh
+    netz = u.netloc
+    if port is None and u.scheme == "http" and art in STANDARD_PORT:
+        netz += ":%d" % STANDARD_PORT[art]
+    pfad = u.path.rstrip("/")
+    for ende in ("/chat/completions", "/completions", "/models"):
+        if pfad.endswith(ende):
+            pfad = pfad[: -len(ende)]
+    if pfad == "":  # andere Pfade (z. B. …/v1beta/openai) bleiben, wie der Anbieter sie nennt
+        pfad = "/v1"
+    return "%s://%s%s" % (u.scheme, netz, pfad)
+
+
 def nah(ip):
     """Eigenes Gerät, Heimnetz oder VPN."""
     ip = getattr(ip, "ipv4_mapped", None) or ip
@@ -322,7 +357,7 @@ def pruefe_anbieter(o):
             a[k] = w
         a["dienst"] = o["dienst"]
         o = dict(o, adresse=MAC_ADRESSE % a["dienstPort"], tunnel="")
-    a["adresse"] = OPENAI if a["art"] == "openai" else o.get("adresse")
+    a["adresse"] = OPENAI if a["art"] == "openai" else glaette_adresse(o.get("adresse"), a["art"])
     schema, host, _, _ = zerlege(a["adresse"])
     if a["art"] == "openai":
         return a
@@ -460,6 +495,28 @@ RAT = {
     "eigen": ("Läuft der Server, und stimmen Adresse und Port?", "Is the server running, and are address and port right?"),
     "mac": ("Ist der Mac wach, läuft dort der Server, und steht Tailscale oder der SSH-Tunnel?", "Is the Mac awake, is the server running there, and is Tailscale or the SSH tunnel up?"),
 }
+WIEDERHOLEN = 1  # ein zweiter Versuch, wenn der Server die Verbindung abweist
+
+
+def warum_nicht(x, a, host, port):
+    """Verständlicher Grund, warum keine Verbindung zustande kam – je Fehlerart ein eigener Rat."""
+    n = a["name"]
+    if isinstance(x, socket.gaierror):
+        return Fehler("Den Namen „%s“ kennt dieses Netz nicht. Bitte die IP-Adresse eintragen (am Mac: Systemeinstellungen → WLAN → Details) oder den Namen aus Tailscale." % host,
+                      "This network does not know the name “%s”. Please enter the IP address (on the Mac: System Settings → Wi-Fi → Details) or the name from Tailscale." % host)
+    if isinstance(x, (ConnectionRefusedError, ConnectionResetError)):
+        if a["art"] in ("mac", "eigen") and not am_geraet(host):
+            return Fehler("%s ist an, aber auf Port %d antwortet nichts. Läuft der Server? MLX hört von sich aus nur auf dem Mac selbst: dort mit „--host 0.0.0.0 --port %d“ starten oder den SSH-Tunnel nehmen." % (host, port, port),
+                          "%s is on, but nothing answers on port %d. Is the server running? MLX only listens on the Mac itself by default: start it there with “--host 0.0.0.0 --port %d” or use the SSH tunnel." % (host, port, port))
+        return Fehler("%s: Auf %s:%d antwortet nichts. %s" % (n, host, port, RAT[a["art"]][0]), "%s: nothing answers on %s:%d. %s" % (n, host, port, RAT[a["art"]][1]))
+    if isinstance(x, (socket.timeout, TimeoutError)):
+        return Fehler("%s (%s) antwortet nicht – Zeitüberschreitung nach %d s. Ist der Rechner an und wach, im selben Netz, und lässt seine Firewall Port %d durch?" % (n, host, VERBINDEN_S, port),
+                      "%s (%s) does not answer – timed out after %d s. Is the computer on and awake, on the same network, and does its firewall allow port %d?" % (n, host, VERBINDEN_S, port))
+    if getattr(x, "errno", None) in (101, 113, 65, 51):  # Netz/Rechner unerreichbar (Linux, BSD)
+        return Fehler("Kein Weg zu %s. Ist dieser Computer im richtigen Netz (oder Tailscale an)?" % host, "No route to %s. Is this computer on the right network (or Tailscale on)?" % host)
+    return Fehler("%s ist nicht erreichbar (%s:%d). %s" % (n, host, port, RAT[a["art"]][0]), "%s cannot be reached (%s:%d). %s" % (n, host, port, RAT[a["art"]][1]))
+
+
 TAILNETZ = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
 
@@ -528,18 +585,24 @@ class Verbindung:
         if schluessel and self.schema == "http" and not (am_geraet(self.host) or tailnetz(als_ip(self.host)) or tailname(self.host)):
             raise Fehler("Der Schlüssel würde unverschlüsselt durchs Netz gehen. Bitte https, Tailscale oder einen SSH-Tunnel benutzen.", "The key would cross the network unencrypted. Please use https, Tailscale or an SSH tunnel.")
         host, port = ("127.0.0.1", self.tunnel()) if a.get("tunnel") else (self.host, self.port)
-        if self.schema == "https":
-            c = http.client.HTTPSConnection(host, port, timeout=VERBINDEN_S, context=ssl.create_default_context())
-        else:
-            c = http.client.HTTPConnection(host, port, timeout=VERBINDEN_S)
-        try:
-            c.connect()
-        except ssl.SSLError:
-            raise Fehler("Das Zertifikat von %s ist nicht vertrauenswürdig." % self.host, "The certificate of %s is not trusted." % self.host) from None
-        except OSError:
-            if HALT.is_set():
-                raise Abgebrochen from None
-            raise Fehler("%s ist nicht erreichbar (%s:%d). %s" % (a["name"], self.host, self.port, RAT[a["art"]][0]), "%s cannot be reached (%s:%d). %s" % (a["name"], self.host, self.port, RAT[a["art"]][1])) from None
+        for versuch in range(1 + WIEDERHOLEN):
+            if self.schema == "https":
+                c = http.client.HTTPSConnection(host, port, timeout=VERBINDEN_S, context=ssl.create_default_context())
+            else:
+                c = http.client.HTTPConnection(host, port, timeout=VERBINDEN_S)
+            try:
+                c.connect()
+                break
+            except ssl.SSLError:
+                raise Fehler("Das Zertifikat von %s ist nicht vertrauenswürdig." % self.host, "The certificate of %s is not trusted." % self.host) from None
+            except OSError as x:
+                if HALT.is_set():
+                    raise Abgebrochen from None
+                # Abgewiesen heißt oft: Server startet gerade neu. Einmal kurz warten, dann ehrlich sagen, woran es liegt.
+                if versuch < WIEDERHOLEN and isinstance(x, (ConnectionRefusedError, ConnectionResetError)):
+                    HALT.wait(1.2)
+                    continue
+                raise warum_nicht(x, a, self.host, self.port) from None
         dose = c.sock
 
         def zu():
@@ -574,10 +637,11 @@ class Verbindung:
 
     def melde(self, r):
         n = self.a["name"]
+        self.status = r.status
         if 300 <= r.status < 400:
             raise Fehler("%s will auf eine andere Adresse umleiten. Das ist aus Sicherheit gesperrt, bitte die richtige Adresse eintragen." % n, "%s wants to redirect to another address. This is blocked for safety, please enter the right address." % n)
         if r.status in (401, 403):
-            if not geheim("da", self.a["id"])[0]:
+            if not (self.a.get("_probe") or geheim("da", self.a["id"])[0]):
                 raise Fehler("%s verlangt einen Schlüssel (%d). Bitte eintragen." % (n, r.status), "%s needs a key (%d). Please enter it." % (n, r.status))
             raise Fehler("%s lehnt den Schlüssel ab (%d). Bitte neu eintragen." % (n, r.status), "%s rejects the key (%d). Please enter it again." % (n, r.status))
         if r.status == 429:
@@ -609,6 +673,80 @@ def cmd_modelle(kennung):
         except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
             raise Fehler("%s liefert keine Liste der Modelle." % a["name"], "%s returns no list of models." % a["name"]) from None
     gib({"modelle": sorted(namen, key=str.lower), "anbieter": kennung})
+
+
+def cmd_pruefe():
+    """Prüft eine Verbindung Schritt für Schritt, bevor etwas gespeichert wird. Sendet keine Frage, nur GET /models.
+
+    stdin: {"art", "adresse" | "dienst", "tunnel"?, "schluessel"?, "id"? (gespeicherten Schlüssel nehmen), "name"?}
+    Ausgabe: je Schritt {"schritt": {"id", "ok", "text"}}, am Ende {"pruefung": {"ok", "adresse", "modelle", "geladen"}}.
+    """
+    o = eingabe_json()
+    schritte = []
+
+    def schritt(kennung, ok, de, en=""):
+        s = {"id": kennung, "ok": ok, "text": de if DEUTSCH else (en or de)}
+        schritte.append(s)
+        gib({"schritt": s})
+        return ok
+
+    def ende(ok, **mehr):
+        gib({"pruefung": dict({"ok": ok, "schritte": schritte}, **mehr)})
+
+    kennung = o.get("id") if isinstance(o.get("id"), str) and KENNUNG.fullmatch(o.get("id") or "") else "probe"
+    try:
+        a = pruefe_anbieter(dict(o, id=kennung, name=(o.get("name") or "Server") if isinstance(o.get("name"), str) else "Server"))
+    except Fehler as x:
+        schritt("adresse", False, x.de, x.en)
+        return ende(False)
+    if a["art"] in ("claude", "codex"):
+        schritt("adresse", False, "Programme brauchen keine Verbindungsprüfung.", "Programs need no connection test.")
+        return ende(False)
+    k = o.get("schluessel")
+    if isinstance(k, str) and k.strip():
+        if not SCHLUESSEL_FORM.fullmatch(k.strip()):
+            schritt("schluessel", False, "Das sieht nicht wie ein Schlüssel aus (keine Leerzeichen, keine Umlaute).", "This does not look like a key (no spaces, plain characters only).")
+            return ende(False)
+        a["_probe"] = k.strip()
+    elif kennung == "probe":
+        a["_probe"] = ""
+    schritt("adresse", True, "Adresse: %s" % a["adresse"], "Address: %s" % a["adresse"])
+    if a.get("dienst") and not tunnel_laeuft():
+        schritt("tunnel", False, "Der SSH-Tunnel ist noch aus; er startet beim Verbinden.", "The SSH tunnel is still off; it starts when you connect.")
+        return ende(False, adresse=a["adresse"])
+    _, host, port, _ = zerlege(a["adresse"])
+    if not a.get("tunnel"):
+        try:
+            socket.create_connection((host, port), VERBINDEN_S).close()
+        except OSError as x:
+            f = warum_nicht(x, a, host, port)
+            schritt("erreichbar", False, f.de, f.en)
+            return ende(False, adresse=a["adresse"])
+        schritt("erreichbar", True, "%s antwortet auf Port %d." % (host, port), "%s answers on port %d." % (host, port))
+    v = Verbindung(a)
+    try:
+        with v:
+            r = v.frage("GET", "/models")
+            liste = json.loads(r.read(2_000_000))["data"]
+            modelle = sorted({m["id"] for m in liste if isinstance(m, dict) and isinstance(m.get("id"), str) and MODELLNAME.fullmatch(m["id"])}, key=str.lower)
+    except Fehler as x:
+        status = getattr(v, "status", None)
+        schritt("schluessel" if status in (401, 403) else "schnittstelle", False, x.de, x.en)
+        return ende(False, adresse=a["adresse"])
+    except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
+        schritt("schnittstelle", False, "Dort antwortet ein Server, aber keine KI-Schnittstelle (keine Liste der Modelle unter /v1/models).", "A server answers there, but no AI interface (no model list at /v1/models).")
+        return ende(False, adresse=a["adresse"])
+    schritt("schnittstelle", True, "KI-Schnittstelle gefunden%s." % (", Schlüssel passt" if _schluessel else ""), "AI interface found%s." % (", key accepted" if _schluessel else ""))
+    geladen = []
+    if a["art"] == "mac":
+        st = frage_json(a, "/status", stamm=True) or frage_json(a, "/status")
+        geladen = lies_status(st or {})["geladen"]
+    if not modelle:
+        schritt("modelle", False, "Die Verbindung steht, aber der Server bietet kein Modell an. Am Mac etwa „mlx_lm.server --model <Modell> --host 0.0.0.0“ starten oder ein Modell herunterladen.",
+                "Connected, but the server offers no model. On the Mac start e.g. “mlx_lm.server --model <model> --host 0.0.0.0” or download a model.")
+        return ende(False, adresse=a["adresse"], modelle=[], geladen=geladen)
+    schritt("modelle", True, "%d Modelle gefunden%s." % (len(modelle), (", geladen: " + ", ".join(geladen)) if geladen else ""), "%d models found%s." % (len(modelle), (", loaded: " + ", ".join(geladen)) if geladen else ""))
+    ende(True, adresse=a["adresse"], modelle=modelle, geladen=geladen)
 
 
 # ── Mac (MLX) ────────────────────────────────────────────────────────────────
@@ -1795,7 +1933,7 @@ WERKZEUGE = {
 }
 
 
-def werkzeug_liste():
+def werkzeug_liste(g=None, a=None, modell=""):
     return [{"type": "function", "function": {"name": n, "description": w[3], "parameters": {"type": "object", "properties": w[4], "required": w[5]}}} for n, w in WERKZEUGE.items()]
 
 
@@ -1969,7 +2107,7 @@ def bild_url(b):
     return "data:%s;base64,%s" % (bildart(roh[:16])[1] or "image/png", base64.b64encode(roh).decode())
 
 
-def systemtext(g):
+def systemtext(g, a=None, modell=""):
     s = t("Du bist der Assistent des Linux-Desktops Orchard. Antworte auf Deutsch, knapp und ehrlich; sag, wenn du etwas nicht weißt. ", "You are the assistant of the Linux desktop Orchard. Answer in the user's language, briefly and honestly; say when you do not know something. ")
     s += time.strftime(t("Heute ist der %Y-%m-%d. ", "Today is %Y-%m-%d. "))
     if g.get("agent"):
@@ -2085,29 +2223,99 @@ def sammle_aufrufe(liste, stuecke):
             raise Fehler("Die Antwort ist zu groß.", "The answer is too large.")
 
 
-def eine_runde(a, modell, g, nachricht):
+def teil_am_ende(s, marke):
+    """Wie viele Zeichen am Ende von s der Anfang von marke sein könnten (Marke über zwei Pakete verteilt)."""
+    for k in range(min(len(marke) - 1, len(s)), 0, -1):
+        if s.endswith(marke[:k]):
+            return k
+    return 0
+
+
+class Denkfilter:
+    """Nimmt <think>…</think> aus dem Strom: Überlegungen sind keine Antwort und machen sie lang und wirr."""
+    AUF, ZU = "<think>", "</think>"
+
+    def __init__(self):
+        self.rest, self.drin, self.leer = "", False, True
+
+    def __call__(self, s):
+        self.rest += s
+        aus, dachte = [], False
+        while self.rest:
+            if self.drin:
+                dachte = True
+                i = self.rest.find(self.ZU)
+                if i < 0:
+                    k = teil_am_ende(self.rest, self.ZU)
+                    self.rest = self.rest[-k:] if k else ""
+                    break
+                self.rest, self.drin = self.rest[i + len(self.ZU):], False
+            else:
+                i = self.rest.find(self.AUF)
+                if i < 0:
+                    k = teil_am_ende(self.rest, self.AUF)
+                    aus.append(self.rest[: len(self.rest) - k])
+                    self.rest = self.rest[len(self.rest) - k:]
+                    break
+                aus.append(self.rest[:i])
+                self.rest, self.drin = self.rest[i + len(self.AUF):], True
+        text = "".join(aus)
+        if self.leer:
+            text = text.lstrip()
+            self.leer = text == ""
+        return text, dachte
+
+    def schluss(self):
+        r = "" if self.drin else self.rest
+        self.rest = ""
+        return r.lstrip() if self.leer else r
+
+
+def ohne_denken(a):
+    """Denkende Modelle (z. B. Qwen3) bitten, direkt zu antworten. Nur an eigene Server, Cloud-Schnittstellen lehnen Unbekanntes ab."""
+    return not einstellung("assistent.denken", False) and (a["art"] == "mac" or (a["art"] == "eigen" and a.get("lokal")))
+
+
+def eine_runde(a, modell, g, nachricht, schablone=True):
     """Eine Anfrage. Füllt nachricht["text"] laufend, damit beim Abbruch nichts verloren geht."""
-    koerper = {"model": modell, "stream": True, "messages": [{"role": "system", "content": systemtext(g)}] + verlauf(g)}
+    koerper = {"model": modell, "stream": True, "messages": [{"role": "system", "content": systemtext(g, a, modell)}] + verlauf(g)}
     if g.get("agent"):
-        koerper["tools"] = werkzeug_liste()
+        koerper["tools"] = werkzeug_liste(g, a, modell)
+    if schablone and ohne_denken(a):
+        koerper["chat_template_kwargs"] = {"enable_thinking": False}
     aufrufe, fertig, denkt = [], False, False
+    filter_ = Denkfilter()
+
+    def zeige(text):
+        if not text:
+            return
+        nachricht["text"] += text
+        if len(nachricht["text"]) > ANTWORT_MAX:
+            raise Fehler("Die Antwort ist zu groß.", "The answer is too large.")
+        gib({"text": text})
 
     def nimm(d):
         nonlocal denkt
         if not isinstance(d, dict):
             return
-        if (d.get("reasoning_content") or d.get("reasoning")) and not denkt:
+        dachte = bool(d.get("reasoning_content") or d.get("reasoning"))
+        if isinstance(d.get("content"), str) and d["content"]:
+            text, im_kopf = filter_(d["content"])
+            dachte = dachte or im_kopf
+            zeige(text)
+        if dachte and not denkt:
             denkt = True
             gib({"denkt": True})
-        if isinstance(d.get("content"), str) and d["content"]:
-            nachricht["text"] += d["content"]
-            if len(nachricht["text"]) > ANTWORT_MAX:
-                raise Fehler("Die Antwort ist zu groß.", "The answer is too large.")
-            gib({"text": d["content"]})
         sammle_aufrufe(aufrufe, d.get("tool_calls"))
 
     with Verbindung(a) as v:
-        r = v.frage("POST", "/chat/completions", koerper, modell)
+        try:
+            r = v.frage("POST", "/chat/completions", koerper, modell)
+        except Fehler:
+            # Ein Server, der die Bitte „nicht denken“ nicht kennt und deshalb ablehnt: einmal ohne sie.
+            if getattr(v, "status", None) == 400 and "chat_template_kwargs" in koerper:
+                return eine_runde(a, modell, g, nachricht, schablone=False)
+            raise
         if "application/json" in (r.getheader("Content-Type") or ""):
             # Server ohne Streaming: alles auf einmal.
             try:
@@ -2131,6 +2339,7 @@ def eine_runde(a, modell, g, nachricht):
                 if isinstance(wahl, list) and wahl and isinstance(wahl[0], dict):
                     nimm(wahl[0].get("delta"))
                     fertig = fertig or bool(wahl[0].get("finish_reason"))
+    zeige(filter_.schluss())
     if HALT.is_set():
         raise Abgebrochen
     if not fertig:
@@ -2702,7 +2911,7 @@ BEFEHLE = {
     "chat": (cmd_chat, 0, 0), "lage": (lambda: gib({"lage": lies_lage()}), 0, 0), "protokoll": (cmd_protokoll, 0, 0), "terminal": (cmd_terminal, 1, 2),
     "auskunft": (cmd_auskunft, 1, 2), "bilder": (cmd_bilder, 1, 2), "projekte": (cmd_projekte, 0, 0), "probe": (cmd_probe, 0, 0),
     "ollama": (cmd_ollama, 1, 1), "ollama-terminal": (cmd_ollama_terminal, 1, 1), "ollama-lade": (cmd_ollama_lade, 2, 2),
-    "mac": (cmd_mac, 1, 1), "mac-tunnel": (cmd_mac_tunnel, 2, 2),
+    "mac": (cmd_mac, 1, 1), "mac-tunnel": (cmd_mac_tunnel, 2, 2), "pruefe": (cmd_pruefe, 0, 0),
 }
 
 
