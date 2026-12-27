@@ -131,6 +131,9 @@ FloatingWindow {
             boundsBehavior: Flickable.StopAtBounds
             model: Seiten.liste
             currentIndex: Seiten.liste.findIndex(s => s.id === fenster.seite)
+            // Zur gewählten Seite rollen, in fester kurzer Zeit (sonst kriecht die Liste mit 400 px/s hinterher).
+            highlightMoveVelocity: -1
+            highlightMoveDuration: Bewegung.effekt
             delegate: SeitenReiter {
                 required property var modelData
                 required property int index

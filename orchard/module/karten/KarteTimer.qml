@@ -3,6 +3,7 @@ import qs.dienste
 import qs.bausteine
 
 Item {
+    id: karte
     Column {
         anchors.centerIn: parent
         spacing: 8
@@ -15,13 +16,15 @@ Item {
             font.features: ({ tnum: 1 })
         }
         Row {
+            id: schnell
             visible: !Wecker.laeuft
             spacing: 6
             Repeater {
                 model: [5, 10, 25, 60]
                 Knopf {
                     required property int modelData
-                    width: 58
+                    // In schmalen Karten (Bildschirmrand) mit Luft zum Rand statt bis an die Kante.
+                    width: Math.max(46, Math.min(58, (karte.width - 28 - 3 * schnell.spacing) / 4))
                     text: modelData + Sprache.t(" Min", " min")
                     Accessible.name: modelData + Sprache.t(" Minuten", " minutes")
                     onGedrueckt: Wecker.starte(modelData)

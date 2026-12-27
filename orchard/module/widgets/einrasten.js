@@ -102,3 +102,18 @@ function freiNahe(x, y, b, h, andere0, schirmB, schirmH, oben, raster) {
     }
     return beste;
 }
+
+// Alle Karten auf einen Bildschirm legen. Gespeicherte Anteile passen auf kleineren Schirmen nicht mehr
+// nebeneinander: eine Karte, die auf einer früheren läge, rückt an die nächste freie Stelle, ohne Platz
+// bleibt sie weg (null). karten: [{ ax, ay, b, h }] in Listenreihenfolge.
+function anordnen(karten, schirmB, schirmH, oben, raster) {
+    const fertig = [], aus = [];
+    for (const k of karten) {
+        const p = lage(k.ax, k.ay, k.b, k.h, schirmB, schirmH, oben);
+        const o = ueberdeckt(p.x, p.y, k.b, k.h, fertig) ? freiNahe(p.x, p.y, k.b, k.h, fertig, schirmB, schirmH, oben, raster) : p;
+        aus.push(o);
+        if (o)
+            fertig.push({ x: o.x, y: o.y, b: k.b, h: k.h });
+    }
+    return aus;
+}

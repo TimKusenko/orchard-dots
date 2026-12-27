@@ -92,6 +92,11 @@ done
 assert_eq "orchard-system ist ausführbar" "ja" "$([ -x bin/orchard-system ] && echo ja)"
 aus="$(python3 tests/einstellungen_test.py 2>&1)"
 code=$?
+# Seiten.qml kennt verschachtelte Bedingungen (wenn: [[…], […]]); die Suche muss sie genauso lesen wie Punkt.qml,
+# sonst „TypeError: Property 'split' … is not a function“ beim Tippen in der Suche.
+for f in orchard/module/einstellungen/Punkt.qml orchard/module/suche/Quellen.qml; do
+  assert_eq "$(basename "$f") liest verschachtelte wenn-Bedingungen" "1" "$(grep -c 'typeof p.wenn\[0\] === "string"' "$ROOT/$f")"
+done
 assert_eq "einstellungen_test.py" "0" "$code"
 if [ "$code" = 0 ]; then printf '%s\n' "$aus" | grep '^Ran '; else printf '%s\n' "$aus" | tail -60; fi
 finish

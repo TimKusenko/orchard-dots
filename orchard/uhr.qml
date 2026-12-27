@@ -17,8 +17,11 @@ ShellRoot {
         implicitHeight: 640
         minimumSize: Qt.size(520, 520)
         einstellungsSeite: "uhr"
-        property string reiter: ["weltzeit", "wecker", "stoppuhr", "timer"].indexOf(argument) >= 0 ? argument : Einstellungen.wert("uhr.seite", "weltzeit")
-        onReiterChanged: Einstellungen.setze("uhr.seite", reiter)
+        // Einmal beim Start festlegen: eine Bindung an uhr.seite liefe mit dem Speichern im Kreis.
+        property string reiter: ""
+        Component.onCompleted: reiter = ["weltzeit", "wecker", "stoppuhr", "timer"].indexOf(argument) >= 0 ? argument : Einstellungen.wert("uhr.seite", "weltzeit")
+        onReiterChanged: if (reiter !== "")
+            Einstellungen.setze("uhr.seite", reiter)
         seitenTitel: ""
         links: [
             Segmente {
