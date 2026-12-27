@@ -7,6 +7,7 @@
   orchard-ki probe ({"anbieter", "modell"} über stdin) – schickt einen festen Satz, speichert nichts
   orchard-ki gespraeche (Suchtext über stdin) | gespraech <id> | gespraech-setze <id> (JSON über stdin) | gespraech-loesche <id>
   orchard-ki chat (erste Zeile: Auftrag als JSON, danach {"antwort": {"id", "ja"}} oder {"stopp": true})
+  orchard-ki bilder <id> [modell] – kann dieses Modell Bilder ansehen? (Ollama fragt nach, sonst nach dem Namen)
   orchard-ki lage | protokoll | terminal <id> [gespräch]
   orchard-ki auskunft speicher|platz|prozesse|ip|warnungen [nummer] (fester Text, ohne KI und ohne Netz)
   Aufgaben (Werkzeuge) laufen über orchard-agent, wenn er installiert und erlaubt ist, sonst über die eingebaute Schleife.
@@ -14,6 +15,7 @@
 
 Sicherheit hängt nie am Modell: Was etwas ändert, läuft nur nach einem „ja" auf die gezeigte Rückfrage.
 """
+import base64
 import difflib
 import fcntl
 import fnmatch
@@ -45,6 +47,10 @@ KONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HEIM + "/.config", "o
 DATEN = os.path.join(os.environ.get("XDG_DATA_HOME") or HEIM + "/.local/share", "orchard")
 ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or HEIM + "/.local/state", "orchard")
 GESPRAECHE = os.path.join(DATEN, "gespraeche")
+BILDER = os.path.join(GESPRAECHE, "bilder")
+BILD_MAX = 8 * 1024 * 1024
+BILDER_JE_FRAGE = 4
+BILDER_IM_VERLAUF = 8  # ältere Bilder gehen nur noch als Hinweis mit
 PROTOKOLL = os.path.join(ZUSTAND, "assistent-protokoll.jsonl")
 
 VERBINDEN_S = 10
@@ -946,10 +952,25 @@ def cmd_gespraech_setze(kennung):
 
 
 def cmd_gespraech_loesche(kennung):
+    pfad = gespraech_pfad(kennung)
+    weg = {b.get("datei") for m in lies_json(pfad, {}).get("nachrichten", []) if isinstance(m, dict) for b in (m.get("bilder") or []) if isinstance(b, dict)}
     try:
-        os.unlink(gespraech_pfad(kennung))
+        os.unlink(pfad)
     except FileNotFoundError:
         pass
+    # Bilder, die kein anderes Gespräch mehr braucht, gehen mit.
+    if weg:
+        for n in os.listdir(GESPRAECHE):
+            if n.endswith(".json"):
+                for m in lies_json(os.path.join(GESPRAECHE, n), {}).get("nachrichten", []):
+                    for x in (m.get("bilder") or []) if isinstance(m, dict) else []:
+                        weg.discard(x.get("datei") if isinstance(x, dict) else None)
+        for d in weg:
+            if isinstance(d, str) and re.fullmatch(r"[0-9a-f]{24}\.(png|jpg|gif|webp)", d):
+                try:
+                    os.unlink(os.path.join(BILDER, d))
+                except OSError:
+                    pass
     gib({"geloescht": kennung})
 
 
@@ -1859,6 +1880,95 @@ def benutze(name, roh, g, a, modell):
 
 
 # ── Antworten über die OpenAI-Schnittstelle ──────────────────────────────────
+# ── Bilder ───────────────────────────────────────────────────────────────────
+# Namen von Modellen, die Bilder ansehen können (für Server ohne Auskunft darüber).
+SEHEND = re.compile(r"(vision|[-_.:/]vl\b|-vl-|llava|bakllava|moondream|minicpm-?v|pixtral|gemma-?3|gemma-?4|llama-?4|llama3\.2-vision|qwen[\d.]*-?vl|qwen3-?omni|internvl|smolvlm|granite.*vision|mistral-small-3\.[12]|mistral-medium|phi-?3\.5-vision|phi-?4-multimodal|gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|\bo[134]\b(?!-mini)|chatgpt-4o|gemini|claude-(3|sonnet|opus|haiku))", re.I)
+BILDARTEN = ((b"\x89PNG\r\n\x1a\n", "png", "image/png"), (b"\xff\xd8\xff", "jpg", "image/jpeg"), (b"GIF8", "gif", "image/gif"))
+BILD_SICHT = None  # je Chat höchstens einmal bestimmt, und nur wenn Bilder im Spiel sind
+BILD_FUER = None  # (Anbieter, Modell) des laufenden Chats
+
+
+def bildart(kopf):
+    for magie, endung, typ in BILDARTEN:
+        if kopf.startswith(magie):
+            return endung, typ
+    if kopf[:4] == b"RIFF" and kopf[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    return None, None
+
+
+def kann_bilder(a, modell):
+    """True, wenn das gewählte Modell Bilder ansehen kann. Programme (Claude Code, Codex) bekommen hier keine Bilder."""
+    if a["art"] in ("claude", "codex") or not modell:
+        return False
+    if a["art"] == "ollama":
+        try:
+            with ollama_stamm(Verbindung(a)) as v:
+                o = json.loads(v.frage("POST", "/api/show", {"model": modell}, modell).read(4_000_000))
+            faehig = o.get("capabilities") if isinstance(o, dict) else None
+            if isinstance(faehig, list):
+                return "vision" in faehig
+        except (Fehler, ValueError, OSError, http.client.HTTPException):
+            pass
+    return bool(SEHEND.search(modell))
+
+
+def cmd_bilder(kennung, modell=""):
+    a = finde_anbieter(kennung)
+    modell = modell or a.get("modell") or ""
+    if modell and not MODELLNAME.fullmatch(modell):
+        raise Fehler("Unbekanntes Modell.", "Unknown model.")
+    gib({"bilder": kann_bilder(a, modell), "modell": modell})
+
+
+def nimm_bilder(liste):
+    """Prüft und kopiert die Bilder einer Frage in den Gesprächsordner. Nur echte Bilddateien, keine Verknüpfungen ins Nirgendwo."""
+    if not isinstance(liste, list) or not liste:
+        return []
+    if len(liste) > BILDER_JE_FRAGE:
+        raise Fehler("Höchstens %d Bilder je Frage." % BILDER_JE_FRAGE, "At most %d images per question." % BILDER_JE_FRAGE)
+    aus = []
+    for p in liste:
+        if not isinstance(p, str) or not p.startswith("/") or "\0" in p:
+            raise Fehler("Ungültiger Bildpfad.", "Invalid image path.")
+        name = os.path.basename(p)[:120]
+        try:
+            st = os.stat(p)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError
+            if st.st_size > BILD_MAX:
+                raise Fehler("„%s“ ist zu groß (höchstens 8 MB)." % name, "“%s” is too large (8 MB at most)." % name)
+            with open(p, "rb") as f:
+                roh = f.read(BILD_MAX + 1)
+        except OSError:
+            raise Fehler("„%s“ lässt sich nicht lesen." % name, "“%s” cannot be read." % name) from None
+        endung, typ = bildart(roh[:16])
+        if not endung:
+            raise Fehler("„%s“ ist kein Bild (PNG, JPEG, GIF oder WebP)." % name, "“%s” is not an image (PNG, JPEG, GIF or WebP)." % name)
+        datei = hashlib.sha256(roh).hexdigest()[:24] + "." + endung
+        os.makedirs(BILDER, mode=0o700, exist_ok=True)
+        ziel = os.path.join(BILDER, datei)
+        if not os.path.exists(ziel):
+            with tempfile.NamedTemporaryFile(dir=BILDER, delete=False) as f:
+                f.write(roh)
+            os.chmod(f.name, 0o600)
+            os.replace(f.name, ziel)
+        aus.append({"datei": datei, "name": sichtbar(name), "typ": typ})
+    return aus
+
+
+def bild_url(b):
+    datei = str(b.get("datei", ""))
+    if not re.fullmatch(r"[0-9a-f]{24}\.(png|jpg|gif|webp)", datei):
+        return None
+    try:
+        with open(os.path.join(BILDER, datei), "rb") as f:
+            roh = f.read(BILD_MAX + 1)
+    except OSError:
+        return None
+    return "data:%s;base64,%s" % (bildart(roh[:16])[1] or "image/png", base64.b64encode(roh).decode())
+
+
 def systemtext(g):
     s = t("Du bist der Assistent des Linux-Desktops Orchard. Antworte auf Deutsch, knapp und ehrlich; sag, wenn du etwas nicht weißt. ", "You are the assistant of the Linux desktop Orchard. Answer in the user's language, briefly and honestly; say when you do not know something. ")
     s += time.strftime(t("Heute ist der %Y-%m-%d. ", "Today is %Y-%m-%d. "))
@@ -1885,9 +1995,26 @@ def verlauf(g):
             if summe > VERLAUF_MAX and anfang:
                 break
             anfang = i
+    # Bilder gehen nur an Modelle, die sie sehen, und nur die neuesten; sonst steht ein kurzer Hinweis im Text.
+    global BILD_SICHT
+    mit_bild = [i for i in range(anfang, len(nn)) if nn[i]["rolle"] == "nutzer" and nn[i].get("bilder")]
+    if mit_bild and BILD_SICHT is None:
+        BILD_SICHT = kann_bilder(*BILD_FUER) if BILD_FUER else False
+    rest = BILDER_IM_VERLAUF
+    zeigen = set()
+    for i in reversed(mit_bild):
+        if BILD_SICHT and rest > 0:
+            zeigen.add(i)
+            rest -= len(nn[i]["bilder"])
     for i, m in enumerate(nn[anfang:], anfang):
         if m["rolle"] == "nutzer":
-            aus.append({"role": "user", "content": m["text"]})
+            bilder = m.get("bilder") or []
+            urls = [u for u in (bild_url(b) for b in bilder) if u] if i in zeigen else []
+            if urls:
+                aus.append({"role": "user", "content": [{"type": "text", "text": m["text"]}] + [{"type": "image_url", "image_url": {"url": u}} for u in urls]})
+            else:
+                hinweis = "".join(t("\n[Bild: %s]", "\n[Image: %s]") % b.get("name", "") for b in bilder)
+                aus.append({"role": "user", "content": m["text"] + hinweis})
         elif m["rolle"] == "assistent" and (m.get("text") or (m.get("aufrufe") and g.get("agent"))):
             o = {"role": "assistant", "content": m.get("text") or ""}
             # Ohne Agent kennt das Modell keine Werkzeuge; dann bleiben nur die Texte.
@@ -2468,6 +2595,19 @@ def cmd_chat():
     if modell and (not isinstance(modell, str) or not MODELLNAME.fullmatch(modell)) or not modell and a["art"] not in ("claude", "codex"):
         raise Fehler("Bitte erst ein Modell wählen.", "Please choose a model first.")
     frage = o.get("frage") if isinstance(o.get("frage"), str) else ""
+    global BILD_SICHT, BILD_FUER
+    roh_bilder = o.get("bilder") if isinstance(o.get("bilder"), list) else []
+    BILD_FUER = (a, modell)
+    BILD_SICHT = kann_bilder(a, modell) if roh_bilder else None
+    # Bilder nur an Modelle, die sie sehen können – sonst geht gar nichts hinaus.
+    if roh_bilder and not BILD_SICHT:
+        raise Fehler("„%s“ kann keine Bilder ansehen. Nichts gesendet. Bitte ein Modell mit Bildverständnis wählen (z. B. mit „vision“ oder „vl“ im Namen) oder das Bild entfernen." % (modell or a["name"]),
+                     "“%s” cannot look at images. Nothing was sent. Please choose a model that understands images (e.g. with “vision” or “vl” in its name) or remove the image." % (modell or a["name"]))
+    if roh_bilder and agent_moeglich(a, {"agent": o.get("agent") is True}):
+        raise Fehler("Bilder gehen nur ohne Agent. Nichts gesendet.", "Images only work without the agent. Nothing was sent.")
+    bilder = nimm_bilder(roh_bilder)
+    if bilder and not frage.strip():
+        frage = t("Was ist auf dem Bild?", "What is in the image?")
     neu = not o.get("gespraech")
     if neu:
         g = {"id": secrets.token_hex(8), "titel": titel_aus(frage), "erstellt": int(time.time()), "agent": o.get("agent") is True, "vertraulich": o.get("vertraulich") is True, "nachrichten": []}
@@ -2488,13 +2628,14 @@ def cmd_chat():
                 # Der Titel kommt beim Speichern aus der Datei, darum steht er gleich dort.
                 g["titel"] = titel_aus(frage)
                 schreibe(gespraech_pfad(g["id"]), json.dumps(dict(lies_json(gespraech_pfad(g["id"]), {}), titel=g["titel"]), ensure_ascii=False))
-            g["nachrichten"][-1] = {"rolle": "nutzer", "text": frage, "zeit": int(time.time()), "lokal": ist_lokal(a, modell)}
+            alte_bilder = g["nachrichten"][-1].get("bilder") or []
+            g["nachrichten"][-1] = dict({"rolle": "nutzer", "text": frage, "zeit": int(time.time()), "lokal": ist_lokal(a, modell)}, **({"bilder": alte_bilder} if alte_bilder else {}))
         bisher = g["nachrichten"]
     else:
         if not frage.strip():
             raise Fehler("Die Frage ist leer.", "The question is empty.")
         bisher = list(g["nachrichten"])
-        g["nachrichten"].append({"rolle": "nutzer", "text": frage, "zeit": int(time.time()), "lokal": ist_lokal(a, modell)})
+        g["nachrichten"].append(dict({"rolle": "nutzer", "text": frage, "zeit": int(time.time()), "lokal": ist_lokal(a, modell)}, **({"bilder": bilder} if bilder else {})))
     lokal = ist_lokal(a, modell)
     if g.get("vertraulich") and not lokal:
         raise Fehler("Dieses Gespräch ist vertraulich und geht nur an lokale Anbieter. Nichts gesendet.", "This conversation is confidential and only goes to local providers. Nothing was sent.")
@@ -2559,7 +2700,7 @@ BEFEHLE = {
     "schluessel": (cmd_schluessel, 1, 1), "schluessel-loesche": (cmd_schluessel_loesche, 1, 1), "modelle": (cmd_modelle, 1, 1),
     "gespraeche": (cmd_gespraeche, 0, 0), "gespraech": (lambda k: gib({"gespraech": lade_gespraech(k)}), 1, 1), "gespraech-setze": (cmd_gespraech_setze, 1, 1), "gespraech-loesche": (cmd_gespraech_loesche, 1, 1),
     "chat": (cmd_chat, 0, 0), "lage": (lambda: gib({"lage": lies_lage()}), 0, 0), "protokoll": (cmd_protokoll, 0, 0), "terminal": (cmd_terminal, 1, 2),
-    "auskunft": (cmd_auskunft, 1, 2), "projekte": (cmd_projekte, 0, 0), "probe": (cmd_probe, 0, 0),
+    "auskunft": (cmd_auskunft, 1, 2), "bilder": (cmd_bilder, 1, 2), "projekte": (cmd_projekte, 0, 0), "probe": (cmd_probe, 0, 0),
     "ollama": (cmd_ollama, 1, 1), "ollama-terminal": (cmd_ollama_terminal, 1, 1), "ollama-lade": (cmd_ollama_lade, 2, 2),
     "mac": (cmd_mac, 1, 1), "mac-tunnel": (cmd_mac_tunnel, 2, 2),
 }

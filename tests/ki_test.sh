@@ -19,4 +19,13 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "Hinweis: node fehlt – Markdown-Prüfung übersprungen"
 fi
+# Bilder in der Eingabe: sichtbar, nur an Modelle mit Bildverständnis, sonst Hinweis und Senden bleibt zu.
+C="$ROOT/orchard/apps/assistent/Chat.qml"
+assert_eq "Bilder fragen nach Bildverständnis" "1" "$(grep -c '"orchard-ki", "bilder"' "$C")"
+assert_eq "Hinweis ohne Bildverständnis" "1" "$(grep -c 'kann keine Bilder ansehen' "$C")"
+assert_eq "Senden zu ohne Bildverständnis" "1" "$(grep -c 'bildSicht === 0 && !wurzel.bearbeitet' "$C")"
+assert_eq "Leitung reicht Bilder weiter" "1" "$(grep -c 'frage: text, bilder: b' "$ROOT/orchard/apps/assistent/Leitung.qml")"
+for d in orchard/apps/assistent/Nachricht.qml orchard/module/assistent/Assistent.qml; do
+  assert_eq "Bilder im Verlauf: $d" "1" "$(grep -c 'required property string bilder' "$ROOT/$d")"
+done
 finish

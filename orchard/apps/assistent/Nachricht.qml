@@ -10,6 +10,7 @@ Item {
 
     required property string rolle
     required property string text
+    required property string bilder // JSON: [{ datei, name }] aus dem Gespräch oder [{ pfad, name }] gleich nach dem Senden
     required property string name
     required property string was
     required property string stand
@@ -32,13 +33,21 @@ Item {
             mono: Optik.schriftFest,
             grund: Optik.dunkel ? "#2b2d33" : "#e3e4e9"
         })
+    readonly property var bildListe: {
+        try {
+            return bilder !== "" ? JSON.parse(bilder) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+    readonly property string bildOrdner: "file://" + (Quickshell.env("XDG_DATA_HOME") || Quickshell.env("HOME") + "/.local/share") + "/orchard/gespraeche/bilder/"
     readonly property var bloecke: rolle === "assistent" ? Markdown.bloecke(text, stil) : []
 
     function kopiere(t) {
         Quickshell.clipboardText = t;
     }
 
-    implicitHeight: (rolle === "nutzer" ? frage.height + (aendern.visible ? 30 : 0) : rolle === "werkzeug" ? werkzeug.height : antwort.height) + 14
+    implicitHeight: (rolle === "nutzer" ? frage.height + bildReihe.height + (aendern.visible ? 30 : 0) : rolle === "werkzeug" ? werkzeug.height : antwort.height) + 14
     height: implicitHeight
 
     // Frage
@@ -68,13 +77,43 @@ Item {
         }
     }
 
+    // Angehängte Bilder unter der Frage, rechtsbündig wie die Frage
+    Row {
+        id: bildReihe
+        visible: wurzel.rolle === "nutzer" && wurzel.bildListe.length > 0
+        anchors.right: parent.right
+        y: frage.height + (visible ? 6 : 0)
+        height: visible ? 96 : 0
+        spacing: 6
+        Repeater {
+            model: bildReihe.visible ? wurzel.bildListe : []
+            Rectangle {
+                required property var modelData
+                width: Math.max(60, Math.min(160, bild.implicitWidth > 0 ? 90 * bild.implicitWidth / Math.max(1, bild.implicitHeight) : 90))
+                height: 90
+                radius: 12
+                color: Optik.erhoben
+                clip: true
+                Image {
+                    id: bild
+                    anchors.fill: parent
+                    source: modelData.pfad ? "file://" + modelData.pfad : modelData.datei ? wurzel.bildOrdner + modelData.datei : ""
+                    sourceSize.height: 180
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                }
+                Accessible.name: Sprache.t("Bild ", "Image ") + (modelData.name ?? "")
+            }
+        }
+    }
+
     HoverHandler {
         id: ueber
     }
     Knopf {
         id: aendern
         anchors.right: parent.right
-        y: frage.height + 2
+        y: frage.height + bildReihe.height + 2
         visible: wurzel.rolle === "nutzer" && wurzel.letzteFrage && !wurzel.ruhig
         opacity: ueber.hovered || activeFocus ? 1 : 0
         implicitHeight: 26

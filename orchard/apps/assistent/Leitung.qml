@@ -99,12 +99,14 @@ Scope {
         setzRuf.rufe(["orchard-ki", "gespraech-loesche", id]);
     }
 
-    function sende(text) {
-        if (laeuft || text.trim() === "" || !bereit)
+    // bilder: absolute Pfade (höchstens vier); orchard-ki prüft, ob das Modell sie sehen kann, sonst geht nichts hinaus.
+    function sende(text, bilder) {
+        const b = bilder ?? [];
+        if (laeuft || (text.trim() === "" && b.length === 0) || !bereit)
             return false;
-        _zeige([{ rolle: "nutzer", text: text }], true);
+        _zeige([{ rolle: "nutzer", text: text, bilder: b.map(p => ({ pfad: p, name: p.split("/").pop() })) }], true);
         _gesendet = text;
-        _starte({ frage: text });
+        _starte(b.length > 0 ? { frage: text, bilder: b } : { frage: text });
         return true;
     }
     function wiederhole() {
@@ -163,7 +165,7 @@ Scope {
         const neu = [];
         for (const m of nachrichten)
             if (m.rolle !== "assistent" || (m.text ?? "") !== "")
-                neu.push({ rolle: m.rolle, text: m.text ?? "", name: m.name ?? "", was: m.was ?? "", stand: m.stand ?? "", anbieter: m.anbieter ?? "", modell: m.modell ?? "", lokal: m.lokal === true, abgebrochen: m.abgebrochen === true, ohneWerkzeug: m.ohneWerkzeug === true, live: false });
+                neu.push({ rolle: m.rolle, text: m.text ?? "", bilder: (m.bilder ?? []).length > 0 ? JSON.stringify(m.bilder) : "", name: m.name ?? "", was: m.was ?? "", stand: m.stand ?? "", anbieter: m.anbieter ?? "", modell: m.modell ?? "", lokal: m.lokal === true, abgebrochen: m.abgebrochen === true, ohneWerkzeug: m.ohneWerkzeug === true, live: false });
         if (dazu) {
             for (const n of neu)
                 zeilen.append(n);
@@ -191,7 +193,7 @@ Scope {
             _live();
     }
     function _live() {
-        zeilen.append({ rolle: "assistent", text: _strom, name: "", was: "", stand: "", anbieter: wahl?.name ?? "", modell: modell, lokal: lokal, abgebrochen: false, ohneWerkzeug: false, live: true });
+        zeilen.append({ rolle: "assistent", text: _strom, bilder: "", name: "", was: "", stand: "", anbieter: wahl?.name ?? "", modell: modell, lokal: lokal, abgebrochen: false, ohneWerkzeug: false, live: true });
     }
 
     function _nimm(o) {

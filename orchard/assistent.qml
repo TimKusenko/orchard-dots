@@ -37,6 +37,12 @@ ShellRoot {
                 bereich = "chat";
                 return;
             }
+            // „anhang:/pfad/bild.png" (z. B. aus Fotos oder Dateien): Datei kommt sichtbar über das Eingabefeld, gesendet wird nichts.
+            if (text.startsWith("anhang:/")) {
+                bereich = "chat";
+                chat.haenge(text.slice(7).split("\n").filter(p => p.startsWith("/")).map(p => "file://" + encodeURI(p)));
+                return;
+            }
             const geheim = text.startsWith("vertraulich:");
             zentrale.neu();
             zentrale.vertraulich = geheim;

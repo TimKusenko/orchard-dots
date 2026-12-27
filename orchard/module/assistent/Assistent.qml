@@ -200,6 +200,7 @@ Klappe {
             required property int index
             required property string rolle
             required property string text
+            required property string bilder
             required property string name
             required property string was
             required property string stand
@@ -229,6 +230,7 @@ Klappe {
                     width: parent.width - 2 * x
                     rolle: eintrag.rolle
                     text: eintrag.text
+                    bilder: eintrag.bilder
                     name: eintrag.name
                     was: eintrag.was
                     stand: eintrag.stand
