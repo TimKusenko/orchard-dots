@@ -11,7 +11,7 @@ import qs.bausteine
 Singleton {
     id: wurzel
 
-    readonly property bool netz: Einstellungen.wert("musik.liedtextNetz", false) === true
+    readonly property bool netz: Einstellungen.wert("musik.liedtextNetz", true) === true
     readonly property real versatz: Einstellungen.wert("musik.liedtextVersatz", 0) // Sekunden, + = Text früher
     property var lied: ({}) // titel, kuenstler, album, laenge, datei
     property var zeilen: []

@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+# orchard-musik-mpris – MPRIS-Schnittstelle „Musik“ des Musikdienstes. Kein eigenes Programm: orchard-musik lädt es,
+# sobald zum ersten Mal etwas spielt. Leiste, Dashboard, Sperre, Kontrollzentrum und Medientasten sehen so den Namen
+# „Musik“ und Titel, Künstler, Album, Länge und Cover (lokale Datei) aus der Mediathek – nicht das, was mpv aus der
+# Datei liest. Spricht D-Bus selbst (kleiner Teil des Protokolls, nur Python-Bordmittel, läuft in der asyncio-Schleife
+# des Dienstes); klappt das nicht, nimmt orchard-musik wie früher mpv-mpris.
+import asyncio
+import contextlib
+import os
+import struct
+import sys
+
+BUSNAME = "org.mpris.MediaPlayer2.orchard_musik"
+PFAD = "/org/mpris/MediaPlayer2"
+OHNE_TITEL = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
+WURZEL = "org.mpris.MediaPlayer2"
+SPIELER = "org.mpris.MediaPlayer2.Player"
+EIGENSCHAFTEN = "org.freedesktop.DBus.Properties"
+XML = """<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+ <interface name="org.freedesktop.DBus.Introspectable"><method name="Introspect"><arg name="xml" type="s" direction="out"/></method></interface>
+ <interface name="org.freedesktop.DBus.Peer"><method name="Ping"/></interface>
+ <interface name="org.freedesktop.DBus.Properties">
+  <method name="Get"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+  <method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+  <method name="Set"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/></method>
+  <signal name="PropertiesChanged"><arg type="s"/><arg type="a{sv}"/><arg type="as"/></signal>
+ </interface>
+ <interface name="org.mpris.MediaPlayer2">
+  <method name="Raise"/><method name="Quit"/>
+  <property name="CanQuit" type="b" access="read"/><property name="CanRaise" type="b" access="read"/>
+  <property name="HasTrackList" type="b" access="read"/><property name="Identity" type="s" access="read"/>
+  <property name="DesktopEntry" type="s" access="read"/>
+  <property name="SupportedUriSchemes" type="as" access="read"/><property name="SupportedMimeTypes" type="as" access="read"/>
+ </interface>
+ <interface name="org.mpris.MediaPlayer2.Player">
+  <method name="Next"/><method name="Previous"/><method name="Pause"/><method name="PlayPause"/><method name="Stop"/><method name="Play"/>
+  <method name="Seek"><arg name="Offset" type="x" direction="in"/></method>
+  <method name="SetPosition"><arg name="TrackId" type="o" direction="in"/><arg name="Position" type="x" direction="in"/></method>
+  <method name="OpenUri"><arg name="Uri" type="s" direction="in"/></method>
+  <signal name="Seeked"><arg name="Position" type="x"/></signal>
+  <property name="PlaybackStatus" type="s" access="read"/><property name="LoopStatus" type="s" access="readwrite"/>
+  <property name="Rate" type="d" access="readwrite"/><property name="Shuffle" type="b" access="readwrite"/>
+  <property name="Metadata" type="a{sv}" access="read"/><property name="Volume" type="d" access="readwrite"/>
+  <property name="Position" type="x" access="read"/>
+  <property name="MinimumRate" type="d" access="read"/><property name="MaximumRate" type="d" access="read"/>
+  <property name="CanGoNext" type="b" access="read"/><property name="CanGoPrevious" type="b" access="read"/>
+  <property name="CanPlay" type="b" access="read"/><property name="CanPause" type="b" access="read"/>
+  <property name="CanSeek" type="b" access="read"/><property name="CanControl" type="b" access="read"/>
+ </interface>
+</node>"""
+TYPEN = {"PlaybackStatus": "s", "LoopStatus": "s", "Rate": "d", "Shuffle": "b", "Volume": "d", "MinimumRate": "d", "MaximumRate": "d",
+         "CanGoNext": "b", "CanGoPrevious": "b", "CanPlay": "b", "CanPause": "b", "CanSeek": "b", "CanControl": "b"}
+# Typen der Metadaten (MPRIS-Spezifikation); andere Schlüssel gehen nicht hinaus.
+META = {"mpris:trackid": "o", "mpris:length": "x", "mpris:artUrl": "s", "xesam:title": "s", "xesam:artist": "as", "xesam:album": "s",
+        "xesam:albumArtist": "as", "xesam:url": "s", "xesam:trackNumber": "i", "xesam:discNumber": "i"}
+TASTEN = {"PlayPause": "umschalten", "Play": "spielen", "Pause": "pause", "Stop": "stopp", "Next": "weiter", "Previous": "zurueck"}
+
+# ---------- D-Bus-Nachrichten (nur Little Endian, wie jeder heutige Rechner) ----------
+
+AUSRICHTUNG = {"y": 1, "g": 1, "v": 1, "n": 2, "q": 2, "b": 4, "i": 4, "u": 4, "s": 4, "o": 4, "a": 4, "x": 8, "t": 8, "d": 8, "(": 8, "{": 8}
+ZAHLEN = {"n": "<h", "q": "<H", "i": "<i", "u": "<I", "x": "<q", "t": "<Q", "d": "<d"}
+
+
+def teile(sig):
+    """Signatur in vollständige Typen zerlegen: "sa{sv}as" → ["s", "a{sv}", "as"]."""
+    aus, i = [], 0
+    while i < len(sig):
+        j = i
+        while sig[j] == "a":
+            j += 1
+        if sig[j] in "({":
+            tiefe = 0
+            while True:
+                tiefe += sig[j] in "({"
+                tiefe -= sig[j] in ")}"
+                j += 1
+                if tiefe == 0:
+                    break
+        else:
+            j += 1
+        aus.append(sig[i:j])
+        i = j
+    return aus
+
+
+class Schreiber:
+    def __init__(self):
+        self.b = bytearray()
+
+    def ausrichten(self, n):
+        self.b += b"\0" * (-len(self.b) % n)
+
+    def setze(self, sig, w):
+        c = sig[0]
+        if c == "y":
+            self.b.append(w & 0xFF)
+        elif c == "b":
+            self.ausrichten(4)
+            self.b += struct.pack("<I", 1 if w else 0)
+        elif c in ZAHLEN:
+            self.ausrichten(AUSRICHTUNG[c])
+            self.b += struct.pack(ZAHLEN[c], w)
+        elif c in "so":
+            roh = str(w).encode()
+            self.ausrichten(4)
+            self.b += struct.pack("<I", len(roh)) + roh + b"\0"
+        elif c == "g":
+            roh = str(w).encode()
+            self.b += bytes([len(roh)]) + roh + b"\0"
+        elif c == "v":
+            self.setze("g", w[0])
+            self.setze(w[0], w[1])
+        elif c == "a":
+            innen = sig[1:]
+            self.ausrichten(4)
+            stelle = len(self.b)
+            self.b += b"\0\0\0\0"
+            self.ausrichten(AUSRICHTUNG[innen[0]])
+            anfang = len(self.b)
+            for x in (w.items() if innen[0] == "{" else w):
+                self.setze(innen, x)
+            self.b[stelle:stelle + 4] = struct.pack("<I", len(self.b) - anfang)
+        elif c in "({":
+            self.ausrichten(8)
+            for s, x in zip(teile(sig[1:-1]), w):
+                self.setze(s, x)
+        else:
+            raise ValueError("Typ " + c)
+
+
+class Leser:
+    def __init__(self, b, pos=0):
+        self.b, self.p = b, pos
+
+    def ausrichten(self, n):
+        self.p += -self.p % n
+
+    def lies(self, sig):
+        c = sig[0]
+        if c == "y":
+            self.p += 1
+            return self.b[self.p - 1]
+        if c == "b":
+            self.ausrichten(4)
+            self.p += 4
+            return struct.unpack_from("<I", self.b, self.p - 4)[0] != 0
+        if c in ZAHLEN:
+            self.ausrichten(AUSRICHTUNG[c])
+            w = struct.unpack_from(ZAHLEN[c], self.b, self.p)[0]
+            self.p += struct.calcsize(ZAHLEN[c])
+            return w
+        if c in "so":
+            self.ausrichten(4)
+            n = struct.unpack_from("<I", self.b, self.p)[0]
+            self.p += 4 + n + 1
+            return bytes(self.b[self.p - n - 1:self.p - 1]).decode("utf-8", "replace")
+        if c == "g":
+            n = self.b[self.p]
+            self.p += 1 + n + 1
+            return bytes(self.b[self.p - n - 1:self.p - 1]).decode()
+        if c == "v":
+            s = self.lies("g")
+            return (s, self.lies(s))
+        if c == "a":
+            innen = sig[1:]
+            self.ausrichten(4)
+            n = struct.unpack_from("<I", self.b, self.p)[0]
+            self.p += 4
+            self.ausrichten(AUSRICHTUNG[innen[0]])
+            ende = self.p + n
+            aus = []
+            while self.p < ende:
+                aus.append(self.lies(innen))
+            return dict(aus) if innen[0] == "{" else aus
+        if c in "({":
+            self.ausrichten(8)
+            return tuple(self.lies(s) for s in teile(sig[1:-1]))
+        raise ValueError("Typ " + c)
+
+
+def nachricht(art, nummer, felder, sig="", werte=(), flags=0):
+    """art: 1 Aufruf, 2 Antwort, 3 Fehler, 4 Signal. felder: {Code: (Signatur, Wert)}."""
+    rumpf = Schreiber()
+    for s, w in zip(teile(sig), werte):
+        rumpf.setze(s, w)
+    if sig:
+        felder = {**felder, 8: ("g", sig)}
+    kopf = Schreiber()
+    for x in (ord("l"), art, flags, 1):
+        kopf.setze("y", x)
+    kopf.setze("u", len(rumpf.b))
+    kopf.setze("u", nummer)
+    kopf.setze("a(yv)", sorted(felder.items()))
+    kopf.ausrichten(8)
+    return bytes(kopf.b + rumpf.b)
+
+
+def zerlege(kopf, rumpf):
+    """→ (art, flags, nummer, felder, werte) oder None (fremde Byte-Reihenfolge)."""
+    if kopf[0:1] != b"l":
+        return None
+    felder = dict(Leser(kopf, 12).lies("a(yv)"))
+    sig = felder.get(8, ("g", ""))[1]
+    le = Leser(rumpf)
+    werte = [le.lies(s) for s in teile(sig)]
+    return kopf[1], kopf[2], struct.unpack_from("<I", kopf, 8)[0], {k: v[1] for k, v in felder.items()}, werte
+
+
+def bus_adresse():
+    a = os.environ.get("DBUS_SESSION_BUS_ADDRESS") or ""
+    for teil in a.split(";"):
+        if not teil.startswith("unix:"):
+            continue
+        werte = dict(x.split("=", 1) for x in teil[5:].split(",") if "=" in x)
+        if "path" in werte:
+            return werte["path"]
+        if "abstract" in werte:
+            return "\0" + werte["abstract"]
+    p = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "", "bus")
+    return p if os.environ.get("XDG_RUNTIME_DIR") and os.path.exists(p) else None
+
+
+class Schnittstelle:
+    """steuern(befehl) gibt dem Dienst einen Befehl wie aus der App, ort() liefert die Stelle in Sekunden,
+    heben() holt das Fenster nach vorn. name ist der angezeigte Name („Musik“ bzw. „Music“).
+    Alles läuft in der asyncio-Schleife des Dienstes."""
+
+    def __init__(self, steuern, ort, heben, name="Musik", desktop="orchard-musik"):
+        self.steuern, self.ort, self.heben = steuern, ort, heben
+        self.name, self.desktop = name, desktop
+        self.werte = {"PlaybackStatus": "Stopped", "LoopStatus": "None", "Rate": 1.0, "Shuffle": False, "Volume": 0.8,
+                      "MinimumRate": 1.0, "MaximumRate": 1.0, "CanGoNext": False, "CanGoPrevious": False, "CanPlay": True,
+                      "CanPause": True, "CanSeek": False, "CanControl": True}
+        self.meta = {"mpris:trackid": OHNE_TITEL}
+        self.w = None
+        self.nummer = 0
+        self.warte = {}
+        self.fehler = ""
+
+    async def start(self, frist=3):
+        try:
+            return await asyncio.wait_for(self._start(), frist)
+        except Exception as e:  # kein Sitzungsbus, Name belegt, Zeit um: dann eben mpv-mpris
+            self.fehler = repr(e)
+            print("orchard-musik: eigene MPRIS-Schnittstelle geht nicht:", self.fehler, file=sys.stderr)
+            self.beenden()
+            return False
+
+    async def _start(self):
+        ort = bus_adresse()
+        if not ort:
+            raise OSError("kein Sitzungsbus")
+        r, self.w = await asyncio.open_unix_connection(ort)
+        self.w.write(b"\0AUTH EXTERNAL " + str(os.getuid()).encode().hex().encode() + b"\r\n")
+        z = await r.readline()
+        if not z.startswith(b"OK "):
+            raise OSError("Anmeldung am Bus abgelehnt")
+        self.w.write(b"BEGIN\r\n")
+        asyncio.ensure_future(self._lesen(r))
+        await self.rufe("Hello")
+        # 4 = nicht anstellen, wenn der Name schon vergeben ist (zweiter Dienst).
+        antwort = await self.rufe("RequestName", "su", (BUSNAME, 4))
+        if not antwort or antwort[0] not in (1, 4):
+            raise OSError("Name belegt")
+        return True
+
+    async def rufe(self, methode, sig="", werte=()):
+        self.nummer += 1
+        f = asyncio.get_running_loop().create_future()
+        self.warte[self.nummer] = f
+        self.w.write(nachricht(1, self.nummer, {1: ("o", "/org/freedesktop/DBus"), 2: ("s", "org.freedesktop.DBus"), 3: ("s", methode),
+                                                6: ("s", "org.freedesktop.DBus")}, sig, werte))
+        return await f
+
+    def _schicke(self, art, felder, sig="", werte=()):
+        if not self.w or self.w.is_closing():
+            return
+        self.nummer += 1
+        with contextlib.suppress(OSError, RuntimeError):
+            self.w.write(nachricht(art, self.nummer, felder, sig, werte, flags=1 if art == 4 else 0))
+
+    async def _lesen(self, r):
+        try:
+            while True:
+                kopf = await r.readexactly(16)
+                n_felder = struct.unpack_from("<I", kopf, 12)[0]
+                n_rumpf = struct.unpack_from("<I", kopf, 4)[0]
+                if n_felder > 1 << 20 or n_rumpf > 1 << 24:
+                    break
+                kopf += await r.readexactly(n_felder + (-(16 + n_felder) % 8))
+                rumpf = await r.readexactly(n_rumpf)
+                try:
+                    m = zerlege(kopf, rumpf)
+                except (ValueError, IndexError, struct.error):
+                    continue
+                if m:
+                    self._bearbeite(*m)
+        except (OSError, asyncio.IncompleteReadError):
+            pass
+        for f in self.warte.values():
+            if not f.done():
+                f.set_result(None)
+        self.warte.clear()
+        self.w = None
+
+    def _bearbeite(self, art, flags, nummer, felder, werte):
+        if art in (2, 3):
+            f = self.warte.pop(felder.get(5), None)
+            if f and not f.done():
+                f.set_result(werte if art == 2 else None)
+            return
+        if art != 1:
+            return
+        antwort = {5: ("u", nummer)}
+        if felder.get(7):
+            antwort[6] = ("s", felder[7])
+        try:
+            sig, aus = self._methode(felder.get(1, ""), felder.get(2, ""), felder.get(3, ""), werte)
+        except LookupError as e:
+            if not flags & 1:
+                self._schicke(3, {**antwort, 4: ("s", "org.freedesktop.DBus.Error.UnknownMethod")}, "s", (str(e)[:200],))
+            return
+        if not flags & 1:
+            self._schicke(2, antwort, sig, aus)
+
+    # ----- Aufrufe von außen -----
+
+    def _methode(self, pfad, schnitt, name, a):
+        if name == "Introspect":
+            kind = {"/": "org", "/org": "mpris", "/org/mpris": "MediaPlayer2"}.get(pfad)
+            return "s", (XML if pfad == PFAD else f'<node><node name="{kind}"/></node>' if kind else "<node/>",)
+        if pfad != PFAD:
+            raise LookupError("Unbekannter Pfad " + pfad)
+        if name == "Ping":
+            return "", ()
+        if schnitt == EIGENSCHAFTEN or (not schnitt and name in ("Get", "GetAll", "Set")):
+            if name == "Get":
+                w = self.alle(a[0]).get(a[1])
+                if w is None:
+                    raise LookupError("Unbekannte Eigenschaft " + str(a[1]))
+                return "v", (w,)
+            if name == "GetAll":
+                return "a{sv}", (self.alle(a[0]),)
+            if name == "Set":
+                self._setze(a[1], a[2][1])
+                return "", ()
+        if name == "Raise":
+            self.heben()
+        elif name in TASTEN:
+            self.steuern({"b": "taste", "was": TASTEN[name]})
+        elif name == "Seek" and self.werte["CanSeek"]:
+            self.steuern({"b": "springe", "s": max(0.0, self.ort() + a[0] / 1e6)})
+        elif name == "SetPosition" and self.werte["CanSeek"]:
+            laenge = (self.meta.get("mpris:length") or 0) / 1e6
+            if a[0] == self.meta.get("mpris:trackid") and 0 <= a[1] / 1e6 <= (laenge or 1e9):
+                self.steuern({"b": "springe", "s": a[1] / 1e6})
+        elif name not in ("Quit", "OpenUri", "Seek", "SetPosition"):
+            raise LookupError("Unbekannte Methode " + name)
+        return "", ()
+
+    def alle(self, schnitt):
+        if schnitt == WURZEL:
+            return {"CanQuit": ("b", False), "CanRaise": ("b", True), "HasTrackList": ("b", False), "Identity": ("s", self.name),
+                    "DesktopEntry": ("s", self.desktop), "SupportedUriSchemes": ("as", []), "SupportedMimeTypes": ("as", [])}
+        if schnitt == SPIELER:
+            aus = {k: (TYPEN[k], v) for k, v in self.werte.items()}
+            aus["Metadata"] = ("a{sv}", self._meta())
+            aus["Position"] = ("x", int(max(0.0, self.ort()) * 1e6))
+            return aus
+        return {}
+
+    def _meta(self):
+        return {k: (META[k], v) for k, v in self.meta.items() if k in META}
+
+    def _setze(self, name, w):
+        if name == "LoopStatus" and w in ("None", "Track", "Playlist"):
+            self.steuern({"b": "modus", "wiederholen": {"None": "aus", "Track": "eins", "Playlist": "alle"}[w]})
+        elif name == "Shuffle":
+            self.steuern({"b": "modus", "zufall": bool(w)})
+        elif name == "Volume" and isinstance(w, (int, float)):
+            self.steuern({"b": "lautstaerke", "w": int(round(max(0.0, min(1.3, float(w))) * 100))})
+
+    # ----- Meldungen des Dienstes -----
+
+    def melde(self, werte, meta=None):
+        """Neue Werte; hinaus geht nur, was sich wirklich geändert hat. True, wenn etwas hinausging."""
+        geaendert = {}
+        neuer_titel = False
+        for k, v in werte.items():
+            if k in self.werte and self.werte[k] != v:
+                self.werte[k] = v
+                geaendert[k] = (TYPEN[k], v)
+        if meta is not None:
+            meta = {k: v for k, v in meta.items() if k in META and v not in (None, "", [])}
+            meta.setdefault("mpris:trackid", OHNE_TITEL)
+            if meta != self.meta:
+                neuer_titel = meta["mpris:trackid"] != self.meta.get("mpris:trackid")
+                self.meta = meta
+                geaendert["Metadata"] = ("a{sv}", self._meta())
+        if geaendert:
+            self._schicke(4, {1: ("o", PFAD), 2: ("s", EIGENSCHAFTEN), 3: ("s", "PropertiesChanged")}, "sa{sv}as", (SPIELER, geaendert, []))
+        if neuer_titel:
+            self.gesprungen(self.ort())
+        return bool(geaendert)
+
+    def gesprungen(self, sekunden):
+        self._schicke(4, {1: ("o", PFAD), 2: ("s", SPIELER), 3: ("s", "Seeked")}, "x", (int(max(0.0, sekunden) * 1e6),))
+
+    def beenden(self):
+        if self.w:
+            with contextlib.suppress(OSError, RuntimeError):
+                self.w.close()
+        self.w = None
+
+
+if __name__ == "__main__":
+    print("orchard-musik-mpris wird von orchard-musik geladen und ist kein eigenes Programm.", file=sys.stderr)
+    sys.exit(64)

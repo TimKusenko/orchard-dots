@@ -81,7 +81,7 @@ Item {
     }
     Leer {
         id: hinweis
-        readonly property bool netzFrei: Einstellungen.wert("musik.liedtextNetz", false) === true || (Bibliothek.titel?.quelle ?? "") === "netz"
+        readonly property bool netzFrei: Einstellungen.wert("musik.liedtextNetz", true) === true || (Bibliothek.titel?.quelle ?? "") === "netz"
         anchors.centerIn: parent
         visible: !wurzel.sucht && wurzel.text.zeilen.length === 0
         symbol: "lyrics"

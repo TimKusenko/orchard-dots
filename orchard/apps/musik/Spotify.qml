@@ -59,22 +59,33 @@ Item {
             return Sprache.t("Nur Ziffern 0–9 und Buchstaben a–f – bitte die Client-ID kopieren, nicht das Client-Secret oder den App-Namen.", "Only digits 0–9 and letters a–f – please copy the client ID, not the client secret or the app name.");
         return Sprache.t("%1 von 32 Zeichen", "%1 of 32 characters").arg(c.length);
     }
-    function verbinde() {
-        const c = sauber(idFeld.text);
-        Einstellungen.setze("spotify.clientId", c);
+    // text kommt vom Feld: das liegt im Loader und ist von hier aus nicht per id erreichbar.
+    function verbinde(text) {
         fehler = "";
-        wartet = true;
-        Bibliothek.rufe("sp_anmelden", { clientId: c }, o => {
-            if (!wurzel)
+        try {
+            const c = sauber(text);
+            if (!/^[0-9a-f]{32}$/.test(c)) {
+                fehler = idHinweis(text) || Sprache.t("Bitte zuerst die Client-ID eintragen.", "Please enter the client ID first.");
                 return;
-            wartet = false;
-            if (o.fehler !== undefined)
-                fehler = Sprache.t(o.fehler, o.error);
-            else {
-                Bibliothek.spotifyNeu();
-                schritt = 4;
             }
-        });
+            Einstellungen.setze("spotify.clientId", c);
+            wartet = true;
+            Bibliothek.rufe("sp_anmelden", { clientId: c }, o => {
+                if (!wurzel)
+                    return;
+                wartet = false;
+                if (o.fehler !== undefined)
+                    fehler = Sprache.t(o.fehler, o.error) || Sprache.t("Die Anmeldung hat nicht geklappt.", "Sign-in did not work.");
+                else {
+                    Bibliothek.spotifyNeu();
+                    schritt = 4;
+                }
+            });
+        } catch (e) {
+            // Nie still scheitern: auch ein Fehler hier im Programm wird gezeigt.
+            wartet = false;
+            fehler = Sprache.t("Interner Fehler beim Verbinden: ", "Internal error while connecting: ") + e;
+        }
     }
     function freischalten(dann) {
         fehler = "";
@@ -202,7 +213,7 @@ Item {
                 hauptGeht: /^[0-9a-f]{32}$/.test(wurzel.sauber(idFeld.text))
                 beschaeftigt: wurzel.wartet
                 fehler: wurzel.fehler
-                onWeiter: wurzel.verbinde()
+                onWeiter: wurzel.verbinde(idFeld.text)
                 onZurueckGewaehlt: wurzel.schritt = 2
                 Feld {
                     id: idFeld
@@ -212,7 +223,7 @@ Item {
                     symbol: "badge"
                     Component.onCompleted: text = Einstellungen.wert("spotify.clientId", "")
                     onAngenommen: if (/^[0-9a-f]{32}$/.test(wurzel.sauber(text)))
-                        wurzel.verbinde()
+                        wurzel.verbinde(text)
                 }
                 Schrift {
                     width: parent.width

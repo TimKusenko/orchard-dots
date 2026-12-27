@@ -334,8 +334,13 @@ class Probe(unittest.TestCase):
         self.assertEqual(d.m.eins("SELECT count(*) n FROM offline WHERE zustand='da'")["n"], 12)
         bereiche = [k.get("Range") for ep, _, k in self.srv.aufrufe if ep == "download" and k.get("Range")]
         self.assertTrue(bereiche, "nach dem Abbruch wird an derselben Stelle weitergeladen")
-        for r in d.m.alle("SELECT datei FROM offline"):
-            self.assertTrue(os.path.getsize(r["datei"]) == len(self.srv.ton_daten))
+        laenge = float(self.mod.ffprobe(self.srv.ton)[0]["duration"])
+        for r in d.m.alle("SELECT o.datei, o.groesse, t.titel FROM offline o JOIN titel t ON t.id=o.titel"):
+            # Vollständig (gleiche Länge, nicht umgerechnet) und mit Liedangaben aus der Mediathek beschriftet.
+            f, tags, _ = self.mod.ffprobe(r["datei"])
+            self.assertAlmostEqual(float(f["duration"]), laenge, delta=0.1)
+            self.assertEqual(tags.get("title"), r["titel"])
+            self.assertEqual(os.path.getsize(r["datei"]), r["groesse"])
             self.assertIn("/Orchard Offline/Zuhause/", r["datei"])
         st = d.laden_stand()
         self.assertGreater(st["belegt"], 0)
