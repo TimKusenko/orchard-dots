@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vorschau
+Name[en]=Preview
+Comment=PDFs und Bilder ansehen, markieren, unterschreiben
+Comment[en]=View, mark up and sign PDFs and images
+Exec=orchard-app vorschau %f
+Icon=orchard-vorschau
+Categories=Office;Viewer;Graphics;
+MimeType=application/pdf;image/jpeg;image/png;image/webp;image/gif;image/bmp;image/tiff;
+StartupWMClass=orchard-vorschau

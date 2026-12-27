@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Bildschirmaufnahme
+Name[en]=Screen Capture
+Comment=Bildschirmfotos und -videos aufnehmen und bearbeiten
+Comment[en]=Take, record and edit screenshots and screen videos
+Exec=orchard-app aufnahme
+Icon=orchard-aufnahme
+Categories=Utility;Graphics;
+StartupWMClass=orchard-aufnahme

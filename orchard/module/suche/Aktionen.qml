@@ -43,6 +43,6 @@ Singleton {
     Timer {
         id: warten
         interval: Bewegung.schliessen + 120
-        onTriggered: Quickshell.execDetached(["orchard-foto", wurzel._foto])
+        onTriggered: Quickshell.execDetached(["orchard-aufnahme", "foto", wurzel._foto])
     }
 }
