@@ -19,7 +19,7 @@ fi
 for f in orchard/mail.qml orchard/apps/mail/Mail.qml menue/orchard-mail.desktop menue/symbole/orchard-mail.svg systemd/orchard-mail.timer systemd/orchard-mail.service; do
   assert_file "$ROOT/$f"
 done
-assert_eq "orchard-app kennt mail" "ja" "$(grep -q '| mail)' "$ROOT/bin/orchard-app" && echo ja)"
+assert_eq "orchard-app kennt mail" "ja" "$(grep -q '| mail[ )|]' "$ROOT/bin/orchard-app" && echo ja)"
 assert_eq "Menüleiste kennt mail" "ja" "$(grep -q '"mail"' "$ROOT/orchard/module/leiste/teile/TeilAppmenue.qml" && echo ja)"
 assert_eq "Vorgaben in standard.json" "ja" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["mail"]; print("ja" if d["abruf"]==10 and d["bilder"] is False else "nein")' "$ROOT/orchard/standard.json")"
 assert_eq "Einstellungen-Zeilen" "ja" "$(grep -q 'w: "mail.abruf"' "$ROOT/orchard/module/einstellungen/Seiten.qml" && echo ja)"
