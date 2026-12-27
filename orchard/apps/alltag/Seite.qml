@@ -10,6 +10,7 @@ Item {
 
     default property alias inhalt: spalte.data
     property alias aktionen: kopf.data
+    property alias blaetter: halter.data // Blätter (Bearbeiten …): über der ganzen Seite statt in der Spalte
     property alias sicht: sicht
     readonly property int breite: sicht.width - 48
     anchors.fill: parent
@@ -41,5 +42,10 @@ Item {
             width: sicht.width - 48
             spacing: 14
         }
+    }
+    Item {
+        id: halter
+        anchors.fill: parent
+        z: 100
     }
 }

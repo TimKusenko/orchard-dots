@@ -8,6 +8,20 @@ Nichts davon geht an Dritte.
 
   heute {notizen?, geschaeft?}   alles für „Heute“: Termine heute/morgen, fällige Erinnerungen, letzte Notizen,
                                  Geschäft in Kürze
+
+Aufgaben und Projekte sind Erinnerungen und Erinnerungslisten der Kalender-App (orchard-kalender): was hier
+abgehakt wird, ist dort abgehakt, und die Mitteilungen kommen von dort. Ein Projekt = eine Liste plus Zusatz
+(Ziel-Datum, Notiz, archiviert) in projekte.json.
+  projekte {archivierte?}        Listen mit offenen/erledigten Aufgaben und Zusatz
+  projekt_neu {name, farbe?, ziel?, notiz?} | projekt_aendere {id, name?, farbe?, ziel?, notiz?, archiviert?}
+  projekt_loesche {id}           Liste samt Aufgaben löschen (Listen eines Kontos nicht)
+
+Tagesplan: Zeitblöcke sind Termine im Kalender „Tagesplan“ (wird bei Bedarf angelegt) – damit erinnert der
+Kalender pünktlich, auch wenn Alltag zu ist. Zusatz (verknüpfte Aufgabe, erledigt) in plan.json.
+  plan {datum}                   Termine und Blöcke des Tages, offene Aufgaben zum Einplanen
+  block {datum, von, bis, titel, uid?, aufgabe?: {liste, uid}, erinnerung?: Minuten|-1}
+  block_erledigt {uid, an}       abhaken (auch die verknüpfte Aufgabe)
+  block_loesche {uid}
 """
 import datetime as dt
 import json
@@ -69,8 +83,9 @@ def einstellungen():
 
 
 # ───────────────────────── andere Orchard-Dienste ─────────────────────────
-def helfer(name, befehl, auftrag=None, frist=10):
-    """Ruft einen Orchard-Helfer (orchard-kalender, orchard-geschaeft) auf; Antwort: die letzte JSON-Zeile oder None."""
+def helfer(name, befehl, auftrag=None, frist=10, streng=False):
+    """Ruft einen Orchard-Helfer (orchard-kalender, orchard-geschaeft) auf; Antwort: die letzte JSON-Zeile oder None.
+    streng: eine Fehlermeldung des Helfers wird zur eigenen."""
     try:
         argv = [name, befehl] + (["-"] if name != "orchard-geschaeft" else [])
         p = subprocess.run(argv, input=json.dumps(auftrag or {}), capture_output=True, text=True, timeout=frist,
@@ -85,6 +100,8 @@ def helfer(name, befehl, auftrag=None, frist=10):
             continue
         if isinstance(o, dict):
             letzte = o
+    if streng and letzte is not None and "fehler" in letzte:
+        raise Fehler(str(letzte.get("fehler")), str(letzte.get("error") or letzte.get("fehler")))
     if letzte is None or "fehler" in letzte:
         return None
     return letzte
@@ -179,7 +196,219 @@ def b_heute(a):
                    "wartungen": g.get("wartungen_faellig", 0), "warnungen": (g.get("warnungen") or [])[:3]} if g else None)
 
 
-BEFEHLE = {"heute": b_heute}
+# ───────────────────────── Projekte ─────────────────────────
+def _kal(befehl, auftrag=None):
+    """orchard-kalender, der nicht antworten darf, ist hier ein Fehler (anders als bei „Heute“)."""
+    o = helfer("orchard-kalender", befehl, auftrag, frist=20, streng=True)
+    if o is None:
+        raise Fehler("Der Kalender antwortet nicht.", "The calendar is not answering.")
+    return o
+
+
+def _zusatz(name):
+    return lies_json(os.path.join(DATEN, name), {})
+
+
+def _zusatz_schreiben(name, o):
+    ordner()
+    schreib_atomar(os.path.join(DATEN, name), json.dumps(o, ensure_ascii=False, indent=1))
+
+
+def _datum_ok(s):
+    if not s:
+        return ""
+    try:
+        return dt.date.fromisoformat(str(s)[:10]).isoformat()
+    except ValueError:
+        raise Fehler("Das Datum ist nicht lesbar.", "The date cannot be read.") from None
+
+
+def b_projekte(a):
+    listen = [k for k in _kal("kalender").get("kalender", []) if k.get("aufgaben")]
+    alle = _kal("aufgaben", {"erledigte": True}).get("aufgaben", [])
+    zusatz = _zusatz("projekte.json")
+    heute = dt.date.today().isoformat()
+    aus = []
+    for k in listen:
+        z = zusatz.get(k["id"], {}) if isinstance(zusatz.get(k["id"]), dict) else {}
+        if z.get("archiviert") and not a.get("archivierte"):
+            continue
+        eigene = [x for x in alle if x.get("liste") == k["id"]]
+        offen = [x for x in eigene if not x.get("erledigt")]
+        faellig = sorted((x for x in offen if x.get("faellig")), key=lambda x: x["faellig"])
+        aus.append({"id": k["id"], "name": k.get("name", ""), "farbe": k.get("farbe", "#3b82f6"), "nurLesen": bool(k.get("nurLesen")),
+                    "konto": k.get("kontoName", ""), "offen": len(offen), "erledigt": len(eigene) - len(offen),
+                    "ueberfaellig": sum(1 for x in faellig if x["faellig"][:10] < heute),
+                    "naechste": faellig[0]["titel"] if faellig else (offen[0]["titel"] if offen else ""),
+                    "ziel": z.get("ziel", ""), "notiz": z.get("notiz", ""), "archiviert": bool(z.get("archiviert"))})
+    aus.sort(key=lambda p: (p["archiviert"], p["ziel"] == "", p["ziel"], p["name"].lower()))
+    sag(projekte=aus)
+
+
+def _setze_zusatz(pid, a):
+    z = _zusatz("projekte.json")
+    e = z.get(pid) if isinstance(z.get(pid), dict) else {}
+    if "ziel" in a:
+        e["ziel"] = _datum_ok(a.get("ziel"))
+    if "notiz" in a:
+        e["notiz"] = str(a.get("notiz") or "")[:4000]
+    if "archiviert" in a:
+        e["archiviert"] = bool(a.get("archiviert"))
+    z[pid] = {k: v for k, v in e.items() if v}
+    if not z[pid]:
+        z.pop(pid)
+    _zusatz_schreiben("projekte.json", z)
+
+
+def b_projekt_neu(a):
+    name = str(a.get("name") or "").strip()
+    if not name:
+        raise Fehler("Das Projekt braucht einen Namen.", "The project needs a name.")
+    auftrag = {"name": name[:80], "art": "aufgaben"}
+    if a.get("farbe"):
+        auftrag["farbe"] = str(a["farbe"])[:16]
+    pid = _kal("kalender_neu", auftrag).get("id")
+    if not pid:
+        raise Fehler("Der Kalender hat keine Liste angelegt.", "The calendar did not create a list.")
+    _setze_zusatz(pid, a)
+    sag(ok=True, id=pid)
+
+
+def b_projekt_aendere(a):
+    pid = str(a.get("id") or "")
+    if not pid:
+        raise Fehler("Welches Projekt?", "Which project?")
+    aendern = {k: a[k] for k in ("name", "farbe") if k in a and str(a[k]).strip()}
+    if aendern:
+        _kal("kalender_aendere", dict(aendern, id=pid))
+    _setze_zusatz(pid, a)
+    sag(ok=True)
+
+
+def b_projekt_loesche(a):
+    pid = str(a.get("id") or "")
+    _kal("kalender_loesche", {"id": pid})
+    z = _zusatz("projekte.json")
+    if z.pop(pid, None) is not None:
+        _zusatz_schreiben("projekte.json", z)
+    sag(ok=True)
+
+
+# ───────────────────────── Tagesplan ─────────────────────────
+PLAN_FARBE = "#13a07f"
+
+
+def _plan_kalender(anlegen):
+    """Id des Kalenders für Zeitblöcke; legt ihn bei Bedarf an (Name aus den Einstellungen)."""
+    zustand = _zusatz("zustand.json")
+    kalender = _kal("kalender").get("kalender", [])
+    da = {k["id"]: k for k in kalender}
+    pid = zustand.get("planKalender", "")
+    if pid in da and not da[pid].get("nurLesen"):
+        return pid
+    if not anlegen:
+        return ""
+    name = str(einstellungen().get("planName") or "").strip() or t("Tagesplan", "Day plan")
+    pid = _kal("kalender_neu", {"name": name[:60], "farbe": PLAN_FARBE, "art": "termine"}).get("id", "")
+    if not pid:
+        raise Fehler("Der Kalender für den Tagesplan ließ sich nicht anlegen.", "The calendar for the day plan could not be created.")
+    zustand["planKalender"] = pid
+    _zusatz_schreiben("zustand.json", zustand)
+    return pid
+
+
+def _uhr(s):
+    s = str(s or "")
+    try:
+        h, m = s.split(":")[:2]
+        h, m = int(h), int(m)
+    except ValueError:
+        raise Fehler("Die Uhrzeit ist nicht lesbar (SS:MM).", "The time cannot be read (HH:MM).") from None
+    if not (0 <= h <= 24 and 0 <= m < 60) or (h == 24 and m):
+        raise Fehler("Die Uhrzeit ist nicht lesbar (SS:MM).", "The time cannot be read (HH:MM).")
+    return h * 60 + m
+
+
+def b_plan(a):
+    tag = dt.date.fromisoformat(_datum_ok(a.get("datum")) or dt.date.today().isoformat())
+    pid = _plan_kalender(False)
+    termine = _kal("termine", {"von": tag.isoformat(), "bis": (tag + dt.timedelta(days=1)).isoformat()}).get("termine", [])
+    zusatz = _zusatz("plan.json")
+    for x in termine:
+        x["block"] = bool(pid) and x.get("kalender") == pid
+        z = zusatz.get(x.get("uid", "")) or {}
+        x["erledigt"] = bool(z.get("erledigt"))
+        x["aufgabe"] = z.get("aufgabe")
+    offen = [x for x in (_kal("aufgaben", {"erledigte": False}).get("aufgaben", [])) if not x.get("nurLesen")]
+    geplant = {(z.get("aufgabe") or {}).get("uid") for z in zusatz.values() if isinstance(z, dict)}
+    offen = [x for x in offen if x.get("uid") not in geplant][:40]
+    sag(datum=tag.isoformat(), planKalender=pid, termine=termine, offen=offen)
+
+
+def b_block(a):
+    tag = _datum_ok(a.get("datum"))
+    if not tag:
+        raise Fehler("Für welchen Tag?", "For which day?")
+    von, bis = _uhr(a.get("von")), _uhr(a.get("bis"))
+    if bis <= von:
+        bis = min(24 * 60, von + 30)
+    pid = _plan_kalender(True)
+    d = dt.date.fromisoformat(tag)
+    zu = lambda m: (dt.datetime.combine(d, dt.time()) + dt.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%S")
+    auftrag = {"kalender": pid, "titel": str(a.get("titel") or "").strip()[:200] or t("Zeitblock", "Time block"),
+               "beginn": zu(von), "ende": zu(bis), "ganztag": False, "notiz": str(a.get("notiz") or "")[:2000]}
+    if a.get("uid"):
+        auftrag["uid"] = str(a["uid"])
+    if "erinnerung" in a:
+        m = int(a.get("erinnerung") if a.get("erinnerung") is not None else -1)
+        auftrag["erinnerung"] = [m] if m >= 0 else []
+    uid = _kal("speichere", auftrag).get("uid", "")
+    zusatz = _zusatz("plan.json")
+    z = zusatz.get(uid) if isinstance(zusatz.get(uid), dict) else {}
+    if "aufgabe" in a:
+        af = a.get("aufgabe")
+        z["aufgabe"] = {"liste": str(af.get("liste", "")), "uid": str(af.get("uid", "")), "titel": str(af.get("titel", ""))[:200]} if isinstance(af, dict) and af.get("uid") else None
+    z["tag"] = tag
+    zusatz[uid] = {k: v for k, v in z.items() if v}
+    _raeume_plan(zusatz)
+    _zusatz_schreiben("plan.json", zusatz)
+    sag(ok=True, uid=uid, kalender=pid)
+
+
+def _raeume_plan(zusatz):
+    """Zusatz älter als ein Jahr fällt weg – die Termine selbst bleiben im Kalender."""
+    grenze = (dt.date.today() - dt.timedelta(days=370)).isoformat()
+    for uid in [u for u, z in zusatz.items() if not isinstance(z, dict) or z.get("tag", "9") < grenze]:
+        zusatz.pop(uid)
+
+
+def b_block_erledigt(a):
+    uid = str(a.get("uid") or "")
+    zusatz = _zusatz("plan.json")
+    z = zusatz.get(uid) if isinstance(zusatz.get(uid), dict) else {}
+    z["erledigt"] = bool(a.get("an", True))
+    af = z.get("aufgabe")
+    if isinstance(af, dict) and af.get("uid"):
+        helfer("orchard-kalender", "erledigt", {"liste": af.get("liste"), "uid": af["uid"], "an": z["erledigt"]})
+    zusatz[uid] = {k: v for k, v in z.items() if v}
+    _zusatz_schreiben("plan.json", zusatz)
+    sag(ok=True)
+
+
+def b_block_loesche(a):
+    uid = str(a.get("uid") or "")
+    pid = _plan_kalender(False)
+    if pid and uid:
+        _kal("loesche", {"kalender": pid, "uid": uid})
+    zusatz = _zusatz("plan.json")
+    if zusatz.pop(uid, None) is not None:
+        _zusatz_schreiben("plan.json", zusatz)
+    sag(ok=True)
+
+
+BEFEHLE = {"heute": b_heute, "projekte": b_projekte, "projekt_neu": b_projekt_neu, "projekt_aendere": b_projekt_aendere,
+           "projekt_loesche": b_projekt_loesche, "plan": b_plan, "block": b_block, "block_erledigt": b_block_erledigt,
+           "block_loesche": b_block_loesche}
 
 
 def main():

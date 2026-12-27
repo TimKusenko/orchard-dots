@@ -17,6 +17,15 @@ Singleton {
     property var _jetzt: null
     property var _antwort: null
     signal oeffne(string seite)
+    // Projekte (= Erinnerungslisten des Kalenders) für Auswahl und Filter; eine Seite setzt projekt, um gefiltert zu zeigen.
+    property var projekte: []
+    property string projekt: ""
+    function ladeProjekte() {
+        hole("alltag", "projekte", {}, o => wurzel.projekte = o.projekte ?? []);
+    }
+    function projektVon(id) {
+        return projekte.find(p => p.id === id) ?? null;
+    }
 
     // Ein Aufruf: helfer "alltag" oder "kalender", befehl, auftrag (Objekt), dann(antwort).
     function hole(helfer, befehl, auftrag, dann) {
@@ -52,6 +61,30 @@ Singleton {
         if (s === gestern)
             return Sprache.t("Gestern", "Yesterday");
         return ausIso(s).toLocaleDateString(Qt.locale(Sprache.deutsch ? "de_DE" : "en_GB"), Sprache.deutsch ? "ddd, d. MMM" : "ddd, d MMM");
+    }
+    // „24.12.2026“, „24.12.“, „2026-12-24“ → ISO; leer → ""; unlesbar → null.
+    function leseDatum(text) {
+        const t = String(text).trim();
+        if (t === "")
+            return "";
+        let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+        if (m)
+            return _gueltig(+m[1], +m[2], +m[3]);
+        m = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})?$/.exec(t);
+        if (m) {
+            let j = m[3] ? +m[3] : new Date().getFullYear();
+            if (j < 100)
+                j += 2000;
+            return _gueltig(j, +m[2], +m[1]);
+        }
+        return null;
+    }
+    function _gueltig(j, mo, t) {
+        const d = new Date(j, mo - 1, t);
+        return d.getFullYear() === j && d.getMonth() === mo - 1 && d.getDate() === t ? iso(d) : null;
+    }
+    function datumKurz(s) {
+        return s ? ausIso(s).toLocaleDateString(Qt.locale(Sprache.deutsch ? "de_DE" : "en_GB"), Sprache.deutsch ? "d.M.yyyy" : "d/M/yyyy") : "";
     }
     function zahl(n, stellen) {
         return Number(n).toLocaleString(Qt.locale(Sprache.deutsch ? "de_DE" : "en_GB"), "f", stellen ?? 0);

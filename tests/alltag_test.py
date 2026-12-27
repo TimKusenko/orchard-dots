@@ -112,5 +112,78 @@ class Heute(Grund):
         self.assertEqual(p.returncode, 64)
 
 
+class MitKalender(Grund):
+    """Projekte und Tagesplan gegen den echten orchard-kalender (eigene Temp-Ordner)."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        p = os.path.join(cls.heim, "bin", "orchard-kalender")
+        os.remove(p)
+        os.symlink(os.path.realpath(os.path.join(HIER, "..", "bin", "orchard-kalender")), p)
+
+    def kal(self, befehl, auftrag=None):
+        p = subprocess.run(["orchard-kalender", befehl, "-"], input=json.dumps(auftrag or {}), capture_output=True, text=True,
+                           env=self.env, timeout=60)
+        return json.loads(p.stdout.splitlines()[-1])
+
+    def test_projekte_sind_listen_des_kalenders(self):
+        o = self.ruf("projekt_neu", {"name": "Umzug", "ziel": "2030-05-01", "notiz": "Kisten"})
+        self.assertTrue(o["ok"])
+        pid = o["id"]
+        self.assertTrue(any(k["id"] == pid and k["aufgaben"] for k in self.kal("kalender")["kalender"]))
+        for titel, faellig in (("Kartons", GESTERN), ("Makler", "")):
+            self.assertTrue(self.kal("aufgabe", {"liste": pid, "titel": titel, "faellig": faellig})["ok"])
+        uid = next(x["uid"] for x in self.kal("aufgaben", {"liste": pid})["aufgaben"] if x["titel"] == "Makler")
+        self.kal("erledigt", {"liste": pid, "uid": uid, "an": True})
+        p = next(x for x in self.ruf("projekte")["projekte"] if x["id"] == pid)
+        self.assertEqual((p["offen"], p["erledigt"], p["ueberfaellig"], p["naechste"]), (1, 1, 1, "Kartons"))
+        self.assertEqual((p["ziel"], p["notiz"]), ("2030-05-01", "Kisten"))
+        self.ruf("projekt_aendere", {"id": pid, "name": "Umzug 2030", "archiviert": True})
+        self.assertFalse(any(x["id"] == pid for x in self.ruf("projekte")["projekte"]))
+        p = next(x for x in self.ruf("projekte", {"archivierte": True})["projekte"] if x["id"] == pid)
+        self.assertEqual((p["name"], p["archiviert"]), ("Umzug 2030", True))
+        self.assertIn("fehler", self.ruf("projekt_neu", {"name": "  "}))
+        self.assertIn("fehler", self.ruf("projekt_aendere", {"id": pid, "ziel": "morgen"}))
+        self.ruf("projekt_loesche", {"id": pid})
+        self.assertFalse(any(k["id"] == pid for k in self.kal("kalender")["kalender"]))
+        with open(self.heim + "/.local/share/orchard/alltag/projekte.json") as f:
+            self.assertNotIn(pid, json.load(f))
+
+    def test_tagesplan_bloecke_im_kalender(self):
+        liste = next(k["id"] for k in self.kal("kalender")["kalender"] if k["aufgaben"])
+        auid = self.kal("aufgabe", {"liste": liste, "titel": "Bericht schreiben"})["uid"]
+        self.assertEqual(self.ruf("plan", {"datum": HEUTE})["planKalender"], "")  # nur lesen legt nichts an
+        o = self.ruf("block", {"datum": HEUTE, "von": "09:00", "bis": "10:30", "titel": "Fokus", "erinnerung": 5,
+                               "aufgabe": {"liste": liste, "uid": auid, "titel": "Bericht schreiben"}})
+        self.assertTrue(o["ok"])
+        uid, pid = o["uid"], o["kalender"]
+        plan = self.ruf("plan", {"datum": HEUTE})
+        self.assertEqual(plan["planKalender"], pid)
+        b = next(x for x in plan["termine"] if x["uid"] == uid)
+        self.assertTrue(b["block"])
+        self.assertEqual((b["beginn"][11:16], b["ende"][11:16], b["erinnerung"]), ("09:00", "10:30", [5]))
+        self.assertEqual(b["aufgabe"]["uid"], auid)
+        self.assertNotIn(auid, [x["uid"] for x in plan["offen"]])  # schon eingeplant
+        # Der Kalender sieht den Block als Termin (und erinnert dafür).
+        self.assertTrue(any(x["uid"] == uid for x in self.kal("termine", {"von": HEUTE, "bis": MORGEN})["termine"]))
+        # Abhaken hakt die Aufgabe mit ab.
+        self.ruf("block_erledigt", {"uid": uid, "an": True})
+        self.assertTrue(next(x for x in self.kal("aufgaben", {"liste": liste})["aufgaben"] if x["uid"] == auid)["erledigt"])
+        self.assertTrue(next(x for x in self.ruf("plan", {"datum": HEUTE})["termine"] if x["uid"] == uid)["erledigt"])
+        # Verschieben behält die UID und legt keinen zweiten Kalender an.
+        o2 = self.ruf("block", {"datum": HEUTE, "uid": uid, "von": "14:00", "bis": "13:00", "titel": "Fokus"})
+        self.assertEqual((o2["uid"], o2["kalender"]), (uid, pid))
+        b = next(x for x in self.ruf("plan", {"datum": HEUTE})["termine"] if x["uid"] == uid)
+        self.assertEqual((b["beginn"][11:16], b["ende"][11:16]), ("14:00", "14:30"))
+        self.assertEqual(sum(1 for k in self.kal("kalender")["kalender"] if k["name"] == "Tagesplan"), 1)
+        self.assertIn("fehler", self.ruf("block", {"datum": HEUTE, "von": "25:00", "bis": "26:00"}))
+        self.ruf("block_loesche", {"uid": uid})
+        self.assertFalse(any(x["uid"] == uid for x in self.ruf("plan", {"datum": HEUTE})["termine"]))
+        modus = stat.S_IMODE(os.stat(self.heim + "/.local/share/orchard/alltag").st_mode)
+        self.assertEqual(modus, 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(self.heim + "/.local/share/orchard/alltag/plan.json").st_mode), 0o600)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

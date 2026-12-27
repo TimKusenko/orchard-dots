@@ -17,7 +17,10 @@ ShellRoot {
         minimumSize: Qt.size(720, 480)
         einstellungsSeite: "alltag"
         readonly property var bereiche: [
-            { id: "heute", symbol: "today", de: "Heute", en: "Today" }
+            { id: "heute", symbol: "today", de: "Heute", en: "Today" },
+            { id: "aufgaben", symbol: "task_alt", de: "Aufgaben", en: "Tasks" },
+            { id: "projekte", symbol: "folder_special", de: "Projekte", en: "Projects" },
+            { id: "plan", symbol: "view_timeline", de: "Tagesplan", en: "Day plan" }
         ]
         seiten: bereiche
         Component.onCompleted: {
@@ -38,7 +41,7 @@ ShellRoot {
 
         // Seiten entstehen beim ersten Besuch und behalten danach ihren Stand.
         Repeater {
-            model: [["heute", heute]]
+            model: [["heute", heute], ["aufgaben", aufgaben], ["projekte", projekte], ["plan", plan]]
             Loader {
                 required property var modelData
                 readonly property bool dran: fenster.seite === modelData[0]
@@ -55,6 +58,45 @@ ShellRoot {
         Component {
             id: heute
             HeuteSeite {}
+        }
+        Component {
+            id: aufgaben
+            AufgabenSeite {}
+        }
+        Component {
+            id: projekte
+            ProjekteSeite {}
+        }
+        Component {
+            id: plan
+            PlanSeite {}
+        }
+        menues: [{ id: "ablage", punkte: [
+                    { id: "neu.aufgabe", de: "Neue Aufgabe", en: "New Task", taste: "Strg+N" },
+                    { id: "neu.projekt", de: "Neues Projekt", en: "New Project" },
+                    { id: "neu.block", de: "Zeitblock planen", en: "Plan Time Block" }] }]
+        onMenuePunkt: id => {
+            if (id === "neu.aufgabe")
+                seite = "aufgaben";
+            else if (id === "neu.projekt")
+                seite = "projekte";
+            else if (id === "neu.block")
+                seite = "plan";
+        }
+        Shortcut {
+            sequences: ["Ctrl+N"]
+            onActivated: fenster.seite = "aufgaben"
+        }
+        Repeater {
+            model: fenster.bereiche
+            Item {
+                required property var modelData
+                required property int index
+                Shortcut {
+                    sequence: "Ctrl+" + (index + 1)
+                    onActivated: fenster.seite = modelData.id
+                }
+            }
         }
 
         // Meldung unten (Fehler oder kurze Bestätigung)

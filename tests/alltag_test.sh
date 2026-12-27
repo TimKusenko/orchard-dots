@@ -9,8 +9,20 @@ aus="$(python3 "$ROOT/tests/alltag_test.py" 2>&1)"
 code=$?
 assert_eq "alltag_test.py" "0" "$code"
 if [ "$code" = 0 ]; then printf '%s\n' "$aus" | grep '^Ran '; else printf '%s\n' "$aus" | tail -60; fi
+if command -v node >/dev/null 2>&1; then
+  TMP="$(mktemp -d)"
+  { sed '/^\.pragma/d' "$O/apps/alltag/plan.js"; cat "$ROOT/tests/alltag_plan_test.js"; } >"$TMP/p.js"
+  assert_eq "Tagesplan: Minuten, Uhrzeiten, Spalten, freie Lücken" "gut" "$(node "$TMP/p.js" 2>&1)"
+  rm -rf "$TMP"
+else
+  echo "Hinweis: node fehlt – plan.js übersprungen"
+fi
+# Aufgaben sind Erinnerungen der Kalender-App, Blöcke Termine im Kalender: nichts doppelt gespeichert.
+assert_eq "Aufgaben über orchard-kalender" "ja" "$(grep -q '"kalender", "aufgabe"' "$O/apps/alltag/AufgabenSeite.qml" && echo ja || echo nein)"
+assert_eq "Blöcke über orchard-kalender speichere" "ja" "$(grep -q '_kal("speichere"' "$ROOT/bin/orchard-alltag" && echo ja || echo nein)"
+assert_eq "Jetzt-Linie nur bei sichtbarer Seite" "1" "$(grep -c 'running: wurzel.visible' "$O/apps/alltag/PlanSeite.qml")"
 # Einbau
-for f in alltag.qml apps/alltag/Alltag.qml apps/alltag/HeuteSeite.qml apps/alltag/Seite.qml apps/alltag/Kachel.qml apps/alltag/Eintrag.qml; do
+for f in alltag.qml apps/alltag/Alltag.qml apps/alltag/HeuteSeite.qml apps/alltag/Seite.qml apps/alltag/Kachel.qml apps/alltag/Eintrag.qml apps/alltag/AufgabenSeite.qml apps/alltag/ProjekteSeite.qml apps/alltag/PlanSeite.qml apps/alltag/Blatt.qml apps/alltag/Feld.qml apps/alltag/plan.js; do
   assert_file "$O/$f"
 done
 assert_file "$ROOT/menue/orchard-alltag.desktop"
@@ -20,7 +32,7 @@ assert_eq "orchard-app kennt Alltag" "1" "$(grep -c '| alltag[ )|]' "$ROOT/bin/o
 assert_eq "Menüleiste kennt Alltag" "1" "$(grep -c '"alltag"' "$O/module/leiste/teile/TeilAppmenue.qml")"
 assert_eq "Alltag nutzt AppFenster" "ja" "$(grep -q 'AppFenster {' "$O/alltag.qml" && echo ja || echo nein)"
 std() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d[sys.argv[2]][sys.argv[3]])' "$O/standard.json" "$@"; }
-for w in start; do
+for w in start blockMinuten blockErinnerung tagBeginn planName; do
   assert_eq "Vorgabe alltag.$w da" "ja" "$(std alltag "$w" >/dev/null 2>&1 && echo ja || echo nein)"
   assert_eq "Einstellung alltag.$w hat eine Zeile" "ja" "$(grep -q "w: \"alltag.$w\"" "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
 done
