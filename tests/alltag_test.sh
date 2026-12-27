@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Prüft die App „Alltag“: Helfer bin/orchard-alltag (Attrappen statt echter Dienste, kein Netz) und den Einbau.
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+. "$ROOT/tests/lib.sh"
+O="$ROOT/orchard"
+assert_eq "orchard-alltag ist ausführbar" "ja" "$([ -x "$ROOT/bin/orchard-alltag" ] && echo ja)"
+aus="$(python3 "$ROOT/tests/alltag_test.py" 2>&1)"
+code=$?
+assert_eq "alltag_test.py" "0" "$code"
+if [ "$code" = 0 ]; then printf '%s\n' "$aus" | grep '^Ran '; else printf '%s\n' "$aus" | tail -60; fi
+# Einbau
+for f in alltag.qml apps/alltag/Alltag.qml apps/alltag/HeuteSeite.qml apps/alltag/Seite.qml apps/alltag/Kachel.qml apps/alltag/Eintrag.qml; do
+  assert_file "$O/$f"
+done
+assert_file "$ROOT/menue/orchard-alltag.desktop"
+assert_file "$ROOT/menue/symbole/orchard-alltag.svg"
+assert_file "$O/bilder/einstellungen/alltag.svg"
+assert_eq "orchard-app kennt Alltag" "1" "$(grep -c '| alltag[ )|]' "$ROOT/bin/orchard-app")"
+assert_eq "Menüleiste kennt Alltag" "1" "$(grep -c '"alltag"' "$O/module/leiste/teile/TeilAppmenue.qml")"
+assert_eq "Alltag nutzt AppFenster" "ja" "$(grep -q 'AppFenster {' "$O/alltag.qml" && echo ja || echo nein)"
+std() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d[sys.argv[2]][sys.argv[3]])' "$O/standard.json" "$@"; }
+for w in start; do
+  assert_eq "Vorgabe alltag.$w da" "ja" "$(std alltag "$w" >/dev/null 2>&1 && echo ja || echo nein)"
+  assert_eq "Einstellung alltag.$w hat eine Zeile" "ja" "$(grep -q "w: \"alltag.$w\"" "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
+done
+# Wetter wird nur angefordert, solange „Heute“ zu sehen ist, und wieder abgemeldet.
+assert_eq "Wetter nur bei Bedarf" "1" "$(grep -c 'Wetter.gebraucht += an ? 1 : -1' "$O/apps/alltag/HeuteSeite.qml")"
+assert_eq "Wetter beim Schließen abmelden" "1" "$(grep -c 'Component.onDestruction: _wetter(false)' "$O/apps/alltag/HeuteSeite.qml")"
+assert_eq "UI-Texte zweisprachig" "" "$(grep -rhoE 'text: \"[A-ZÄÖÜ][a-zäöüß]+' "$O/apps/alltag" "$O/alltag.qml" | head -3)"
+# Anbieter dürfen beim Importieren/Verbinden als Text genannt werden, aber nicht in Bezeichnern.
+assert_eq "keine fremden Marken in Bezeichnern" "" "$(grep -rhoiE '(id:|property [a-z]+|function) +[a-z]*(apple|iphone|ios|macos|siri)[a-z]*' "$O/apps/alltag" "$O/alltag.qml" | head -3)"
+finish

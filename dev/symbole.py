@@ -343,6 +343,17 @@ def z_uhr(b):
     return [(rand, ""), ("", blatt + striche + zeiger)]
 
 
+def z_alltag(b):
+    # Ein Blatt für den Tag: oben die Sonne, darunter ein Pulsschlag und zwei abgehakte Zeilen.
+    blatt = kasten(26, 24, 76, 80, 16, b.weiss("#e6f6f0"))
+    sonne = punkt(84, 42, 8.5, b.lin((0, "#ffd166"), (1, "#ff9f1c"))) + "".join(
+        strich(f"M{z(84 + 12.5 * math.cos(math.radians(a)))} {z(42 + 12.5 * math.sin(math.radians(a)))}L{z(84 + 15.5 * math.cos(math.radians(a)))} {z(42 + 15.5 * math.sin(math.radians(a)))}", "#ffb02e", 2.4)
+        for a in range(0, 360, 45))
+    puls = strich("M36 60h12l5-11 8 22 6-15 4 4h17", "#13a07f", 4.6)
+    zeilen = "".join(strich(f"M37 {y}l3.2 3.2 6-6.4", "#13a07f", 3.4) + kasten(53, y - 2.6, w, 5.2, 2.6, "#9fb9b0", .7) for y, w in ((79, 38), (91, 28)))
+    return [(blatt, sonne + puls + zeilen)]
+
+
 # name: (Verlauf oben, Verlauf unten, Schattenfarbe, Zeichen)
 SYMBOLE = {
     "orchard": ("#3b3f48", "#141519", "#000000", z_orchard),
@@ -367,6 +378,7 @@ SYMBOLE = {
     "orchard-kamera": ("#8a93a3", "#2c313b", "#0d0f13", z_kamera),
     "orchard-kalender": ("#ffffff", "#e9eaee", "#7a7f8c", z_kalender),
     "orchard-uhr": ("#3a3f4a", "#101216", "#000000", z_uhr),
+    "orchard-alltag": ("#5fdcb4", "#0e8f78", "#03463a", z_alltag),
 }
 
 

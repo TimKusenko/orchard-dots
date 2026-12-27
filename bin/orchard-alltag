@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""orchard-alltag <befehl> [-]
+
+Hilft der App „Alltag“: Auftrag als JSON auf stdin (oder nichts), Antwort als JSON-Zeilen auf stdout.
+Liest Termine und Erinnerungen über orchard-kalender, Notizen aus dem Notizordner, das Geschäft über
+orchard-geschaeft. Eigene Daten liegen nur hier: ~/.local/share/orchard/alltag/ (Ordner 0700, Dateien 0600).
+Nichts davon geht an Dritte.
+
+  heute {notizen?, geschaeft?}   alles für „Heute“: Termine heute/morgen, fällige Erinnerungen, letzte Notizen,
+                                 Geschäft in Kürze
+"""
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import threading
+
+DE = os.environ.get("ORCHARD_LANG", "de") == "de"
+HEIM = os.path.expanduser("~")
+DATEN = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HEIM, ".local/share"), "orchard", "alltag")
+KONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HEIM, ".config"), "orchard")
+
+
+class Fehler(Exception):
+    def __init__(self, de, en, **mehr):
+        super().__init__(de)
+        self.de, self.en, self.mehr = de, en, mehr
+
+
+def sag(**o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def t(de, en):
+    return de if DE else en
+
+
+def ordner():
+    """Eigener Datenordner, nur für diesen Nutzer lesbar."""
+    os.makedirs(DATEN, mode=0o700, exist_ok=True)
+    os.chmod(DATEN, 0o700)
+    return DATEN
+
+
+def schreib_atomar(p, text):
+    neu = p + ".neu"
+    fd = os.open(neu, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(neu, p)
+
+
+def lies_json(p, ersatz):
+    try:
+        with open(p, encoding="utf-8") as f:
+            o = json.load(f)
+        return o if isinstance(o, type(ersatz)) else ersatz
+    except (OSError, ValueError):
+        return ersatz
+
+
+def einstellungen():
+    o = lies_json(os.path.join(KONF, "einstellungen.json"), {}).get("alltag")
+    return o if isinstance(o, dict) else {}
+
+
+# ───────────────────────── andere Orchard-Dienste ─────────────────────────
+def helfer(name, befehl, auftrag=None, frist=10):
+    """Ruft einen Orchard-Helfer (orchard-kalender, orchard-geschaeft) auf; Antwort: die letzte JSON-Zeile oder None."""
+    try:
+        argv = [name, befehl] + (["-"] if name != "orchard-geschaeft" else [])
+        p = subprocess.run(argv, input=json.dumps(auftrag or {}), capture_output=True, text=True, timeout=frist,
+                           env=dict(os.environ, ORCHARD_LANG="de" if DE else "en"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    letzte = None
+    for z in p.stdout.splitlines():
+        try:
+            o = json.loads(z)
+        except ValueError:
+            continue
+        if isinstance(o, dict):
+            letzte = o
+    if letzte is None or "fehler" in letzte:
+        return None
+    return letzte
+
+
+def parallel(auftraege):
+    """{name: funktion} gleichzeitig ausführen – die Dienste sind voneinander unabhängig, so wartet niemand doppelt."""
+    aus = {}
+
+    def lauf(n, f):
+        try:
+            aus[n] = f()
+        except Exception:  # ein Dienst, der klemmt, darf „Heute“ nicht verhindern
+            aus[n] = None
+
+    faeden = [threading.Thread(target=lauf, args=(n, f), daemon=True) for n, f in auftraege.items()]
+    for f in faeden:
+        f.start()
+    for f in faeden:
+        f.join(15)
+    return aus
+
+
+def letzte_notizen(wurzel, anzahl=4, grenze=5000):
+    """Die zuletzt geänderten Notizen (.md) im Notizordner – nur Namen und Zeit, ohne die Dateien ganz zu lesen."""
+    wurzel = os.path.realpath(os.path.expanduser(wurzel or ""))
+    if not wurzel or not os.path.isdir(wurzel):
+        return []
+    funde, gesehen, stapel = [], 0, [wurzel]
+    while stapel and gesehen < grenze:
+        d = stapel.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    if e.name.startswith("."):
+                        continue
+                    gesehen += 1
+                    if e.is_dir(follow_symlinks=False):
+                        stapel.append(e.path)
+                    elif e.name.lower().endswith(".md"):
+                        try:
+                            funde.append((e.stat().st_mtime, e.path))
+                        except OSError:
+                            pass
+        except OSError:
+            continue
+    funde.sort(reverse=True)
+    aus = []
+    for zeit, p in funde[:anzahl]:
+        anfang = ""
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                for z in f.read(4000).splitlines():
+                    z = z.strip().lstrip("#").strip()
+                    if z and z != "---" and z.lower() != os.path.splitext(os.path.basename(p))[0].lower():
+                        anfang = z[:120]
+                        break
+        except OSError:
+            pass
+        aus.append({"pfad": os.path.relpath(p, wurzel), "titel": os.path.splitext(os.path.basename(p))[0], "anfang": anfang,
+                    "zeit": int(zeit)})
+    return aus
+
+
+# ───────────────────────── Heute ─────────────────────────
+def b_heute(a):
+    heute = dt.date.today()
+    morgen = heute + dt.timedelta(days=1)
+    dienste = {
+        "kalender": lambda: helfer("orchard-kalender", "ueberblick", {"tage": 2, "anzahl": 40}),
+        "aufgaben": lambda: helfer("orchard-kalender", "aufgaben", {"erledigte": False}),
+        "notizen": lambda: letzte_notizen(a.get("notizen") or "") if a.get("notizen") else [],
+    }
+    if a.get("geschaeft"):
+        dienste["geschaeft"] = lambda: helfer("orchard-geschaeft", "kurz")
+    d = parallel(dienste)
+
+    k = d.get("kalender") or {}
+    termine = k.get("termine") or []
+    h, m = heute.isoformat(), morgen.isoformat()
+    heute_t = [x for x in termine if x.get("beginn", "")[:10] <= h]
+    morgen_t = [x for x in termine if x.get("beginn", "")[:10] == m]
+
+    offen = (d.get("aufgaben") or {}).get("aufgaben") or []
+    faellig = [x for x in offen if x.get("faellig") and x["faellig"][:10] <= h]
+    markiert = [x for x in offen if x.get("markiert") and x not in faellig]
+    g = d.get("geschaeft")
+    sag(datum=h, kalenderDa=d.get("kalender") is not None, termine=heute_t, morgen=morgen_t,
+        aufgaben=(faellig + markiert)[:12], ueberfaellig=sum(1 for x in faellig if x["faellig"][:10] < h),
+        offen=len(offen), notizen=d.get("notizen") or [],
+        geschaeft={"offenCent": g.get("offen_cent", 0), "ueberfaellig": g.get("ueberfaellig", 0),
+                   "wartungen": g.get("wartungen_faellig", 0), "warnungen": (g.get("warnungen") or [])[:3]} if g else None)
+
+
+BEFEHLE = {"heute": b_heute}
+
+
+def main():
+    if len(sys.argv) not in (2, 3) or sys.argv[1] not in BEFEHLE or (len(sys.argv) == 3 and sys.argv[2] != "-"):
+        print("orchard-alltag " + "|".join(BEFEHLE) + " [-]", file=sys.stderr)
+        return 64
+    os.umask(0o077)
+    try:
+        roh = sys.stdin.buffer.read(4_000_000) if len(sys.argv) == 3 else b""
+        a = json.loads(roh or b"{}")
+        if not isinstance(a, dict):
+            raise ValueError
+        BEFEHLE[sys.argv[1]](a)
+        return 0
+    except Fehler as e:
+        sag(fehler=e.de, error=e.en, **e.mehr)
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+    except BrokenPipeError:
+        return 1
+    except OSError as e:
+        sag(fehler=f"Das ging nicht: {e.strerror or e}", error=f"That did not work: {e.strerror or e}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

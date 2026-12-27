@@ -15,7 +15,7 @@ Singleton {
             aussehen: ["optik", "#b05ce0"], schrift: ["optik", "#7c6cf0"], glas: ["optik", "#3d9be9"], bild: ["optik", "#17a398"], bewegung: ["optik", "#e8793a"], symbole: ["optik", "#2f9e8f"],
             leiste: ["flaechen", "#5b6cf0"], uebersicht: ["flaechen", "#e0557b"], raender: ["flaechen", "#2aa5c9"], schnellzugriff: ["flaechen", "#6b7280"], dock: ["flaechen", "#3b82f6"], suche: ["flaechen", "#8b5cf6"], widgets: ["flaechen", "#e6a117"], mitteilungen: ["flaechen", "#e5484d"],
             assistent: ["apps", "#a855f7"], programme: ["apps", "#22a06b"], dateien: ["apps", "#2f8fef"], musik: ["apps", "#f2545b"], terminal: ["apps", "#3f4652"], geschaeft: ["apps", "#c2803a"], infrastruktur: ["apps", "#0f9d8a"], vorschau: ["apps", "#3b7be8"], aufnahme: ["apps", "#4b5160"], passwoerter: ["apps", "#1d8fa3"],
-            video: ["apps", "#e2453c"], kamera: ["apps", "#4b5563"], kalender: ["apps", "#ef4444"], uhr: ["apps", "#3f4652"],
+            video: ["apps", "#e2453c"], kamera: ["apps", "#4b5563"], kalender: ["apps", "#ef4444"], uhr: ["apps", "#3f4652"], alltag: ["apps", "#13a07f"],
             aktualisierung: ["system", "#22a06b"], fenster: ["system", "#4f7cdb"], bildschirm: ["system", "#3f7fe0"], klang: ["system", "#ec4899"], sperre: ["system", "#f0803c"], anmeldung: ["system", "#f0803c"], tasten: ["system", "#6b7280"], maus: ["system", "#7a8594"],
             datumzeit: ["system", "#ef5b4c"], benutzer: ["system", "#8b5cf6"], standardapps: ["system", "#14a3a3"], speicher: ["system", "#8a94a6"], datenschutz: ["system", "#3b82f6"], system: ["system", "#64748b"], ueber: ["system", "#4b8b5a"]
         })
@@ -428,6 +428,8 @@ Singleton {
             { w: "uhr.schlummerMinuten", art: "regler", de: "Schlummern", en: "Snooze", von: 1, bis: 30, schritt: 1, einheit: "min" },
             { w: "uhr.klingelMinuten", mehr: true, art: "regler", de: "Klingeln höchstens", en: "Ring for at most", hde: "Danach schlummert der Wecker von selbst, ein Timer verstummt.", hen: "Afterwards the alarm snoozes by itself and a timer goes quiet.", von: 1, bis: 30, schritt: 1, einheit: "min" },
             { w: "uhr.sekunden", mehr: true, art: "schalter", de: "Sekunden in der Weltzeit", en: "Seconds in the world clock" }] },
+        { id: "alltag", symbol: "today", de: "Alltag", en: "Everyday", gruppe: "alltag", punkte: [
+            { w: "alltag.start", art: "wahl", de: "Beim Öffnen zeigen", en: "Show when opening", hde: "Mit welchem Bereich Alltag startet.", hen: "Which section Everyday starts with.", werte: [["heute", "Heute", "Today"]] }] },
         { id: "dateien", symbol: "folder", de: "Dateien", en: "Files", gruppe: "dateien", punkte: [
             { w: "dateien.ansicht", art: "wahl", werte: [["symbole", "Symbole", "Icons"], ["liste", "Liste", "List"], ["spalten", "Spalten", "Columns"]], de: "Ansicht", en: "View" },
             { w: "dateien.ansichtJeOrdner", art: "schalter", de: "Ansicht je Ordner merken", en: "Remember the view per folder", hde: "Jeder Ordner behält Symbole, Liste oder Spalten, wie du ihn zuletzt gesehen hast.", hen: "Each folder keeps icons, list or columns the way you last saw it." },
