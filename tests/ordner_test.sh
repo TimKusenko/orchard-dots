@@ -63,6 +63,8 @@ l = importlib.machinery.SourceFileLoader("n", sys.argv[1])
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("n", l)); l.exec_module(m)
 print(m.notizordner(""))' "$ROOT/bin/orchard-notizen")"
 assert_eq "alte Notizen in ~/Documents/Notizen bleiben" "$TMP/h/Documents/Notizen" "$aus"
+# Ab Werk leer: dann zeigen Einstellungen und Programme denselben System-Ordner (nicht „~/Documents“ gegen „~/Dokumente“).
+assert_eq "Notiz- und Fotoordner ab Werk leer" "|" "$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["notizen"]["ordner"]+"|"+d["fotos"]["ordner"])' "$ROOT/orchard/standard.json")"
 assert_eq "Musik benutzt orchard-ordner" "1" "$(grep -c 'ordner_modul().standardordner("MUSIC")' "$ROOT/bin/orchard-musik")"
 assert_eq "Dateien benutzt orchard-ordner" "1" "$(grep -c 'ordner_modul().kandidaten' "$ROOT/bin/orchard-dateien")"
 finish

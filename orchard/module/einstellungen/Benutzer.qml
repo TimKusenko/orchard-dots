@@ -15,6 +15,7 @@ ColumnLayout {
     readonly property string konto: Quickshell.env("USER") || ""
     property string vollname: ""
     property string gruppen: ""
+    property bool bildDa: false // erst laden, wenn es die Datei gibt (sonst warnt Image bei fehlendem ~/.face)
     readonly property string bild: Bild.pfad(Einstellungen.wert("anmeldung.avatarBild", "") || Quickshell.env("HOME") + "/.face")
     spacing: 6
 
@@ -22,14 +23,16 @@ ColumnLayout {
         abfrage.running = true;
     }
     Component.onCompleted: lies()
+    onBildChanged: lies()
     Process {
         id: abfrage
-        command: ["sh", "-c", 'getent passwd "$1" | cut -d: -f5 | cut -d, -f1; id -nG "$1"', "sh", wurzel.konto]
+        command: ["sh", "-c", 'getent passwd "$1" | cut -d: -f5 | cut -d, -f1; id -nG "$1"; [ -r "$2" ] && echo ja', "sh", wurzel.konto, wurzel.bild]
         stdout: StdioCollector {
             onStreamFinished: {
                 const z = text.split("\n");
                 wurzel.vollname = (z[0] ?? "").trim();
                 wurzel.gruppen = (z[1] ?? "").trim();
+                wurzel.bildDa = (z[2] ?? "").trim() === "ja";
             }
         }
     }
@@ -57,7 +60,7 @@ ColumnLayout {
                 id: foto
                 anchors.fill: parent
                 visible: false
-                source: wurzel.bild !== "" ? Bild.url(wurzel.bild) : ""
+                source: wurzel.bild !== "" && wurzel.bildDa ? Bild.url(wurzel.bild) : ""
                 sourceSize: Qt.size(144, 144)
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
