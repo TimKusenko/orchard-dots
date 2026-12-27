@@ -12,6 +12,7 @@ Item {
     property bool laeuft: false
     property string ziel: ""
     property string name: ""
+    property bool drucken: false // statt speichern an den Drucker
     property var _oben: [] // Anfang jeder Seite im Text (px)
     property int _seite: -1
     property var _bilder: []
@@ -77,7 +78,7 @@ Item {
                 if (druck._seite + 1 < druck._oben.length)
                     druck._zeige(druck._seite + 1);
                 else
-                    bauer.rufe(["orchard-notizen", "pdf", "-"], JSON.stringify({ seiten: druck._bilder, ziel: druck.ziel, name: druck.name }));
+                    bauer.rufe(["orchard-notizen", "pdf", "-"], JSON.stringify({ seiten: druck._bilder, ziel: druck.ziel, name: druck.name, drucken: druck.drucken }));
             }, Qt.size(druck.width * 2, druck.height * 2));
             if (!ok) {
                 druck.laeuft = false;

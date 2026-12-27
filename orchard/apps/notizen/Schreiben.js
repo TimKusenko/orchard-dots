@@ -48,7 +48,7 @@ function vorschau(text, titel) {
     z = z.map(s => s.trim()).filter(s => s !== "");
     if (z.length > 0 && z[0].toLowerCase() === String(titel).toLowerCase())
         z = z.slice(1);
-    return z.filter(s => !/^(#{1,6}\s|```|~~~|---+$|\|)/.test(s)).map(s => s.replace(/<\/?(u|ins|span|mark|details|summary)\b[^>]*>/g, "")).filter(s => s.trim() !== "").map(s => s.replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "").replace(/^>\s?/, "").replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`]/g, "")).join(" ").slice(0, 200);
+    return z.filter(s => !/^(#{1,6}\s|```|~~~|---+$|\|)/.test(s)).map(s => s.replace(/<\/?(u|ins|span|mark|details|summary)\b[^>]*>/g, "")).filter(s => s.trim() !== "" && !/^\s*([-*+]|\d+[.)])(\s+\[[ xX]\])?\s*$/.test(s)).map(s => s.replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "").replace(/^>\s?/, "").replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`]/g, "")).join(" ").slice(0, 200);
 }
 
 // Suchwörter in einem Vorschautext hervorheben (für Text.StyledText): alles andere wird maskiert.

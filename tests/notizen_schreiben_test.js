@@ -17,4 +17,5 @@ gleich("titel ohne HTML", titelAus("<u>Plan</u> B"), "Plan B");
 gleich("markiere", markiere("Milch <b> & Brot, milch", "milch", "#f00"), "<b><font color=\"#f00\">Milch</font></b> &lt;b&gt; &amp; Brot, <b><font color=\"#f00\">milch</font></b>");
 gleich("markiere zwei Wörter", markiere("Plan B", "b plan", "#0"), "<b><font color=\"#0\">Plan</font></b> <b><font color=\"#0\">B</font></b>");
 gleich("markiere ohne Frage", markiere("a<b", "", "#0"), "a&lt;b");
+gleich("vorschau ohne leere Punkte", vorschau("# Tag\n\n## Gut\n- \n- [ ] \nText", "Tag"), "Text");
 console.log(fehler.length ? fehler.join("\n") : "gut");

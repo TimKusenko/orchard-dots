@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import Quickshell
 import qs.dienste
 import qs.bausteine
@@ -292,6 +293,52 @@ FocusScope {
     function umbenennen(name) {
         umbenenneDatei(offen, name);
     }
+    // Tagesnotiz (Strg+T): eine Notiz je Tag im Ordner „Tagebuch“, beim ersten Öffnen mit der Vorlage
+    readonly property string tagesOrdner: String(Einstellungen.wert("notizen.tagesordner", "")).trim() || Sprache.t("Tagebuch", "Journal")
+    function tagesnotiz() {
+        verlasse();
+        const d = new Date();
+        rufe.weiter = o => {
+            wurzel.schlagwort = "";
+            wurzel.imPapierkorb = false;
+            lies();
+            if (o.neu)
+                wurzel.alle = wurzel.alle.concat([{ pfad: o.pfad, titel: o.pfad.split("/").pop().replace(/\.md$/, ""), ordner: o.pfad.slice(0, Math.max(0, o.pfad.lastIndexOf("/"))), anfang: "", zeit: Math.floor(Date.now() / 1000), offen: 0, fertig: 0, tags: [] }]);
+            wurzel.oeffne(o.pfad);
+            editor.fokus();
+            const t = editor.md, h = Ed.ersteLuecke(t);
+            if (o.neu && h >= 0)
+                editor.flaeche.cursorPosition = h + 1;
+        };
+        rufe.rufe(["orchard-notizen", "tagesnotiz", "-"], JSON.stringify({ ordner: ordner, unter: tagesOrdner, titel: Qt.formatDate(d, "yyyy-MM-dd"), inhalt: Ed.vorlage("tagebuch", Sprache.deutsch, d) }));
+    }
+    // Fokus-Modus (Strg+Umschalt+F): nur der Text, Leiste und Liste treten zurück
+    property bool fokus: false
+    // Import: Markdown-/Textdateien in den gewählten Ordner holen
+    function importiere(urls) {
+        const l = urls.map(u => decodeURIComponent(String(u).replace(/^file:\/\//, "")));
+        if (l.length === 0)
+            return;
+        rufe.weiter = o => {
+            lies();
+            const n = (o.pfade ?? []).length;
+            wurzel.melde(n === 1 ? Sprache.t("1 Notiz importiert", "Imported 1 note") : Sprache.t("%1 Notizen importiert", "Imported %1 notes").arg(n));
+            if (n > 0)
+                Qt.callLater(() => wurzel.oeffne(o.pfade[0]));
+        };
+        rufe.rufe(["orchard-notizen", "importiere", "-"], JSON.stringify({ ordner: ordner, unter: filter, pfade: l, anhang: anhangName }));
+    }
+    function importieren() {
+        importWahl.open();
+    }
+    function drucke() {
+        if (offen === "" || pdf.laeuft)
+            return;
+        sofort();
+        melde(Sprache.t("Wird für den Drucker vorbereitet …", "Preparing for the printer …"));
+        pdf.drucken = true;
+        pdf.los(editor.md, ganz(offen), titelText, "");
+    }
     // Pfad in Anheften und offener Notiz nachziehen, wenn eine Datei umzieht
     function umgezogen(alt, neu) {
         if (angeheftet.indexOf(alt) >= 0)
@@ -385,8 +432,11 @@ FocusScope {
             { symbol: "groups", text: Sprache.t("Besprechung", "Meeting"), tun: () => wurzel.neu("besprechung") },
             { symbol: "auto_stories", text: Sprache.t("Tagebuch", "Journal"), tun: () => wurzel.neu("tagebuch") },
             { symbol: "task_alt", text: Sprache.t("Aufgaben", "Tasks"), tun: () => wurzel.neu("aufgaben") },
-            { symbol: "rocket_launch", text: Sprache.t("Projekt", "Project"), tun: () => wurzel.neu("projekt") }
-        ], 230);
+            { symbol: "rocket_launch", text: Sprache.t("Projekt", "Project"), tun: () => wurzel.neu("projekt") },
+            null,
+            { symbol: "today", text: Sprache.t("Notiz für heute", "Today's note"), taste: Sprache.t("Strg+T", "Ctrl+T"), tun: () => wurzel.tagesnotiz() },
+            { symbol: "upload_file", text: Sprache.t("Markdown importieren …", "Import Markdown …"), tun: () => wurzel.importieren() }
+        ], 250);
     }
     // Export: Ordner (leer = der Ordner über dem Notizordner, meist „Dokumente“)
     property string exportArt: "pdf"
@@ -405,7 +455,11 @@ FocusScope {
         exportFrage.zu();
         if (exportArt === "pdf") {
             melde(Sprache.t("PDF wird erstellt …", "Creating PDF …"));
+            pdf.drucken = false;
             pdf.los(editor.md, ganz(offen), titelText, ordner);
+        } else if (exportArt === "html") {
+            rufe.weiter = o => wurzel.melde(Sprache.t("Gespeichert: %1", "Saved: %1").arg(o.pfad.replace(Quickshell.env("HOME"), "~")));
+            rufe.rufe(["orchard-notizen", "export_html", "-"], JSON.stringify({ notiz: ganz(offen), ziel: ordner, titel: titelText }));
         } else {
             rufe.weiter = o => wurzel.melde(Sprache.t("Gespeichert: %1", "Saved: %1").arg(o.pfad.replace(Quickshell.env("HOME"), "~")));
             rufe.rufe(["orchard-notizen", "export_md", "-"], JSON.stringify({ notiz: ganz(offen), ziel: ordner }));
@@ -539,9 +593,16 @@ FocusScope {
                 if (wurzel.argument !== "") {
                     const a = wurzel.argument;
                     wurzel.argument = "";
-                    const n = wurzel.alle.find(x => wurzel.ganz(x.pfad) === a || x.pfad === a);
-                    if (n)
-                        wurzel.oeffne(n.pfad);
+                    if (a === ":neu") { // Schnellnotiz (Super+Umschalt+N): leere Notiz ganz oben
+                        wurzel.filter = "";
+                        wurzel.neu();
+                    } else if (a === ":heute")
+                        wurzel.tagesnotiz();
+                    else {
+                        const n = wurzel.alle.find(x => wurzel.ganz(x.pfad) === a || x.pfad === a);
+                        if (n)
+                            wurzel.oeffne(n.pfad);
+                    }
                 } else if (wurzel.offen === "" && wurzel.gezeigt.length > 0 && !wurzel.schreibt)
                     wurzel.oeffne(wurzel.gezeigt[0].pfad);
             }
@@ -620,6 +681,12 @@ FocusScope {
         const um = e.modifiers & Qt.ShiftModifier;
         if (strg && e.key === Qt.Key_N)
             neu();
+        else if (strg && um && e.key === Qt.Key_F)
+            fokus = !fokus;
+        else if (strg && !um && e.key === Qt.Key_T)
+            tagesnotiz();
+        else if (e.key === Qt.Key_Escape && fokus)
+            fokus = false;
         else if (strg && e.key === Qt.Key_F && !um && offen !== "") {
             suchtImText = true;
             suchLeiste.auf(editor.hatAuswahl ? editor.md.slice(editor.auswahlVon, editor.auswahlBis) : "");
@@ -641,7 +708,7 @@ FocusScope {
     // --- Ganz links: Ordner und Schlagwörter (nur, wenn das Fenster breit genug ist) ---
     Item {
         id: leiste
-        visible: wurzel.breit
+        visible: wurzel.breit && !wurzel.fokus
         x: 8
         y: 8
         width: visible ? Rahmen.leiste_ : 0
@@ -710,6 +777,7 @@ FocusScope {
     // Ist das Fenster schmal, übernimmt sie die Seitenleiste (Ordner dann als Knöpfe über der Liste).
     Item {
         id: seite
+        visible: !wurzel.fokus
         x: wurzel.breit ? leiste.x + leiste.width : 8
         y: 8
         width: wurzel.breit ? (wurzel.galerie && !wurzel.imPapierkorb && wurzel.width >= 1280 ? 410 : 290) : Math.max(230, Math.min(280, wurzel.width * 0.3))
@@ -876,7 +944,7 @@ FocusScope {
     Item {
         id: rechts
         anchors {
-            left: seite.right
+            left: wurzel.fokus ? parent.left : seite.right
             right: parent.right
             top: parent.top
             bottom: parent.bottom
@@ -1017,6 +1085,10 @@ FocusScope {
                             null,
                             { symbol: "picture_as_pdf", text: Sprache.t("Als PDF exportieren …", "Export as PDF …"), taste: Sprache.t("Strg+P", "Ctrl+P"), aus: pdf.laeuft, tun: () => wurzel.exportiere("pdf") },
                             { symbol: "download", text: Sprache.t("Als Markdown exportieren …", "Export as Markdown …"), tun: () => wurzel.exportiere("md") },
+                            { symbol: "html", text: Sprache.t("Als Webseite exportieren …", "Export as web page …"), tun: () => wurzel.exportiere("html") },
+                            { symbol: "print", text: Sprache.t("Drucken", "Print"), aus: pdf.laeuft, tun: () => wurzel.drucke() },
+                            null,
+                            { symbol: "center_focus_strong", text: wurzel.fokus ? Sprache.t("Fokus beenden", "Leave focus") : Sprache.t("Fokus-Modus", "Focus mode"), taste: Sprache.t("Strg+Umschalt+F", "Ctrl+Shift+F"), tun: () => wurzel.fokus = !wurzel.fokus },
                             null,
                             { symbol: "folder_open", text: Sprache.t("Im Dateimanager zeigen", "Show in file manager"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", wurzel.ganz(wurzel.offen)]) },
                             { symbol: "drive_folder_upload", text: Sprache.t("Notizordner wählen …", "Choose notes folder …"), tun: () => wurzel.ordnerWaehlen() },
@@ -1274,12 +1346,12 @@ FocusScope {
     }
     D.Blatt {
         id: exportFrage
-        titel: wurzel.exportArt === "pdf" ? Sprache.t("Als PDF exportieren", "Export as PDF") : Sprache.t("Als Markdown exportieren", "Export as Markdown")
+        titel: wurzel.exportArt === "pdf" ? Sprache.t("Als PDF exportieren", "Export as PDF") : wurzel.exportArt === "html" ? Sprache.t("Als Webseite exportieren", "Export as web page") : Sprache.t("Als Markdown exportieren", "Export as Markdown")
         Schrift {
             width: parent.width
             wrapMode: Text.Wrap
             elide: Text.ElideNone
-            text: wurzel.exportArt === "pdf" ? Sprache.t("Die Notiz kommt als A4-PDF in diesen Ordner. Nichts wird überschrieben.", "The note is saved as an A4 PDF in this folder. Nothing gets overwritten.") : Sprache.t("Die Datei kommt samt Bildern in diesen Ordner. Nichts wird überschrieben.", "The file and its images are copied to this folder. Nothing gets overwritten.")
+            text: wurzel.exportArt === "pdf" ? Sprache.t("Die Notiz kommt als A4-PDF in diesen Ordner. Nichts wird überschrieben.", "The note is saved as an A4 PDF in this folder. Nothing gets overwritten.") : wurzel.exportArt === "html" ? Sprache.t("Die Notiz kommt als eine HTML-Datei mit eingebetteten Bildern in diesen Ordner. Nichts wird überschrieben.", "The note is saved as one HTML file with embedded images in this folder. Nothing gets overwritten.") : Sprache.t("Die Datei kommt samt Bildern in diesen Ordner. Nichts wird überschrieben.", "The file and its images are copied to this folder. Nothing gets overwritten.")
             leise: true
         }
         Ordnerwahl {
@@ -1305,11 +1377,18 @@ FocusScope {
     }
     PdfDruck {
         id: pdf
-        onFertig: p => wurzel.melde(Sprache.t("PDF gespeichert: %1", "PDF saved: %1").arg(p.replace(Quickshell.env("HOME"), "~")))
+        onFertig: p => wurzel.melde(p === "" ? Sprache.t("An den Drucker geschickt", "Sent to the printer") : Sprache.t("PDF gespeichert: %1", "PDF saved: %1").arg(p.replace(Quickshell.env("HOME"), "~")))
         onFehler: t => wurzel.melde(t)
     }
     D.Menue {
         id: menue
+    }
+    FileDialog {
+        id: importWahl
+        title: Sprache.t("Markdown importieren", "Import Markdown")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [Sprache.t("Markdown und Text (*.md *.markdown *.txt)", "Markdown and text (*.md *.markdown *.txt)")]
+        onAccepted: wurzel.importiere(selectedFiles)
     }
     D.Eingabe {
         id: eingabe
