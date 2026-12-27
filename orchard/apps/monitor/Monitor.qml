@@ -13,6 +13,7 @@ Item {
     Messung {
         id: messung_
         sichtbar: wurzel.sichtbar && wurzel.seite !== "autostart"
+        leistungZeigen: wurzel.seite === "leistung"
     }
     Loader {
         anchors.fill: parent

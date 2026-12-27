@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.dienste
+import "Fuehler.js" as Fuehler
 
 // Was System.qml nicht hat: jeder Kern, Speicher genauer, alle Platten, Programme als Gruppen.
 // Gemessen wird im Takt von System und nur, solange das Fenster zu sehen ist.
@@ -10,6 +11,7 @@ Scope {
 
     property bool sichtbar: true
     property bool programmeZeigen: false
+    property bool leistungZeigen: false // Fühler und Akku nur für die Seite „Leistung“
     readonly property int laenge: 60
 
     property var kerne: [] // je Kern 0…1
@@ -19,6 +21,11 @@ Scope {
     property real cacheGb: 0
     property real swapGb: 0
     property real swapGesamtGb: 0
+    property var swapVerlauf: [] // belegt 0…1
+    property string swapArt: "" // zram, datei, partition (aus /proc/swaps)
+    property var fuehler: [] // [{ name, art, grad, krit }] (Fuehler.js)
+    property var akku: null // { name, prozent, status, gesundheit, watt, restMin, zyklen } oder null
+    property int _schlag: 0
     property var platten: [] // [{ ort, geraet, art, groesse, frei }]
     property real lesen: 0 // Byte je Sekunde, alle Platten
     property real schreiben: 0
@@ -44,18 +51,28 @@ Scope {
             if (wurzel.programmeZeigen)
                 laeufer.running = true;
             wurzel.ramVerlauf = wurzel.ramVerlauf.concat([System.ram]).slice(-wurzel.laenge);
+            if (wurzel.swapGesamtGb > 0)
+                wurzel.swapVerlauf = wurzel.swapVerlauf.concat([wurzel.swapGb / wurzel.swapGesamtGb]).slice(-wurzel.laenge);
+            // Fühler und Akku jeden zweiten Takt (ändern sich langsam): ein grep über /sys
+            if (wurzel.leistungZeigen && wurzel._schlag++ % 2 === 0)
+                sysLauf.running = true;
             if (System.temperatur > 0)
                 wurzel.tempVerlauf = wurzel.tempVerlauf.concat([System.temperatur]).slice(-wurzel.laenge);
         }
     }
     onSichtbarChanged: if (sichtbar)
         df.running = true
+    onLeistungZeigenChanged: if (leistungZeigen && sichtbar)
+        sysLauf.running = true
     Timer {
         interval: 30000
         running: wurzel.sichtbar
         repeat: true
         triggeredOnStart: true
-        onTriggered: df.running = true
+        onTriggered: {
+            df.running = true;
+            swaps.reload();
+        }
     }
 
     component Leser: FileView {
@@ -88,6 +105,26 @@ Scope {
             wurzel.cacheGb = hole("Cached") + hole("Buffers");
             wurzel.swapGesamtGb = hole("SwapTotal");
             wurzel.swapGb = wurzel.swapGesamtGb - hole("SwapFree");
+        }
+    }
+    Leser {
+        id: swaps
+        path: "/proc/swaps"
+        onLoaded: {
+            const z = text().trim().split("\n").slice(1).map(r => r.trim().split(/\s+/));
+            wurzel.swapArt = z.length === 0 ? "" : z.some(w => /zram/.test(w[0])) ? "zram" : z.some(w => w[1] === "file") ? "datei" : "partition";
+        }
+    }
+    // Ein Aufruf liest alle Fühler (hwmon, sonst thermische Zonen) und den Akku; ORCHARD_SYS nur für Tests.
+    Process {
+        id: sysLauf
+        command: ["sh", "-c", "S=${ORCHARD_SYS:-/sys}; grep -sH '' $S/class/hwmon/hwmon*/name $S/class/hwmon/hwmon*/temp*_input $S/class/hwmon/hwmon*/temp*_label $S/class/hwmon/hwmon*/temp*_crit $S/class/thermal/thermal_zone*/type $S/class/thermal/thermal_zone*/temp $S/class/power_supply/*/type $S/class/power_supply/*/present $S/class/power_supply/*/capacity $S/class/power_supply/*/status $S/class/power_supply/*/energy_now $S/class/power_supply/*/energy_full $S/class/power_supply/*/energy_full_design $S/class/power_supply/*/charge_now $S/class/power_supply/*/charge_full $S/class/power_supply/*/charge_full_design $S/class/power_supply/*/voltage_now $S/class/power_supply/*/power_now $S/class/power_supply/*/current_now $S/class/power_supply/*/cycle_count; true"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const z = Fuehler.zeilen(text);
+                wurzel.fuehler = Fuehler.fuehler(z, Sprache.deutsch);
+                wurzel.akku = Fuehler.akku(z);
+            }
         }
     }
     Leser {
