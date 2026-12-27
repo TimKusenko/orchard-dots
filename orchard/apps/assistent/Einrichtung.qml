@@ -466,7 +466,7 @@ Item {
                 width: parent.width
                 implicitHeight: 42
                 symbol: "link"
-                hinweis: Sprache.t("z. B. 192.168.1.20:8080 oder rechner:8080", "e.g. 192.168.1.20:8080 or computer:8080")
+                hinweis: Sprache.t("z. B. 192.0.2.20:8080 oder rechner:8080", "e.g. 192.0.2.20:8080 or computer:8080")
                 text: alt?.adresse ?? ""
                 onAngenommen: if (s.hauptGeht)
                     s.weiter()
@@ -540,7 +540,7 @@ Item {
                 width: parent.width
                 implicitHeight: 42
                 symbol: s.tunnelArt ? "vpn_key" : "link"
-                hinweis: s.tunnelArt ? "mein-mac" : Sprache.t("z. B. 192.168.1.20 oder mein-mac:8080", "e.g. 192.168.1.20 or my-mac:8080")
+                hinweis: s.tunnelArt ? "mein-mac" : Sprache.t("z. B. 192.0.2.20 oder mein-mac:8080", "e.g. 192.0.2.20 or my-mac:8080")
                 text: s.tunnelArt ? (s.alt?.dienst ?? "") : (s.alt && !s.alt.dienst ? s.alt.adresse : "")
                 onAngenommen: if (s.hauptGeht)
                     s.weiter()

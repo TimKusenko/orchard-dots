@@ -278,7 +278,7 @@ STANDARD_PORT = {"ollama": 11434, "mac": 8080, "eigen": 8080}  # mlx_lm.server u
 
 
 def glaette_adresse(roh, art):
-    """Macht aus dem, was Menschen eintippen („192.168.1.5:8080“, „mein-mac“, „…/v1/models“), eine volle Adresse."""
+    """Macht aus dem, was Menschen eintippen („192.0.2.5:8080“, „mein-mac“, „…/v1/models“), eine volle Adresse."""
     if not isinstance(roh, str):
         return roh
     s = roh.strip().strip("<>\"'")

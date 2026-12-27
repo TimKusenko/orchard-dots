@@ -218,7 +218,7 @@ Flickable {
             width: parent.width
             visible: !wurzel.tunnelArt
             symbol: "link"
-            hinweis: Sprache.t("z. B. 192.168.1.20 oder mein-mac:8080", "e.g. 192.168.1.20 or my-mac:8080")
+            hinweis: Sprache.t("z. B. 192.0.2.20 oder mein-mac:8080", "e.g. 192.0.2.20 or my-mac:8080")
             text: wurzel.entwurf?.dienst ? "" : (wurzel.entwurf?.adresse ?? "")
             onAngenommen: wurzel.verbinde()
         }

@@ -43,7 +43,7 @@ ki = importlib.util.module_from_spec(spec)
 lader.exec_module(ki)
 
 g = ki.glaette_adresse
-pruefe("Adresse: nur IP und Port", g("192.168.1.5:8080", "mac") == "http://192.168.1.5:8080/v1", g("192.168.1.5:8080", "mac"))
+pruefe("Adresse: nur IP und Port", g("192.0.2.5:8080", "mac") == "http://192.0.2.5:8080/v1", g("192.0.2.5:8080", "mac"))
 pruefe("Adresse: nur Name bekommt Standardport", g("mein-mac", "mac") == "http://mein-mac:8080/v1", g("mein-mac", "mac"))
 pruefe("Adresse: Ollama-Port", g("rechner", "ollama") == "http://rechner:11434/v1")
 pruefe("Adresse: kopierter Endpunkt", g("http://h:9000/v1/chat/completions", "eigen") == "http://h:9000/v1")
@@ -51,7 +51,7 @@ pruefe("Adresse: Schrägstrich am Ende", g("http://h:9000/v1/", "eigen") == "htt
 pruefe("Adresse: https ohne Port bleibt", g("https://api.beispiel.org/v1", "eigen") == "https://api.beispiel.org/v1")
 pruefe("Adresse: fremder Pfad bleibt", g("https://api.beispiel.org/v1beta/openai", "eigen") == "https://api.beispiel.org/v1beta/openai")
 pruefe("Adresse: Unsinn bleibt Unsinn", g("ftp://x", "mac") == "ftp://x")
-pruefe("Adresse: Anführungszeichen weg", g(' "10.0.0.2:8080" ', "mac") == "http://10.0.0.2:8080/v1")
+pruefe("Adresse: Anführungszeichen weg", g(' "198.51.100.2:8080" ', "mac") == "http://198.51.100.2:8080/v1")
 
 f = ki.Denkfilter()
 teile = ["<thi", "nk>Ich überle", "ge …</th", "ink>\n\nHal", "lo <b", "> Welt"]
@@ -68,8 +68,8 @@ pruefe("Denkfilter: ohne Marken unverändert", f("Einfach so")[0] + f.schluss() 
 
 a = {"name": "Mac", "art": "mac"}
 pruefe("Grund: Name unbekannt", "kennt dieses Netz nicht" in ki.warum_nicht(socket.gaierror(-2, "x"), a, "mein-mac", 8080).de)
-pruefe("Grund: Port zu am Mac → --host", "--host 0.0.0.0" in ki.warum_nicht(ConnectionRefusedError(), a, "10.0.0.9", 8080).de)
-pruefe("Grund: Zeitüberschreitung", "Zeitüberschreitung" in ki.warum_nicht(socket.timeout(), a, "10.0.0.9", 8080).de)
+pruefe("Grund: Port zu am Mac → --host", "--host 0.0.0.0" in ki.warum_nicht(ConnectionRefusedError(), a, "198.51.100.9", 8080).de)
+pruefe("Grund: Zeitüberschreitung", "Zeitüberschreitung" in ki.warum_nicht(socket.timeout(), a, "198.51.100.9", 8080).de)
 
 # ── Attrappen-Server ─────────────────────────────────────────────────────────
 anfragen = []
@@ -399,7 +399,7 @@ code, z, _ = kern("anbieter")
 pruefe("Server: falscher Token abgelehnt", code == 1 and "Zugang abgelehnt" in z[0].get("fehler", ""), z)
 p.kill()
 p.wait()
-kern_einstellung(kernOrt="server", kernAdresse="tcp://10.0.0.1:7341")
+kern_einstellung(kernOrt="server", kernAdresse="tcp://198.51.100.1:7341")
 code, z, _ = kern("anbieter")
 pruefe("Client: unverschlüsselt nur zum eigenen Gerät", code == 1 and "SSH-Tunnel" in z[0].get("fehler", ""), z)
 
