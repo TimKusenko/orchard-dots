@@ -13,6 +13,7 @@ Item {
     property var d: null
     readonly property var titel: art === "kuenstler" ? (d?.beliebt ?? []) : (d?.titel ?? [])
     readonly property int offline: titel.filter(t => t.offline === "da").length
+    readonly property int fehlt: titel.filter(t => t.offline === "fehlt").length // nicht gefunden, beim Laden übersprungen
     readonly property bool lokal: (d?.quelle ?? "") === "lokal"
     readonly property bool netz: kennung.startsWith("n")
     readonly property bool spotify: kennung.startsWith("sp:") // kein Herunterladen (Kopierschutz, Nutzungsbedingungen)
@@ -187,7 +188,7 @@ Item {
                         height: 40
                         readonly property bool alle: wurzel.titel.length > 0 && wurzel.offline === wurzel.titel.length
                         symbol: alle ? "download_done" : wurzel.offline > 0 ? "downloading" : "download"
-                        text: alle ? Sprache.t("Auf diesem Computer", "On this computer") : wurzel.offline > 0 ? wurzel.offline + " / " + wurzel.titel.length : Sprache.t("Herunterladen", "Download")
+                        text: (alle ? Sprache.t("Auf diesem Computer", "On this computer") : wurzel.offline > 0 ? wurzel.offline + " / " + wurzel.titel.length : Sprache.t("Herunterladen", "Download")) + (wurzel.fehlt > 0 ? Sprache.t(" · " + wurzel.fehlt + " nicht gefunden", " · " + wurzel.fehlt + " not found") : "")
                         onGedrueckt: {
                             if (alle)
                                 Ansicht.frage.frage(Sprache.t("Download löschen?", "Remove download?"), (wurzel.netz ? Sprache.t("Die Dateien verschwinden von diesem Computer. Abspielen geht weiter über das Netz.", "The files are removed from this computer. You can still play them over the web.") : Sprache.t("Die Dateien verschwinden von diesem Computer. Auf dem Server bleibt alles.", "The files are removed from this computer. Everything stays on the server.")), Sprache.t("Löschen", "Remove"), true, () => Bibliothek.tue("offline_loesche", { art: wurzel.art, id: wurzel.kennung }));

@@ -503,6 +503,31 @@ class Probe(unittest.TestCase):
         self.assertEqual(self.n.yt_fehlerart("ERROR: [youtube] x: Sign in to confirm you're not a bot"), "netz")
         self.assertEqual(self.n.yt_fehlerart("ERROR: [youtube] x: Private video"), "gesperrt")
 
+    def test_l5_offline_antwort_und_mediathek_ohne_quellen(self):
+        d = self.dienst()
+        ids = self.ida(d, "Probe")
+        d.m.tue("INSERT OR REPLACE INTO offline(titel, zustand, zeit, fehler) VALUES(?, 'fehlt', 1, '')", ids[0])
+        o = d.b_offline({})
+        # Die Antwort trägt den Zähler „fehler“ – die Offline-Seite erkennt sie an der Albenliste, nicht daran.
+        self.assertIsInstance(o["alben"], list)
+        self.assertIn("fehler", o)
+        with open(WURZEL + "/orchard/apps/musik/Offline.qml") as f:
+            self.assertIn("Array.isArray(o.alben)", f.read())
+        # Titel aus dem Netz mit Herz oder in „Offline“: die Mediathek ist ohne eigene Quellen nicht leer
+        self.assertGreaterEqual(d.netz_anzahl(), 1)
+        d.b_offline_loesche({"art": "titel", "id": ids[0]})  # „Nicht mehr laden“
+        self.assertIsNone(d.m.eins("SELECT 1 x FROM offline WHERE titel=?", ids[0]))
+
+    def test_s3_zweimal_mischen_behaelt_die_reihenfolge(self):
+        d = self.dienst()
+        d.mpv_abgleich = lambda: None  # ohne mpv
+        d.schlange, d.platz = [f"x{i}" for i in range(30)], 0
+        d.mische(True)
+        d.mische(True)
+        d.mische(False)
+        self.assertEqual(d.schlange, [f"x{i}" for i in range(30)])
+        self.assertEqual(d.platz, 0)
+
     # ----- Abspielen: nicht Abspielbares überspringen, aber nicht endlos -----
 
     def test_s1_fehler_in_folge_halten_an(self):

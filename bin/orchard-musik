@@ -738,7 +738,13 @@ class Dienst:
 
     def bibliothek_geaendert(self):
         self.version += 1
-        self.sende({"e": "bibliothek", "v": self.version})
+        self.sende({"e": "bibliothek", "v": self.version, "netz": self.netz_anzahl()})
+
+    def netz_anzahl(self):
+        """Titel aus dem Netz, die zur Mediathek gehören (Herz oder heruntergeladen): ohne eigene Quellen ist sie dann nicht leer."""
+        with contextlib.suppress(sqlite3.Error):
+            return self.m.eins("SELECT count(*) n FROM titel WHERE quelle='netz' AND (favorit=1 OR id IN (SELECT titel FROM offline))")["n"]
+        return 0
 
     # ----- Sichtbarkeit: was ohne Netz geht -----
 
@@ -770,13 +776,19 @@ class Dienst:
         if not zeilen:
             return zeilen
         ids = [z["id"] for z in zeilen]
-        da = {}
+        da, grund = {}, {}
         for i in range(0, len(ids), 500):
             teil = ids[i:i + 500]
-            for r in self.m.alle(f"SELECT titel, zustand FROM offline WHERE titel IN ({','.join('?' * len(teil))})", *teil):
+            for r in self.m.alle(f"SELECT titel, zustand, fehler FROM offline WHERE titel IN ({','.join('?' * len(teil))})", *teil):
                 da[r["titel"]] = r["zustand"]
+                if r["zustand"] in ("fehlt", "fehler") and (r["fehler"] or "").startswith("{"):
+                    with contextlib.suppress(ValueError):
+                        g = json.loads(r["fehler"])
+                        grund[r["titel"]] = {"de": g.get("fehler", ""), "en": g.get("error", "")}
         for z in zeilen:
             z["offline"] = da.get(z["id"], "")
+            if z["id"] in grund:
+                z["grund"] = grund[z["id"]]
             q = z.get("quelle")
             z["spielbar"] = z["offline"] == "da" or q == "lokal" or q not in self.ohne_netz()
         return zeilen
@@ -2740,9 +2752,10 @@ class Dienst:
         self.mpv_setze("shuffle", an)
         if not self.schlange:
             return
-        jetzt = self.schlange[self.platz] if self.platz >= 0 else None
+        jetzt = self.schlange[self.platz] if 0 <= self.platz < len(self.schlange) else None
         if an:
-            self.original = list(self.schlange)
+            if self.original is None:  # zweimal Mischen: die ursprüngliche Reihenfolge bleibt die vor dem ersten Mal
+                self.original = list(self.schlange)
             rest = self.schlange[self.platz + 1:] if self.platz >= 0 else list(self.schlange)
             random.shuffle(rest)
             self.schlange = self.schlange[:self.platz + 1] + rest if self.platz >= 0 else rest
@@ -3223,7 +3236,7 @@ class Dienst:
         self.schleife.call_soon(self.stand)
         self.schleife.call_soon(self.laden_melden)
         return {"port": self.port, "schluessel": self.schluessel, "quellen": self.quellen_liste(), "v": self.version,
-                "laden": self.laden_stand(), "musikordner": musikordner()}
+                "laden": self.laden_stand(), "musikordner": musikordner(), "netz": self.netz_anzahl()}
 
     BEFEHLE = {
         "liste": "b_liste", "start": "b_start", "album": "b_album", "kuenstler": "b_kuenstler", "listeninhalt": "b_listeninhalt", "suche": "b_suche",
