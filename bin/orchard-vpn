@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""orchard-vpn – VPN-Verbindungen über NetworkManager (nmcli). Läuft als du, nie als root.
+
+Auftrag als JSON auf stdin, Antwort als JSON-Zeilen:
+  orchard-vpn liste -       {}                        Verbindungen (WireGuard, OpenVPN, …), was an ist, welche Zusätze da sind
+  orchard-vpn an -          {uuid, passwort?}         einschalten; das Passwort geht über eine Datei (0600), nie als Argument
+  orchard-vpn aus -         {uuid}                    ausschalten
+  orchard-vpn importiere -  {datei}                   .conf (WireGuard) oder .ovpn (OpenVPN) übernehmen – bleibt danach aus
+  orchard-vpn neu -         {name, privat, adresse, dns?, peer, psk?, endpunkt, erlaubt?, wach?}   WireGuard von Hand
+  orchard-vpn loesche -     {uuid}                    Verbindung entfernen (die Oberfläche fragt vorher)
+
+Schlüssel kommen nur über stdin, landen nur kurz in einem privaten Temp-Ordner und werden nie ausgegeben.
+"""
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+SCHLUESSEL = re.compile(r"^[A-Za-z0-9+/]{43}=$")
+WIRT = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]{1,253})$")
+# Wo NetworkManager seine VPN-Zusätze ablegt (ORCHARD_NM_VPN nur für Tests)
+ZUSAETZE = os.environ.get("ORCHARD_NM_VPN", "/usr/lib/NetworkManager/VPN")
+ZUSATZ = {"openvpn": ("nm-openvpn-service.name", "networkmanager-openvpn"),
+          "openconnect": ("nm-openconnect-service.name", "networkmanager-openconnect"),
+          "vpnc": ("nm-vpnc-service.name", "networkmanager-vpnc")}
+
+
+class Fehler(Exception):
+    def __init__(self, de, en, **mehr):
+        super().__init__(de)
+        self.de, self.en, self.mehr = de, en, mehr
+
+
+def sag(**o):
+    sys.stdout.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def nm(*argumente, zeit=40):
+    if not shutil.which("nmcli"):
+        raise Fehler("NetworkManager (nmcli) fehlt.", "NetworkManager (nmcli) is missing.")
+    try:
+        r = subprocess.run(["nmcli"] + list(argumente), capture_output=True, text=True, timeout=zeit, env=dict(os.environ, LC_ALL="C", LANG="C"))
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    except OSError as e:
+        return 1, "", str(e)
+    return r.returncode, r.stdout, r.stderr
+
+
+def felder(zeile):
+    """Eine Zeile aus „nmcli -t“: Felder mit „:“ getrennt, „\\:“ und „\\\\“ maskiert."""
+    teile, jetzt, i = [], "", 0
+    while i < len(zeile):
+        c = zeile[i]
+        if c == "\\" and i + 1 < len(zeile):
+            jetzt += zeile[i + 1]
+            i += 2
+            continue
+        if c == ":":
+            teile.append(jetzt)
+            jetzt = ""
+        else:
+            jetzt += c
+        i += 1
+    teile.append(jetzt)
+    return teile
+
+
+def uuid_aus(a):
+    u = str(a.get("uuid") or "")
+    if not UUID.match(u):
+        raise Fehler("Unbekannte Verbindung.", "Unknown connection.")
+    return u
+
+
+def zusaetze():
+    return {k: os.path.isfile(os.path.join(ZUSAETZE, d)) for k, (d, _) in ZUSATZ.items()}
+
+
+def liste(_):
+    code, aus, _ = nm("-t", "-f", "NAME,UUID,TYPE,ACTIVE,DEVICE,STATE", "connection", "show", zeit=15)
+    l = []
+    for z in aus.splitlines() if code == 0 else []:
+        f = felder(z)
+        if len(f) < 6 or f[2] not in ("vpn", "wireguard") or not UUID.match(f[1]):
+            continue
+        art = "wireguard"
+        if f[2] == "vpn":
+            c, dienst, _ = nm("-g", "vpn.service-type", "connection", "show", "uuid", f[1], zeit=10)
+            dienst = dienst.strip().rsplit(".", 1)[-1] if c == 0 else ""
+            art = dienst if dienst in ZUSATZ else "vpn"
+        zustand = f[5].lower()
+        l.append({"name": f[0][:80], "uuid": f[1], "art": art, "aktiv": zustand == "activated", "verbindet": zustand == "activating", "geraet": f[4]})
+    l.sort(key=lambda x: (not x["aktiv"], x["name"].lower()))
+    sag(verbindungen=l, zusaetze=zusaetze(), nm=code == 0, fertig=True)
+
+
+def an(a):
+    u = uuid_aus(a)
+    pw = a.get("passwort")
+    if pw is not None and (not isinstance(pw, str) or len(pw) > 512 or "\n" in pw):
+        raise Fehler("Das Passwort ist ungültig.", "The password is invalid.")
+    ordner = tempfile.mkdtemp(prefix="orchard-vpn-")
+    try:
+        argumente = ["connection", "up", "uuid", u]
+        if pw:
+            datei = os.path.join(ordner, "geheim")
+            with open(os.open(datei, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                f.write("vpn.secrets.password:" + pw + "\n")
+            argumente += ["passwd-file", datei]
+        code, aus, fehler = nm(*argumente, zeit=60)
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+    if code == 0:
+        sag(fertig=True, uuid=u, aktiv=True)
+        return
+    text = (aus + fehler).lower()
+    if "not authorized" in text or "insufficient privileges" in text:
+        raise Fehler("Keine Berechtigung, Verbindungen zu schalten.", "Not allowed to switch connections.")
+    if "secrets were required" or "no secrets" in text or "password" in text:
+        raise Fehler("Diese Verbindung braucht ein Passwort.", "This connection needs a password.", passwort=True, uuid=u)
+    if code == 124 or "timeout" in text:
+        raise Fehler("Der VPN-Server antwortet nicht.", "The VPN server does not answer.")
+    if "not authorized" in text or "insufficient privileges" in text:
+        raise Fehler("Keine Berechtigung, Verbindungen zu schalten.", "Not allowed to switch connections.")
+    raise Fehler("Einschalten hat nicht geklappt.", "Switching on did not work.")
+
+
+def aus(a):
+    u = uuid_aus(a)
+    code, _, fehler = nm("connection", "down", "uuid", u, zeit=30)
+    if code != 0 and "not an active connection" not in fehler.lower():
+        raise Fehler("Ausschalten hat nicht geklappt.", "Switching off did not work.")
+    sag(fertig=True, uuid=u, aktiv=False)
+
+
+def anzeigename(roh):
+    n = " ".join(str(roh or "").split())[:64]
+    if not n or any(ord(c) < 32 for c in n):
+        raise Fehler("Bitte einen Namen eingeben.", "Please enter a name.")
+    return n
+
+
+def schnittstelle(name):
+    """Name der WireGuard-Schnittstelle: höchstens 15 Zeichen, nur Buchstaben, Ziffern, _ und -."""
+    s = re.sub(r"[^A-Za-z0-9_-]", "", name)[:15]
+    return s if s and not s.startswith("-") else "wg0"
+
+
+def uebernimm(art, datei, name):
+    """Datei an nmcli geben, danach Name setzen, nicht von selbst verbinden und ausgeschaltet lassen."""
+    code, aus_, fehler = nm("connection", "import", "type", art, "file", datei, zeit=30)
+    m = re.search(r"\(([0-9a-fA-F-]{36})\)", aus_)
+    if code != 0 or not m:
+        t = (aus_ + fehler).lower()
+        if "insufficient privileges" in t or "not authorized" in t:
+            raise Fehler("Keine Berechtigung, Verbindungen anzulegen (NetworkManager erlaubt das nur in einer angemeldeten Sitzung).", "Not allowed to add connections (NetworkManager only allows it in a logged-in session).")
+        if "plugin" in t or "not available" in t:
+            raise Fehler("Für diese Art fehlt der Zusatz von NetworkManager.", "NetworkManager lacks the add-on for this kind.", fehlt=ZUSATZ.get(art, ("", ""))[1])
+        raise Fehler("Die Datei ließ sich nicht übernehmen – ist sie vollständig?", "The file could not be imported – is it complete?")
+    u = m.group(1)
+    nm("connection", "modify", "uuid", u, "connection.id", name, "connection.autoconnect", "no", zeit=15)
+    nm("connection", "down", "uuid", u, zeit=15)  # kam sie gleich hoch: wieder aus, eingeschaltet wird bewusst
+    sag(fertig=True, uuid=u, name=name, art=art)
+
+
+def importiere(a):
+    pfad = os.path.expanduser(str(a.get("datei") or ""))
+    if not os.path.isabs(pfad) or not os.path.isfile(pfad):
+        raise Fehler("Diese Datei gibt es nicht.", "This file does not exist.")
+    if os.path.getsize(pfad) > 256 * 1024:
+        raise Fehler("Die Datei ist zu groß für eine VPN-Einstellung.", "The file is too large for a VPN configuration.")
+    stamm, endung = os.path.splitext(os.path.basename(pfad))
+    endung = endung.lower()
+    if endung == ".conf":
+        art = "wireguard"
+        with open(pfad, encoding="utf-8", errors="replace") as f:
+            inhalt = f.read()
+        if "[Interface]" not in inhalt or "[Peer]" not in inhalt:
+            # OpenVPN-Einstellungen heißen manchmal auch .conf
+            if re.search(r"^\s*(client|remote)\b", inhalt, re.M):
+                art = "openvpn"
+            else:
+                raise Fehler("Das ist keine WireGuard- oder OpenVPN-Datei.", "This is not a WireGuard or OpenVPN file.")
+    elif endung == ".ovpn":
+        art = "openvpn"
+    else:
+        raise Fehler("Bitte eine .conf- (WireGuard) oder .ovpn-Datei (OpenVPN) wählen.", "Please choose a .conf (WireGuard) or .ovpn (OpenVPN) file.")
+    if art == "openvpn" and not zusaetze()["openvpn"]:
+        raise Fehler("Für OpenVPN fehlt networkmanager-openvpn.", "OpenVPN needs networkmanager-openvpn.", fehlt="networkmanager-openvpn")
+    name = anzeigename(stamm)
+    if art == "openvpn":
+        uebernimm(art, pfad, name)
+        return
+    # WireGuard nimmt den Dateinamen als Schnittstelle: notfalls unter passendem Namen kopieren
+    ordner = tempfile.mkdtemp(prefix="orchard-vpn-")
+    try:
+        ziel = os.path.join(ordner, schnittstelle(stamm) + ".conf")
+        with open(os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(inhalt)
+        uebernimm(art, ziel, name)
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
+def adressen(roh, netz=False, pflicht=True):
+    teile = [x.strip() for x in str(roh or "").split(",") if x.strip()]
+    if not teile and pflicht:
+        raise ValueError
+    for x in teile:
+        ipaddress.ip_network(x, strict=False) if netz else (ipaddress.ip_interface(x) if "/" in x else ipaddress.ip_address(x))
+    return ", ".join(teile)
+
+
+def neu(a):
+    name = anzeigename(a.get("name"))
+    pruefung = [("privat", "Der private Schlüssel", "The private key"), ("peer", "Der Schlüssel des Servers", "The server key")]
+    for feld, de, en in pruefung:
+        if not SCHLUESSEL.match(str(a.get(feld) or "").strip()):
+            raise Fehler(f"{de} sieht nicht richtig aus (44 Zeichen, endet auf =).", f"{en} does not look right (44 characters, ends with =).", feld=feld)
+    psk = str(a.get("psk") or "").strip()
+    if psk and not SCHLUESSEL.match(psk):
+        raise Fehler("Der zusätzliche Schlüssel sieht nicht richtig aus.", "The pre-shared key does not look right.", feld="psk")
+    try:
+        adresse = adressen(a.get("adresse"))
+    except ValueError:
+        raise Fehler("Die Adresse sieht nicht richtig aus (z. B. 10.0.0.2/32).", "The address does not look right (e.g. 10.0.0.2/32).", feld="adresse")
+    try:
+        dns = adressen(a.get("dns"), pflicht=False)
+    except ValueError:
+        raise Fehler("Der DNS-Server sieht nicht richtig aus.", "The DNS server does not look right.", feld="dns")
+    try:
+        erlaubt = adressen(a.get("erlaubt") or "0.0.0.0/0, ::/0", netz=True)
+    except ValueError:
+        raise Fehler("Die erlaubten Netze sehen nicht richtig aus.", "The allowed networks do not look right.", feld="erlaubt")
+    m = re.match(r"^(.+):(\d{1,5})$", str(a.get("endpunkt") or "").strip())
+    if not m or not WIRT.match(m.group(1)) or not 0 < int(m.group(2)) < 65536:
+        raise Fehler("Der Server braucht die Form name:port (z. B. vpn.example.org:51820).", "The server needs the form name:port (e.g. vpn.example.org:51820).", feld="endpunkt")
+    wach = a.get("wach")
+    if wach not in (None, "", 0) and not (isinstance(wach, int) and 0 < wach <= 3600):
+        raise Fehler("Wachhalten: Sekunden zwischen 1 und 3600.", "Keepalive: seconds between 1 and 3600.", feld="wach")
+    zeilen = ["[Interface]", "PrivateKey = " + str(a["privat"]).strip(), "Address = " + adresse]
+    if dns:
+        zeilen.append("DNS = " + dns)
+    zeilen += ["", "[Peer]", "PublicKey = " + str(a["peer"]).strip()]
+    if psk:
+        zeilen.append("PresharedKey = " + psk)
+    zeilen += ["AllowedIPs = " + erlaubt, "Endpoint = " + m.group(1) + ":" + m.group(2)]
+    if wach:
+        zeilen.append("PersistentKeepalive = %d" % wach)
+    ordner = tempfile.mkdtemp(prefix="orchard-vpn-")
+    try:
+        ziel = os.path.join(ordner, schnittstelle(name) + ".conf")
+        with open(os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write("\n".join(zeilen) + "\n")
+        uebernimm("wireguard", ziel, name)
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
+def loesche(a):
+    u = uuid_aus(a)
+    code, _, fehler = nm("connection", "delete", "uuid", u, zeit=20)
+    if code != 0 and ("insufficient privileges" in fehler.lower() or "not authorized" in fehler.lower()):
+        raise Fehler("Keine Berechtigung, Verbindungen zu entfernen.", "Not allowed to remove connections.")
+    if code != 0:
+        raise Fehler("Entfernen hat nicht geklappt.", "Removing did not work.")
+    sag(fertig=True, uuid=u, weg=True)
+
+
+BEFEHLE = {"liste": liste, "an": an, "aus": aus, "importiere": importiere, "neu": neu, "loesche": loesche}
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in BEFEHLE or sys.argv[2] != "-":
+        print("orchard-vpn " + "|".join(BEFEHLE) + " -", file=sys.stderr)
+        return 64
+    if os.geteuid() == 0:
+        print("orchard-vpn läuft nicht als root.", file=sys.stderr)
+        return 1
+    try:
+        roh = sys.stdin.read() if not sys.stdin.isatty() else ""
+        a = json.loads(roh or "{}")
+        if not isinstance(a, dict):
+            raise ValueError
+        BEFEHLE[sys.argv[1]](a)
+        return 0
+    except Fehler as e:
+        if e.mehr:  # eigene Zeile davor: die Oberfläche liest daraus z. B. „braucht ein Passwort“ oder das fehlende Paket
+            sag(hinweis=True, **e.mehr)
+        sag(fehler=e.de, error=e.en)
+    except ValueError:
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

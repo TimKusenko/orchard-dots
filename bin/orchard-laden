@@ -2,9 +2,12 @@
 """orchard-laden – Programme holen.
 
 Für die App (Auftrag als JSON auf stdin, Antwort als JSON-Zeilen):
-  orchard-laden start -        Themen aus packages/apps.txt, was installiert ist, welche Helfer da sind
-  orchard-laden suche -        {text}            Arch-Pakete (pacman -Ss) und Flatpak, falls da
-  orchard-laden details -      {quelle, paket}   Beschreibung, Version, Größe, Quelle
+  orchard-laden start -        Themen und Dienste aus packages/laden.txt (sonst apps.txt), was installiert ist, welche Helfer da sind
+  orchard-laden suche -        {text}            Arch-Pakete (pacman -Ss), AUR (yay/paru -Ss --aur, ohne sudo) und Flatpak – gleichzeitig
+  orchard-laden details -      {quelle, paket, bewertung}   Beschreibung, Bilder, Version, Größe, Quelle;
+                               mit bewertung: true Sterne von odrs.gnome.org (eine Woche zwischengespeichert)
+  orchard-laden bilder -       {ordner}          Bildordner installierter Hintergrund-Pakete im Bilderordner verlinken
+  orchard-laden drucker -                        Druckdienst einschalten: pkexec /usr/bin/systemctl enable --now cups.socket
   orchard-laden installiert -                    selbst installierte Pakete
   orchard-laden hole -         {paket}           Arch-Paket installieren mit Fortschritt (JSON-Zeilen):
                                pkexec /usr/bin/pacman -S --needed mit festen Argumenten, eine Passwortfrage.
@@ -90,7 +93,7 @@ def appstream():
     try:
         with open(ablage, encoding="utf-8") as f:
             alt = json.load(f)
-        if alt.get("stempel") == stempel and alt.get("sprache") == DE and alt.get("stand") == 2:
+        if alt.get("stempel") == stempel and alt.get("sprache") == DE and alt.get("stand") == 3:
             return alt["pakete"]
     except (OSError, ValueError, KeyError):
         pass
@@ -99,7 +102,12 @@ def appstream():
     for d in dateien:
         try:
             with (gzip.open(d) if d.endswith(".gz") else open(d, "rb")) as f:
-                for _, el in ET.iterparse(f):
+                herkunft = ""
+                for ereignis, el in ET.iterparse(f, events=("start", "end")):
+                    if ereignis == "start":
+                        if el.tag == "components":
+                            herkunft = el.get("origin") or ""
+                        continue
                     if el.tag != "component":
                         continue
                     if el.get("type") in ("desktop-application", "desktop"):
@@ -128,28 +136,68 @@ def appstream():
                                                 teile.append(("• " if x.tag == "li" else "") + t)
                                     if teile and (lb == sprache or not lang):
                                         lang = "\n".join(teile)
-                            bild = ""
+                            # Bis zu vier Bildschirmfotos, das Standardbild zuerst; je eins in Vorschaugröße
+                            bilder = []
                             for sc in el.iter("screenshot"):
-                                bilder = [i for i in sc.findall("image") if (i.text or "").startswith("https://")]
-                                vorschau = [i for i in bilder if i.get("type") == "thumbnail" and 500 <= int(i.get("width") or 0) <= 1000]
-                                wahl_bild = (vorschau or bilder or [None])[0]
+                                alle = [i for i in sc.findall("image") if (i.text or "").startswith("https://")]
+                                vorschau = [i for i in alle if i.get("type") == "thumbnail" and 500 <= int(i.get("width") or 0) <= 1000]
+                                wahl_bild = (vorschau or alle or [None])[0]
                                 if wahl_bild is not None:
-                                    bild = wahl_bild.text.strip()
-                                    if sc.get("type") == "default":
+                                    u = wahl_bild.text.strip()[:400]
+                                    if u not in bilder:
+                                        bilder.insert(0, u) if sc.get("type") == "default" else bilder.append(u)
+                            # Mitgeliefertes Symbol (auch für noch nicht installierte Programme)
+                            zwischen = ""
+                            for i in el.findall("icon"):
+                                if i.get("type") == "cached" and i.text and i.get("width") in (None, "64", "128"):
+                                    zwischen = i.text.strip()
+                                    if i.get("width") == "128":
                                         break
                             kennung = (el.findtext("launchable") or el.findtext("id") or "").removesuffix(".desktop")
-                            l.setdefault(paket, {"name": wahl("name")[:80], "text": wahl("summary")[:200], "icon": symbol[:120], "id": kennung[:120], "lang": lang[:900], "bild": bild[:400]})
+                            l.setdefault(paket, {"name": wahl("name")[:80], "text": wahl("summary")[:200], "icon": symbol[:120], "id": kennung[:120], "lang": lang[:900], "bild": (bilder or [""])[0], "bilder": bilder[:4], "kennung": (el.findtext("id") or "")[:160], "zwischen": zwischen[:160], "herkunft": herkunft})
                     el.clear()
         except (OSError, ET.ParseError, EOFError):
             continue
     try:
         os.makedirs(puffer(), mode=0o700, exist_ok=True)
         with open(ablage + ".neu", "w", encoding="utf-8") as f:
-            json.dump({"stempel": stempel, "sprache": DE, "stand": 2, "pakete": l}, f, ensure_ascii=False)
+            json.dump({"stempel": stempel, "sprache": DE, "stand": 3, "pakete": l}, f, ensure_ascii=False)
         os.replace(ablage + ".neu", ablage)
     except OSError:
         pass
     return l
+
+
+def symboldatei(a):
+    """Pfad zum mitgelieferten Symbol eines AppStream-Eintrags (…/icons/<origin>/<größe>/<name>), sonst ""."""
+    name, herkunft = (a or {}).get("zwischen", ""), (a or {}).get("herkunft", "")
+    if not name or "/" in name or not herkunft or "/" in herkunft:
+        return ""
+    for o in APPSTREAM:
+        basis = os.path.join(os.path.dirname(o.rstrip("/")), "icons", herkunft)
+        for groesse in ("128x128", "64x64"):
+            d = os.path.join(basis, groesse, name)
+            if os.path.isfile(d):
+                return d
+    return ""
+
+
+def schmuecke(x, a):
+    """Eintrag mit AppStream-Angaben anreichern (Name, Text, Symbol, Kennung)."""
+    if not a:
+        return x
+    x.setdefault("text", "")
+    if a.get("text") and not x.get("text"):
+        x["text"] = a["text"]
+    for k in ("icon",):
+        if a.get(k) and not x.get(k):
+            x[k] = a[k]
+    datei = symboldatei(a)
+    if datei:
+        x["bilddatei"] = datei
+    if a.get("kennung"):
+        x["kennung"] = a["kennung"]
+    return x
 
 
 def beiwerk(paket, alle=()):
@@ -180,10 +228,16 @@ def mit_starter():
     return {m.group(1) for m in re.finditer(r" is owned by (\S+) ", aus)}
 
 
+def auswahl():
+    """Zeilen der kuratierten Liste: packages/laden.txt, sonst packages/apps.txt."""
+    l = zeilen("laden.txt")
+    return l if l is not None else zeilen("apps.txt") or []
+
+
 def vorschlaege():
-    """Paket → (id, Name) aus packages/apps.txt, für schöne Namen und eigene Beschreibungen."""
+    """Paket → (id, Name) aus der kuratierten Liste und packages/apps.txt, für schöne Namen und eigene Beschreibungen."""
     l = {}
-    for z in zeilen("apps.txt") or []:
+    for z in (zeilen("laden.txt") or []) + (zeilen("apps.txt") or []):
         teile = z.split("|")
         if len(teile) == 5 and NAME.match(teile[4]):
             l.setdefault(teile[4], (teile[1], teile[2]))
@@ -263,18 +317,45 @@ def flatpaks():
     return set(aus.split())
 
 
+def druckdienst():
+    """an | aus | fehlt – ob CUPS installiert ist und von selbst startet."""
+    if not shutil.which("cupsd") and not os.path.exists("/usr/lib/systemd/system/cups.socket"):
+        return "fehlt"
+    code, aus = lauf(["systemctl", "is-enabled", "cups.socket"], 10)
+    return "an" if aus.strip() in ("enabled", "static") else "aus"
+
+
 def start(_):
     da, fl = installierte(), flatpaks()
-    themen = {}
-    for z in zeilen("apps.txt") or []:
+    katalog = appstream()
+    themen, dienste = {}, {}
+    for z in auswahl():
         teile = z.split("|")
-        if len(teile) != 5 or teile[3] not in ("repo", "aur"):
+        if len(teile) != 5 or teile[3] not in QUELLEN:
             continue
         thema, kennung, name, quelle, paket = teile
-        if not NAME.match(paket):
+        if not (FLATPAK if quelle == "flatpak" else NAME).match(paket):
             continue
-        themen.setdefault(thema, []).append({"id": kennung, "name": name, "quelle": quelle, "paket": paket, "da": paket in da})
-    sag(themen=[{"name": k, "apps": v} for k, v in themen.items()], aur=aur_helfer(), flatpak=bool(shutil.which("flatpak")), schutz=zeilen("pacman.txt") or [], ohneListe=zeilen("pacman.txt") is None, flatpaksDa=sorted(fl))
+        e = schmuecke({"id": kennung, "name": name, "quelle": quelle, "paket": paket, "da": paket in (fl if quelle == "flatpak" else da)}, katalog.get(paket))
+        (dienste if thema.startswith("+") else themen).setdefault(thema.lstrip("+"), []).append(e)
+    sag(themen=[{"name": k, "apps": v} for k, v in themen.items()], dienste=[{"name": k, "apps": v} for k, v in dienste.items()],
+        aur=aur_helfer(), flatpak=bool(shutil.which("flatpak")), schutz=zeilen("pacman.txt") or [], ohneListe=zeilen("pacman.txt") is None,
+        flatpaksDa=sorted(fl), drucker=druckdienst(), bilder=bilder_status())
+
+
+def aur_zeilen(aus):
+    """yay/paru -Ss --aur: „aur/name version (+stimmen beliebtheit) [Installed]“ und darunter die Beschreibung."""
+    l, z = [], aus.splitlines()
+    for i, kopf in enumerate(z):
+        m = re.match(r"^aur/(\S+) (\S+)(.*)$", kopf)
+        if not m or not NAME.match(m.group(1)):
+            continue
+        beschr = z[i + 1].strip() if i + 1 < len(z) and z[i + 1].startswith(" ") else ""
+        stimmen = re.search(r"[+](\d+)", m.group(3))
+        l.append({"quelle": "aur", "repo": "aur", "paket": m.group(1), "name": m.group(1), "version": m.group(2),
+                  "da": bool(re.search(r"installed", m.group(3), re.I)), "text": beschr[:200],
+                  "stimmen": int(stimmen.group(1)) if stimmen else 0, "veraltet": "out-of-date" in m.group(3).lower()})
+    return l
 
 
 def suche(a):
@@ -283,8 +364,18 @@ def suche(a):
     if not worte or len(text) > 80 or not all(re.match(r"^[\w.+@-]+$", w) for w in worte):
         sag(treffer=[], fertig=True)
         return
+    # Arch, AUR und Flathub gleichzeitig fragen: die Suche dauert so lange wie die langsamste Quelle, nicht die Summe.
+    from concurrent.futures import ThreadPoolExecutor
+    h = aur_helfer()
+    mit_flatpak = bool(shutil.which("flatpak"))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        arch = pool.submit(lauf, ["pacman", "-Ss", "--"] + worte)
+        aur = pool.submit(lauf, [h, "-Ss", "--aur", "--"] + worte, 25) if h else None
+        flat = pool.submit(lauf, ["flatpak", "search", "--columns=application,name,description,version", "--"] + worte, 30) if mit_flatpak else None
+        code, aus = arch.result()
+        aur_erg = aur.result() if aur else (1, "")
+        flat_erg = flat.result() if flat else (1, "")
     l = []
-    code, aus = lauf(["pacman", "-Ss", "--"] + worte)
     if code == 0:
         z = aus.splitlines()
         for i, kopf in enumerate(z):
@@ -302,6 +393,7 @@ def suche(a):
         x["programm"] = x["paket"] in eigene or (bool(a) if katalog else not beiwerk(x["paket"], namen))
         if a:
             x.update(name=a["name"] or x["name"], text=a["text"] or x["text"], icon=a["icon"], id=a["id"])
+            schmuecke(x, a)
         elif x["programm"]:
             x["name"] = x["paket"][:1].upper() + x["paket"][1:]
         if x["paket"] in eigene:
@@ -309,13 +401,25 @@ def suche(a):
     w = worte[0].lower()
     l.sort(key=lambda x: (not x["programm"], x["paket"] != w, w not in x["paket"], len(x["paket"])))
     l = l[:80]
-    if shutil.which("flatpak"):
-        code, aus = lauf(["flatpak", "search", "--columns=application,name,description,version", "--"] + worte, 30)
-        if code == 0:
-            for z in aus.splitlines()[:30]:
-                s = z.split("\t")
-                if len(s) >= 3 and FLATPAK.match(s[0]):
-                    l.append({"quelle": "flatpak", "repo": "flathub", "paket": s[0], "name": s[1], "text": s[2], "version": s[3] if len(s) > 3 else "", "da": s[0] in flatpaks(), "programm": True})
+    # AUR: was es in den Arch-Quellen schon gibt, nicht doppelt; nach Stimmen geordnet, Beiwerk nach hinten
+    if aur_erg[0] == 0:
+        da_namen = {x["paket"] for x in l}
+        al = [x for x in aur_zeilen(aur_erg[1]) if x["paket"] not in da_namen]
+        alle = {x["paket"] for x in al}
+        for x in al:
+            x["programm"] = x["paket"] in eigene or not beiwerk(re.sub(r"-(bin|appimage)$", "", x["paket"]), alle - {x["paket"]})
+            if x["paket"] in eigene:
+                x["id"], x["name"] = eigene[x["paket"]]
+            elif x["programm"]:
+                x["name"] = re.sub(r"-(bin|appimage)$", "", x["paket"]).replace("-", " ").title()
+        al.sort(key=lambda x: (not x["programm"], x["paket"] != w and re.sub(r"-(bin|appimage)$", "", x["paket"]) != w, -x["stimmen"]))
+        l += al[:40]
+    if flat_erg[0] == 0:
+        fl = flatpaks()
+        for z in flat_erg[1].splitlines()[:30]:
+            s = z.split("\t")
+            if len(s) >= 3 and FLATPAK.match(s[0]):
+                l.append({"quelle": "flatpak", "repo": "flathub", "paket": s[0], "name": s[1], "text": s[2], "version": s[3] if len(s) > 3 else "", "da": s[0] in fl, "programm": True, "id": s[0]})
     sag(treffer=l, fertig=True)
 
 
@@ -331,27 +435,136 @@ def felder(aus):
     return f
 
 
+BEWERTUNG_URL = os.environ.get("ORCHARD_ODRS", "https://odrs.gnome.org/1.0/reviews/api/ratings/")  # Umgebung nur für Tests
+KENNUNG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$")
+
+
+def bewertung(kennungen):
+    """Sterne aus der offenen Bewertungs-Datenbank (odrs.gnome.org) für die erste Kennung mit Stimmen:
+    {schnitt (1–5), anzahl, verteilung [1★ … 5★]} oder None. Eine Woche zwischengespeichert, auch „keine“."""
+    import urllib.request
+    kennungen = [k for k in dict.fromkeys(kennungen) if k and KENNUNG.match(k)][:4]
+    if not kennungen:
+        return None
+    ablage = os.path.join(puffer(), "laden-bewertungen.json")
+    try:
+        with open(ablage, encoding="utf-8") as f:
+            vorrat = json.load(f)
+        if not isinstance(vorrat, dict):
+            vorrat = {}
+    except (OSError, ValueError):
+        vorrat = {}
+    jetzt = int(time.time())
+    schluessel = "|".join(kennungen)
+    alt = vorrat.get(schluessel)
+    if isinstance(alt, dict) and jetzt - int(alt.get("zeit", 0)) < 7 * 86400:
+        return alt.get("wert")
+    wert = None
+    for k in kennungen:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(BEWERTUNG_URL + k, headers={"User-Agent": "orchard-laden"}), timeout=8) as r:
+                d = json.loads(r.read(65536).decode("utf-8"))
+        except (OSError, ValueError):
+            return None  # kein Netz: nichts merken, beim nächsten Mal wieder fragen
+        if not isinstance(d, dict):
+            continue
+        sterne = [int(d.get("star%d" % i) or 0) for i in range(1, 6)]
+        anzahl = sum(sterne)
+        if anzahl > 0:
+            wert = {"schnitt": round(sum((i + 1) * n for i, n in enumerate(sterne)) / anzahl, 1), "anzahl": anzahl, "verteilung": sterne}
+            break
+    vorrat[schluessel] = {"zeit": jetzt, "wert": wert}
+    if len(vorrat) > 400:  # nicht endlos wachsen
+        vorrat = dict(sorted(vorrat.items(), key=lambda x: -int(x[1].get("zeit", 0)))[:300])
+    try:
+        os.makedirs(puffer(), mode=0o700, exist_ok=True)
+        with open(ablage + ".neu", "w", encoding="utf-8") as f:
+            json.dump(vorrat, f)
+        os.replace(ablage + ".neu", ablage)
+    except OSError:
+        pass
+    return wert
+
+
+def kennungen_fuer(paket, a):
+    """AppStream-Kennungen, unter denen ein Programm bewertet sein kann (mit und ohne .desktop)."""
+    l = []
+    for k in ((a or {}).get("kennung", ""), (a or {}).get("id", ""), paket if FLATPAK.match(paket or "") else ""):
+        if k:
+            k = k.removesuffix(".desktop")
+            l += [k, k + ".desktop"]
+    return l
+
+
 def details(a):
     quelle = str(a.get("quelle") or "repo")
     paket = gueltig(quelle, a.get("paket"))
+    mit_sternen = a.get("bewertung") is True
     if quelle == "flatpak":
         code, aus = lauf(["flatpak", "remote-info", "flathub", paket], 30) if shutil.which("flatpak") else (1, "")
         f = felder(aus)
-        sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Summary", ""), version=f.get("Version", ""), groesse=groesse_text(f.get("Installed", f.get("Download", ""))), url=f.get("Homepage", ""), herkunft="Flathub", abzeichen=QUELLNAME[quelle], da=paket in flatpaks(), gibt=code == 0)
+        sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Summary", ""), version=f.get("Version", ""), groesse=groesse_text(f.get("Installed", f.get("Download", ""))), url=f.get("Homepage", ""), herkunft="Flathub", abzeichen=QUELLNAME[quelle], da=paket in flatpaks(), gibt=code == 0,
+            bewertung=bewertung(kennungen_fuer(paket, None)) if mit_sternen else None)
         return
     if quelle == "aur":
         h = aur_helfer()
         code, aus = lauf([h, "-Si", "--aur", paket] if h == "yay" else [h, "-Si", paket], 60) if h else (1, "")
         f = felder(aus)
-        sag(paket=paket, quelle=quelle, name=paket, text=f.get("Description", ""), version=f.get("Version", ""), groesse="", url=f.get("URL", ""), herkunft="AUR", abzeichen=QUELLNAME[quelle], da=paket in installierte(), gibt=code == 0, helfer=h)
+        stimmen = re.match(r"^\d+", f.get("Votes", ""))
+        sag(paket=paket, quelle=quelle, name=paket, text=f.get("Description", ""), version=f.get("Version", ""), groesse="", url=f.get("URL", ""), herkunft="AUR", abzeichen=QUELLNAME[quelle], da=paket in installierte(), gibt=code == 0, helfer=h,
+            stimmen=int(stimmen.group(0)) if stimmen else None, beliebt=f.get("Popularity", ""), veraltet=f.get("Out-of-date", f.get("Out Of Date", "No")) not in ("", "No", "None"), betreuer=f.get("Maintainer", ""))
         return
     da = paket in installierte()
     code, aus = lauf(["pacman", "-Si", "--", paket])
     if code != 0 and da:
         code, aus = lauf(["pacman", "-Qi", "--", paket])
     f = felder(aus)
-    a = appstream().get(paket) or {}
-    sag(paket=paket, quelle=quelle, name=a.get("name") or f.get("Name", paket), text=a.get("text") or f.get("Description", ""), lang=a.get("lang", ""), bild=a.get("bild", ""), version=f.get("Version", ""), groesse=groesse_text(f.get("Installed Size", "")), laden=groesse_text(f.get("Download Size", "")), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), abzeichen=QUELLNAME[quelle], da=da, gibt=code == 0, schutz=geschuetzt(paket), ohneListe=zeilen("pacman.txt") is None)
+    a2 = appstream().get(paket) or {}
+    sag(paket=paket, quelle=quelle, name=a2.get("name") or f.get("Name", paket), text=a2.get("text") or f.get("Description", ""), lang=a2.get("lang", ""), bild=a2.get("bild", ""), bilder=a2.get("bilder") or ([a2["bild"]] if a2.get("bild") else []), bilddatei=symboldatei(a2),
+        version=f.get("Version", ""), groesse=groesse_text(f.get("Installed Size", "")), laden=groesse_text(f.get("Download Size", "")), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), abzeichen=QUELLNAME[quelle], da=da, gibt=code == 0, schutz=geschuetzt(paket), ohneListe=zeilen("pacman.txt") is None,
+        lizenz=f.get("Licenses", ""), bewertung=bewertung(kennungen_fuer(paket, a2)) if mit_sternen and a2 else None)
+
+
+# Hintergrund-Pakete und wo ihre Bilder liegen (aus den Paketlisten auf archlinux.org, 27.12.2026)
+BILDPAKETE = {"archlinux-wallpaper": ("/usr/share/backgrounds/archlinux", "Arch Linux"),
+              "gnome-backgrounds": ("/usr/share/backgrounds/gnome", "GNOME"),
+              "plasma-workspace-wallpapers": ("/usr/share/wallpapers", "Plasma")}
+
+
+def bilder_status():
+    return sorted(p for p, (o, _) in BILDPAKETE.items() if os.path.isdir(o))
+
+
+def bilder(a):
+    """Bildordner installierter Hintergrund-Pakete als Verknüpfung in den Bilderordner legen (nichts kopieren)."""
+    ordner = os.path.expanduser(str(a.get("ordner") or "~/Pictures/Wallpapers"))
+    heim = os.path.realpath(os.path.expanduser("~"))
+    if not os.path.isabs(ordner) or not os.path.realpath(ordner).startswith(heim + os.sep):
+        raise Fehler("Der Bilderordner muss im persönlichen Ordner liegen.", "The wallpaper folder must be inside your home folder.")
+    neu = []
+    for paket, (quelle, name) in sorted(BILDPAKETE.items()):
+        if not os.path.isdir(quelle):
+            continue
+        ziel = os.path.join(ordner, name)
+        if os.path.lexists(ziel):  # schon da (auch eine eigene Datei gleichen Namens bleibt unberührt)
+            continue
+        os.makedirs(ordner, exist_ok=True)
+        os.symlink(quelle, ziel)
+        neu.append(name)
+    sag(neu=neu, fertig=True)
+
+
+def drucker(_):
+    """CUPS einschalten. Nur systemctl läuft als root, über pkexec mit festen Argumenten."""
+    if druckdienst() == "fehlt":
+        raise Fehler("Der Druckdienst ist nicht installiert.", "The printing service is not installed.")
+    try:
+        code = subprocess.call([shutil.which("pkexec") or "/usr/bin/pkexec", "/usr/bin/systemctl", "enable", "--now", "cups.socket"], stdin=subprocess.DEVNULL)
+    except OSError:
+        raise Fehler("pkexec fehlt.", "pkexec is missing.")
+    if code != 0:
+        raise Fehler("Nicht eingeschaltet (abgebrochen oder kein Recht).", "Not switched on (cancelled or not allowed).")
+    sag(fertig=True, drucker=druckdienst())
 
 
 def installiert(_):
@@ -363,7 +576,7 @@ def installiert(_):
         if f.get("Name"):
             n = f["Name"]
             a = katalog.get(n) or {}
-            l.append({"quelle": "repo", "paket": n, "name": a.get("name") or n, "text": a.get("text") or f.get("Description", ""), "version": f.get("Version", ""), "da": True, "programm": n in eigene or bool(a) or n in starter, "icon": a.get("icon", ""), "id": eigene[n][0] if n in eigene else a.get("id", "")})
+            l.append(schmuecke({"quelle": "repo", "paket": n, "name": a.get("name") or n, "text": a.get("text") or f.get("Description", ""), "version": f.get("Version", ""), "da": True, "programm": n in eigene or bool(a) or n in starter, "icon": a.get("icon", ""), "id": eigene[n][0] if n in eigene else a.get("id", "")}, a))
             if n in eigene:
                 l[-1]["name"] = eigene[n][1]
     for p in sorted(flatpaks()):
@@ -485,7 +698,7 @@ def warte(code):
     return code
 
 
-BEFEHLE = {"start": start, "suche": suche, "details": details, "installiert": installiert, "hole": hole}
+BEFEHLE = {"start": start, "suche": suche, "details": details, "installiert": installiert, "hole": hole, "bilder": bilder, "drucker": drucker}
 
 
 def main():

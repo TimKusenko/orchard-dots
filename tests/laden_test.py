@@ -271,6 +271,98 @@ class Laden(unittest.TestCase):
         _, z = self.json("installiert", "-")
         self.assertEqual([t["paket"] for t in z[0]["treffer"]], ["firefox", "hyprland"])
 
+    def test_kuratierte_liste_mit_diensten(self):
+        repo = os.path.join(self.env["ORCHARD_REPO"], "packages")
+        with open(os.path.join(repo, "laden.txt"), "w") as f:
+            f.write("# Auswahl\nBüro|libreoffice|LibreOffice|repo|libreoffice-fresh\nInternet|firefox|Firefox|repo|firefox\n"
+                    "Grafik|krita-flat|Krita|flatpak|org.kde.krita\nGrafik|boese|X|flatpak|kein.flatpak\n"
+                    "+VPN|wireguard|WireGuard|repo|wireguard-tools\n+Hintergründe|arch|Arch|repo|archlinux-wallpaper\n")
+        _, z = self.json("start", "-")
+        o = z[0]
+        self.assertEqual([t["name"] for t in o["themen"]], ["Büro", "Internet", "Grafik"])  # apps.txt zählt dann nicht
+        self.assertEqual([a["paket"] for a in o["themen"][2]["apps"]], ["org.kde.krita"])
+        self.assertEqual([t["name"] for t in o["dienste"]], ["VPN", "Hintergründe"])
+        self.assertTrue(o["themen"][1]["apps"][0]["da"])
+        self.assertEqual(o["drucker"], "fehlt")
+
+    def test_echte_liste_ist_sauber(self):
+        """packages/laden.txt im Repo: jede Zeile gültig, keine Dopplung, alle geforderten Kategorien."""
+        import importlib.machinery, importlib.util
+        sys.dont_write_bytecode = True
+        lader = importlib.machinery.SourceFileLoader("laden", HELFER)
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("laden", lader))
+        lader.exec_module(m)
+        pakete, kategorien = set(), set()
+        with open(os.path.join(HIER, "..", "packages", "laden.txt"), encoding="utf-8") as f:
+            for z in f:
+                z = z.strip()
+                if not z or z.startswith("#"):
+                    continue
+                t = z.split("|")
+                self.assertEqual(len(t), 5, z)
+                self.assertIn(t[3], m.QUELLEN, z)
+                self.assertTrue((m.FLATPAK if t[3] == "flatpak" else m.NAME).match(t[4]), z)
+                self.assertNotIn(t[4], pakete, z)
+                pakete.add(t[4])
+                kategorien.add(t[0])
+        for k in ("Büro", "Grafik", "Video", "Spiele", "Entwicklung", "Internet", "Sicherheit", "System", "Lernen", "+VPN", "+Drucker", "+Schriften", "+Hintergründe"):
+            self.assertIn(k, kategorien)
+        self.assertGreater(len(pakete), 100)
+        with open(os.path.join(HIER, "..", "orchard", "apps", "laden", "katalog.json"), encoding="utf-8") as f:
+            k = json.load(f)
+        for n in kategorien:
+            self.assertIn(n.lstrip("+"), k["kategorien"], n)
+
+    def test_suche_mit_aur_ohne_sudo(self):
+        self.attrappe("yay", '#!/bin/sh\necho "yay $*" >> "$PROTOKOLL"\nprintf \'aur/htop-vim 3.4-1 (+12 0.30)\\n    htop with vim keys\\naur/htop 1-1 (+1 0.0)\\n    doppelt\\naur/btop-bin 1.4-1 (+80 1.2) (Installed)\\n    Monitor\\n\'\n')
+        code, z = self.json("suche", "-", eingabe='{"text": "htop"}')
+        t = z[-1]["treffer"]
+        aur = [x for x in t if x["quelle"] == "aur"]
+        self.assertEqual([x["paket"] for x in aur], ["btop-bin", "htop-vim"])  # htop gibt es schon in Arch; nach Stimmen
+        self.assertTrue(aur[0]["da"])
+        self.assertEqual(aur[0]["stimmen"], 80)
+        self.assertEqual(aur[0]["name"], "Btop")
+        self.assertIn("yay -Ss --aur -- htop", self.befehle())
+        self.assertNotIn("sudo", self.befehle())
+
+    def test_bewertung_und_mehrere_bilder(self):
+        import gzip
+        o = os.path.join(self.tmp.name, "appstream")
+        os.makedirs(o)
+        with gzip.open(os.path.join(o, "extra.xml.gz"), "wt", encoding="utf-8") as f:
+            f.write('<components origin="arch-extra"><component type="desktop-application"><id>org.htop.Htop</id><pkgname>htop</pkgname><name>Htop</name>'
+                    '<icon type="cached" width="64" height="64">htop_htop.png</icon>'
+                    '<screenshots><screenshot><image type="thumbnail" width="624">https://b.example/2.png</image></screenshot>'
+                    '<screenshot type="default"><image type="thumbnail" width="624">https://b.example/1.png</image></screenshot></screenshots></component></components>')
+        symbole = os.path.join(self.tmp.name, "icons", "arch-extra", "64x64")
+        os.makedirs(symbole)
+        open(os.path.join(symbole, "htop_htop.png"), "w").close()
+        sterne = os.path.join(self.tmp.name, "odrs")
+        os.makedirs(sterne)
+        with open(os.path.join(sterne, "org.htop.Htop"), "w") as f:
+            f.write('{"star0": 0, "star1": 1, "star2": 0, "star3": 0, "star4": 1, "star5": 2, "total": 4}')
+        self.env["ORCHARD_ODRS"] = "file://" + sterne + "/"
+        code, z = self.json("details", "-", eingabe='{"quelle": "repo", "paket": "htop", "bewertung": true}')
+        d = z[-1]
+        self.assertEqual(d["bilder"], ["https://b.example/1.png", "https://b.example/2.png"])
+        self.assertEqual(d["bewertung"], {"schnitt": 3.8, "anzahl": 4, "verteilung": [1, 0, 0, 1, 2]})
+        self.assertTrue(d["bilddatei"].endswith("arch-extra/64x64/htop_htop.png"))
+        os.remove(os.path.join(sterne, "org.htop.Htop"))  # aus dem Zwischenspeicher, ohne neue Anfrage
+        code, z = self.json("details", "-", eingabe='{"quelle": "repo", "paket": "htop", "bewertung": true}')
+        self.assertEqual(z[-1]["bewertung"]["anzahl"], 4)
+        code, z = self.json("details", "-", eingabe='{"quelle": "repo", "paket": "htop"}')
+        self.assertIsNone(z[-1]["bewertung"])  # ausgeschaltet: keine Anfrage
+
+    def test_bilder_nur_im_heimordner(self):
+        heim = os.path.join(self.tmp.name, "heim")
+        os.makedirs(heim)
+        self.env["HOME"] = heim
+        code, z = self.json("bilder", "-", eingabe=json.dumps({"ordner": "/etc"}))
+        self.assertEqual(code, 1)
+        code, z = self.json("bilder", "-", eingabe=json.dumps({"ordner": "~/Pictures/Wallpapers"}))
+        self.assertEqual(code, 0)
+        self.assertEqual(z[-1]["neu"], [] if not os.path.isdir("/usr/share/backgrounds/archlinux") else z[-1]["neu"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

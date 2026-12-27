@@ -46,5 +46,7 @@
   "tastatur": { "belegungen": [], "verzoegerung": 280, "rate": 32 },
   "maus": { "tempo": 0, "beschleunigung": true, "natuerlichScrollen": false, "linkshaender": false },
   "touchpad": { "tippen": true, "tippSperre": true, "scrollTempo": 100 },
-  "energie": { "bildschirmAusMinuten": 12, "schlafMinuten": 30, "schlafNurAkku": true, "nachtWaerme": 4200 }
+  "energie": { "bildschirmAusMinuten": 12, "schlafMinuten": 30, "schlafNurAkku": true, "nachtWaerme": 4200 },
+  "laden": { "bewertungen": true },
+  "vpn": { "letzte": "" }
 }

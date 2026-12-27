@@ -5,16 +5,20 @@ import qs.dienste
 import qs.bausteine
 import qs.apps.gemeinsam
 
-// Programme holen wie ein Laden: Entdecken mit Karten nach Kategorien, je Kategorie eine Seite,
-// Suche mit „Programmen“ vorn und eingeklappten „Weiteren Paketen“, Installiert und Updates.
+// Programme holen wie ein Laden: Entdecken mit Kategorien und Karten, je Kategorie eine Seite,
+// „Dienste & Erweiterungen“ (VPN, Drucker, Schriften, Hintergründe, Bausteine der Oberfläche),
+// Suche über Arch, AUR und Flathub mit „Programmen“ vorn und eingeklappten „Weiteren Paketen“, Installiert und Updates.
 // Arch-Pakete installieren sich hier mit Fortschritt (eine Passwortfrage über pkexec, feste Argumente);
 // AUR, Flatpak und jedes Entfernen laufen sichtbar im Terminal, dort fragt pacman bzw. yay selbst nach.
 Item {
     id: wurzel
 
-    property string seite: "entdecken" // entdecken | kat:<Name> | installiert | updates
-    property var katalog: ({ kategorien: {}, apps: {} })
+    property string seite: "entdecken" // entdecken | kat:<Name> | dienste | installiert | updates
+    property var katalog: ({ kategorien: {}, apps: {}, erweiterungen: [] })
     property var themen: []
+    property var dienste: []
+    property string drucker: "fehlt" // an | aus | fehlt
+    property var bildpakete: [] // installierte Hintergrund-Pakete
     property string aur: ""
     property bool flatpak: false
     property bool geladen: false
@@ -38,7 +42,8 @@ Item {
     readonly property bool beschaeftigt: holt !== "" || wartet !== ""
     readonly property string frage: suchtext.trim()
     readonly property string kategorie: seite.startsWith("kat:") ? seite.slice(4) : ""
-    readonly property bool imLaden: seite === "entdecken" || kategorie !== ""
+    readonly property bool imLaden: seite === "entdecken" || kategorie !== "" || seite === "dienste"
+    readonly property bool bewertungen: Einstellungen.wert("laden.bewertungen", true)
     // Für die Seitenleiste: eine Seite je Kategorie, in der Reihenfolge der Vorschlagsliste
     readonly property var kategorieSeiten: themen.map(t => ({
                 id: "kat:" + t.name,
@@ -83,7 +88,7 @@ Item {
     function oeffne(e) {
         offen = e;
         detail.d = null;
-        info.rufe(["orchard-laden", "details", "-"], JSON.stringify({ quelle: e.quelle, paket: e.paket }));
+        info.rufe(["orchard-laden", "details", "-"], JSON.stringify({ quelle: e.quelle, paket: e.paket, bewertung: bewertungen }));
     }
     // Arch-Pakete direkt mit Fortschritt, alles andere im Terminal.
     function hole(e) {
@@ -98,8 +103,9 @@ Item {
         } else
             terminal_(e, "installiere");
     }
+    // Entfernen nur nach Rückfrage hier – und im Terminal fragt pacman bzw. yay noch einmal (nie --noconfirm).
     function entferne(e) {
-        terminal_(e, "entferne");
+        rueckfrage.frage(Sprache.t("%1 entfernen?", "Remove %1?").arg(anzeigeName(e)), Sprache.t("Das Programm und Pakete, die nur es brauchte, kommen weg. Deine eigenen Dateien bleiben. Im Terminal fragt die Paketverwaltung noch einmal nach.", "The program and packages only it needed are removed. Your own files stay. The package manager asks once more in the terminal."), Sprache.t("Entfernen", "Remove"), true, () => terminal_(e, "entferne"));
     }
     function terminal_(e, was) {
         if (beschaeftigt)
@@ -112,7 +118,7 @@ Item {
     function frisch() {
         start();
         if (offen)
-            info.rufe(["orchard-laden", "details", "-"], JSON.stringify({ quelle: offen.quelle, paket: offen.paket }));
+            info.rufe(["orchard-laden", "details", "-"], JSON.stringify({ quelle: offen.quelle, paket: offen.paket, bewertung: bewertungen }));
         if (seite === "installiert" || installiertGeladen)
             liste.rufe(["orchard-laden", "installiert", "-"], "{}");
         if (treffer !== null)
@@ -125,6 +131,17 @@ Item {
     function alleAktualisieren() {
         Quickshell.execDetached(["env", "ORCHARD_LANG=" + (Sprache.deutsch ? "de" : "en"), "orchard-aktualisieren", "los"]);
         updatesLos = true;
+    }
+    // Hintergrund-Pakete erscheinen im Bilder-Wähler, sobald ihr Ordner im Bilderordner verlinkt ist.
+    function bilderEinbinden() {
+        bildRuf.rufe(["orchard-laden", "bilder", "-"], JSON.stringify({ ordner: Bild.pfad(Einstellungen.wert("bild.ordner", "~/Pictures/Wallpapers")) }));
+    }
+    function druckerEinschalten() {
+        druckRuf.rufe(["orchard-laden", "drucker", "-"], "{}");
+    }
+    function sichtbar(liste) {
+        // Auf „Entdecken“ je Kategorie zwei Reihen, „Alle zeigen“ führt zur ganzen Seite.
+        return kategorie === "" ? liste.slice(0, spalte.spalten * 2) : liste;
     }
     function melde(t) {
         meldung = t;
@@ -165,6 +182,9 @@ Item {
         id: anfang
         onZeile: o => {
             wurzel.themen = o.themen ?? [];
+            wurzel.dienste = o.dienste ?? [];
+            wurzel.drucker = o.drucker ?? "fehlt";
+            wurzel.bildpakete = o.bilder ?? [];
             wurzel.aur = o.aur ?? "";
             wurzel.flatpak = o.flatpak === true;
             wurzel.ohneListe = o.ohneListe === true;
@@ -212,6 +232,8 @@ Item {
             wurzel.prozent = -1;
             if (code === 0) {
                 Klang.spiele("mitteilung");
+                if (wurzel.dienste.some(d => d.name === "Hintergründe" && d.apps.some(a => a.paket === name)))
+                    wurzel.bilderEinbinden();
                 wurzel.melde(Sprache.t("%1 ist installiert", "%1 is installed").arg(wurzel.holEintrag?.name ?? name));
             } else if (m !== "")
                 wurzel.melde(m);
@@ -219,6 +241,32 @@ Item {
                 wurzel.terminal_(wurzel.holEintrag, "installiere");
             else
                 wurzel.frisch();
+        }
+    }
+    Ruf {
+        id: bildRuf
+        onZeile: o => {
+            if (o.fertig && (o.neu ?? []).length > 0)
+                wurzel.melde(Sprache.t("Neu im Bilder-Wähler: %1", "New in the wallpaper picker: %1").arg(o.neu.join(", ")));
+            else if (o.fertig)
+                wurzel.melde(Sprache.t("Die Bilder sind schon im Bilder-Wähler.", "The pictures are already in the wallpaper picker."));
+        }
+        onFertig: (code, m) => {
+            if (code !== 0 && m !== "")
+                wurzel.melde(m);
+        }
+    }
+    Ruf {
+        id: druckRuf
+        onZeile: o => {
+            if (o.drucker)
+                wurzel.drucker = o.drucker;
+        }
+        onFertig: (code, m) => {
+            if (code === 0)
+                wurzel.melde(Sprache.t("Der Druckdienst ist an.", "The printing service is on."));
+            else if (m !== "")
+                wurzel.melde(m);
         }
     }
     Ruf {
@@ -298,9 +346,69 @@ Item {
                     }
                 }
 
+                // Entdecken: oben alle Kategorien als Kacheln
+                Grid {
+                    visible: wurzel.treffer === null && wurzel.seite === "entdecken" && wurzel.themen.length > 0
+                    columns: Math.max(2, Math.floor((spalte.width + 10) / 200))
+                    columnSpacing: 10
+                    rowSpacing: 10
+                    bottomPadding: 8
+                    Repeater {
+                        model: parent.visible ? wurzel.themen : []
+                        KategorieKachel {
+                            required property var modelData
+                            width: (spalte.width - (parent.columns - 1) * 10) / parent.columns
+                            k: wurzel.katalog.kategorien?.[modelData.name] ?? null
+                            name: wurzel.kategorieName(modelData.name)
+                            anzahl: modelData.apps.length
+                            onGewaehlt: wurzel.seite = "kat:" + modelData.name
+                        }
+                    }
+                    KategorieKachel {
+                        width: (spalte.width - (parent.columns - 1) * 10) / parent.columns
+                        visible: wurzel.dienste.length > 0
+                        k: ({ symbol: "extension" })
+                        name: Sprache.t("Dienste & Extras", "Services & add-ons")
+                        unter: Sprache.t("VPN, Drucker, Schriften …", "VPN, printers, fonts …")
+                        onGewaehlt: wurzel.seite = "dienste"
+                    }
+                }
+                // Kopf einer Kategorie-Seite: Symbol, Name, eine Zeile dazu
+                Row {
+                    visible: wurzel.treffer === null && wurzel.kategorie !== ""
+                    spacing: 12
+                    bottomPadding: 4
+                    Rectangle {
+                        width: 44
+                        height: 44
+                        radius: 13
+                        color: Qt.alpha(Optik.akzent, 0.16)
+                        Symbol {
+                            anchors.centerIn: parent
+                            name: wurzel.katalog.kategorien?.[wurzel.kategorie]?.symbol ?? "apps"
+                            groesse: 24
+                            color: Optik.akzent
+                        }
+                    }
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        Schrift {
+                            text: wurzel.kategorieName(wurzel.kategorie)
+                            groesse: Optik.gross + 6
+                            font.weight: Font.Bold
+                        }
+                        Schrift {
+                            readonly property var k: wurzel.katalog.kategorien?.[wurzel.kategorie] ?? null
+                            visible: text !== ""
+                            text: k && k.zeile_de ? Sprache.t(k.zeile_de, k.zeile_en) : ""
+                            leise: true
+                        }
+                    }
+                }
+
                 // Entdecken: jede Kategorie mit ihren Karten; eine Kategorie-Seite zeigt nur ihre.
                 Repeater {
-                    model: wurzel.treffer === null && wurzel.imLaden ? wurzel.themen.filter(t => wurzel.kategorie === "" || t.name === wurzel.kategorie) : []
+                    model: wurzel.treffer === null && wurzel.imLaden && wurzel.seite !== "dienste" ? wurzel.themen.filter(t => wurzel.kategorie === "" || t.name === wurzel.kategorie) : []
                     Column {
                         id: thema
                         required property var modelData
@@ -341,7 +449,7 @@ Item {
                             columnSpacing: 12
                             rowSpacing: 12
                             Repeater {
-                                model: thema.modelData.apps
+                                model: wurzel.sichtbar(thema.modelData.apps)
                                 Kachel {
                                     required property var modelData
                                     width: spalte.karte
@@ -354,7 +462,7 @@ Item {
                 }
                 // Skelett, solange die Liste auf sich warten lässt
                 Grid {
-                    visible: !wurzel.geladen && !skelett.running && wurzel.treffer === null && wurzel.seite !== "installiert" && wurzel.seite !== "updates"
+                    visible: !wurzel.geladen && !skelett.running && wurzel.treffer === null && wurzel.seite !== "installiert" && wurzel.seite !== "updates" && wurzel.seite !== "dienste"
                     columns: spalte.spalten
                     columnSpacing: 12
                     rowSpacing: 12
@@ -391,6 +499,15 @@ Item {
                             }
                         }
                     }
+                }
+
+                // Dienste & Erweiterungen
+                Dienste {
+                    visible: wurzel.treffer === null && wurzel.seite === "dienste"
+                    width: spalte.width
+                    laden: wurzel
+                    spalten: spalte.spalten
+                    karte: spalte.karte
                 }
 
                 // Installiert: Programme vorn, Bibliotheken und Hilfen eingeklappt
@@ -597,6 +714,10 @@ Item {
         e: wurzel.offen
         laden: wurzel
         onZurueck: wurzel.offen = null
+    }
+
+    Rueckfrage {
+        id: rueckfrage
     }
 
     // Meldung unten
