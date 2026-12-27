@@ -1,0 +1,13 @@
+[Unit]
+Description=Orchard: neue Mails abrufen und melden
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/orchard-mail abruf
+TimeoutStartSec=120
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=200M
+UMask=0077
+NoNewPrivileges=yes

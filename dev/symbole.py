@@ -268,6 +268,15 @@ def z_terminal(b):
     zeiger = strich("M66 82h24", "#58dc8c", 9.5)
     return [("", schirm), (zeichen + zeiger, "")]
 
+def z_mail(b):
+    # Umschlag: hinten ein Blatt, vorne der Umschlag mit geschlossener Lasche.
+    blatt = kasten(38, 30, 52, 44, 5, W, .55, "rotate(-6 64 52)")
+    koerper = kasten(24, 42, 80, 56, 10, b.weiss("#dcecff"))
+    falz = pfad("M26 92L56 66a12 12 0 0 1 16 0l30 26z", b.lin((0, "#cfe3ff"), (1, "#b3d2fb")), .9)
+    lasche = strich("M30 50l29.5 23a7.5 7.5 0 0 0 9 0L98 50", b.lin((0, "#3d8bf2"), (1, "#1c63d6")), 6.5)
+    return [(blatt, ""), (koerper, falz + lasche)]
+
+
 
 def z_vorschau(b):
     hinten = kasten(36, 24, 52, 68, 7, W, .45, "rotate(-8 62 58)")
@@ -318,6 +327,7 @@ SYMBOLE = {
     "orchard-vorschau": ("#7cc4ff", "#2f62d6", "#0f2f80", z_vorschau),
     "orchard-aufnahme": ("#5a606d", "#1b1e25", "#000000", z_aufnahme),
     "orchard-passwoerter": ("#3fc3c8", "#0c5d78", "#03303f", z_passwoerter),
+    "orchard-mail": ("#5cc8ff", "#1a6fe8", "#0b3a8c", z_mail),
 }
 
 

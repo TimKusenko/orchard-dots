@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Mail
+Name[en]=Mail
+Comment=E-Mails lesen und schreiben
+Comment[en]=Read and write email
+Exec=orchard-app mail %u
+Icon=orchard-mail
+Categories=Network;Email;Office;
+MimeType=x-scheme-handler/mailto;
+Keywords=E-Mail;Email;IMAP;Post;
+StartupWMClass=orchard-mail
