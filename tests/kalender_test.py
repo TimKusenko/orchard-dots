@@ -118,6 +118,103 @@ class Fake(http.server.BaseHTTPRequestHandler):
         self._antwort(404)
 
 
+class GoogleFake(http.server.BaseHTTPRequestHandler):
+    """Attrappe für Google: Freigabe (/auth → Rücksprung), Token (/token, prüft PKCE und Clientschlüssel),
+    Kalenderliste (/api/…) und CalDAV unter /caldav/v2/<id>/events/ – alles nur mit gültigem Bearer-Token."""
+    herausf = {}  # code → code_challenge
+    gueltig = set()
+    dateien = {}
+    log = []
+
+    def log_message(self, *a):
+        pass
+
+    def _antwort(self, code, inhalt=b"", kopf=None):
+        self.send_response(code)
+        for k, v in (kopf or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(inhalt)))
+        self.end_headers()
+        self.wfile.write(inhalt)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n).decode() if n else ""
+
+    def _ok(self):
+        if (self.headers.get("Authorization") or "")[7:] not in GoogleFake.gueltig:
+            self._antwort(401)
+            return False
+        return True
+
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        GoogleFake.log.append(("GET", u.path))
+        if u.path == "/auth":
+            assert q["client_id"] == "123-abc.apps.googleusercontent.com" and q["code_challenge_method"] == "S256" and q["access_type"] == "offline"
+            assert q["redirect_uri"].startswith("http://127.0.0.1:")
+            GoogleFake.herausf["c1"] = q["code_challenge"]
+            return self._antwort(302, kopf={"Location": q["redirect_uri"] + "?" + urllib.parse.urlencode({"code": "c1", "state": q["state"]})})
+        if u.path == "/api/users/me/calendarList":
+            if not self._ok():
+                return
+            l = {"items": [{"id": "feiertage#holiday@group.v.calendar.google.com", "summary": "Feiertage", "backgroundColor": "#16a765", "accessRole": "reader"},
+                           {"id": "tim@example.org", "summary": "tim@example.org", "summaryOverride": "Mein Kalender", "backgroundColor": "#9fe1e7",
+                            "accessRole": "owner", "primary": True}]}
+            return self._antwort(200, json.dumps(l).encode(), {"Content-Type": "application/json"})
+        self._antwort(404)
+
+    def do_POST(self):
+        f = {k: v[0] for k, v in urllib.parse.parse_qs(self._body()).items()}
+        GoogleFake.log.append(("POST", f.get("grant_type")))
+        if f.get("client_secret") != "GOCSPX-geheimes" or f.get("client_id") != "123-abc.apps.googleusercontent.com":
+            return self._antwort(401, b'{"error":"invalid_client"}')
+        if f.get("grant_type") == "authorization_code":
+            import hashlib
+            h = base64.urlsafe_b64encode(hashlib.sha256(f["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+            if GoogleFake.herausf.get(f.get("code")) != h:
+                return self._antwort(400, b'{"error":"invalid_grant"}')
+            GoogleFake.gueltig.add("zugang1")
+            o = {"access_token": "zugang1", "refresh_token": "erneuern1", "expires_in": 3600}
+        elif f.get("grant_type") == "refresh_token" and f.get("refresh_token") == "erneuern1":
+            GoogleFake.gueltig.add("zugang2")
+            o = {"access_token": "zugang2", "expires_in": 3600}
+        else:
+            return self._antwort(400, b'{"error":"invalid_grant"}')
+        self._antwort(200, json.dumps(o).encode(), {"Content-Type": "application/json"})
+
+    def do_PROPFIND(self):
+        if not self._ok():
+            return
+        self._body()
+        p = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        GoogleFake.log.append(("PROPFIND", p))
+        if not p.endswith("/events/"):
+            return self._antwort(404)
+        teile = [(self.path, "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>")]
+        teile += [(urllib.parse.quote(h), f"<d:getetag>{e}</d:getetag><d:resourcetype/>") for h, (e, _) in sorted(GoogleFake.dateien.items()) if h.startswith(p)]
+        self._antwort(207, Fake._ms(self, teile))
+
+    def do_REPORT(self):
+        if not self._ok():
+            return
+        teile = []
+        for h in re.findall(r"<d:href>([^<]+)</d:href>", self._body()):
+            e, t = GoogleFake.dateien.get(urllib.parse.unquote(h), (None, None))
+            if e:
+                teile.append((h, f"<d:getetag>{e}</d:getetag><c:calendar-data>{t.replace('&', '&amp;').replace('<', '&lt;')}</c:calendar-data>"))
+        self._antwort(207, Fake._ms(self, teile))
+
+    def do_PUT(self):
+        if not self._ok():
+            return
+        p = urllib.parse.unquote(self.path)
+        GoogleFake.dateien[p] = ('"g%d"' % len(GoogleFake.log), self._body())
+        GoogleFake.log.append(("PUT", p))
+        self._antwort(201, kopf={"ETag": GoogleFake.dateien[p][0]})
+
+
 class Kalender(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -331,6 +428,95 @@ class Kalender(unittest.TestCase):
             self.ruf("konto_loesche", {"id": sk["id"]})
             self.assertFalse(any(x.get("konto") == sk["id"] for x in self.ruf("kalender")["kalender"]))
             self.assertFalse(os.path.exists(os.path.join(self.env["GEHEIM_ORDNER"], "kalender-" + sk["id"])))
+        finally:
+            server.shutdown()
+
+    def test_icloud(self):
+        Fake.dateien = {}
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            self.env["ORCHARD_ICLOUD"] = f"http://127.0.0.1:{server.server_port}/"
+            # Normales Passwort statt app-spezifischem: klare Meldung, nichts angelegt
+            o = self.ruf("konto_neu", {"anbieter": "icloud", "benutzer": "tim@example.org", "passwort": "MeinPasswort1"}, ok=False)
+            self.assertIn("app-spezifisches", o["fehler"])
+            o = self.ruf("konto_neu", {"anbieter": "icloud", "benutzer": "tim", "passwort": "abcd-efgh-ijkl-mnop"}, ok=False)
+            self.assertIn("E-Mail", o["fehler"])
+            # Richtiges Format, aber der Server sagt nein → iCloud-Hinweis
+            o = self.ruf("konto_neu", {"anbieter": "icloud", "benutzer": " Tim@Example.org ", "passwort": "abcd efgh ijkl mnop"}, ok=False)
+            self.assertIn("app-spezifisches Passwort", o["fehler"])
+            self.assertEqual(self.ruf("konten")["konten"], [])
+        finally:
+            server.shutdown()
+
+    def test_geheime_ical_adresse(self):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/abo.ics"
+            o = self.ruf("konto_neu", {"art": "abo", "anbieter": "google-ical", "url": url})
+            self.assertEqual(o["geholt"], 1)
+            ko = self.ruf("konten")["konten"][0]
+            self.assertEqual(ko["name"], "Feiertage")  # aus X-WR-CALNAME
+            # Die Adresse ist ein Schlüssel: nirgends in den Daten, nur in orchard-geheim
+            for w, _, fs in os.walk(self.env["XDG_DATA_HOME"]):
+                for f in fs:
+                    self.assertNotIn("abo.ics", open(os.path.join(w, f), errors="replace").read(), f)
+            self.assertIn("abo.ics", open(os.path.join(self.env["GEHEIM_ORDNER"], "kalender-" + ko["id"])).read())
+            self.assertEqual(self.ruf("abgleich")["fehlerListe"], [])
+            self.assertEqual([t["titel"] for t in self.termine("2027-01-01", "2027-01-02")], ["Neujahr"])
+            self.assertTrue(self.ruf("ueberblick", {"tage": 14})["tage"].get("2027-01-01"))
+        finally:
+            server.shutdown()
+
+    def test_google(self):
+        GoogleFake.dateien = {"/caldav/v2/tim@example.org/events/g1.ics": ('"g1"', "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:g1\r\nDTSTART:20261228T090000Z\r\nDTEND:20261228T100000Z\r\nSUMMARY:Von Google\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")}
+        GoogleFake.gueltig, GoogleFake.log = set(), []
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GoogleFake)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        b = f"http://127.0.0.1:{server.server_port}"
+        self.env.update(ORCHARD_GOOGLE_AUTH=b + "/auth", ORCHARD_GOOGLE_TOKEN=b + "/token", ORCHARD_GOOGLE_API=b + "/api", ORCHARD_GOOGLE_CALDAV=b + "/caldav/v2")
+        # Browser-Attrappe: folgt der Freigabe-Adresse (Google leitet zurück auf 127.0.0.1)
+        with open(os.path.join(self.bin, "xdg-open"), "w") as f:
+            f.write('#!/bin/sh\n"%s" -c "import sys,urllib.request; urllib.request.urlopen(sys.argv[1]).read()" "$1" &\n' % sys.executable)
+        os.chmod(os.path.join(self.bin, "xdg-open"), 0o755)
+        try:
+            o = self.ruf("google", {"clientId": "nix", "clientSecret": "GOCSPX-geheimes"}, ok=False)
+            self.assertIn("googleusercontent", o["fehler"])
+            r = subprocess.run([sys.executable, HELFER, "google", "-"], capture_output=True, text=True, env=self.env, timeout=60,
+                               input=json.dumps({"clientId": " 123-abc.apps.googleusercontent.com\u200b", "clientSecret": "GOCSPX-geheimes", "frist": 20}))
+            zeilen = [json.loads(z) for z in r.stdout.splitlines()]
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(zeilen[0]["adresse"].startswith(b + "/auth?"))
+            self.assertEqual((zeilen[-1]["kalender"], zeilen[-1]["geholt"], zeilen[-1]["fehlerListe"]), (2, 1, []))
+            # Tokens und Clientschlüssel nur in orchard-geheim
+            for w, _, fs in os.walk(self.env["XDG_DATA_HOME"]):
+                for f in fs:
+                    t = open(os.path.join(w, f), errors="replace").read()
+                    for geheimes in ("zugang1", "erneuern1", "GOCSPX"):
+                        self.assertNotIn(geheimes, t, f)
+            ko = self.ruf("konten")["konten"][0]
+            self.assertEqual((ko["name"], ko["anbieter"]), ("Google · tim@example.org", "google"))
+            ks = {k["name"]: k for k in self.ruf("kalender")["kalender"] if k.get("konto")}
+            self.assertEqual(list(ks), ["Mein Kalender", "Feiertage"])
+            self.assertEqual((ks["Feiertage"]["nurLesen"], ks["Mein Kalender"]["nurLesen"], ks["Mein Kalender"]["farbe"]), (True, False, "#9fe1e7"))
+            self.assertEqual([t["titel"] for t in self.termine("2026-12-28", "2026-12-29")], ["Von Google"])
+            # Auch Übersicht (Dashboard, Sperre) sieht die Termine
+            self.assertIn("Von Google", [t["titel"] for t in self.ruf("ueberblick", {"tage": 14})["termine"]])
+            # Abgelaufener Zugang: wird mit dem Erneuerungs-Token frisch geholt, neuer Termin geht hinauf
+            gp = os.path.join(self.env["GEHEIM_ORDNER"], "kalender-" + ko["id"])
+            z = json.load(open(gp))
+            z["bis"] = 0
+            open(gp, "w").write(json.dumps(z))
+            self.ruf("speichere", {"kalender": ks["Mein Kalender"]["id"], "titel": "Von hier", "beginn": "2026-12-29T10:00", "ende": "2026-12-29T11:00"})
+            self.assertEqual(self.ruf("abgleich")["fehlerListe"], [])
+            self.assertIn(("POST", "refresh_token"), GoogleFake.log)
+            self.assertEqual(json.load(open(gp))["access"], "zugang2")
+            self.assertTrue(any(h.startswith("/caldav/v2/tim@example.org/events/") and "Von hier" in t for h, (_, t) in GoogleFake.dateien.items()))
+            # Zugang widerrufen: verständliche Meldung im Konto
+            GoogleFake.gueltig.clear()
+            o = self.ruf("abgleich")
+            self.assertIn("Google", o["fehlerListe"][0]["fehler"])
         finally:
             server.shutdown()
 
