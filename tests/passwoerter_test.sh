@@ -17,8 +17,8 @@ assert_eq "Kein Passwort als Prozess-Argument" "" \
   "$(grep -nE 'command: *\[.*(passwort|geheim)' "$ROOT"/orchard/apps/passwoerter/*.qml)"
 # Eingebunden wie die anderen Programme
 O="$ROOT/orchard"
-assert_eq "orchard-app kennt passwoerter" "ja" "$(grep -q '| passwoerter) name' "$ROOT/bin/orchard-app" && echo ja)"
-assert_eq "Menüleiste kennt passwoerter" "ja" "$(grep -q '"passwoerter"\]' "$O/module/leiste/teile/TeilAppmenue.qml" && echo ja)"
+assert_eq "orchard-app kennt passwoerter" "ja" "$(grep -q '| passwoerter[ )|]' "$ROOT/bin/orchard-app" && echo ja)"
+assert_eq "Menüleiste kennt passwoerter" "ja" "$(grep -q '"passwoerter"[],]' "$O/module/leiste/teile/TeilAppmenue.qml" && echo ja)"
 assert_file "$ROOT/menue/orchard-passwoerter.desktop"
 assert_file "$ROOT/menue/symbole/orchard-passwoerter.svg"
 assert_eq "Tastenkürzel Ausfüllen" "ja" "$(grep -q '"ziel": "orchard-app passwoerter ausfuellen"' "$O/tasten.json" && echo ja)"
