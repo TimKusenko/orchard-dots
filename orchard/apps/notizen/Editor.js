@@ -20,9 +20,26 @@ function tiefe(einzug) {
 // → [{ art, … }] je Zeile. art: absatz, leer, titel (ebene, marke), punkt/aufgabe/nummer (ebene, marke,
 // an, stelle, nummer), zitat (marke), zaun, code, tabelle (kopf), trenn, linie, bild (ziel), kopf (YAML).
 // marke = Länge des Vorlaufs („## “, „  - [ ] “), der versteckt ist und den der Cursor überspringt.
+// Aufklapp-Blöcke sind HTML, das auch andere Markdown-Programme kennen:
+//   <details open>            art „klapp“ (offen: ja/nein), versteckt
+//   <summary>Titel</summary>  art „klappkopf“ (marke = Ende von „<summary>“, ende = Anfang von „</summary>“)
+//   … Inhalt …               jede Zeile wie sonst, dazu klapp (Tiefe) und zu (zugeklappt: versteckt)
+//   </details>                art „klappende“, versteckt
+const KLAPP = /^\s*<details(\s+open)?\s*>\s*$/i;
+const KLAPPKOPF = /^(\s*<summary>)(.*?)(<\/summary>)\s*$/i;
+const KLAPPENDE = /^\s*<\/details>\s*$/i;
 function analysiere(md) {
     const z = String(md).split("\n"), aus = [];
     let zaun = null, kopfEnde = -1;
+    const stapel = []; // offene Aufklapp-Blöcke: { offen }
+    const mit = (x, tiefe, zu) => {
+        if (tiefe > 0)
+            x.klapp = tiefe;
+        if (zu)
+            x.zu = true;
+        return x;
+    };
+    const zuGerade = () => stapel.some(k => !k.offen);
     if (z[0] === "---") {
         const e = z.indexOf("---", 1);
         if (e > 0)
@@ -37,18 +54,34 @@ function analysiere(md) {
         }
         if (zaun) {
             if (zaun.test(s)) {
-                aus.push({ art: "zaun", ende: true });
+                aus.push(mit({ art: "zaun", ende: true }, stapel.length, zuGerade()));
                 zaun = null;
             } else
-                aus.push({ art: "code" });
+                aus.push(mit({ art: "code" }, stapel.length, zuGerade()));
             continue;
         }
         if ((m = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(s)) && !(m[1][0] === "`" && m[2].includes("`"))) {
             zaun = new RegExp("^\\s{0,3}" + (m[1][0] === "`" ? "`" : "~") + "{" + m[1].length + ",}\\s*$");
-            aus.push({ art: "zaun", sprache: m[2].trim() });
+            aus.push(mit({ art: "zaun", sprache: m[2].trim() }, stapel.length, zuGerade()));
             continue;
         }
-        aus.push(zeileArt(s));
+        if ((m = KLAPP.exec(s))) {
+            aus.push(mit({ art: "klapp", offen: !!m[1] }, stapel.length, zuGerade()));
+            stapel.push({ offen: !!m[1] });
+            continue;
+        }
+        if (stapel.length > 0 && aus[i - 1] && aus[i - 1].art === "klapp" && (m = KLAPPKOPF.exec(s))) {
+            const k = stapel.pop();
+            aus.push(mit({ art: "klappkopf", offen: k.offen, marke: m[1].length, ende: m[1].length + m[2].length, leer: m[2].trim() === "" }, stapel.length, zuGerade()));
+            stapel.push(k);
+            continue;
+        }
+        if (stapel.length > 0 && KLAPPENDE.test(s)) {
+            const k = stapel.pop();
+            aus.push(mit({ art: "klappende" }, stapel.length, zuGerade() || !k.offen));
+            continue;
+        }
+        aus.push(mit(zeileArt(s), stapel.length, zuGerade()));
     }
     for (let i = 0; i + 1 < aus.length; i++)
         if (aus[i].art === "tabelle" && aus[i + 1].art === "trenn")
@@ -67,6 +100,9 @@ function zeileArt(s) {
         return { art: "linie" };
     if ((m = /^\s*!\[[^\]]*\]\(<?([^)<>]+?)>?(?:\s+"[^"]*")?\)\s*$/.exec(s)) || (m = /^\s*!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]\s*$/.exec(s)))
         return { art: "bild", ziel: m[1].trim() };
+    // Eine Zeile, die nur ein Link auf eine Datei neben der Notiz ist: Anhang (als Karte gezeigt)
+    if ((m = /^(\s*\[)([^\]\n]+)(\]\(<?([^)<>]+?)>?\))\s*$/.exec(s)) && istDatei(m[4]))
+        return { art: "datei", ziel: m[4].trim(), marke: m[1].length, ende: m[1].length + m[2].length };
     if ((m = /^(\s*)([-*+])(\s+)\[([ xX])\](\s+|$)/.exec(s)))
         return { art: "aufgabe", ebene: tiefe(m[1]), marke: m[0].length, an: m[4] !== " ", stelle: m[1].length + m[2].length + m[3].length + 1 };
     if ((m = /^(\s*)([-*+])(\s+)/.exec(s)))
@@ -84,19 +120,33 @@ function zeileArt(s) {
     }
     return { art: "absatz" };
 }
+// Ziel eines Links: eine Datei neben der Notiz (kein Netz, keine andere Notiz, kein Anker)?
+function istDatei(ziel) {
+    const z = String(ziel).trim();
+    if (z === "" || z.startsWith("#") || /\.(md|markdown)$/i.test(z))
+        return false;
+    if (/^file:\/\//i.test(z))
+        return true;
+    return !/^[a-z][a-z0-9+.-]*:/i.test(z) && /\.[A-Za-z0-9]{1,8}$/.test(z);
+}
 
 // Nach einer Änderung innerhalb von Zeile i: nur diese Zeile neu erkennen, wenn kein Zusammenhang
 // betroffen ist (Codezaun, Kopfdaten). → neue Liste oder null (dann alles neu erkennen)
 function aendereZeile(info, md, anf, i) {
     const alt = info[i];
-    if (!alt || alt.art === "code" || alt.art === "zaun" || alt.art === "kopf")
+    if (!alt || alt.art === "code" || alt.art === "zaun" || alt.art === "kopf" || /^klapp/.test(alt.art))
         return null;
     const ende = i + 1 < anf.length ? anf[i + 1] - 1 : md.length;
     const s = md.slice(anf[i], ende);
-    if (/^\s{0,3}(`{3,}|~{3,})/.test(s) || (i === 0 && s === "---"))
+    if (/^\s{0,3}(`{3,}|~{3,})/.test(s) || (i === 0 && s === "---") || /^\s*<\/?(details|summary)\b/i.test(s))
         return null;
     const l = info.slice();
     l[i] = zeileArt(s);
+    if (alt.klapp) {
+        l[i].klapp = alt.klapp;
+        if (alt.zu)
+            l[i].zu = true;
+    }
     for (const k of [i - 1, i])
         if (l[k] && l[k].art === "tabelle") {
             l[k] = Object.assign({}, l[k]);
@@ -147,19 +197,30 @@ function zeileVon(anf, pos) {
 function blockStil(info, f) {
     let s = "margin-top:0px;margin-bottom:0px;margin-right:0px;margin-left:0px;white-space:pre-wrap;";
     const a = info.art;
-    s += "line-height:" + (a === "titel" ? 115 : a === "code" || a === "zaun" || a === "tabelle" || a === "trenn" || a === "kopf" ? 125 : 132) + "%;";
+    const abstand = f.abstand || 1; // Einstellung „Zeilenabstand“ (eng 0.9, normal 1, luftig 1.15)
+    // Zugeklappt oder versteckte Zeile eines Aufklapp-Blocks: kaum 1 px hoch
+    if (info.zu || a === "klapp" || a === "klappende")
+        return s + "font-size:0.1pt;line-height:100%;";
+    s += "line-height:" + Math.round((a === "titel" ? 115 : a === "code" || a === "zaun" || a === "tabelle" || a === "trenn" || a === "kopf" ? 125 : 132) * (a === "titel" ? 1 : abstand)) + "%;";
+    let links = 26 * (info.klapp || 0);
     if (a === "titel")
-        s += "margin-top:" + [0, 18, 14, 10, 8, 6, 6][info.ebene] + "px;margin-bottom:" + [0, 6, 4, 2, 2, 2, 2][info.ebene] + "px;";
+        s += "margin-top:" + Math.round([0, 18, 14, 10, 8, 6, 6][info.ebene] * abstand) + "px;margin-bottom:" + [0, 6, 4, 2, 2, 2, 2][info.ebene] + "px;";
     else if (a === "punkt" || a === "aufgabe" || a === "nummer")
-        s += "margin-left:" + (28 * (info.ebene + 1)) + "px;";
+        links += 28 * (info.ebene + 1);
     else if (a === "zitat")
-        s += "margin-left:22px;";
+        links += 22;
     else if (a === "code" || a === "zaun")
-        s += "margin-left:16px;margin-right:16px;";
+        s += "margin-right:16px;", links += 16;
     else if (a === "tabelle" || a === "trenn")
-        s += "margin-left:10px;";
+        links += 10;
     else if (a === "bild")
         s += "margin-bottom:" + Math.round(((f.bildH || {})[info.ziel] || 200) + 12) + "px;";
+    else if (a === "klappkopf")
+        links += 26, s += "margin-top:2px;margin-bottom:2px;";
+    else if (a === "datei")
+        links += 38, s += "margin-top:8px;margin-bottom:8px;";
+    if (links > 0)
+        s += "margin-left:" + links + "px;";
     return s;
 }
 
@@ -210,6 +271,19 @@ function elemente(s, von, bis) {
             }
             i += n;
             continue;
+        }
+        // Unterstrichen, Farbe und farbiger Marker als schlichtes HTML (das kennen auch andere Programme).
+        // Die Tags bleiben immer versteckt, der Cursor springt über sie (schnapp).
+        if (c === "<") {
+            const t = htmlAuf(s.slice(i, Math.min(bis, i + 60)));
+            if (t) {
+                const zu = s.indexOf(t.zu, i + t.auf);
+                if (zu > i + t.auf && zu + t.zu.length <= bis) {
+                    aus.push({ art: t.art, von: i, bis: zu + t.zu.length, marken: [[i, i + t.auf], [zu, zu + t.zu.length]], inhalt: [i + t.auf, zu], farbe: t.farbe, html: true });
+                    i = zu + t.zu.length;
+                    continue;
+                }
+            }
         }
         if (c2 === "[[") {
             const zu = s.indexOf("]]", i + 2);
@@ -266,8 +340,36 @@ function elemente(s, von, bis) {
     return aus;
 }
 
-function stilVon(art, f) {
+// Öffnendes Inline-Tag am Anfang von t → { art, auf (Länge), zu (schließendes Tag), farbe } oder null
+function htmlAuf(t) {
+    let m;
+    if ((m = /^<(u|ins)>/.exec(t)))
+        return { art: "unter", auf: m[0].length, zu: "</" + m[1] + ">", farbe: "" };
+    if ((m = /^<span style="color:\s*(#[0-9a-fA-F]{6})">/.exec(t)))
+        return { art: "farbe", auf: m[0].length, zu: "</span>", farbe: m[1].toLowerCase() };
+    if ((m = /^<mark(?: style="background(?:-color)?:\s*(#[0-9a-fA-F]{6})")?>/.exec(t)))
+        return { art: "mark", auf: m[0].length, zu: "</mark>", farbe: (m[1] || "").toLowerCase() };
+    return null;
+}
+// Feste Farben für Text und Marker (in der Datei steht der Farbwert, damit andere Programme ihn zeigen)
+function farben() {
+    return [
+        { id: "rot", wert: "#e5484d", de: "Rot", en: "Red" },
+        { id: "orange", wert: "#f76b15", de: "Orange", en: "Orange" },
+        { id: "gelb", wert: "#d6a10b", de: "Gelb", en: "Yellow" },
+        { id: "gruen", wert: "#30a46c", de: "Grün", en: "Green" },
+        { id: "blau", wert: "#3e7bfa", de: "Blau", en: "Blue" },
+        { id: "lila", wert: "#8e4ec6", de: "Lila", en: "Purple" },
+        { id: "grau", wert: "#8b8d98", de: "Grau", en: "Grey" }
+    ];
+}
+
+function stilVon(art, f, e) {
     switch (art) {
+    case "unter":
+        return "text-decoration:underline;";
+    case "farbe":
+        return "color:" + e.farbe + ";";
     case "fett":
         return "font-weight:700;";
     case "kursiv":
@@ -275,7 +377,7 @@ function stilVon(art, f) {
     case "durch":
         return "text-decoration:line-through;color:" + f.leise + ";";
     case "mark":
-        return "background-color:" + f.mark + ";";
+        return "background-color:" + (e && e.farbe ? "#55" + e.farbe.slice(1) : f.mark) + ";";
     case "code":
         return "font-family:'" + f.fest + "';background-color:" + f.code + ";";
     case "link":
@@ -294,10 +396,10 @@ function innen(s, von, bis, abs, cursor, grund, f, aktiv) {
     let aus = "", i = von;
     for (const e of elemente(s, von, bis)) {
         aus += span(grund, s.slice(i, e.von));
-        const an = cursor >= abs + e.von && cursor <= abs + e.bis;
+        const an = !e.html && cursor >= abs + e.von && cursor <= abs + e.bis;
         if (an)
             aktiv.push(abs + e.von);
-        const stil = grund + stilVon(e.art, f);
+        const stil = grund + stilVon(e.art, f, e);
         const marke = an ? grund + "color:" + f.leise + ";" : grund + VERSTECKT;
         let j = e.von;
         for (const m of e.marken) {
@@ -320,8 +422,22 @@ function zeileHtml(s, info, abs, cursor, f) {
     const fest = "font-family:'" + f.fest + "';";
     const klein = "font-size:" + Math.round(f.groesse * 0.86) + "px;";
     let h = "";
+    if (info.zu)
+        return { html: span(VERSTECKT, s), aktiv: "" };
     switch (info.art) {
     case "leer":
+        break;
+    case "klapp":
+    case "klappende":
+        if (hier)
+            aktiv.push("k");
+        h = span(hier ? fest + klein + "color:" + f.leise + ";" : VERSTECKT, s);
+        break;
+    case "klappkopf":
+        h = span(VERSTECKT, s.slice(0, info.marke)) + innen(s, info.marke, info.ende, abs, cursor, "font-weight:600;", f, aktiv) + span(VERSTECKT, s.slice(info.ende));
+        break;
+    case "datei":
+        h = span(VERSTECKT, s.slice(0, info.marke)) + innen(s, info.marke, info.ende, abs, cursor, "font-weight:500;", f, aktiv) + span(VERSTECKT, s.slice(info.ende));
         break;
     case "kopf":
         h = span(fest + klein + "color:" + f.leise + ";", s);
@@ -329,7 +445,8 @@ function zeileHtml(s, info, abs, cursor, f) {
     case "zaun":
         if (hier)
             aktiv.push("z");
-        h = span(hier ? fest + klein + "color:" + f.leise + ";" : "font-size:6px;color:transparent;", s);
+        // Der öffnende Zaun ist die Kopfzeile des Codeblocks (Sprache und Kopieren zeigt die Deko)
+        h = span(hier ? fest + klein + "color:" + f.leise + ";" : (info.ende ? "font-size:6px;" : "font-size:13px;") + "color:transparent;", s);
         break;
     case "code":
         h = span(fest + "font-size:" + Math.round(f.groesse * 0.92) + "px;", s);
@@ -428,16 +545,57 @@ function blockSchluessel(md, info, f) {
 // --- Cursor ---
 // Versteckter Vorlauf (Liste, Aufgabe, Nummer, Zitat) ist kein Platz für den Cursor:
 // hinein → ans Ende des Vorlaufs; von dort nach links → ans Ende der Zeile davor.
+// Ebenso übersprungen: zugeklappte Zeilen, die Tags eines Aufklapp-Blocks und Inline-HTML-Tags.
+function verborgen(x) {
+    return !!x && (x.zu === true || x.art === "klapp" || x.art === "klappende");
+}
 function schnapp(md, info, anf, alt, neu) {
+    let p = neu;
+    for (let runde = 0; runde < 4; runde++) {
+        const q = schnapp1(md, info, anf, alt, p);
+        if (q === p)
+            break;
+        p = q;
+    }
+    return p;
+}
+function schnapp1(md, info, anf, alt, neu) {
     const i = zeileVon(anf, neu), x = info[i];
-    if (!x || !x.marke || x.art === "titel")
+    if (!x)
         return neu;
-    const ls = anf[i], ende = ls + x.marke;
-    if (neu < ls || neu >= ende)
+    const ls = anf[i];
+    if (verborgen(x)) {
+        const runter = neu >= alt;
+        for (const r of runter ? [1, -1] : [-1, 1])
+            for (let j = i + r; j >= 0 && j < info.length; j += r)
+                if (!verborgen(info[j]))
+                    return r > 0 ? anf[j] : (j + 1 < anf.length ? anf[j + 1] - 1 : md.length);
         return neu;
-    if (alt === ende && neu === ende - 1 && ls > 0)
-        return ls - 1;
-    return ende;
+    }
+    if (x.art === "klappkopf" || x.art === "datei") {
+        const a = ls + x.marke, e = ls + x.ende;
+        if (neu < a)
+            return alt === a && neu === a - 1 && ls > 0 ? ls - 1 : a;
+        if (neu > e)
+            return alt === e && neu === e + 1 && i + 1 < anf.length ? anf[i + 1] : e;
+        return neu;
+    }
+    if (x.marke && x.art !== "titel") {
+        const ende = ls + x.marke;
+        if (neu >= ls && neu < ende)
+            return alt === ende && neu === ende - 1 && ls > 0 ? ls - 1 : ende;
+    }
+    // Inline-HTML-Tags (<u>, Farbe, Marker) haben keine Breite: nicht hineinsetzen
+    const le = i + 1 < anf.length ? anf[i + 1] - 1 : md.length;
+    if (md.indexOf("<", ls) >= 0 && md.indexOf("<", ls) < le) {
+        const s = md.slice(ls, le);
+        for (const e of elemente(s))
+            if (e.html)
+                for (const m of e.marken)
+                    if (neu > ls + m[0] && neu < ls + m[1])
+                        return neu > alt ? ls + m[1] : ls + m[0];
+    }
+    return neu;
 }
 
 // --- Änderungen erkennen ---
@@ -686,6 +844,225 @@ function haken(md, stelle) {
     return { von: stelle, bis: stelle + 1, neu: c === " " ? "x" : " " };
 }
 
+// Unterstrichen (oder ein anderes Tag-Paar) um die Auswahl; ohne Auswahl um das Wort am Cursor.
+function umschalteTag(md, a, b, auf, zu) {
+    if (a > b)
+        [a, b] = [b, a];
+    if (a === b) {
+        let x = a, y = a;
+        while (x > 0 && WORT.test(md[x - 1]))
+            x--;
+        while (y < md.length && WORT.test(md[y]))
+            y++;
+        if (x < y) {
+            const r = umschalteTag(md, x, y, auf, zu);
+            const rein = r.neu.length > y - x;
+            return Object.assign(r, { a: a + (rein ? auf.length : -auf.length), b: a + (rein ? auf.length : -auf.length) });
+        }
+        return { von: a, bis: a, neu: auf + zu, a: a + auf.length, b: a + auf.length };
+    }
+    if (md.slice(a - auf.length, a) === auf && md.slice(b, b + zu.length) === zu)
+        return { von: a - auf.length, bis: b + zu.length, neu: md.slice(a, b), a: a - auf.length, b: b - auf.length };
+    const t = md.slice(a, b);
+    if (t.startsWith(auf) && t.endsWith(zu) && t.length >= auf.length + zu.length)
+        return { von: a, bis: b, neu: t.slice(auf.length, t.length - zu.length), a: a, b: b - auf.length - zu.length };
+    const vorn = /^\s*/.exec(t)[0].length, hinten = /\s*$/.exec(t.slice(vorn))[0].length;
+    const kern = t.slice(vorn, t.length - hinten);
+    return { von: a, bis: b, neu: t.slice(0, vorn) + auf + kern + zu + t.slice(t.length - hinten), a: a + vorn + auf.length, b: a + vorn + auf.length + kern.length };
+}
+
+// Textfarbe (art „farbe“) oder Marker (art „mark“) für die Auswahl; wert "" nimmt sie weg.
+// Liegt die Auswahl genau in einem solchen Tag, wird nur dessen Farbe getauscht.
+function faerbe(md, a, b, art, wert) {
+    if (a > b)
+        [a, b] = [b, a];
+    const zuT = art === "farbe" ? "</span>" : "</mark>";
+    const auf = w => art === "farbe" ? '<span style="color:' + w + '">' : w === "" ? "<mark>" : '<mark style="background:' + w + '">';
+    const muster = art === "farbe" ? /<span style="color:\s*#[0-9a-fA-F]{6}">$/ : /<mark(?: style="background(?:-color)?:\s*#[0-9a-fA-F]{6}")?>$/;
+    const vorher = md.slice(Math.max(0, a - 60), a), m = muster.exec(vorher);
+    if (m && md.slice(b, b + zuT.length) === zuT) {
+        const von = a - m[0].length;
+        if (wert === "")
+            return { von: von, bis: b + zuT.length, neu: md.slice(a, b), a: von, b: von + b - a };
+        return { von: von, bis: a, neu: auf(wert), a: von + auf(wert).length, b: von + auf(wert).length + b - a };
+    }
+    if (a === b)
+        return null;
+    // Farben innerhalb der Auswahl gehen in der neuen auf
+    const weg = art === "farbe" ? /<span style="color:\s*#[0-9a-fA-F]{6}">|<\/span>/g : /<mark(?: style="background(?:-color)?:\s*#[0-9a-fA-F]{6}")?>|<\/mark>/g;
+    const t = md.slice(a, b).replace(weg, "");
+    if (wert === "")
+        return { von: a, bis: b, neu: t, a: a, b: a + t.length };
+    const vorn = /^\s*/.exec(t)[0].length, hinten = /\s*$/.exec(t.slice(vorn))[0].length;
+    const kern = t.slice(vorn, t.length - hinten), o = auf(wert);
+    return { von: a, bis: b, neu: t.slice(0, vorn) + o + kern + zuT + t.slice(t.length - hinten), a: a + vorn + o.length, b: a + vorn + o.length + kern.length };
+}
+
+// --- Blöcke (für den Griff links neben dem Text) ---
+// Zeilen des Blocks, zu dem Zeile z gehört → [a, b] oder null (Leerzeile, Kopfdaten).
+// Codeblock, Tabelle und Zitat ganz, ein Listenpunkt samt Unterpunkten, ein Aufklapp-Block samt Inhalt.
+function blockUmfang(info, z) {
+    const x = info[z];
+    if (!x || x.art === "leer" || x.art === "kopf")
+        return null;
+    let a = z, b = z;
+    const art = x.art;
+    if (art === "code" || art === "zaun") {
+        while (a > 0 && !(info[a].art === "zaun" && !info[a].ende))
+            a--;
+        b = a;
+        while (b + 1 < info.length && (info[b + 1].art === "code" || info[b + 1].art === "zaun" && info[b + 1].ende)) {
+            b++;
+            if (info[b].art === "zaun")
+                break;
+        }
+    } else if (art === "tabelle" || art === "trenn") {
+        while (a > 0 && /^(tabelle|trenn)$/.test(info[a - 1].art))
+            a--;
+        while (b + 1 < info.length && /^(tabelle|trenn)$/.test(info[b + 1].art))
+            b++;
+    } else if (art === "zitat") {
+        while (a > 0 && info[a - 1].art === "zitat")
+            a--;
+        while (b + 1 < info.length && info[b + 1].art === "zitat")
+            b++;
+    } else if (art === "klapp" || art === "klappkopf" || art === "klappende") {
+        const tiefe = x.klapp || 0;
+        if (art === "klappkopf")
+            a = z - 1;
+        if (art === "klappende") {
+            while (a > 0 && !(info[a].art === "klapp" && (info[a].klapp || 0) === tiefe))
+                a--;
+        } else
+            while (b + 1 < info.length && !(info[b].art === "klappende" && (info[b].klapp || 0) === tiefe && b > a))
+                b++;
+    } else if (art === "punkt" || art === "nummer" || art === "aufgabe") {
+        while (b + 1 < info.length && /^(punkt|nummer|aufgabe)$/.test(info[b + 1].art) && info[b + 1].ebene > x.ebene)
+            b++;
+    }
+    return [a, b];
+}
+function _zeilenVon(md) {
+    return { z: String(md).split("\n"), anf: anfaenge(md) };
+}
+// Zeilen a..b vor Zeile ziel setzen (0 … Zeilenzahl). → Änderung oder null
+function verschiebeBlock(md, a, b, ziel) {
+    const { z, anf } = _zeilenVon(md);
+    if (ziel >= a && ziel <= b + 1)
+        return null;
+    const block = z.slice(a, b + 1);
+    let vonZ, bisZ, neu, start;
+    if (ziel < a) {
+        neu = block.concat(z.slice(ziel, a));
+        vonZ = ziel;
+        bisZ = b;
+        start = anf[ziel];
+    } else {
+        const mitte = z.slice(b + 1, ziel);
+        neu = mitte.concat(block);
+        vonZ = a;
+        bisZ = ziel - 1;
+        start = anf[a] + mitte.join("\n").length + 1;
+    }
+    const von = anf[vonZ], bis = anf[bisZ] + z[bisZ].length;
+    return { von: von, bis: bis, neu: neu.join("\n"), a: start + block[0].length, b: start + block[0].length };
+}
+function dupliziereBlock(md, a, b) {
+    const { z, anf } = _zeilenVon(md);
+    const ende = anf[b] + z[b].length, t = z.slice(a, b + 1).join("\n");
+    return { von: ende, bis: ende, neu: "\n" + t, a: ende + 1 + z[a].length, b: ende + 1 + z[a].length };
+}
+function loescheBlock(md, a, b) {
+    const { z, anf } = _zeilenVon(md);
+    if (b + 1 < z.length)
+        return { von: anf[a], bis: anf[b + 1], neu: "", a: anf[a], b: anf[a] };
+    if (a > 0)
+        return { von: anf[a] - 1, bis: md.length, neu: "", a: anf[a] - 1, b: anf[a] - 1 };
+    return { von: 0, bis: md.length, neu: "", a: 0, b: 0 };
+}
+
+// --- Aufklapp-Blöcke ---
+function aufklappText() {
+    return "<details open>\n<summary></summary>\n\n</details>";
+}
+// Stelle für den Cursor im Titel eines neuen Aufklapp-Blocks
+function aufklappCursor() {
+    return "<details open>\n<summary>".length;
+}
+// Auf- oder zuklappen (Zeile z: <details> oder <summary>). → Änderung oder null
+function klappUm(md, info, anf, z) {
+    const k = info[z] && info[z].art === "klappkopf" ? z - 1 : z;
+    if (!info[k] || info[k].art !== "klapp")
+        return null;
+    const ende = k + 1 < anf.length ? anf[k + 1] - 1 : md.length;
+    const s = md.slice(anf[k], ende), einzug = /^\s*/.exec(s)[0];
+    return { von: anf[k], bis: ende, neu: einzug + (info[k].offen ? "<details>" : "<details open>") };
+}
+// Aufklapp-Block auflösen: der Titel wird ein Absatz, der Inhalt bleibt.
+function klappWeg(md, info, anf, z) {
+    const u = blockUmfang(info, z);
+    if (!u || info[u[0]].art !== "klapp")
+        return null;
+    const { z: zl } = _zeilenVon(md);
+    const kopf = info[u[0] + 1] && info[u[0] + 1].art === "klappkopf" ? u[0] + 1 : -1;
+    const titel = kopf >= 0 ? zl[kopf].slice(info[kopf].marke, info[kopf].ende) : "";
+    const innen = zl.slice(kopf >= 0 ? kopf + 1 : u[0] + 1, info[u[1]].art === "klappende" ? u[1] : u[1] + 1);
+    const neu = [titel].concat(innen).join("\n");
+    const von = anf[u[0]], bis = anf[u[1]] + zl[u[1]].length;
+    return { von: von, bis: bis, neu: neu, a: von, b: von };
+}
+
+// --- Markdown-Kürzel beim Tippen ---
+// „[] “ oder „[ ] “ am Zeilenanfang wird eine Aufgabe. d = Änderung, die gerade getippt wurde.
+function kurz(md, anf, d) {
+    if (d.alt !== "" || d.neu !== " ")
+        return null;
+    const z = zeileVon(anf, d.pos), vor = md.slice(anf[z], d.pos + 1);
+    const m = /^(\s*)\[ ?\] $/.exec(vor);
+    if (m)
+        return { von: anf[z], bis: d.pos + 1, neu: m[1] + "- [ ] ", a: anf[z] + m[1].length + 6, b: anf[z] + m[1].length + 6 };
+    return null;
+}
+// Enter auf einem öffnenden Codezaun ohne Gegenstück: Block gleich schließen, Cursor hinein.
+function zaunZu(md, info, anf, z) {
+    const x = info[z];
+    if (!x || x.art !== "zaun" || x.ende)
+        return null;
+    for (let i = z + 1; i < info.length; i++)
+        if (info[i].art === "zaun" && info[i].ende)
+            return null;
+    const ende = z + 1 < anf.length ? anf[z + 1] - 1 : md.length;
+    const s = md.slice(anf[z], ende), m = /^(\s{0,3})(`{3,}|~{3,})/.exec(s);
+    return { von: ende, bis: ende, neu: "\n\n" + m[1] + m[2], a: ende + 1, b: ende + 1 };
+}
+
+// --- Inhaltsverzeichnis und Anker ---
+function anker(t) {
+    return String(t).toLowerCase().trim().replace(/[^0-9a-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\s_-]/g, "").replace(/\s/g, "-");
+}
+function inhaltsverzeichnis(md, info) {
+    const g = gliederung(md, info);
+    if (g.length === 0)
+        return "";
+    const min = g.reduce((m, p) => Math.min(m, p.ebene), 6);
+    return g.map(p => "  ".repeat(p.ebene - min) + "- [" + p.text + "](#" + anker(p.text) + ")").join("\n");
+}
+// Stelle der Überschrift zum Anker (oder -1)
+function ankerStelle(md, info, name) {
+    let n = String(name);
+    try {
+        n = decodeURIComponent(n);
+    } catch (e) {}
+    const ziel = anker(n);
+    const p = gliederung(md, info).find(x => anker(x.text) === ziel);
+    return p ? p.pos : -1;
+}
+
+// Zeichen ohne Zeilenumbrüche und ohne versteckte Markdown-Zeichen (ungefähr, wie man sie sieht)
+function zeichen(t) {
+    return String(t).split("\n").map(s => s.replace(VORLAUF, "").replace(/<\/?(u|ins|span|mark|details|summary)\b[^>]*>/g, "").replace(/\*\*|__|~~|==|`/g, "")).join("").length;
+}
+
 // Tabelle, in der Zeile i steht, sauber ausrichten. → Änderung oder null
 function ordneTabelle(md, info, i) {
     const istT = x => x && (x.art === "tabelle" || x.art === "trenn");
@@ -794,12 +1171,16 @@ function befehle() {
         { id: "code", symbol: "code_blocks", de: "Code", en: "Code", such: "code quelltext snippet" },
         { id: "tabelle", symbol: "table", de: "Tabelle", en: "Table", such: "tabelle table" },
         { id: "linie", symbol: "horizontal_rule", de: "Trennlinie", en: "Divider", such: "linie trenner divider hr" },
+        { id: "aufklapp", symbol: "arrow_drop_down_circle", de: "Aufklapp-Block", en: "Toggle block", such: "aufklappen einklappen toggle details falten" },
         { id: "bild", symbol: "image", de: "Bild …", en: "Image …", such: "bild foto image picture" },
+        { id: "datei", symbol: "attach_file", de: "Datei anhängen …", en: "Attach file …", such: "datei anhang anhaengen file attachment pdf" },
+        { id: "inhalt", symbol: "toc", de: "Inhaltsverzeichnis", en: "Table of contents", such: "inhalt verzeichnis toc gliederung contents" },
         { id: "verweis", symbol: "link", de: "Verweis auf Notiz", en: "Link to note", such: "verweis link notiz wiki" },
         { id: "datum", symbol: "today", de: "Datum von heute", en: "Today's date", such: "datum heute date today" },
         { id: "vorlage:besprechung", symbol: "groups", de: "Vorlage: Besprechung", en: "Template: Meeting", such: "vorlage besprechung meeting template" },
         { id: "vorlage:tagebuch", symbol: "auto_stories", de: "Vorlage: Tagebuch", en: "Template: Journal", such: "vorlage tagebuch journal template" },
-        { id: "vorlage:aufgaben", symbol: "task_alt", de: "Vorlage: Aufgaben", en: "Template: Tasks", such: "vorlage aufgaben tasks todo template" }
+        { id: "vorlage:aufgaben", symbol: "task_alt", de: "Vorlage: Aufgaben", en: "Template: Tasks", such: "vorlage aufgaben tasks todo template" },
+        { id: "vorlage:projekt", symbol: "rocket_launch", de: "Vorlage: Projekt", en: "Template: Project", such: "vorlage projekt project plan template" }
     ];
 }
 function filtere(liste, frage, de) {
@@ -825,6 +1206,8 @@ function vorlage(name, de, d) {
         return de ? "# Besprechung " + heute + "\n\n**Dabei:** \n\n## Themen\n- \n\n## Beschlüsse\n- \n\n## Aufgaben\n- [ ] " : "# Meeting " + heute + "\n\n**Attendees:** \n\n## Topics\n- \n\n## Decisions\n- \n\n## Action items\n- [ ] ";
     if (name === "tagebuch")
         return de ? "# " + tage[d.getDay()] + ", " + heute + "\n\n## Heute war gut\n- \n\n## Gelernt\n- \n\n## Morgen\n- [ ] " : "# " + tage[d.getDay()] + ", " + heute + "\n\n## Good things today\n- \n\n## Learned\n- \n\n## Tomorrow\n- [ ] ";
+    if (name === "projekt")
+        return de ? "# Projekt \n\n**Ziel:** \n**Bis:** \n**Stand:** Geplant\n\n## Worum es geht\n\n\n## Meilensteine\n- [ ] \n\n## Nächste Schritte\n- [ ] \n\n## Notizen\n" : "# Project \n\n**Goal:** \n**Due:** \n**Status:** Planned\n\n## What it is about\n\n\n## Milestones\n- [ ] \n\n## Next steps\n- [ ] \n\n## Notes\n";
     if (name === "aufgaben")
         return de ? "# Aufgaben\n\n## Heute\n- [ ] \n\n## Diese Woche\n- [ ] \n\n## Irgendwann\n- [ ] " : "# Tasks\n\n## Today\n- [ ] \n\n## This week\n- [ ] \n\n## Someday\n- [ ] ";
     return "";
@@ -836,18 +1219,24 @@ function vorlage(name, de, d) {
 function deko(info) {
     const l = [];
     for (let i = 0; i < info.length; i++) {
-        const x = info[i], a = x.art;
+        const x = info[i], a = x.art, links = 26 * (x.klapp || 0);
+        if (x.zu)
+            continue;
         if (a === "punkt" || a === "nummer" || a === "aufgabe")
-            l.push({ art: a, zeile: i, bisZeile: i, marke: x.marke, ebene: x.ebene, an: !!x.an, stelle: x.stelle || 0, text: x.nummer || "", ziel: "" });
+            l.push({ art: a, zeile: i, bisZeile: i, marke: x.marke, ebene: x.ebene, an: !!x.an, stelle: x.stelle || 0, text: x.nummer || "", ziel: "", links: links });
         else if (a === "linie" || a === "bild")
-            l.push({ art: a, zeile: i, bisZeile: i, marke: 0, ebene: 0, an: false, stelle: 0, text: "", ziel: x.ziel || "" });
+            l.push({ art: a, zeile: i, bisZeile: i, marke: 0, ebene: 0, an: false, stelle: 0, text: "", ziel: x.ziel || "", links: links });
+        else if (a === "klappkopf")
+            l.push({ art: "klapp", zeile: i, bisZeile: i, marke: x.marke, ebene: 0, an: !!x.offen, stelle: 0, text: x.leer ? "leer" : "", ziel: "", links: links });
+        else if (a === "datei")
+            l.push({ art: "datei", zeile: i, bisZeile: i, marke: x.marke, ebene: 0, an: false, stelle: x.ende, text: "", ziel: x.ziel, links: links });
         else if (a === "zitat" || a === "code" || a === "zaun" || a === "tabelle" || a === "trenn") {
             const gruppe = a === "zaun" || a === "code" ? "code" : a === "trenn" ? "tabelle" : a;
             const vorher = l[l.length - 1];
             if (vorher && vorher.art === gruppe && vorher.bisZeile === i - 1 && !(gruppe === "code" && vorher.zu))
                 vorher.bisZeile = i;
             else
-                l.push({ art: gruppe, zeile: i, bisZeile: i, marke: 0, ebene: 0, an: false, stelle: 0, text: "", ziel: "", rohr: x.rohr || [] });
+                l.push({ art: gruppe, zeile: i, bisZeile: i, marke: 0, ebene: 0, an: false, stelle: 0, text: a === "zaun" ? (x.sprache || "") : "", ziel: "", rohr: x.rohr || [], links: links });
             if (a === "zaun" && x.ende)
                 l[l.length - 1].zu = true;
         }

@@ -41,6 +41,7 @@ AUSLASSEN = {".obsidian", ".trash", ".git", ".stfolder", "node_modules"}
 GRENZE = 20000  # so viele Notizen höchstens
 ANHANG = "Anhänge" if DE else "Attachments"
 BILDER = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif")
+GROSS = 512 * 1024 * 1024  # größere Anhänge werden nur verlinkt, nicht kopiert
 
 
 class Fehler(Exception):
@@ -117,6 +118,9 @@ def anfang(text):
             continue
         z = re.sub(r"^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?", "", z)
         z = re.sub(r"^>\s?", "", z)
+        z = re.sub(r"</?(u|ins|span|mark|details|summary)\b[^>]*>", "", z)  # Formatierung als HTML
+        if not z.strip():
+            continue
         z = re.sub(r"!?\[\[([^\]|]*)\|?([^\]]*)\]\]", lambda m: m.group(2) or m.group(1), z)
         z = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", z)
         z = re.sub(r"[*_~`]", "", z)
@@ -710,6 +714,15 @@ def anhang(a):
             teile.append(f"![{name}]({link_ziel(anh + '/' + os.path.basename(ziel))})")
         elif endung.lower() in ENDUNGEN:
             teile.append(f"[[{name}]]")
+        elif os.path.getsize(q) <= GROSS:
+            # Andere Dateien kommen als Kopie in den Anhang-Ordner: die Notiz bleibt mit ihren Anhängen beisammen
+            anh, ordner = anhangordner(notiz, a)
+            os.makedirs(ordner, exist_ok=True)
+            ziel = freier_pfad(ordner, sauberer_name(name) or "datei", endung.lower())
+            fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            with os.fdopen(fd, "wb") as f, open(q, "rb") as quelle:
+                shutil.copyfileobj(quelle, f, 1 << 20)
+            teile.append(f"[{os.path.basename(ziel)}]({link_ziel(anh + '/' + os.path.basename(ziel))})")
         else:
             teile.append(f"[{os.path.basename(q)}](<file://{q}>)")
     sag(markdown="\n".join(teile))

@@ -102,6 +102,12 @@ class Notizen(unittest.TestCase):
         alle = {e["pfad"]: e["anfang"] for o in z if "teil" in o for e in o["teil"]}
         self.assertEqual(alle["Plan.md"], "Plan für die Woche")
 
+    def test_vorschau_ohne_html(self):
+        self.schreib("Farbe.md", "<details>\n<summary>Mehr</summary>\n\nText <u>unter</u> <span style=\"color:#e5484d\">rot</span>\n</details>\n")
+        _, z = rufe("liste", self.a)
+        n = next(e for t in z if "teil" in t for e in t["teil"] if e["titel"] == "Farbe")
+        self.assertEqual(n["anfang"], "Mehr Text unter rot")
+
     def test_dupliziere_ueberschreibt_nie(self):
         _, z1 = rufe("dupliziere", dict(self.a, pfad="Einkauf.md"))
         _, z2 = rufe("dupliziere", dict(self.a, pfad="Einkauf.md"))
@@ -282,6 +288,17 @@ class Editorhilfen(unittest.TestCase):
         # zweimal: nie überschreiben
         _, z = rufe("anhang", {"notiz": os.path.join(self.w, "Arbeit", "Idee.md"), "pfade": [bild], "anhang": "Anhänge"})
         self.assertEqual(z[0]["markdown"], "![Urlaub am See](Anhänge/Urlaub%20am%20See%202.png)")
+
+    def test_anhang_kopiert_dateien(self):
+        pdf = os.path.join(self.tmp.name, "Rechnung März.pdf")
+        with open(pdf, "wb") as f:
+            f.write(b"%PDF-1.4 probe")
+        for erwartet in ("Rechnung März.pdf", "Rechnung März 2.pdf"):
+            code, z = rufe("anhang", {"notiz": os.path.join(self.w, "Plan.md"), "pfade": [pdf], "anhang": "Anhänge"})
+            self.assertEqual(code, 0)
+            self.assertEqual(z[0]["markdown"], "[%s](Anhänge/%s)" % (erwartet, erwartet.replace(" ", "%20")))
+            with open(os.path.join(self.w, "Anhänge", erwartet), "rb") as f:
+                self.assertEqual(f.read(), b"%PDF-1.4 probe")
 
     def test_export_md_mit_bildern(self):
         ziel = os.path.join(self.tmp.name, "raus")

@@ -390,10 +390,14 @@ FocusScope {
                 oeffne(n.pfad);
             else
                 melde(Sprache.t("Keine Notiz „%1“", "No note “%1”").arg(decodeURIComponent(z.slice(6))));
+        } else if (z.startsWith("#")) {
+            editor.springeAnker(z.slice(1)); // Inhaltsverzeichnis: zur Überschrift
         } else {
             const u = decodeURIComponent(z);
-            if (/^https?:\/\//i.test(u))
+            if (/^(https?|mailto):/i.test(u))
                 Qt.openUrlExternally(u);
+            else if (/^file:\/\//i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u))
+                Qt.openUrlExternally(editor.bildQuelle(z)); // Anhang neben der Notiz
         }
     }
     function anheften(rel) {
@@ -892,7 +896,7 @@ FocusScope {
                 Schrift {
                     anchors.verticalCenter: parent.verticalCenter
                     rightPadding: 8
-                    text: (datei.nurLesen ? Sprache.t("Nur lesen", "Read-only") : wurzel.geaendert ? "…" : Sprache.t("Gespeichert", "Saved")) + " · " + (editor.hatAuswahl ? Sprache.t("%1 von %2 Wörtern", "%1 of %2 words").arg(editor.auswahlWoerter).arg(editor.woerter) : editor.woerter === 1 ? Sprache.t("1 Wort", "1 word") : Sprache.t("%1 Wörter", "%1 words").arg(editor.woerter))
+                    text: (datei.nurLesen ? Sprache.t("Nur lesen", "Read-only") : wurzel.geaendert ? "…" : Sprache.t("Gespeichert", "Saved")) + " · " + (editor.hatAuswahl ? Sprache.t("%1 von %2 Wörtern", "%1 of %2 words").arg(editor.auswahlWoerter).arg(editor.woerter) : (editor.woerter === 1 ? Sprache.t("1 Wort", "1 word") : Sprache.t("%1 Wörter", "%1 words").arg(editor.woerter)) + " · " + Sprache.t("%1 Zeichen", "%1 characters").arg(editor.zeichen))
                     leise: true
                     groesse: Optik.klein
                 }
