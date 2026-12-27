@@ -23,7 +23,7 @@ ATTRAPPEN = {
     "qs": 'echo "qs $* $ORCHARD_ARGUMENT" >>"$LOG"; case "$*" in *aufnahme.qml*) exec sleep 30;; esac',
     "pactl": 'echo "senke"',
     # wf-recorder -f datei …: läuft bis SIGINT, schreibt dann die Datei
-    "wf-recorder": 'echo "wf-recorder $*" >>"$LOG"; z="$2"; trap \'printf video >"$z"; exit 0\' INT; while :; do sleep 0.1; done',
+    "wf-recorder": 'z="$2"; trap \'printf video >"$z"; exit 0\' INT; echo "wf-recorder $*" >>"$LOG"; while :; do sleep 0.1; done',
     "ffmpeg": 'echo "ffmpeg $*" >>"$LOG"; for z; do :; done; printf bild >"$z"',
     "ffprobe": 'echo 12.5',
 }
