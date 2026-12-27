@@ -296,7 +296,9 @@ def video(wo, ton=None):
     if a:
         befehl.append(a)
     log = open(os.path.join(LAUF, "orchard-aufnahme.log"), "wb")
-    p = subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    # SIGINT zurück auf Normal: wer im Hintergrund gestartet wurde, erbt sonst „ignorieren“ – dann ließe sich nicht stoppen.
+    p = subprocess.Popen(befehl, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     time.sleep(0.4)
     if p.poll() is not None:
         meldung(t("Aufnahme ließ sich nicht starten", "Recording could not start"), t("Mehr in ", "More in ") + log.name, fehler=True)
