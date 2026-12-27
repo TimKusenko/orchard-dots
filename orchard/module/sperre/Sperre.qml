@@ -15,6 +15,7 @@ Scope {
     property string meldung: ""
     property bool prueft: pam.active
     property string hinweis: "" // was das System dazu sagt, etwa „Konto gesperrt, noch 9 Minuten“
+    property bool gehtAuf: false // Passwort stimmt, die Ansicht blendet aus, dann wird freigegeben
     signal falsch
 
     // Rechnerstart + Anmeldung: Gilt auch noch, wenn Hyprland abstürzt und neu startet, aber nicht
@@ -31,14 +32,30 @@ Scope {
             return;
         eingabe = "";
         meldung = "";
+        gehtAuf = false;
         Flaechen.schliesse();
+        // Der Passwort-Tresor geht mit dem Bildschirm zu (läuft die App nicht, passiert nichts).
+        if (Einstellungen.wert("passwoerter.mitBildschirm", true))
+            Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("passwoerter.qml"), "ipc", "call", "passwoerter", "sperren"]);
         marke.setText(sitzung);
         sperre.locked = true;
         Flaechen.gesperrt = true;
         Klang.spiele("sperren");
     }
+    function freigeben() {
+        marke.setText("");
+        sperre.locked = false;
+        Flaechen.gesperrt = false;
+        gehtAuf = false;
+    }
+    // Erst nach erfolgreicher Prüfung: kurze Ausblende-Bewegung, dann frei.
+    Timer {
+        id: ausblenden
+        interval: Einstellungen.wert("sperre.animation", "zoom") === "aus" ? 1 : 400
+        onTriggered: wurzel.freigeben()
+    }
     function pruefe() {
-        if (pam.active || eingabe === "")
+        if (pam.active || eingabe === "" || gehtAuf)
             return;
         meldung = "";
         hinweis = "";
@@ -98,9 +115,8 @@ Scope {
             wurzel.eingabe = "";
             if (ergebnis === PamResult.Success) {
                 Klang.spiele("entsperrt");
-                marke.setText("");
-                sperre.locked = false;
-                Flaechen.gesperrt = false;
+                wurzel.gehtAuf = true;
+                ausblenden.restart();
                 return;
             }
             wurzel.meldung = wurzel.hinweis !== "" ? wurzel.hinweis : ergebnis === PamResult.MaxTries ? Sprache.t("Zu viele Versuche. Kurz warten.", "Too many tries. Please wait.") : Sprache.t("Falsches Passwort", "Wrong password");
@@ -119,7 +135,8 @@ Scope {
                 eingabe: wurzel.eingabe
                 meldung: wurzel.meldung
                 beschaeftigt: wurzel.prueft
-                name: Quickshell.env("USER") || ""
+                entsperrt: wurzel.gehtAuf
+                name: Einstellungen.wert("anmeldung.anzeigeName", "") || Quickshell.env("USER") || ""
                 onGetippt: t => wurzel.eingabe = t
                 onFertig: wurzel.pruefe()
                 Connections {
