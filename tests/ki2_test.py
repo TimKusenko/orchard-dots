@@ -241,5 +241,105 @@ alle = chat({"anbieter": "mac", "modell": "streng", "frage": "Hallo?"})
 posts = [x for x in anfragen if x[0] == "POST"][vorher:]
 pruefe("Chat: Server ohne chat_template_kwargs → zweiter Versuch ohne", len(posts) == 2 and "chat_template_kwargs" not in posts[1][3] and any("fertig" in o for o in alle), [p[3].keys() for p in posts])
 
+# ── Kern: dieselben Antworten über jeden Weg ─────────────────────────────────
+KERN = os.path.join(ROOT, "bin/orchard-kern")
+KUMG = dict(UMGEBUNG, ORCHARD_KERN_LEERLAUF="3")
+
+
+def kern(*arg, ein="", **umg):
+    e = subprocess.run([KERN] + list(arg), input=ein, capture_output=True, text=True, timeout=40, env=dict(KUMG, **umg))
+    return e.returncode, [json.loads(z) for z in e.stdout.splitlines() if z.strip()], e.stderr
+
+
+def kern_einstellung(**k):
+    datei(KONFIG + "/einstellungen.json", json.dumps({"assistent": dict({"an": True}, **k)}))
+
+
+_, direkt, _ = ruf("anbieter")
+code, z, _ = kern("anbieter")
+pruefe("Kern hier: gleiche Antwort wie orchard-ki", code == 0 and z == direkt, z)
+code, z, _ = kern("anbieter-setze", ein="{}")
+pruefe("Kern: Anbieter einrichten nicht über den Kern", code == 1 and "nimmt der Kern nicht an" in z[0].get("fehler", ""), z)
+code, z, _ = kern("gespraech", "../../etc/passwd")
+pruefe("Kern: Pfade als Angabe abgelehnt", code == 1 and "Ungültige Angabe" in z[0].get("fehler", ""), z)
+
+kern_einstellung(kernOrt="dienst")
+code, z, _ = kern("anbieter")
+pruefe("Kern Dienst: startet bei Bedarf, gleiche Antwort", code == 0 and z == direkt, z)
+pruefe("Kern Dienst: Socket nur für den Nutzer", oct(os.stat(TMP + "/run2/orchard/kern.sock").st_mode & 0o777) == "0o600")
+drehbuch[:] = [[stueck(content="Über "), stueck(content="den Kern")]]
+e = subprocess.run([KERN, "chat"], input=json.dumps({"anbieter": "mac", "modell": "mlx-community/Klein-4bit", "frage": "Hallo?"}) + "\n", capture_output=True, text=True, timeout=40, env=KUMG)
+zeilen = [json.loads(x) for x in e.stdout.splitlines() if x.strip()]
+pruefe("Kern Dienst: Chat mit Strom durchgereicht", e.returncode == 0 and "".join(o.get("text", "") for o in zeilen) == "Über den Kern" and any("fertig" in o for o in zeilen), e.stdout[-500:])
+pruefe("Kern Dienst: Endmarke nicht in der Ausgabe", "kernEnde" not in e.stdout)
+
+# Server: Token, nur 127.0.0.1 ohne TLS
+code, _, fehlt = kern("dienst", "--tcp", "127.0.0.1:0")
+pruefe("Server: ohne Token kein Start", code == 1, fehlt)
+e = subprocess.run([KERN, "token"], capture_output=True, text=True, timeout=20, env=KUMG)
+token = e.stdout.strip()
+pruefe("Server: Token erzeugt, Datei privat", len(token) >= 32 and oct(os.stat(KONFIG + "/kern-token").st_mode & 0o777) == "0o600")
+code, z, _ = kern("dienst", "--tcp", "0.0.0.0:0")
+pruefe("Server: nach außen ohne TLS abgelehnt", code == 1 and "nur mit TLS" in z[0].get("fehler", ""), z)
+
+
+def server_starten(*mehr):
+    p = subprocess.Popen([KERN, "dienst", "--tcp", "127.0.0.1:0", "--leerlauf", "0"] + list(mehr), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=KUMG)
+    zeile = p.stdout.readline()
+    try:
+        return p, int(json.loads(zeile)["lauscht"].rsplit(":", 1)[1])
+    except (ValueError, KeyError):
+        p.kill()
+        return p, 0
+
+
+p, port = server_starten()
+subprocess.run([BIN + "/orchard-geheim", "setze", "kern-token"], input=token, text=True, env=KUMG)
+kern_einstellung(kernOrt="server", kernAdresse="tcp://127.0.0.1:%d" % port)
+code, z, _ = kern("anbieter")
+pruefe("Server: mit Token gleiche Antwort", code == 0 and z == direkt, z)
+subprocess.run([BIN + "/orchard-geheim", "setze", "kern-token"], input="x" * 40, text=True, env=KUMG)
+code, z, _ = kern("anbieter")
+pruefe("Server: falscher Token abgelehnt", code == 1 and "Zugang abgelehnt" in z[0].get("fehler", ""), z)
+p.kill()
+p.wait()
+kern_einstellung(kernOrt="server", kernAdresse="tcp://10.0.0.1:7341")
+code, z, _ = kern("anbieter")
+pruefe("Client: unverschlüsselt nur zum eigenen Gerät", code == 1 and "SSH-Tunnel" in z[0].get("fehler", ""), z)
+
+# TLS mit eigenem Zertifikat
+import shutil  # noqa: E402
+if shutil.which("openssl"):
+    zert, schl = TMP + "/kern.pem", TMP + "/kern.key"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", schl, "-out", zert, "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], capture_output=True, timeout=60)
+    p, port = server_starten("--zertifikat", zert, "--schluessel", schl)
+    subprocess.run([BIN + "/orchard-geheim", "setze", "kern-token"], input=token, text=True, env=KUMG)
+    kern_einstellung(kernOrt="server", kernAdresse="https://localhost:%d" % port, kernZertifikat=zert)
+    code, z, _ = kern("anbieter")
+    pruefe("TLS: mit festgelegtem Zertifikat gleiche Antwort", code == 0 and z == direkt, z)
+    kern_einstellung(kernOrt="server", kernAdresse="https://localhost:%d" % port)
+    code, z, _ = kern("anbieter")
+    pruefe("TLS: fremdes Zertifikat abgelehnt", code == 1 and "nicht vertrauenswürdig" in z[0].get("fehler", ""), z)
+    p.kill()
+    p.wait()
+else:
+    print("Hinweis: openssl fehlt – TLS-Prüfung übersprungen")
+
+# SSH: die Gegenseite bekommt nur geprüfte, einzeln gequotete Wörter
+datei(BIN + "/ssh", PY + """
+import json, os, subprocess, sys
+open(os.environ["HOME"] + "/ssh.log", "a").write(json.dumps(sys.argv[1:]) + "\\n")
+sys.exit(subprocess.call(["sh", "-c", sys.argv[-1]], env=dict(os.environ, PATH=os.environ["KERN_BIN"] + ":" + os.environ["PATH"])))
+""", 0o755)
+kern_einstellung(kernOrt="ssh", kernSsh="server-zuhause")
+code, z, _ = kern("anbieter", KERN_BIN=os.path.join(ROOT, "bin"))
+log = open(HEIM + "/ssh.log").read().splitlines()
+pruefe("SSH: gleiche Antwort von der Gegenseite", code == 0 and z == direkt, z)
+pruefe("SSH: ruft dort orchard-kern hier auf", json.loads(log[-1])[-1] == "orchard-kern hier anbieter" and "BatchMode=yes" in log[-1], log)
+kern_einstellung(kernOrt="ssh", kernSsh="-oProxyCommand=boese")
+code, z, _ = kern("anbieter", KERN_BIN=os.path.join(ROOT, "bin"))
+pruefe("SSH: Optionen als Name abgelehnt", code == 1 and len(open(HEIM + "/ssh.log").read().splitlines()) == len(log), z)
+einstellungen()
+
 print("ki2_test.py: %d bestanden, %d fehlgeschlagen" % (gut, schlecht))
 sys.exit(1 if schlecht else 0)

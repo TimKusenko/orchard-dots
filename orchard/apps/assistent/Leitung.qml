@@ -4,7 +4,8 @@ import Quickshell.Io
 import qs.dienste
 import qs.bausteine
 
-// Verbindung zum Helfer orchard-ki: Anbieter, Gespräche und der laufende Chat.
+// Verbindung zum Kern (orchard-kern → orchard-ki hier, im lokalen Dienst, über SSH oder auf einem Server):
+// Anbieter, Gespräche und der laufende Chat. Wo der Kern läuft, ist nur eine Einstellung (assistent.kernOrt).
 // Der Chat hat einen eigenen Prozess, weil er während der Antwort Rückfragen stellt (stdin bleibt offen).
 Scope {
     id: wurzel
@@ -59,14 +60,14 @@ Scope {
     }
 
     function ladeAnbieter() {
-        anbieterRuf.rufe(["orchard-ki", "anbieter"]);
+        anbieterRuf.rufe(["orchard-kern", "anbieter"]);
     }
     function ladeGespraeche() {
-        listeRuf.rufe(["orchard-ki", "gespraeche"], suchtext || "\n");
+        listeRuf.rufe(["orchard-kern", "gespraeche"], suchtext || "\n");
     }
     function ladeModelle(id) {
         modellFehler = "";
-        modellRuf.rufe(["orchard-ki", "modelle", id]);
+        modellRuf.rufe(["orchard-kern", "modelle", id]);
     }
     function waehle(id, m) {
         Einstellungen.setze("assistent.anbieter", id);
@@ -86,17 +87,17 @@ Scope {
         if (id === aktuell)
             return;
         fehler = "";
-        gespraechRuf.rufe(["orchard-ki", "gespraech", id]);
+        gespraechRuf.rufe(["orchard-kern", "gespraech", id]);
     }
     function aendere(id, o) {
-        setzRuf.rufe(["orchard-ki", "gespraech-setze", id], JSON.stringify(o));
+        setzRuf.rufe(["orchard-kern", "gespraech-setze", id], JSON.stringify(o));
     }
     function loesche(id) {
         if (lauf === id)
             stopp();
         if (aktuell === id)
             neu();
-        setzRuf.rufe(["orchard-ki", "gespraech-loesche", id]);
+        setzRuf.rufe(["orchard-kern", "gespraech-loesche", id]);
     }
 
     // bilder: absolute Pfade (höchstens vier); orchard-ki prüft, ob das Modell sie sehen kann, sonst geht nichts hinaus.
@@ -253,7 +254,7 @@ Scope {
     Process {
         id: prozess
         property string auftrag: ""
-        command: ["orchard-ki", "chat"]
+        command: ["orchard-kern", "chat"]
         environment: ({
                 ORCHARD_LANG: Sprache.deutsch ? "de" : "en"
             })
@@ -273,7 +274,7 @@ Scope {
             }
         }
         stderr: SplitParser {
-            onRead: z => console.warn("orchard-ki:", z)
+            onRead: z => console.warn("orchard-kern:", z)
         }
         onExited: code => {
             notaus.stop();

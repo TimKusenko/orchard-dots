@@ -56,7 +56,7 @@ Item {
         bildSicht = -1;
         if (_bildFuer !== "") {
             bildFrage.running = false;
-            bildFrage.command = ["orchard-ki", "bilder", leitung.wahl.id].concat(leitung.modell !== "" ? [leitung.modell] : []);
+            bildFrage.command = ["orchard-kern", "bilder", leitung.wahl.id].concat(leitung.modell !== "" ? [leitung.modell] : []);
             bildFrage.running = true;
         }
     }
