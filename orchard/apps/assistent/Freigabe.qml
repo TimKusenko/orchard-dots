@@ -13,6 +13,7 @@ FocusScope {
     readonly property bool cloud: f?.grund === "cloud"
     property bool scharf: false
     property bool gesehen: false // bis unten angesehen
+    property real rundung: 0 // Ecken des Schleiers, wenn die Rückfrage in einer runden Fläche liegt
 
     function antworte(ja) {
         if (f !== null && (!ja || (scharf && gesehen)))
@@ -55,6 +56,7 @@ FocusScope {
     }
     Rectangle {
         anchors.fill: parent
+        radius: wurzel.rundung
         color: Qt.rgba(0, 0, 0, 0.5)
         MouseArea {
             anchors.fill: parent

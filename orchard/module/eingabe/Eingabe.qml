@@ -16,7 +16,7 @@ Klappe {
     readonly property bool fragt: leitung.frage !== null
 
     name: "eingabe"
-    lage: "mitte"
+    lage: "oben" // das Feld bleibt stehen, die Antwort wächst nach unten
     obenFrei: Math.max(Flaechen.obenBelegt + 12, Math.round(height * 0.24))
     breite: Math.min(680, Math.max(480, width - 80))
     hoehe: fragt ? Math.max(520, inhalt.implicitHeight) : inhalt.implicitHeight
@@ -94,8 +94,7 @@ Klappe {
                 font.pixelSize: Optik.gross + 6
                 clip: true
                 readOnly: leitung.laeuft
-                Keys.onReturnPressed: fenster.sende()
-                Keys.onEnterPressed: fenster.sende()
+                onAccepted: fenster.sende()
                 Keys.onEscapePressed: {
                     if (leitung.laeuft)
                         leitung.stopp();
@@ -106,7 +105,7 @@ Klappe {
                     anchors.fill: parent
                     visible: feld.text === "" && !feld.preeditText
                     verticalAlignment: Text.AlignVCenter
-                    text: ohr.aktiv ? (ohr.text !== "" ? ohr.text : Sprache.t("Ich höre zu …", "Listening …")) : leitung.laeuft ? (leitung.tut !== "" ? Werkzeuge.name(leitung.tut) + " …" : Sprache.t("Denkt nach …", "Thinking …")) : Sprache.t("Frag oder sag, was passieren soll", "Ask or say what should happen")
+                    text: ohr.aktiv ? (ohr.text !== "" ? ohr.text : Sprache.t("Ich höre zu …", "Listening …")) : fenster.fragt ? Sprache.t("Wartet auf deine Entscheidung", "Waiting for your decision") : leitung.laeuft ? (leitung.tut !== "" ? Werkzeuge.name(leitung.tut) + " …" : Sprache.t("Denkt nach …", "Thinking …")) : Sprache.t("Frag oder sag, was passieren soll", "Ask or say what should happen")
                     groesse: Optik.gross + 6
                     leise: true
                 }
@@ -210,5 +209,6 @@ Klappe {
     // Rückfrage vor Riskantem, genau wie in der App.
     Freigabe {
         leitung: leitung
+        rundung: Optik.rundung
     }
 }
