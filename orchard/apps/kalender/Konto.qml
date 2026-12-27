@@ -18,7 +18,7 @@ Blatt {
     property string fehler: ""
     readonly property var anbieterListe: [
         { id: "icloud", symbol: "cloud", name: "iCloud", de: "Kalender und Erinnerungen · mit app-spezifischem Passwort", en: "Calendars and reminders · with an app-specific password" },
-        { id: "google", symbol: "event", name: "Google Kalender", de: "Mit Google anmelden (lesen und schreiben) oder geheime iCal-Adresse (nur lesen)", en: "Sign in with Google (read and write) or secret iCal address (read-only)" },
+        { id: "google", symbol: "event", name: "Google Kalender", de: "Anmelden (lesen und schreiben) oder iCal-Adresse (nur lesen)", en: "Sign in (read and write) or iCal address (read-only)" },
         { id: "nextcloud", symbol: "dns", name: "Nextcloud", de: "Eigene Cloud · App-Passwort", en: "Your own cloud · app password" },
         { id: "caldav", symbol: "public", name: Sprache.t("Anderer CalDAV-Server", "Other CalDAV server"), de: "mailbox.org, Posteo, Radicale, Baïkal …", en: "mailbox.org, Posteo, Radicale, Baïkal …" },
         { id: "abo", symbol: "rss_feed", name: Sprache.t("Kalender-Abo (.ics)", "Calendar subscription (.ics)"), de: "Feiertage, Schulferien, Spielpläne · nur lesen", en: "Holidays, school breaks, fixtures · read-only" }
@@ -263,7 +263,7 @@ Blatt {
         visible: wurzel.anbieter === "google"
         spacing: 6
         Knopf {
-            text: Sprache.t("Mit Google anmelden", "Sign in with Google")
+            text: Sprache.t("Lesen und schreiben", "Read and write")
             aktiv: wurzel.googleWeg === "anmelden"
             enabled: !wurzel.arbeitet
             onGedrueckt: {
@@ -272,7 +272,7 @@ Blatt {
             }
         }
         Knopf {
-            text: Sprache.t("Nur lesen (iCal-Adresse)", "Read-only (iCal address)")
+            text: Sprache.t("Nur lesen (geheime iCal-Adresse)", "Read-only (secret iCal address)")
             aktiv: wurzel.googleWeg === "ical"
             enabled: !wurzel.arbeitet
             onGedrueckt: {

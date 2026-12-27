@@ -48,7 +48,7 @@ FocusScope {
         anchors.centerIn: parent
         anchors.verticalCenterOffset: wurzel.offen ? 0 : 16
         width: Math.min(wurzel.breite, parent.width - 32)
-        height: Math.min(parent.height - 32, kopf.height + flick.contentHeight + reihe.height + 56)
+        height: Math.min(parent.height - 32, kopf.height + flick.contentHeight + reihe.height + 60)
         radius: Optik.rundung * 0.8
         color: Optik.dunkel ? "#23252b" : "#ffffff"
         border.width: 1
