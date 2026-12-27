@@ -210,6 +210,9 @@ Klappe {
             required property bool abgebrochen
             required property bool ohneWerkzeug
             required property bool live
+            required property string wid
+            required property bool rueck
+            required property bool rueckgaengig
             readonly property bool antwort: rolle === "assistent"
             width: ListView.view.width
             Auskuenfte {
@@ -240,6 +243,9 @@ Klappe {
                     abgebrochen: eintrag.abgebrochen
                     ohneWerkzeug: eintrag.ohneWerkzeug
                     live: eintrag.live
+                    wid: eintrag.wid
+                    rueck: eintrag.rueck
+                    rueckgaengig: eintrag.rueckgaengig
                     onVerweis: z => {
                         const ziel = Markdown.lesbar(z);
                         if (ziel !== "")
