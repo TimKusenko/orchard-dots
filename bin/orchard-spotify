@@ -363,6 +363,9 @@ class Spotify:
 
     def __init__(self, zugang=None):
         self.zugang = zugang or Zugang()
+        # Eigene Änderungen (Herz an/aus) der letzten Sekunden: Spotify meldet sie über /me/library/contains
+        # manchmal erst verzögert, das Herz soll aber nicht zurückspringen.
+        self.eben = {}
 
     def rufe(self, methode, pfad, param=None, koerper=None, nochmal=True):
         if time.time() < self.zugang.gesperrt_bis:
@@ -452,7 +455,7 @@ class Spotify:
         z["label"] = text(a.get("label"), 200)
         z["datum"] = text(a.get("release_date"), 10) if len(str(a.get("release_date") or "")) == 10 else ""
         z["genres"] = [text(g, 60) for g in a.get("genres") or []][:4]
-        return z
+        return self.mit_herz(z, "titel")
 
     def kuenstler(self, kennung):
         _, i = lang(kennung)
@@ -469,7 +472,7 @@ class Spotify:
         z["beliebt"] = [t for t in ohne_leere(titel_zeile(t) for t in treffer.get("items") or []) if t["kuenstler_id"] == z["id"]
                         or z["name"] in t["kuenstler"]][:10]
         z["aehnlich"] = []
-        return z
+        return self.mit_herz(z, "beliebt")
 
     def liste(self, kennung):
         _, i = lang(kennung)
@@ -479,7 +482,7 @@ class Spotify:
         z["titel"] = ohne_leere(titel_zeile((e or {}).get("item") or (e or {}).get("track")) for e in roh)
         z["dauer"] = sum(t["dauer"] for t in z["titel"])
         z["anzahl"] = len(z["titel"])
-        return z
+        return self.mit_herz(z, "titel")
 
     def bibliothek(self, art, von=0):
         von = max(0, int(von or 0))
@@ -501,6 +504,7 @@ class Spotify:
                     gesehen.add(z["id"])
                     zeilen.append(z)
             o["next"] = None
+            self.mit_herz({"zeilen": zeilen}, "zeilen", selbst=False)
         else:
             raise Fehler("Unbekannte Ansicht.", "Unknown view.", "eingabe")
         return {"zeilen": zeilen, "weiter": bool(o.get("next")), "gesamt": int(o.get("total") or len(zeilen))}
@@ -508,6 +512,10 @@ class Spotify:
     def merke(self, kennungen, an):
         uris = ",".join(lang(k)[0] for k in kennungen[:40])
         self.rufe("PUT" if an else "DELETE", "/me/library", {"uris": uris})
+        jetzt = time.time()
+        self.eben = {k: v for k, v in self.eben.items() if jetzt - v[1] < 60}
+        for k in kennungen[:40]:
+            self.eben[k] = (bool(an), jetzt)
         return True
 
     def enthalten(self, kennungen):
@@ -515,7 +523,31 @@ class Spotify:
             return []
         o = self.rufe("GET", "/me/library/contains", {"uris": ",".join(lang(k)[0] for k in kennungen[:40])})
         l = o.get("liste") if "liste" in o else []
-        return [bool(x) for x in l]
+        aus = [bool(x) for x in l][:len(kennungen[:40])]
+        aus += [False] * (len(kennungen[:40]) - len(aus))
+        jetzt = time.time()
+        for n, k in enumerate(kennungen[:40]):
+            e = self.eben.get(k)
+            if e and jetzt - e[1] < 60:
+                aus[n] = e[0]
+        return aus
+
+    def mit_herz(self, z, feld, selbst=True):
+        """Gespeichert ja/nein für die Detailseite selbst und ihre Titel (je 40 auf einmal). Geht die Abfrage schief,
+        bleibt die Seite trotzdem stehen – die Herzen sind dann aus."""
+        zeilen = [t for t in z.get(feld) or [] if isinstance(t, dict) and t.get("id")]
+        ids = ([z["id"]] if selbst and z.get("id") else []) + list(dict.fromkeys(t["id"] for t in zeilen))
+        gemerkt = {}
+        try:
+            for i in range(0, len(ids), 40):
+                gemerkt.update(zip(ids[i:i + 40], self.enthalten(ids[i:i + 40])))
+        except Fehler:
+            pass
+        if selbst and z.get("id"):
+            z["favorit"] = int(bool(gemerkt.get(z["id"])))
+        for t in zeilen:
+            t["favorit"] = int(bool(gemerkt.get(t["id"])))
+        return z
 
     # ----- Wiedergabe -----
 

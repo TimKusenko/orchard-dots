@@ -13,6 +13,8 @@ Singleton {
     property int gebraucht: 0 // Karten zählen sich hier an und ab
     property var termine: []
     property var tage: ({})
+    property var zahl: ({}) // Termine je Tag ("2026-12-24": 2)
+    property var faellig: ({}) // offene Erinnerungen je Fälligkeitstag
     property int aufgabenHeute: 0
     property bool geladen: false
 
@@ -34,6 +36,8 @@ Singleton {
                     if (o.termine) {
                         wurzel.termine = o.termine;
                         wurzel.tage = o.tage ?? {};
+                        wurzel.zahl = o.zahl ?? {};
+                        wurzel.faellig = o.faellig ?? {};
                         wurzel.aufgabenHeute = o.aufgabenHeute ?? 0;
                         wurzel.geladen = true;
                     }

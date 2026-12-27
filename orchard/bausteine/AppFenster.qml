@@ -9,7 +9,8 @@ import "../apps/gemeinsam/menues.js" as Menues
 // links eine schwebende, leicht durchscheinende Seitenleiste (220 px), rechts eine deckende Inhaltsfläche
 // mit Werkzeugleiste (52 px: Titel links, Aktionen und Suche rechts). Der Inhalt beginnt direkt unter
 // der Werkzeugleiste neben der Leiste; Seiten halten selbst `rand` (24 px) Abstand.
-// Schließen beendet das Programm. Ein zweiter Aufruf (orchard-app) landet über gerufen(argument) im laufenden Fenster.
+// Schließen beendet das Programm – mit ungesicherten Änderungen erst nach der Frage Sichern / Nicht sichern / Abbrechen
+// (ungesichert, sichernGewuenscht, sichernAbgebrochen; unten beim Schließen). Ein zweiter Aufruf (orchard-app) landet über gerufen(argument) im laufenden Fenster.
 // Oben links sitzen die drei Fensterknöpfe (apps/gemeinsam/Fensterknoepfe.qml); die Menüs für die Menüleiste oben
 // (Ablage, Bearbeiten, Darstellung, Fenster, Hilfe) legt das Fenster als JSON ab, die Leiste ruft Punkte per IPC zurück.
 FloatingWindow {
@@ -76,7 +77,7 @@ FloatingWindow {
     // Ein Menüpunkt aus der Leiste. Bearbeiten wirkt auf das Feld mit dem Fokus, der Rest geht an das Programm.
     function waehle(id) {
         if (id === "app.beenden") {
-            fenster.visible = false;
+            fenster.schliessen();
             return;
         }
         if (id.startsWith("seite.")) {
@@ -119,8 +120,47 @@ FloatingWindow {
     implicitHeight: 680
     minimumSize: Qt.size(640, 420)
     color: "transparent"
-    onVisibleChanged: if (!visible)
+    // ── Schließen mit ungesicherten Änderungen (für alle Apps gleich) ──
+    // Eine App setzt `ungesichert` (z. B. ungesichert: dokument.geaendert) und sichert auf sichernGewuenscht();
+    // klappt das Sichern nicht oder bricht der Nutzer dabei ab, ruft sie sichernAbgebrochen() – das Fenster bleibt.
+    // Roter Knopf und „Beenden“ fragen direkt. Super+Q, Dock und Menü „Fenster schließen“ gehen über den
+    // Fenstermanager: den Schließwunsch kann Quickshell nicht ablehnen, das Fenster geht zu und kommt sofort mit der
+    // Frage wieder (visible aus und an); ohne ungesicherte Änderungen endet das Programm wie bisher.
+    property bool ungesichert: false
+    property string ungesichertName: ""
+    signal sichernGewuenscht
+    property bool _nachSichern: false
+    property bool _wiederAuf: false
+    function schliessen() {
+        if (ungesichert)
+            schliessFrage.zeige();
+        else
+            Qt.quit();
+    }
+    function sichernAbgebrochen() {
+        _nachSichern = false;
+    }
+    onUngesichertChanged: if (!ungesichert && _nachSichern)
         Qt.quit()
+    onClosed: if (ungesichert)
+        _wiederAuf = true
+    onVisibleChanged: if (!visible) {
+        if (_wiederAuf) {
+            _wiederAuf = false;
+            wiederAuf.start();
+        } else
+            Qt.quit();
+    }
+    Timer {
+        id: wiederAuf
+        interval: 60
+        onTriggered: {
+            fenster.visible = false;
+            fenster.visible = true;
+            fenster.schliessFrage.zeige();
+        }
+    }
+    readonly property alias schliessFrage: schliessFrage_
 
     IpcHandler {
         target: "fenster"
@@ -283,7 +323,20 @@ FloatingWindow {
         visible: fenster.knoepfe
         z: 100
         ziel: fenster
+        eigenesSchliessen: true
+        onSchliessen: fenster.schliessen()
         x: (rand_.visible ? rand_.x : 8) + 18
         y: Math.round(fenster.knoepfeMitte - height / 2)
+    }
+    Schliessfrage {
+        id: schliessFrage_
+        name: fenster.ungesichertName
+        onVerwerfen: Qt.quit()
+        onSichern: {
+            fenster._nachSichern = true;
+            fenster.sichernGewuenscht();
+            if (!fenster.ungesichert)
+                Qt.quit();
+        }
     }
 }

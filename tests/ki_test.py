@@ -107,6 +107,9 @@ class Server(BaseHTTPRequestHandler):
             return self.wfile.write(b"{}")
         anfragen.append((self.path, dict(self.headers), k))
         m = k["model"]
+        if self.path == "/api/show":
+            self.kopf(art="application/json")
+            return self.wfile.write(json.dumps({"capabilities": ["completion", "vision"] if m == "bildmodell" else ["completion"]}).encode())
         if self.path == "/api/pull":
             self.kopf(art="application/x-ndjson")
             if m == "fehlt":
@@ -765,6 +768,38 @@ c = agent(("befehl_vorschlagen", {"befehl": "df -h"}), antwort=False)
 pruefe("Vorschlag bei Nein nicht gezeigt", c.fragen[0]["root"] is False and len(lies(HEIM + "/kitty.log").splitlines()) == vorher)
 p = ruf("protokoll")[1][0]["protokoll"]
 pruefe("neue Werkzeuge im Protokoll", {"dateien_suchen", "einstellung_aendern", "timer", "befehl_vorschlagen"} <= {x.get("werkzeug") for x in p}, {x.get("werkzeug") for x in p})
+
+# ── Bilder ───────────────────────────────────────────────────────────────────
+einstellungen()
+import base64 as _b64
+PNG = _b64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+with open(HEIM + "/foto.png", "wb") as f:
+    f.write(PNG)
+datei(HEIM + "/kein-bild.png", "nur Text")
+pruefe("Bilder: Modell ohne Bildverständnis", ruf("bilder", "test", "normal")[1][0]["bilder"] is False)
+pruefe("Bilder: Name mit vision/llava", ruf("bilder", "test", "llava:7b")[1][0]["bilder"] is True and ruf("bilder", "test", "qwen2.5-vl:7b")[1][0]["bilder"] is True)
+pruefe("Bilder: Ollama fragt nach (ja)", ruf("bilder", "ollama", "bildmodell")[1][0]["bilder"] is True)
+pruefe("Bilder: Ollama sagt nein, auch wenn der Name passt", ruf("bilder", "ollama", "falsch-vl")[1][0]["bilder"] is False)
+pruefe("Bilder: Programme nie", ruf("bilder", "claude")[1][0]["bilder"] is False)
+vorher = len(anfragen)
+c = chat(modell="normal", frage="Was ist das?", bilder=[HEIM + "/foto.png"])
+pruefe("Bild an Modell ohne Bildverständnis: nichts gesendet", c.code == 1 and "keine Bilder" in c.letzte("fehler") and len(anfragen) == vorher and c.letzte("gespraech") is None, c.alle)
+c = chat(modell="llava:7b", frage="Was ist das?", bilder=[HEIM + "/kein-bild.png"])
+pruefe("Keine Bilddatei abgelehnt", c.code == 1 and "kein Bild" in c.letzte("fehler") and len(anfragen) == vorher, c.alle)
+c = chat(modell="llava:7b", frage="", bilder=[HEIM + "/foto.png"])
+inhalt = anfragen[-1][2]["messages"][-1]["content"]
+pruefe("Bild geht als image_url mit", c.code == 0 and isinstance(inhalt, list) and inhalt[0]["type"] == "text" and inhalt[1]["image_url"]["url"] == "data:image/png;base64," + _b64.b64encode(PNG).decode(), inhalt if not isinstance(inhalt, list) else inhalt[0])
+gb = c.letzte("gespraech")["id"]
+g = ruf("gespraech", gb)[1][0]["gespraech"]
+bild = g["nachrichten"][0]["bilder"][0]
+ablage = HEIM + "/.local/share/orchard/gespraeche/bilder/" + bild["datei"]
+pruefe("Bild im Gespräch abgelegt, nur für mich lesbar", bild["name"] == "foto.png" and os.path.isfile(ablage) and stat.S_IMODE(os.stat(ablage).st_mode) == 0o600 and g["nachrichten"][0]["text"] == "Was ist auf dem Bild?", g["nachrichten"][0])
+c = chat(modell="normal", frage="Und jetzt?", gespraech=gb)
+inhalt = anfragen[-1][2]["messages"][1]["content"]
+pruefe("Späteres Modell ohne Bildverständnis: nur Hinweis im Text", c.code == 0 and isinstance(inhalt, str) and "[Bild: foto.png]" in inhalt, inhalt)
+pruefe("zu viele Bilder abgelehnt", chat(modell="llava:7b", frage="x", bilder=[HEIM + "/foto.png"] * 5).letzte("fehler").startswith("Höchstens"))
+ruf("gespraech-loesche", gb)
+pruefe("Bild geht mit dem Gespräch", not os.path.exists(ablage))
 
 # ── Schlüssel nirgends ───────────────────────────────────────────────────────
 pruefe("Schlüssel in keiner Ausgabe", not any(SCHLUESSEL in x for x in alle_ausgaben))

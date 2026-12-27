@@ -2,8 +2,9 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 import "../../module/uebersicht" as Ue
+import "Fuehler.js" as Fuehler
 
-// Überblick: Prozessor mit jedem Kern, Speicher, Netz, Platten. Je Karte eine große Zahl.
+// Überblick: Prozessor mit jedem Kern, Speicher, Netz, Temperatur, Auslagerung, Akku, Platten. Je Karte eine große Zahl.
 Item {
     id: wurzel
 
@@ -14,6 +15,12 @@ Item {
     function zahl(n, stellen) {
         return n.toLocaleString(Sprache.gebiet, "f", stellen);
     }
+    // Wärme als Farbe: kühl grün, dann über Orange zur Warnfarbe.
+    function waerme(stufe) {
+        return stufe >= 3 ? Optik.warnung : stufe >= 1 ? Qt.hsla(stufe === 2 ? 0.07 : 0.12, Math.max(0.6, Optik.gut.hslSaturation), Optik.gut.hslLightness + 0.04, 1) : Optik.gut;
+    }
+    readonly property var hauptFuehler: Fuehler.haupt(messung.fuehler)
+    readonly property var akku: messung.akku
 
     // Karte mit Titel, großer Zahl und leiser Zeile darunter; der Rest gehört dem Inhalt.
     component Kachel: Karte {
@@ -243,7 +250,7 @@ Item {
                     height: parent.height
                     titel: Sprache.t("Arbeitsspeicher", "Memory")
                     wert: wurzel.zahl(System.ramGb, 1) + " GB"
-                    zusatz: Sprache.t("von %1 GB", "of %1 GB").arg(wurzel.zahl(System.ramGesamtGb, 1)) + (wurzel.messung.swapGesamtGb > 0 ? Sprache.t("  ·  Auslagerung %1 GB", "  ·  swap %1 GB").arg(wurzel.zahl(wurzel.messung.swapGb, 1)) : "")
+                    zusatz: Sprache.t("von %1 GB", "of %1 GB").arg(wurzel.zahl(System.ramGesamtGb, 1)) + Sprache.t("  ·  Zwischenspeicher %1 GB", "  ·  cache %1 GB").arg(wurzel.zahl(wurzel.messung.cacheGb, 1))
                     rechts: [
                         Wert {
                             text: Math.round(System.ram * 100) + " %"
@@ -277,6 +284,235 @@ Item {
                         mindestens: 20000
                         beschrift: v => System.menge(v) + "/s"
                         reihen: [{ werte: System.netzVerlauf.map(w => w[0]), farbe: Optik.akzent }, { werte: System.netzVerlauf.map(w => w[1]), farbe: wurzel.zweite }]
+                    }
+                }
+            }
+
+            // Temperatur, Auslagerung und (falls da) Akku
+            Row {
+                id: dritte
+                readonly property int n: wurzel.akku ? 3 : 2
+                readonly property real breite: (width - (n - 1) * spacing) / n
+                width: parent.width
+                height: Math.max(210, wurzel.height * 0.32)
+                spacing: wurzel.luecke
+                Kachel {
+                    id: waermeKarte
+                    width: dritte.breite
+                    height: parent.height
+                    readonly property var liste: wurzel.messung.fuehler.filter(f => f.art !== "kern")
+                    readonly property var kerne: wurzel.messung.fuehler.filter(f => f.art === "kern")
+                    readonly property int stufe: Fuehler.stufe(wurzel.hauptFuehler)
+                    titel: Sprache.t("Temperatur", "Temperature")
+                    wert: wurzel.hauptFuehler ? Math.round(wurzel.hauptFuehler.grad) + " °C" : "–"
+                    zusatz: !wurzel.hauptFuehler ? Sprache.t("Keine Fühler gefunden", "No sensors found") : wurzel.hauptFuehler.name + "  ·  " + [Sprache.t("kühl", "cool"), Sprache.t("warm", "warm"), Sprache.t("heiß", "hot"), Sprache.t("kritisch", "critical")][stufe]
+                    rechts: [
+                        Rectangle {
+                            visible: wurzel.hauptFuehler !== null
+                            width: 10
+                            height: 10
+                            radius: 5
+                            color: wurzel.waerme(waermeKarte.stufe)
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: Bewegung.effekt * 3
+                                }
+                            }
+                        }
+                    ]
+                    Column {
+                        anchors.fill: parent
+                        spacing: 7
+                        clip: true
+                        Repeater {
+                            model: waermeKarte.liste.slice(0, Math.max(1, Math.floor((waermeKarte.height - 120 - (waermeKarte.kerne.length > 0 ? 30 : 0)) / 25)))
+                            Item {
+                                id: zeile
+                                required property var modelData
+                                readonly property int stufe: Fuehler.stufe(modelData)
+                                width: parent.width
+                                height: 18
+                                Schrift {
+                                    width: parent.width * 0.38
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: zeile.modelData.name
+                                    groesse: Optik.klein + 1
+                                }
+                                Balken {
+                                    x: parent.width * 0.4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width * 0.4
+                                    height: 6
+                                    wert: zeile.modelData.grad / zeile.modelData.krit
+                                    farbe: wurzel.waerme(zeile.stufe)
+                                }
+                                Wert {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(zeile.modelData.grad) + " °C"
+                                    color: zeile.stufe >= 3 ? Optik.warnung : Optik.text
+                                }
+                            }
+                        }
+                        // Kerne als kleine Kacheln, die Farbe sagt, wie warm
+                        Flow {
+                            visible: waermeKarte.kerne.length > 0
+                            width: parent.width
+                            spacing: 4
+                            Schrift {
+                                height: 20
+                                verticalAlignment: Text.AlignVCenter
+                                rightPadding: 4
+                                text: Sprache.t("Kerne", "Cores")
+                                leise: true
+                                groesse: Optik.klein
+                            }
+                            Repeater {
+                                model: waermeKarte.kerne
+                                Rectangle {
+                                    required property var modelData
+                                    width: kernZahl.implicitWidth + 12
+                                    height: 20
+                                    radius: 10
+                                    color: Qt.alpha(wurzel.waerme(Fuehler.stufe(modelData)), 0.22)
+                                    Schrift {
+                                        id: kernZahl
+                                        anchors.centerIn: parent
+                                        text: Math.round(modelData.grad) + "°"
+                                        groesse: Optik.klein - 1
+                                        font.features: ({ tnum: 1 })
+                                    }
+                                }
+                            }
+                        }
+                        Schrift {
+                            visible: waermeKarte.liste.length === 0 && waermeKarte.kerne.length === 0
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            leise: true
+                            groesse: Optik.klein + 1
+                            text: Sprache.t("Dieser Rechner meldet keine Temperaturen (weder hwmon noch thermische Zonen).", "This computer reports no temperatures (neither hwmon nor thermal zones).")
+                        }
+                    }
+                }
+                Kachel {
+                    id: swapKarte
+                    width: dritte.breite
+                    height: parent.height
+                    readonly property bool da: wurzel.messung.swapGesamtGb > 0
+                    titel: Sprache.t("Auslagerung", "Swap")
+                    wert: da ? wurzel.zahl(wurzel.messung.swapGb, 1) + " GB" : "–"
+                    zusatz: !da ? Sprache.t("Keine Auslagerung eingerichtet", "No swap set up") : Sprache.t("von %1 GB", "of %1 GB").arg(wurzel.zahl(wurzel.messung.swapGesamtGb, 1)) + "  ·  " + (wurzel.messung.swapArt === "zram" ? Sprache.t("komprimiert im Speicher", "compressed in memory") : wurzel.messung.swapArt === "datei" ? Sprache.t("Datei", "file") : Sprache.t("Partition", "partition"))
+                    rechts: [
+                        Wert {
+                            visible: swapKarte.da
+                            text: Math.round(wurzel.messung.swapGb / Math.max(0.001, wurzel.messung.swapGesamtGb) * 100) + " %"
+                            color: wurzel.zweite
+                        }
+                    ]
+                    Kurve {
+                        anchors.fill: parent
+                        visible: swapKarte.da
+                        hoechstens: 1
+                        reihen: [{ werte: wurzel.messung.swapVerlauf, farbe: wurzel.zweite }]
+                    }
+                }
+                Kachel {
+                    id: akkuKarte
+                    visible: wurzel.akku !== null
+                    width: dritte.breite
+                    height: parent.height
+                    readonly property var a: wurzel.akku ?? { prozent: 0, status: "unbekannt", gesundheit: 0, watt: 0, restMin: 0, zyklen: -1 }
+                    readonly property color farbe: a.prozent <= 15 && a.status !== "laedt" ? Optik.warnung : a.status === "laedt" || a.status === "voll" ? Optik.gut : Optik.akzent
+                    titel: Sprache.t("Akku", "Battery")
+                    wert: a.prozent + " %"
+                    zusatz: {
+                        const r = Fuehler.dauer(a.restMin);
+                        switch (a.status) {
+                        case "laedt":
+                            return r !== "" ? Sprache.t("Lädt  ·  voll in ", "Charging  ·  full in ") + r : Sprache.t("Lädt", "Charging");
+                        case "entlaedt":
+                            return r !== "" ? Sprache.t("Akkubetrieb  ·  noch ", "On battery  ·  ") + r + Sprache.t("", " left") : Sprache.t("Akkubetrieb", "On battery");
+                        case "voll":
+                            return Sprache.t("Voll geladen", "Fully charged");
+                        case "haelt":
+                            return Sprache.t("Am Netzteil, lädt gerade nicht", "Plugged in, not charging");
+                        }
+                        return Sprache.t("Zustand unbekannt", "State unknown");
+                    }
+                    Column {
+                        anchors.fill: parent
+                        spacing: 12
+                        // Ein Akku zum Ansehen: Füllung nach Ladestand, Blitz beim Laden
+                        Item {
+                            width: parent.width
+                            height: 40
+                            Rectangle {
+                                id: huelle
+                                width: parent.width - 8
+                                height: parent.height
+                                radius: 12
+                                color: "transparent"
+                                border.width: 2
+                                border.color: Optik.linie
+                                Rectangle {
+                                    x: 4
+                                    y: 4
+                                    height: parent.height - 8
+                                    width: Math.max(radius * 2, (parent.width - 8) * akkuKarte.a.prozent / 100)
+                                    radius: 8
+                                    color: akkuKarte.farbe
+                                    Behavior on width {
+                                        enabled: Bewegung.an
+                                        NumberAnimation {
+                                            duration: Bewegung.effekt * 3
+                                            easing.type: Easing.OutCubic
+                                        }
+                                    }
+                                }
+                                Symbol {
+                                    anchors.centerIn: parent
+                                    visible: akkuKarte.a.status === "laedt"
+                                    name: "bolt"
+                                    voll: true
+                                    groesse: 22
+                                    color: Optik.text
+                                }
+                            }
+                            Rectangle {
+                                anchors.left: huelle.right
+                                anchors.leftMargin: 2
+                                anchors.verticalCenter: huelle.verticalCenter
+                                width: 4
+                                height: 14
+                                radius: 2
+                                color: Optik.linie
+                            }
+                        }
+                        Repeater {
+                            model: [
+                                [Sprache.t("Zustand", "Health"), akkuKarte.a.gesundheit > 0 ? akkuKarte.a.gesundheit + " %" : "–", akkuKarte.a.gesundheit > 0 && akkuKarte.a.gesundheit < 70],
+                                [Sprache.t("Leistung", "Power"), akkuKarte.a.watt > 0 ? wurzel.zahl(akkuKarte.a.watt, 1) + " W" : "–", false],
+                                [Sprache.t("Ladezyklen", "Charge cycles"), akkuKarte.a.zyklen >= 0 ? String(akkuKarte.a.zyklen) : "–", false]
+                            ]
+                            Item {
+                                required property var modelData
+                                width: parent.width
+                                height: 18
+                                Schrift {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData[0]
+                                    leise: true
+                                    groesse: Optik.klein + 1
+                                }
+                                Wert {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData[1]
+                                    color: modelData[2] ? Optik.warnung : Optik.text
+                                }
+                            }
+                        }
                     }
                 }
             }

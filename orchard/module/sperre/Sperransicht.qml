@@ -466,59 +466,231 @@ Item {
         font.weight: Font.Medium
     }
 
-    // ── Woche (Kalender-Widget) unter der Uhr, gleich ausgerichtet ──
+    // ── Woche (Kalender) und nächster Wecker unter der Uhr, gleich ausgerichtet ──
+    // Privatsphäre: Vorgabe nur Punkte und Anzahl; Titel nur, wenn „sperre.kalenderInhalt“ = titel.
     Item {
         id: woche
         readonly property date heute: uhr.date
         readonly property int beginn: Einstellungen.wert("uebersicht.woche", "mo") === "so" ? 0 : 1
-        visible: Einstellungen.wert("sperre.kalender", false)
+        readonly property bool mitWoche: Einstellungen.wert("sperre.kalender", false)
+        readonly property bool mitTiteln: Einstellungen.wert("sperre.kalenderInhalt", "punkte") === "titel"
+        readonly property bool mitWecker: wurzel.sperre && Einstellungen.wert("sperre.wecker", true) && Wecker.naechsterWecker > 0
+        readonly property bool mitDaten: mitWoche && wurzel.sperre
+        // Login (wurzel.sperre falsch) fasst Termine und Wecker nie an. Termine nur laden, solange die Woche auf der Sperre zu sehen ist (orchard-kalender, lokal, kein Netz).
+        property bool _angemeldet: false
+        function melde() {
+            if (mitDaten !== _angemeldet) {
+                Termine.gebraucht += mitDaten ? 1 : -1;
+                _angemeldet = mitDaten;
+            }
+        }
+        onMitDatenChanged: melde()
+        Component.onCompleted: melde()
+        Component.onDestruction: if (_angemeldet)
+            Termine.gebraucht--
+        function schluessel(d) {
+            return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+        }
+        function zeit(d) {
+            return Qt.formatTime(d, Einstellungen.wert("anmeldung.uhr24", true) ? "H:mm" : "h:mm AP");
+        }
+        readonly property string heuteS: schluessel(heute)
+        readonly property int heuteTermine: mitDaten ? (Termine.zahl[heuteS] ?? 0) : 0
+        readonly property int heuteErinnerungen: mitDaten ? (Termine.faellig[heuteS] ?? 0) : 0
+        // Mit Titeln: die nächsten zwei Termine von heute (noch nicht vorbei).
+        readonly property var heuteListe: mitTiteln && mitDaten ? Termine.termine.filter(t => (t.beginn ?? "").slice(0, 10) === heuteS).slice(0, 2) : []
+        readonly property string zusammenfassung: {
+            const teile = [];
+            if (heuteTermine > 0)
+                teile.push(heuteTermine === 1 ? Sprache.t("1 Termin", "1 event") : Sprache.t(heuteTermine + " Termine", heuteTermine + " events"));
+            if (heuteErinnerungen > 0)
+                teile.push(heuteErinnerungen === 1 ? Sprache.t("1 Erinnerung", "1 reminder") : Sprache.t(heuteErinnerungen + " Erinnerungen", heuteErinnerungen + " reminders"));
+            return teile.length > 0 ? Sprache.t("Heute: ", "Today: ") + teile.join(" · ") : Sprache.t("Heute keine Termine", "Nothing scheduled today");
+        }
+        readonly property string weckerText: {
+            if (!mitWecker)
+                return "";
+            const d = new Date(Wecker.naechsterWecker);
+            const morgen = new Date(heute.getFullYear(), heute.getMonth(), heute.getDate() + 1);
+            const tag = d.toDateString() === heute.toDateString() ? "" : d.toDateString() === morgen.toDateString() ? Sprache.t("morgen ", "tomorrow ") : d.toLocaleString(Sprache.gebiet, "ddd") + " ";
+            return Sprache.t("Nächster Wecker ", "Next alarm ") + tag + zeit(d);
+        }
+        visible: mitWoche || mitWecker
         width: 7 * 36 + 20
-        height: 62
+        // Mit Woche steht der Wecker als letzte Zeile in der Karte, sonst als eigene Pille.
+        height: mitWoche ? tageFeld.height : mitWecker ? weckerZeile.height : 0
         x: wurzel.uhrLinks ? wurzel.width * 0.07 : wurzel.uhrRechts ? wurzel.width * 0.93 - width : (wurzel.width - width) / 2
         y: kopf.y + kopf.height + 22 * wurzel.mass + 10 * (1 - wurzel.auf)
         opacity: wurzel.sicht
-        SperrGlas {
-            ansicht: wurzel
-            echt: wurzel.echtesGlas
-            rund: 18
-        }
-        Row {
-            anchors.centerIn: parent
-            Repeater {
-                model: 7
-                Item {
-                    required property int index
-                    readonly property date tag: {
-                        const h = woche.heute;
-                        const start = new Date(h.getFullYear(), h.getMonth(), h.getDate() - ((h.getDay() - woche.beginn + 7) % 7));
-                        return new Date(start.getFullYear(), start.getMonth(), start.getDate() + index);
-                    }
-                    readonly property bool istHeute: tag.toDateString() === woche.heute.toDateString()
-                    width: 36
-                    height: 50
-                    Schrift {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        y: 2
-                        text: parent.tag.toLocaleString(Sprache.gebiet, "ddd").slice(0, 2)
-                        groesse: Optik.klein
-                        leise: !parent.istHeute
-                        font.weight: Font.Medium
-                    }
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        y: 21
-                        width: 28
-                        height: 28
-                        radius: 14
-                        color: parent.istHeute ? Optik.akzent : "transparent"
+        Item {
+            id: tageFeld
+            visible: woche.mitWoche
+            width: parent.width
+            height: 72 + (infoSpalte.visible ? infoSpalte.height + 10 : 0)
+            SperrGlas {
+                ansicht: wurzel
+                echt: wurzel.echtesGlas
+                rund: 18
+            }
+            Row {
+                x: 10
+                y: 6
+                Repeater {
+                    model: 7
+                    Item {
+                        id: tagZelle
+                        required property int index
+                        readonly property date tag: {
+                            const h = woche.heute;
+                            const start = new Date(h.getFullYear(), h.getMonth(), h.getDate() - ((h.getDay() - woche.beginn + 7) % 7));
+                            return new Date(start.getFullYear(), start.getMonth(), start.getDate() + index);
+                        }
+                        readonly property bool istHeute: tag.toDateString() === woche.heute.toDateString()
+                        readonly property string s: woche.schluessel(tag)
+                        readonly property var farben: woche.mitDaten ? (Termine.tage[s] ?? []) : []
+                        readonly property int anzahl: woche.mitDaten ? (Termine.zahl[s] ?? 0) + (Termine.faellig[s] ?? 0) : 0
+                        width: 36
+                        height: 60
                         Schrift {
-                            anchors.centerIn: parent
-                            text: parent.parent.tag.getDate()
-                            font.weight: parent.parent.istHeute ? Font.Bold : Font.Normal
-                            color: parent.parent.istHeute ? Optik.aufAkzent : Optik.text
-                            font.features: ({ tnum: 1 })
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: 2
+                            text: tagZelle.tag.toLocaleString(Sprache.gebiet, "ddd").slice(0, 2)
+                            groesse: Optik.klein
+                            leise: !tagZelle.istHeute
+                            font.weight: Font.Medium
+                        }
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: 21
+                            width: 28
+                            height: 28
+                            radius: 14
+                            color: tagZelle.istHeute ? Optik.akzent : "transparent"
+                            Schrift {
+                                anchors.centerIn: parent
+                                text: tagZelle.tag.getDate()
+                                font.weight: tagZelle.istHeute ? Font.Bold : Font.Normal
+                                color: tagZelle.istHeute ? Optik.aufAkzent : Optik.text
+                                font.features: ({ tnum: 1 })
+                            }
+                        }
+                        // Ein Punkt je Termin/Erinnerung (höchstens drei), in der Farbe des Kalenders – nie ein Titel.
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: 53
+                            spacing: 3
+                            Repeater {
+                                model: Math.min(3, tagZelle.anzahl)
+                                Rectangle {
+                                    required property int index
+                                    width: 5
+                                    height: 5
+                                    radius: 2.5
+                                    color: tagZelle.farben[index] ?? (tagZelle.farben[0] ?? Optik.akzent)
+                                    opacity: tagZelle.tag < new Date(woche.heute.getFullYear(), woche.heute.getMonth(), woche.heute.getDate()) ? 0.45 : 1
+                                }
+                            }
                         }
                     }
+                }
+            }
+            Column {
+                id: infoSpalte
+                readonly property bool mitTerminen: woche.mitDaten && Termine.geladen
+                visible: mitTerminen || woche.mitWecker
+                x: 16
+                y: 70
+                width: parent.width - 32
+                spacing: 4
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Optik.linie
+                }
+                Schrift {
+                    width: parent.width
+                    visible: infoSpalte.mitTerminen && woche.heuteListe.length === 0
+                    horizontalAlignment: Text.AlignHCenter
+                    text: woche.zusammenfassung
+                    groesse: Optik.klein
+                    leise: true
+                }
+                Repeater {
+                    model: woche.heuteListe
+                    Row {
+                        required property var modelData
+                        width: infoSpalte.width
+                        spacing: 8
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 4
+                            height: 14
+                            radius: 2
+                            color: modelData.farbe ?? Optik.akzent
+                        }
+                        Schrift {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.ganztag ? Sprache.t("ganztägig", "all day") : woche.zeit(new Date(modelData.beginn))
+                            groesse: Optik.klein
+                            leise: true
+                            font.features: ({ tnum: 1 })
+                        }
+                        Schrift {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - x
+                            text: modelData.titel || Sprache.t("Ohne Titel", "Untitled")
+                            groesse: Optik.klein
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+                Row {
+                    visible: woche.mitWecker
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 6
+                    Symbol {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "alarm"
+                        groesse: 15
+                        voll: true
+                    }
+                    Schrift {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: woche.weckerText
+                        groesse: Optik.klein
+                        font.weight: Font.Medium
+                        font.features: ({ tnum: 1 })
+                    }
+                }
+            }
+        }
+        // Nächster Wecker, eine leise Pille
+        Item {
+            id: weckerZeile
+            visible: woche.mitWecker && !woche.mitWoche
+            width: weckerReihe.implicitWidth + 28
+            height: 32
+            x: wurzel.uhrLinks ? 0 : wurzel.uhrRechts ? parent.width - width : (parent.width - width) / 2
+            SperrGlas {
+                ansicht: wurzel
+                echt: wurzel.echtesGlas
+            }
+            Row {
+                id: weckerReihe
+                anchors.centerIn: parent
+                spacing: 7
+                Symbol {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "alarm"
+                    groesse: 16
+                    voll: true
+                }
+                Schrift {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: woche.weckerText
+                    groesse: Optik.klein
+                    font.weight: Font.Medium
+                    font.features: ({ tnum: 1 })
                 }
             }
         }

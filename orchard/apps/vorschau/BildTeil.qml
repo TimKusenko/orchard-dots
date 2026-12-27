@@ -228,7 +228,10 @@ FocusScope {
             Knopf {
                 flach: true
                 text: Sprache.t("Abbrechen", "Cancel")
-                onGedrueckt: sichernBlatt.zu()
+                onGedrueckt: {
+                    sichernBlatt.zu();
+                    wurzel.vorschau.sichernAbgebrochen();
+                }
             }
             Knopf {
                 text: Sprache.t("Original ersetzen", "Replace original")

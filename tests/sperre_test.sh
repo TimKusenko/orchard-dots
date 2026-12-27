@@ -11,11 +11,15 @@ for w in uhrLage uhrGroesse uhrFarbe uhrFarbeEigen uhr24 anzeigeName nachricht v
   assert_eq "Vorgabe anmeldung.$w" "ja" "$([ "$(std anmeldung "$w")" != FEHLT ] && echo ja)"
   assert_eq "Zeile anmeldung.$w" "1" "$(grep -c "w: \"anmeldung.$w\"" "$O/module/einstellungen/Seiten.qml")"
 done
-for w in mitteilungen kalender ausschalten animation; do
+for w in mitteilungen kalender kalenderInhalt wecker ausschalten animation; do
   assert_eq "Vorgabe sperre.$w" "ja" "$([ "$(std sperre "$w")" != FEHLT ] && echo ja)"
   assert_eq "Zeile sperre.$w" "1" "$(grep -c "w: \"sperre.$w\"" "$O/module/einstellungen/Seiten.qml")"
 done
 assert_eq "Mitteilungen auf der Sperre: Vorgabe nur Anzahl" "anzahl" "$(std sperre mitteilungen)"
+assert_eq "Termine auf der Sperre: Vorgabe ohne Titel" "punkte" "$(std sperre kalenderInhalt)"
+assert_eq "Titel nur im Modus titel" "ja" "$(grep -q 'heuteListe: mitTiteln && mitDaten' "$S/Sperransicht.qml" && echo ja)"
+assert_eq "Login fasst Termine/Wecker nicht an" "ja" "$(grep -q 'mitWecker: wurzel.sperre &&' "$S/Sperransicht.qml" && grep -q 'mitDaten: mitWoche && wurzel.sperre' "$S/Sperransicht.qml" && echo ja)"
+assert_eq "Termine-Dienst liest Anzahl je Tag" "ja" "$(grep -q 'wurzel.zahl = o.zahl' "$O/dienste/Termine.qml" && grep -q 'faellig=faellig' "$ROOT/bin/orchard-kalender" && echo ja)"
 # Jede Wahl, die die Ansicht kennt, steht auch in den Einstellungen.
 for s in gross gestapelt klein analog aus; do
   assert_eq "Uhrstil $s wählbar" "ja" "$(grep 'w: "sperre.uhrStil"' "$O/module/einstellungen/Seiten.qml" | grep -q "\[\"$s\"," && echo ja)"

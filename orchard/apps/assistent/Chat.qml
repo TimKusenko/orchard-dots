@@ -37,18 +37,62 @@ Item {
         }
     }
     function sende() {
-        const ok = bearbeitet ? leitung.bearbeite(eingabe.text) : leitung.sende(eingabe.text);
+        if (!bearbeitet && bilder.length > 0 && bildSicht === 0)
+            return; // der Hinweis steht schon über dem Feld
+        const ok = bearbeitet ? leitung.bearbeite(eingabe.text) : leitung.sende(eingabe.text, bilder);
         if (ok) {
             eingabe.text = "";
             bearbeitet = false;
+            bilder = [];
             verlauf.folgt = true;
         }
     }
+    // Bilder (PNG, JPEG, GIF, WebP) stehen sichtbar über dem Feld und gehen nur an Modelle, die Bilder ansehen
+    // können (orchard-ki bilder fragt das; Ollama selbst, sonst nach dem Namen). Sonst ein Hinweis, Senden bleibt zu.
+    property var bilder: []
+    property int bildSicht: -1 // -1 noch unbekannt, 0 nein, 1 ja
+    readonly property string _bildFuer: bilder.length > 0 && leitung.wahl ? leitung.wahl.id + "|" + leitung.modell : ""
+    on_BildFuerChanged: {
+        bildSicht = -1;
+        if (_bildFuer !== "") {
+            bildFrage.running = false;
+            bildFrage.command = ["orchard-ki", "bilder", leitung.wahl.id].concat(leitung.modell !== "" ? [leitung.modell] : []);
+            bildFrage.running = true;
+        }
+    }
+    Process {
+        id: bildFrage
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const o = JSON.parse(text.trim().split("\n").pop());
+                    if (o.bilder !== undefined)
+                        wurzel.bildSicht = o.bilder ? 1 : 0;
+                } catch (e) {}
+            }
+        }
+    }
+    function nimmBildWeg(i) {
+        bilder = bilder.filter((_, j) => j !== i);
+    }
     // Dateien anhängen: Text kommt sichtbar ins Eingabefeld (nie von selbst gesendet), höchstens 200 kB je Datei.
-    // Bilder und andere Binärdateien gehen nicht – das sagt eine kurze Meldung.
+    // Andere Binärdateien gehen nicht – das sagt eine kurze Meldung.
     property var _anhaenge: []
     function haenge(urls) {
-        _anhaenge = _anhaenge.concat(urls.map(u => String(u)).filter(u => u.startsWith("file://")).slice(0, 5));
+        const alle = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
+        const istBild = u => /\.(png|jpe?g|gif|webp)$/i.test(u);
+        let neu = bilder.slice();
+        for (const u of alle.filter(istBild)) {
+            const p = decodeURIComponent(u.replace(/^file:\/\//, ""));
+            if (neu.indexOf(p) < 0)
+                neu.push(p);
+        }
+        if (neu.length > 4) {
+            wurzel.leitung.fehler = Sprache.t("Höchstens vier Bilder je Frage.", "At most four images per question.");
+            neu = neu.slice(0, 4);
+        }
+        bilder = neu;
+        _anhaenge = _anhaenge.concat(alle.filter(u => !istBild(u)).slice(0, 5));
         naechsterAnhang();
     }
     function naechsterAnhang() {
@@ -109,7 +153,7 @@ Item {
         id: dateiWahl
         title: Sprache.t("Dateien anhängen", "Attach files")
         fileMode: FileDialog.OpenFiles
-        nameFilters: [Sprache.t("Text und Code", "Text and code") + " (*.txt *.md *.log *.csv *.json *.yaml *.yml *.toml *.ini *.conf *.xml *.html *.css *.js *.ts *.py *.sh *.qml *.c *.h *.cpp *.rs *.go *.java *.sql)", Sprache.t("Alle Dateien", "All files") + " (*)"]
+        nameFilters: [Sprache.t("Text, Code und Bilder", "Text, code and images") + " (*.txt *.md *.log *.csv *.json *.yaml *.yml *.toml *.ini *.conf *.xml *.html *.css *.js *.ts *.py *.sh *.qml *.c *.h *.cpp *.rs *.go *.java *.sql *.png *.jpg *.jpeg *.gif *.webp)", Sprache.t("Bilder", "Images") + " (*.png *.jpg *.jpeg *.gif *.webp)", Sprache.t("Text und Code", "Text and code") + " (*.txt *.md *.log *.csv *.json *.yaml *.yml *.toml *.ini *.conf *.xml *.html *.css *.js *.ts *.py *.sh *.qml *.c *.h *.cpp *.rs *.go *.java *.sql)", Sprache.t("Alle Dateien", "All files") + " (*)"]
         onAccepted: wurzel.haenge(selectedFiles)
     }
     // Das gezeigte Gespräch als Markdown: zum Kopieren oder Sichern (Werkzeug-Zeilen bleiben draußen).
@@ -441,7 +485,7 @@ Item {
         }
         Rectangle {
             width: parent.width
-            height: Math.min(220, Math.max(50, eingabe.contentHeight + 28)) + leiste.height
+            height: Math.min(220, Math.max(50, eingabe.contentHeight + 28)) + leiste.height + bildLeiste.height
             radius: Math.min(22, Optik.rundung)
             color: Optik.erhoben
             border.width: eingabe.activeFocus ? 2 : 1
@@ -451,12 +495,86 @@ Item {
                     duration: Bewegung.effekt
                 }
             }
+            // Angehängte Bilder: kleine Vorschau mit ×, darunter ggf. der Hinweis, dass das Modell keine Bilder sieht
+            Item {
+                id: bildLeiste
+                visible: wurzel.bilder.length > 0
+                x: 14
+                y: 12
+                width: parent.width - 28
+                height: visible ? 72 + (bildHinweis.visible ? bildHinweis.implicitHeight + 6 : 0) : 0
+                Row {
+                    spacing: 8
+                    Repeater {
+                        model: wurzel.bilder
+                        Rectangle {
+                            required property string modelData
+                            required property int index
+                            width: 64
+                            height: 64
+                            radius: 12
+                            color: Optik.beruehrt
+                            clip: true
+                            opacity: wurzel.bildSicht === 0 ? 0.5 : 1
+                            Image {
+                                anchors.fill: parent
+                                source: "file://" + modelData
+                                sourceSize: Qt.size(128, 128)
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                            }
+                            Rectangle {
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 3
+                                width: 20
+                                height: 20
+                                radius: 10
+                                color: Qt.rgba(0, 0, 0, 0.6)
+                                Symbol {
+                                    anchors.centerIn: parent
+                                    name: "close"
+                                    groesse: 14
+                                    color: "#ffffff"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -4
+                                    onClicked: wurzel.nimmBildWeg(index)
+                                }
+                                Accessible.role: Accessible.Button
+                                Accessible.name: Sprache.t("Bild entfernen", "Remove image")
+                            }
+                        }
+                    }
+                }
+                Row {
+                    id: bildHinweisReihe
+                    y: 70
+                    spacing: 6
+                    Symbol {
+                        visible: bildHinweis.visible
+                        name: "visibility_off"
+                        groesse: 15
+                        color: Optik.warnung
+                    }
+                    Schrift {
+                        id: bildHinweis
+                        visible: wurzel.bildSicht === 0
+                        width: bildLeiste.width - 24
+                        wrapMode: Text.Wrap
+                        groesse: Optik.klein
+                        color: Optik.warnung
+                        text: Sprache.t("„%1“ kann keine Bilder ansehen. Wähle oben ein Modell mit Bildverständnis (z. B. mit „vision“ oder „vl“ im Namen) oder entferne das Bild.", "“%1” cannot look at images. Choose a model that understands images above (e.g. with “vision” or “vl” in its name) or remove the image.").arg(wurzel.leitung.modell || (wurzel.leitung.wahl?.name ?? ""))
+                    }
+                }
+            }
             Flickable {
                 id: rolle
                 x: 18
-                y: 14
+                y: 14 + bildLeiste.height
                 width: parent.width - 36
-                height: parent.height - 28 - leiste.height
+                height: parent.height - 28 - leiste.height - bildLeiste.height
                 contentHeight: eingabe.contentHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -530,7 +648,7 @@ Item {
                         visible: !wurzel.bearbeitet
                         symbol: "attach_file"
                         text: Sprache.t("Datei", "File")
-                        Accessible.name: Sprache.t("Textdateien anhängen (auch durch Hineinziehen)", "Attach text files (or drag them in)")
+                        Accessible.name: Sprache.t("Textdateien oder Bilder anhängen (auch durch Hineinziehen)", "Attach text files or images (or drag them in)")
                         onGedrueckt: wurzel.waehleDateien()
                     }
                     Pille {
@@ -626,7 +744,7 @@ Item {
                     symbol: wurzel.leitung.laeuft ? "stop" : "arrow_upward"
                     aktiv: !wurzel.leitung.laeuft
                     farbe: wurzel.leitung.laeuft ? Optik.warnung : "transparent"
-                    enabled: wurzel.leitung.laeuft || (eingabe.text.trim() !== "" && wurzel.leitung.bereit)
+                    enabled: wurzel.leitung.laeuft || ((eingabe.text.trim() !== "" || wurzel.bilder.length > 0 && !wurzel.bearbeitet) && wurzel.leitung.bereit && !(wurzel.bilder.length > 0 && wurzel.bildSicht === 0 && !wurzel.bearbeitet))
                     Accessible.name: wurzel.leitung.laeuft ? Sprache.t("Anhalten", "Stop") : Sprache.t("Senden", "Send")
                     onGedrueckt: wurzel.leitung.laeuft ? wurzel.leitung.stopp() : wurzel.sende()
                 }

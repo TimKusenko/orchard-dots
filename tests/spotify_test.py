@@ -62,6 +62,10 @@ class Attrappe(http.server.BaseHTTPRequestHandler):
     abgelaufen = 0  # so viele Antworten 401
     spielt = {"an": False, "titel": None, "geraet": ""}
     flagge = ""
+    # In der Bibliothek gespeichert (Herz an); PUT/DELETE /me/library ändern das.
+    GEMERKT = frozenset({"spotify:track:trk1", "spotify:track:trk2", "spotify:album:alb1"})
+    gemerkt = set(GEMERKT)
+    merkliste_kaputt = False
 
     def log_message(self, *a):
         pass
@@ -194,9 +198,16 @@ class Attrappe(http.server.BaseHTTPRequestHandler):
                       lied("trk4", "Spiegel", "Tessa Vogt", "k2", "Glasstadt", "alb3")]
             return self.antworte({"items": [{"track": t} for t in lieder], "next": None, "total": len(lieder)})
         if p == "/me/library" and m in ("PUT", "DELETE"):
+            for u in q.get("uris", "").split(","):
+                (Attrappe.gemerkt.add if m == "PUT" else Attrappe.gemerkt.discard)(u)
             return self.antworte(None, 200)
         if p == "/me/library/contains":
-            return self.antworte([True for _ in q.get("uris", "").split(",")])
+            uris = q.get("uris", "").split(",")
+            if Attrappe.merkliste_kaputt:
+                return self.antworte({"error": {"status": 500, "message": "Server error"}}, 500)
+            if len(uris) > 40:
+                return self.antworte({"error": {"status": 400, "message": "Too many ids"}}, 400)
+            return self.antworte([u in Attrappe.gemerkt for u in uris])
         if p == "/me/player/devices":
             g = [{"id": "handy1", "name": "Telefon", "type": "Smartphone", "is_active": False, "volume_percent": 50}]
             if Attrappe.flagge and os.path.exists(Attrappe.flagge):
@@ -397,6 +408,32 @@ while True:
         api.merke(["sp:t:trk1"], True)
         self.assertEqual(Attrappe.aufrufe[-1][:3], ("PUT", "/v1/me/library", {"uris": "spotify:track:trk1"}))
         self.assertEqual(api.enthalten(["sp:t:trk1", "sp:a:alb1"]), [True, True])
+
+    def test_5b_herz_auf_detailseiten(self):
+        api = self.sp.Spotify(self.angemeldet())
+        Attrappe.gemerkt = {"spotify:track:trk1", "spotify:album:alb1", "spotify:track:pt3", "spotify:track:pt45"}
+        al = api.album("sp:a:alb1")
+        self.assertEqual((al["favorit"], [t["favorit"] for t in al["titel"]]), (1, [1, 0]))
+        k = api.kuenstler("sp:k:mira1")
+        self.assertEqual((k["favorit"], [t["favorit"] for t in k["beliebt"]]), (0, [1]))
+        l = api.liste("sp:l:pl1")  # 60 Titel: zwei Abfragen zu je höchstens 40
+        self.assertEqual((l["favorit"], [t["id"] for t in l["titel"] if t["favorit"]]), (0, ["sp:t:pt3", "sp:t:pt45"]))
+        self.assertEqual(api.bibliothek("zuletzt")["zeilen"][0]["favorit"], 1)
+        # Eigene Änderung gilt sofort, auch wenn Spotify sie noch nicht meldet.
+        api.merke(["sp:a:alb1"], False)
+        Attrappe.gemerkt.add("spotify:album:alb1")
+        self.assertEqual(api.album("sp:a:alb1")["favorit"], 0)
+        api.merke(["sp:t:trk2"], True)
+        Attrappe.gemerkt.discard("spotify:track:trk2")
+        self.assertEqual([t["favorit"] for t in api.album("sp:a:alb1")["titel"]], [1, 1])
+        # Klappt die Abfrage nicht, bleibt die Seite stehen (Herzen aus).
+        Attrappe.merkliste_kaputt = True
+        try:
+            al = self.sp.Spotify(self.angemeldet()).album("sp:a:alb1")
+        finally:
+            Attrappe.merkliste_kaputt = False
+            Attrappe.gemerkt = set(Attrappe.GEMERKT)
+        self.assertEqual((al["anzahl"], al["favorit"], [t["favorit"] for t in al["titel"]]), (2, 0, [0, 0]))
 
     def test_6_geraet_freischalten_und_klartext_nur_zur_laufzeit(self):
         self.angemeldet()
