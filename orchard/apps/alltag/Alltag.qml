@@ -117,6 +117,42 @@ Singleton {
             melde(text !== "" ? text : Sprache.t("Das hat nicht geklappt.", "That did not work."), false);
         _weiter();
     }
+    // ── Gesundheit: Import mit Fortschritt (eigener Ruf, damit Kalender & Co. währenddessen weiter gehen) ──
+    property bool importLaeuft: importRuf.laeuft
+    property real importAnteil: 0
+    property string importSchritt: ""
+    property var _importErgebnis: null
+    function importiere(pfad) {
+        if (importRuf.laeuft)
+            return;
+        importAnteil = 0;
+        importSchritt = Sprache.t("Wird geöffnet …", "Opening …");
+        _importErgebnis = null;
+        importRuf.rufe(["orchard-alltag", "importiere", "-"], JSON.stringify({ pfad: String(pfad).replace(/^file:\/\//, "") }));
+    }
+    function importAbbrechen() {
+        importRuf.abbrechen();
+        melde(Sprache.t("Import abgebrochen – es wurde nichts übernommen.", "Import cancelled – nothing was imported."), false);
+    }
+    Ruf {
+        id: importRuf
+        onZeile: o => {
+            if (o.fortschritt !== undefined) {
+                wurzel.importAnteil = o.fortschritt;
+                wurzel.importSchritt = o.schritt ?? "";
+            } else
+                wurzel._importErgebnis = o;
+        }
+        onFertig: (code, text) => {
+            const o = wurzel._importErgebnis;
+            if (code === 0 && o?.ok) {
+                wurzel.stand++;
+                wurzel.melde(Sprache.t("%1: %2 Tage und %3 Trainings übernommen", "%1: %2 days and %3 workouts imported").arg(o.name).arg(o.tage).arg(o.trainings) + (o.warnung ? " – " + o.warnung : ""), !o.warnung);
+            } else if (code !== 143 && code !== 15 && text !== "")
+                wurzel.melde(text, false);
+        }
+    }
+
     Ruf {
         id: ruf
         reihe: true

@@ -20,7 +20,10 @@ ShellRoot {
             { id: "heute", symbol: "today", de: "Heute", en: "Today" },
             { id: "aufgaben", symbol: "task_alt", de: "Aufgaben", en: "Tasks" },
             { id: "projekte", symbol: "folder_special", de: "Projekte", en: "Projects" },
-            { id: "plan", symbol: "view_timeline", de: "Tagesplan", en: "Day plan" }
+            { id: "plan", symbol: "view_timeline", de: "Tagesplan", en: "Day plan" },
+            { id: "gesundheit", symbol: "monitor_heart", de: "Gesundheit", en: "Health" },
+            { id: "training", symbol: "directions_run", de: "Training", en: "Workouts" },
+            { id: "quellen", symbol: "download", de: "Quellen", en: "Sources" }
         ]
         seiten: bereiche
         Component.onCompleted: {
@@ -41,7 +44,7 @@ ShellRoot {
 
         // Seiten entstehen beim ersten Besuch und behalten danach ihren Stand.
         Repeater {
-            model: [["heute", heute], ["aufgaben", aufgaben], ["projekte", projekte], ["plan", plan]]
+            model: [["heute", heute], ["aufgaben", aufgaben], ["projekte", projekte], ["plan", plan], ["gesundheit", gesundheit], ["training", training], ["quellen", quellen]]
             Loader {
                 required property var modelData
                 readonly property bool dran: fenster.seite === modelData[0]
@@ -71,10 +74,23 @@ ShellRoot {
             id: plan
             PlanSeite {}
         }
+        Component {
+            id: gesundheit
+            GesundheitSeite {}
+        }
+        Component {
+            id: training
+            TrainingSeite {}
+        }
+        Component {
+            id: quellen
+            QuellenSeite {}
+        }
         menues: [{ id: "ablage", punkte: [
                     { id: "neu.aufgabe", de: "Neue Aufgabe", en: "New Task", taste: "Strg+N" },
                     { id: "neu.projekt", de: "Neues Projekt", en: "New Project" },
-                    { id: "neu.block", de: "Zeitblock planen", en: "Plan Time Block" }] }]
+                    { id: "neu.block", de: "Zeitblock planen", en: "Plan Time Block" },
+                    { id: "import", de: "Gesundheitsdaten einlesen …", en: "Import Health Data …" }] }]
         onMenuePunkt: id => {
             if (id === "neu.aufgabe")
                 seite = "aufgaben";
@@ -82,6 +98,8 @@ ShellRoot {
                 seite = "projekte";
             else if (id === "neu.block")
                 seite = "plan";
+            else if (id === "import")
+                seite = "quellen";
         }
         Shortcut {
             sequences: ["Ctrl+N"]
