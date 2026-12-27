@@ -38,5 +38,7 @@ assert_eq "Vorgabe uhr.schlummerMinuten" "9" "$(std uhr schlummerMinuten)"
 for w in uhr.ton uhr.lautstaerke uhr.schlummerMinuten uhr.klingelMinuten; do
   assert_eq "Einstellung $w hat eine Zeile" "ja" "$(grep -q "w: \"$w\"" "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
 done
+# Der Reiter wird einmal beim Start gesetzt; eine Bindung an uhr.seite liefe mit dem Speichern im Kreis.
+assert_eq "Uhr-Reiter ohne Bindungsschleife" "0" "$(grep -c 'property string reiter:.*Einstellungen.wert' "$O/uhr.qml")"
 assert_eq "Hyprland lässt die Uhr schweben" "ja" "$(grep -q 'orchard-(rechner|uhr|' "$ROOT/hypr/hyprland.lua" && echo ja || echo nein)"
 finish

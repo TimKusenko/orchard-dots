@@ -61,6 +61,9 @@ Karte {
             text: wurzel.titel
             font.weight: Font.DemiBold
             groesse: Optik.gross + 1
+            // In schmalen Flächen (Assistent am Rand) umbrechen statt „Auf diesem Comp…“.
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
         }
         Schrift {
             width: parent.width
