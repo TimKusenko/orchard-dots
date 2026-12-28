@@ -64,6 +64,15 @@ Column {
                 onGedrueckt: wurzel.einstellungen("vpn")
             }
             Aktion {
+                visible: gruppe.modelData.name === "Bluetooth"
+                width: parent.width
+                symbol: "bluetooth"
+                titel: Sprache.t("Bluetooth-Geräte", "Bluetooth devices")
+                zeile: Sprache.t("Kopfhörer und Lautsprecher koppeln, verbinden, Akku sehen. Auch im Kontrollzentrum.", "Pair and connect headphones and speakers, see the battery. Also in the control centre.")
+                knopf: Sprache.t("Öffnen", "Open")
+                onGedrueckt: wurzel.einstellungen("bluetooth")
+            }
+            Aktion {
                 visible: gruppe.modelData.name === "Drucker"
                 width: parent.width
                 symbol: wurzel.laden.drucker === "an" ? "check_circle" : "print"

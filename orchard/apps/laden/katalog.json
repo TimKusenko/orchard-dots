@@ -16,10 +16,16 @@
     "Lernen": {"symbol": "school", "de": "Lernen", "en": "Learning", "zeile_de": "Karteikarten, Sterne, Mathe, Tippen", "zeile_en": "Flashcards, stars, maths, typing"},
     "VPN": {"symbol": "vpn_lock", "de": "VPN", "en": "VPN", "zeile_de": "Verschlüsselt ins Netz: WireGuard, OpenVPN und mehr. Verbindungen legst du unter Einstellungen → VPN an.", "zeile_en": "Encrypted connections: WireGuard, OpenVPN and more. Add connections under Settings → VPN."},
     "Drucker": {"symbol": "print", "de": "Drucker & Scanner", "en": "Printers & scanners", "zeile_de": "Druckdienst, Treiber und Geräte im Netzwerk.", "zeile_en": "Printing service, drivers and network devices."},
+    "Bluetooth": {"symbol": "bluetooth", "de": "Bluetooth", "en": "Bluetooth", "zeile_de": "Ton über Bluetooth-Kopfhörer und -Lautsprecher bringt Orchard schon mit. Hier gibt es Dateien senden, Drucken und mehr.", "zeile_en": "Orchard already brings audio over Bluetooth headphones and speakers. Here you get file sending, printing and more."},
     "Schriften": {"symbol": "font_download", "de": "Schriften", "en": "Fonts", "zeile_de": "Neue Schriften stehen danach überall zur Wahl, auch unter Einstellungen → Schrift.", "zeile_en": "New fonts can then be chosen everywhere, also under Settings → Fonts."},
     "Hintergründe": {"symbol": "wallpaper", "de": "Hintergrundbilder", "en": "Wallpapers", "zeile_de": "Sammlungen, die danach im Bilder-Wähler erscheinen.", "zeile_en": "Collections that then show up in the wallpaper picker."}
   },
   "apps": {
+    "bluez-obex": {"de": "Fotos und Dateien zwischen Handy und Laptop schicken.", "en": "Send photos and files between phone and laptop."},
+    "bluez-cups": {"de": "Auf Druckern mit Bluetooth drucken.", "en": "Print on Bluetooth printers."},
+    "bluetui": {"de": "Geräte koppeln und verbinden, ganz mit der Tastatur.", "en": "Pair and connect devices, all from the keyboard."},
+    "blueman": {"de": "Zweite Bluetooth-Verwaltung mit vielen Einstellungen.", "en": "A second Bluetooth manager with many settings."},
+    "sane": {"de": "Grundlage für Scanner und Multifunktionsgeräte am USB.", "en": "Base for scanners and all-in-one devices on USB."},
     "firefox": {"de": "Freier Browser, schützt vor Verfolgung im Netz.", "en": "Free browser that blocks tracking."},
     "chromium": {"de": "Schneller, schlichter Browser auf offener Grundlage.", "en": "Fast, plain browser on an open base."},
     "chrome": {"de": "Browser mit Anmeldung und Abgleich über ein Google-Konto.", "en": "Browser that syncs with a Google account."},

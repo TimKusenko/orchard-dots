@@ -143,6 +143,11 @@ Lernen|zotero|Zotero|repo|zotero
 +Drucker|gutenprint|Treiber für viele Drucker|repo|gutenprint
 +Drucker|hplip|HP-Drucker|repo|hplip
 +Drucker|sane-airscan|Scanner im Netzwerk|repo|sane-airscan
++Drucker|sane|Scanner über USB (SANE)|repo|sane
++Bluetooth|bluez-obex|Dateien über Bluetooth senden|repo|bluez-obex
++Bluetooth|bluez-cups|Drucken über Bluetooth|repo|bluez-cups
++Bluetooth|bluetui|Bluetooth im Terminal|repo|bluetui
++Bluetooth|blueman|Bluetooth-Verwaltung (zusätzlich)|repo|blueman
 +Schriften|noto-fonts-cjk|Noto CJK|repo|noto-fonts-cjk
 +Schriften|noto-fonts-emoji|Noto Emoji|repo|noto-fonts-emoji
 +Schriften|inter-font|Inter|repo|inter-font

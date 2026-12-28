@@ -1,6 +1,7 @@
 import QtQuick
 import qs.dienste
 import qs.bausteine
+import "katalog.js" as K
 
 // Eine Zeile: Symbol, Name, Beschreibung, Quelle als Abzeichen, rechts der Laden-Knopf.
 Rectangle {
@@ -8,6 +9,8 @@ Rectangle {
 
     required property var e
     required property var laden // Laden.qml: Zustand und Aufträge
+    // Katalogangaben (Ampel) – auch für Treffer aus der Paketsuche, wenn der Katalog sie kennt
+    readonly property var k: e && e.ampel !== undefined ? e : laden.ausKatalog(e)
 
     height: 60
     radius: Optik.kartenRundung
@@ -57,11 +60,34 @@ Rectangle {
                 }
             }
         }
-        Schrift {
+        Row {
             width: parent.width
-            text: wurzel.laden.beschreibung(wurzel.e) || wurzel.e.paket
-            groesse: Optik.klein
-            leise: true
+            spacing: 8
+            Schrift {
+                width: Math.min(implicitWidth, parent.width - (ampel.visible ? ampel.width + 8 : 0))
+                text: wurzel.laden.beschreibung(wurzel.e) || wurzel.e.paket
+                groesse: Optik.klein
+                leise: true
+            }
+            Row {
+                id: ampel
+                visible: wurzel.laden.ampelAn && wurzel.k !== null && wurzel.laden.seite !== "installiert"
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 5
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 7
+                    height: 7
+                    radius: 3.5
+                    color: Optik[K.ampelFarbe(wurzel.k?.ampel ?? 0)]
+                }
+                Schrift {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: wurzel.k?.grund ?? ""
+                    groesse: Optik.klein - 1
+                    leise: true
+                }
+            }
         }
     }
     Holknopf {

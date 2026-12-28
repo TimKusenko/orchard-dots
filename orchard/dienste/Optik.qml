@@ -116,6 +116,7 @@ Singleton {
     readonly property color leise: dunkel ? Qt.rgba(0.96, 0.96, 0.98, kontrast ? 0.84 : 0.64) : Qt.rgba(0.09, 0.09, 0.1, kontrast ? 0.82 : 0.62)
     readonly property color warnung: dunkel ? "#ff6b62" : "#d0312a"
     readonly property color gut: dunkel ? "#57d18a" : "#1f8f52"
+    readonly property color vorsicht: dunkel ? "#f2c14e" : "#a86b00" // gelb: „geht, mit Einschränkungen“ (Ampel, Sterne)
 
     // Akzent: aus dem Hintergrundbild („auto") oder fest gewählt. Farben.qml setzt ausBild.
     property color ausBild: Einstellungen.wert("optik.akzentFarbe", "#5b8def")
