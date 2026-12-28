@@ -67,7 +67,7 @@ except ki.Gesperrt as x:
 
 h = ki.absicht_hinweis("Mach mal die Life App auf")
 pruefe("Hinweis: Life-App → Alltag im Systemtext", "Alltag" in h, h)
-pruefe("Hinweis: normale Frage ohne Hinweis", ki.absicht_hinweis("Wie spät ist es?") == "")
+pruefe("Hinweis: normale Frage ohne Hinweis", ki.absicht_hinweis("Wie spät ist es?") == "" and ki.absicht_hinweis("Was steht heute an?") == "")
 st = ki.systemtext({"agent": True, "nachrichten": [{"rolle": "nutzer", "text": "öffne die business app"}]})
 pruefe("Systemtext: Regeln für den Agenten", "nachfragen" in st and "Plan" in st and "Vorschlag" in st, st)
 pruefe("Systemtext: Absicht erkannt", "Geschäft" in st, st)
@@ -191,6 +191,51 @@ pruefe("Life-App: orchard-app alltag gestartet", '["alltag"]' in log, (log, alle
 koerper = json.loads(anfragen[-2][2])
 pruefe("Life-App: Absicht-Hinweis ging ans Modell", "Alltag" in koerper["messages"][0]["content"], koerper["messages"][0]["content"][-400:])
 drehbuch[:] = []
+
+# ── Wissen: Gedächtnis, Rückblick, Lagebild ─────────────────────────────────
+pruefe("Gedächtnis: Vorgabe an", ki.gedaechtnis_an())
+neu = ki.lerne_aus("Ich heiße Tim und ich mag Jazz am Abend.")
+pruefe("Lernen: Name und Vorliebe erkannt", [x["art"] for x in neu] == ["fakt", "vorliebe"] and "Tim" in neu[0]["text"], neu)
+for geheim in ("Merk dir, mein Passwort ist sonne123", "merk dir den Code 482913", "Merk dir meinen API-Key sk-abcdefghijklmnopqrstuvwx"):
+    pruefe("Lernen: Geheimnis nie gemerkt (%s)" % geheim[:20], ki.lerne_aus(geheim) == [], ki.lies_gedaechtnis())
+try:
+    ki.v_merken_neu({"text": "Die PIN ist 1234"})
+    pruefe("merken: Geheimnis gesperrt", False)
+except ki.Gesperrt:
+    pruefe("merken: Geheimnis gesperrt", True)
+code = subprocess.run([KI, "gedaechtnis"], capture_output=True, text=True, timeout=20, env=UMGEBUNG)
+g9 = json.loads(code.stdout.splitlines()[-1])["gedaechtnis"]
+pruefe("Gedächtnis überlebt Neustart (neuer Prozess liest es)", any("Tim" in x["text"] for x in g9) and all("sonne" not in x["text"] for x in g9), g9)
+pruefe("Gedächtnis: Datei nur für den Nutzer", oct(os.stat(ki.GEDAECHTNIS).st_mode & 0o777) == "0o600", oct(os.stat(ki.GEDAECHTNIS).st_mode))
+e9 = subprocess.run([KI, "gedaechtnis-setze", g9[0]["id"]], input="Mein Passwort ist xy", capture_output=True, text=True, timeout=20, env=UMGEBUNG)
+pruefe("Gemerktes ändern: Geheimnis abgelehnt", "Geheimnisse" in e9.stdout + e9.stderr, e9.stdout + e9.stderr)
+
+# Neues Gespräch: kennt Gedächtnis, Rückblick und Lagebild – fängt nicht bei null an.
+datei(BIN + "/orchard-kalender", PY + """
+import json, sys
+b = sys.argv[1]
+if b == "termine": print(json.dumps({"termine": [{"beginn": "2026-12-28T10:00", "titel": "Zahnarzt"}]}))
+elif b == "aufgaben": print(json.dumps({"aufgaben": [{"titel": "Steuer machen", "faellig": "2026-12-30"}]}))
+else: print(json.dumps({}))
+""", 0o755)
+datei(KONFIG + "/einstellungen.json", json.dumps({"assistent": {"an": True, "agent": False, "kontextZeichen": 4000}}))
+lb = TMP + "/run9/orchard/lagebild.json"
+if os.path.exists(lb):
+    os.unlink(lb)
+alle = chat({"anbieter": "mac", "modell": "klein", "agent": True, "frage": "Was steht heute an?"})
+system = json.loads(anfragen[-1][2])["messages"][0]["content"]
+pruefe("Neues Gespräch: Gedächtnis im Systemtext", "Tim" in system, system[-1500:])
+pruefe("Neues Gespräch: Rückblick auf frühere Gespräche", "life app" in system.casefold(), system[-1500:])
+pruefe("Neues Gespräch: Lagebild mit Terminen und Aufgaben", "Zahnarzt" in system and "Steuer machen" in system, system[-1500:])
+gid = next(o["gespraech"]["id"] for o in alle if "gespraech" in o)
+for i in range(6):
+    chat({"anbieter": "mac", "modell": "klein", "agent": True, "gespraech": gid, "frage": ("Frage %d " % i) + "x" * 1500})
+msgs = json.loads(anfragen[-1][2])["messages"]
+pruefe("Langes Gespräch: Älteres zusammengefasst statt vergessen", "Früher in diesem Gespräch" in msgs[1]["content"] and "Was steht heute an?" in msgs[1]["content"], msgs[1]["content"][:300])
+pruefe("Langes Gespräch: passt in den kleinen Kontext", sum(len(json.dumps(m)) for m in msgs[1:]) < 12000, sum(len(json.dumps(m)) for m in msgs[1:]))
+pruefe("Orchard-Wissen: Apps aus der Tabelle", "Alltag" in ki.w_orchard_wissen({"thema": "apps"}))
+datei(HEIM + "/.config/quickshell/orchard/tasten.json", json.dumps([{"id": "suche", "taste": "SUPER + Space", "de": "Suche öffnen", "en": "Open search"}]))
+pruefe("Orchard-Wissen: Tastenkürzel aus tasten.json", "SUPER + Space: Suche öffnen" in ki.w_orchard_wissen({"thema": "tasten"}))
 
 print("agent9: %d gut, %d schlecht" % (gut, schlecht))
 sys.exit(1 if schlecht else 0)

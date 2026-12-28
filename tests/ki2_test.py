@@ -277,7 +277,7 @@ if sys.argv[1] == "kalender": print(json.dumps({"kalender": [{"id": "abo", "term
 elif sys.argv[1] == "speichere": print(json.dumps({"ok": True, "uid": "UID-1", "kalender": a.get("kalender")}))
 else: print(json.dumps({"ok": True}))
 """, 0o755)
-einstellungen(ordner=[HEIM])
+einstellungen(ordner=[HEIM], gedaechtnis=False)  # Vorgabe ist seit Welle 9 an
 anbieter({"id": "mac", "name": "Mac", "art": "mac", "adresse": "127.0.0.1:%d" % PORT, "lokal": True})
 
 drehbuch[:] = [[stueck(content='<tool_call>{"name": "lautstaerke", "arguments": {"prozent": 30}}</tool_call>')], [stueck(content="Leiser.")]]
