@@ -180,3 +180,20 @@ function nachTagen(termine, von, bis) {
     }
     return l;
 }
+// Freie Zeit am Tag t zwischen von und bis (Minuten) ohne Termine mit Uhrzeit; nur Lücken ab mindestens
+// min Minuten → [[anfang, ende], …] in Minuten seit Mitternacht
+function frei(termine, t, von, bis, min) {
+    const belegt = amTag(termine, t).filter(x => !x.ganztag && !mehrtaegig(x))
+        .map(x => [Math.max(von, minutenAm(x.beginn, t)), Math.min(bis, minutenAm(x.ende, t))])
+        .filter(x => x[1] > x[0]).sort((a, b) => a[0] - b[0]);
+    const l = [];
+    let ab = von;
+    for (const b of belegt) {
+        if (b[0] - ab >= min)
+            l.push([ab, b[0]]);
+        ab = Math.max(ab, b[1]);
+    }
+    if (bis - ab >= min)
+        l.push([ab, bis]);
+    return l;
+}

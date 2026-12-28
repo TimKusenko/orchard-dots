@@ -40,4 +40,10 @@ const pw = puffer("woche", new Date(2026, 11, 28), new Date(2027, 0, 4));
 gleich("puffer Woche", [tagText(pw[0]), tagText(pw[1])], ["2026-12-14", "2027-01-18"]);
 const pj = puffer("jahr", new Date(2026, 0, 1), new Date(2027, 0, 1));
 gleich("puffer Jahr", [tagText(pj[0]), tagText(pj[1])], ["2026-01-01", "2027-01-01"]);
+// Freie Zeit zwischen 8 und 20 Uhr, Lücken ab 30 Minuten (09:00–10:00 und 09:30–11:00 überlappen)
+gleich("frei", frei(t, d, 480, 1200, 30), [[480, 540], [660, 720], [780, 1200]]);
+// Liste: Tage mit Terminen, ganztägige zuerst
+const nt = nachTagen(t, new Date(2026, 11, 24), new Date(2026, 11, 27));
+gleich("nachTagen", nt.map(x => [tagText(x.tag), x.termine.length]), [["2026-12-24", 5], ["2026-12-25", 1], ["2026-12-26", 1]]);
+gleich("nachTagen ganztägig zuerst", nt[0].termine[0].ganztag, true);
 console.log(fehler.length ? fehler.join("\n") : "gut");

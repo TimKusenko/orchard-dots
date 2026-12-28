@@ -45,7 +45,7 @@ FocusScope {
         if (ansicht === "aufgaben")
             return Sprache.t("Erinnerungen", "Reminders");
         if (ansicht === "tag")
-            return datum.toLocaleDateString(Sprache.gebiet, "d. MMMM yyyy");
+            return datum.toLocaleDateString(Sprache.gebiet, "ddd, d. MMMM yyyy");
         if (ansicht === "woche") {
             const e = Z.plusTage(von, 6);
             return von.getMonth() === e.getMonth() ? von.toLocaleDateString(Sprache.gebiet, "MMMM yyyy") : von.toLocaleDateString(Sprache.gebiet, "MMM") + " – " + e.toLocaleDateString(Sprache.gebiet, "MMM yyyy");
@@ -58,7 +58,7 @@ FocusScope {
         }
         return String(datum.getFullYear());
     }
-    readonly property string unterTitel: ansicht === "woche" ? Sprache.t("KW ", "Week ") + Z.kw(Z.plusTage(von, 3)) : ansicht === "tag" ? datum.toLocaleDateString(Sprache.gebiet, "dddd") : ""
+    readonly property string unterTitel: ansicht === "woche" ? Sprache.t("KW ", "Week ") + Z.kw(Z.plusTage(von, 3)) : ""
 
     onAnsichtChanged: {
         if (ansicht !== "aufgaben" && ansicht !== Einstellungen.wert("kalender.ansicht", ""))
@@ -409,8 +409,23 @@ FocusScope {
         anchors.bottomMargin: wurzel.ansicht === "aufgaben" ? 0 : 10
         anchors.topMargin: kontoKarte.visible ? kontoKarte.height + 8 : 0
         visible: wurzel.suche.trim().length < 2
+        // Tag: rechts der Tag auf einen Blick, wenn Platz ist (Einstellungen → Kalender)
+        readonly property bool mitTagSeite: wurzel.ansicht === "tag" && width >= 860 && Einstellungen.wert("kalender.tagesSpalte", true) === true
+        Loader {
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 6
+            width: Math.min(340, Math.max(280, parent.width * 0.3))
+            active: buehne.mitTagSeite
+            sourceComponent: TagSeite {
+                kal: wurzel
+                tag: wurzel.datum
+            }
+        }
         Loader {
             anchors.fill: parent
+            anchors.rightMargin: buehne.mitTagSeite ? Math.min(340, Math.max(280, parent.width * 0.3)) + 14 : 0
             active: wurzel.ansicht === "tag" || wurzel.ansicht === "woche"
             sourceComponent: Zeitraster {
                 kal: wurzel
