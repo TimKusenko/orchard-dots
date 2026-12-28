@@ -45,7 +45,7 @@ assert_eq "Chat läuft über den Kern" "1" "$(grep -c 'command: \["orchard-kern"
 assert_eq "Server-Dienst nie von selbst an" "0" "$(grep -c 'orchard-kern-server' "$ROOT/install.sh")"
 # Überall-Eingabe: eigene Fläche mit eigenem Zeichen, eigenem Kürzel, Rückfrage wie in der App.
 G="$ROOT/orchard/module/eingabe/Eingabe.qml"
-assert_eq "Eingabe ist eine bekannte Fläche" "1" "$(grep -c '"mitteilungen", "eingabe"\]' "$ROOT/orchard/dienste/Flaechen.qml")"
+assert_eq "Eingabe ist eine bekannte Fläche" "1" "$(grep -c 'property var bekannt: .*"eingabe"[],]' "$ROOT/orchard/dienste/Flaechen.qml")"
 assert_eq "Eingabe wird erst bei Bedarf geladen" "1" "$(grep -c 'name: "eingabe"' "$ROOT/orchard/shell.qml")"
 assert_eq "Kürzel für die Eingabe" "1" "$(grep -c '"ziel": "eingabe"' "$ROOT/orchard/tasten.json")"
 assert_eq "Eingabe zeigt das leuchtende Orchard-Zeichen" "1" "$(grep -c 'Leuchtzeichen {' "$G")"
