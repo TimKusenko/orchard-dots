@@ -24,8 +24,7 @@ Item {
         y: 14
         width: parent.width - 40
         text: Sprache.t("Mail", "Mail")
-        groesse: Optik.gross + 7
-        font.weight: Font.Bold
+        stufe: "titel"
     }
     Flickable {
         id: rolle
@@ -106,9 +105,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - x - 30
                             text: kb.modelData.name
-                            leise: true
-                            groesse: Optik.klein
-                            font.weight: Font.DemiBold
+                            stufe: "abschnitt"
                         }
                         Symbol {
                             anchors.right: parent.right
