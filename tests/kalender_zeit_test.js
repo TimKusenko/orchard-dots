@@ -35,4 +35,9 @@ const ba = balken(t, wochenStart(d, 1), 7);
 gleich("balken", ba.map(x => [x.von, x.bis, x.reihe]), [[2, 5, 0], [3, 3, 1]]);
 gleich("runde", runde(37, 15), 30);
 gleich("spanne", spanne(t[1]), "09:30 – 11:00");
+// Puffer: Woche lädt zwei Wochen davor und danach, Jahr genau das Jahr
+const pw = puffer("woche", new Date(2026, 11, 28), new Date(2027, 0, 4));
+gleich("puffer Woche", [tagText(pw[0]), tagText(pw[1])], ["2026-12-14", "2027-01-18"]);
+const pj = puffer("jahr", new Date(2026, 0, 1), new Date(2027, 0, 1));
+gleich("puffer Jahr", [tagText(pj[0]), tagText(pj[1])], ["2026-01-01", "2027-01-01"]);
 console.log(fehler.length ? fehler.join("\n") : "gut");

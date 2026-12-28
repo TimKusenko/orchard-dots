@@ -161,3 +161,8 @@ function spanne(x) {
     const s = lies(x.beginn), e = lies(x.ende);
     return zz(s.getHours()) + ":" + zz(s.getMinutes()) + " – " + zz(e.getHours()) + ":" + zz(e.getMinutes());
 }
+// Bereich, der für eine Ansicht geladen wird: der sichtbare plus ein Puffer, damit Blättern sofort geht.
+function puffer(ansicht, von, bis) {
+    const p = ansicht === "tag" ? 7 : ansicht === "woche" ? 14 : ansicht === "monat" ? 35 : ansicht === "liste" ? 7 : 0;
+    return [plusTage(von, -p), plusTage(bis, p)];
+}

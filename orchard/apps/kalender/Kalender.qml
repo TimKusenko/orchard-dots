@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.dienste
 import qs.bausteine
 import qs.apps.gemeinsam
@@ -70,11 +71,21 @@ FocusScope {
     function lade() {
         leser.rufe(["orchard-kalender", "kalender", "-"], "{}");
         kontoLeser.rufe(["orchard-kalender", "konten", "-"], "{}");
-        ladeTermine();
+        ladeTermine(true);
         ladeAufgaben();
     }
-    function ladeTermine() {
-        terminLeser.rufe(["orchard-kalender", "termine", "-"], JSON.stringify({ von: Z.tagText(von), bis: Z.tagText(bis) }));
+    // Termine mit Puffer laden: liegt der neue Bereich im schon geladenen, ist nichts zu tun – Blättern und
+    // Ansichtswechsel zeigen sofort die richtigen Termine statt kurz die alten. erzwingen: nach Änderungen.
+    property date _geladenVon: new Date(0)
+    property date _geladenBis: new Date(0)
+    property var _angefragt: null
+    function ladeTermine(erzwingen) {
+        if (!erzwingen && von >= _geladenVon && bis <= _geladenBis)
+            return;
+        const p = Z.puffer(ansicht, von, bis);
+        const a = erzwingen && _geladenBis > _geladenVon && von >= _geladenVon && bis <= _geladenBis ? [_geladenVon, _geladenBis] : p;
+        _angefragt = a;
+        terminLeser.rufe(["orchard-kalender", "termine", "-"], JSON.stringify({ von: Z.tagText(a[0]), bis: Z.tagText(a[1]) }));
     }
     function ladeAufgaben() {
         aufgabenLeser.rufe(["orchard-kalender", "aufgaben", "-"], "{}");
@@ -102,8 +113,13 @@ FocusScope {
     Ruf {
         id: terminLeser
         onZeile: o => {
-            if (o.termine)
+            if (o.termine) {
                 wurzel.termine = o.termine;
+                if (wurzel._angefragt) {
+                    wurzel._geladenVon = wurzel._angefragt[0];
+                    wurzel._geladenBis = wurzel._angefragt[1];
+                }
+            }
         }
         onFertig: (code, m) => {
             if (code !== 0 && m !== "")
@@ -150,12 +166,18 @@ FocusScope {
                 wurzel.treffer = { termine: [], aufgaben: [] };
         }
     }
-    // Andere Programme (Übersicht, Abgleich) ändern die Daten: dann neu laden.
-    property real _plan: 0
+    // Andere Programme (Übersicht, Abgleich, Assistent) ändern die Daten: orchard-kalender schreibt dann den
+    // Erinnerungsplan neu. Auf diese Datei hören statt jede Minute alles neu zu fragen (kein Dauer-Timer).
+    FileView {
+        path: Einstellungen.zustandOrdner + "/erinnerungen.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: if (!schreiber.laeuft)
+            nachLaden.restart()
+    }
     Timer {
-        interval: 60000
-        repeat: true
-        running: true
+        id: nachLaden
+        interval: 400
         onTriggered: wurzel.lade()
     }
 
@@ -222,7 +244,7 @@ FocusScope {
         gewaehlt = t.uid + t.instanz;
         const auftrag = { kalender: t.kalender, uid: t.uid, instanz: t.instanz, titel: t.titel, ort: t.ort, notiz: t.notiz, url: t.url, ganztag: t.ganztag, beginn: neuB, ende: neuE };
         if (t.wiederholt && t.instanz !== "")
-            umfang.frage(false, u => ruf("speichere", Object.assign({}, auftrag, { umfang: u })), () => ladeTermine());
+            umfang.frage(false, u => ruf("speichere", Object.assign({}, auftrag, { umfang: u })), () => ladeTermine(true));
         else
             ruf("speichere", Object.assign({ umfang: "alle" }, auftrag));
     }
