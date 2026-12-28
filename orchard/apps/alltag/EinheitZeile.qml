@@ -12,7 +12,7 @@ Item {
     property bool mitTag: true
     readonly property var a: G.art(e.art)
     readonly property bool fertig: e.stand === "erledigt"
-    readonly property color stufeFarbe: e.stufe === "hart" ? "#ef4444" : e.stufe === "mittel" ? "#f59e0b" : "#13a07f"
+    readonly property color stufeFarbe: e.stufe === "hart" ? Optik.warnung : e.stufe === "mittel" ? "#f59e0b" : "#13a07f"
     signal trainingGewaehlt(string id)
     Layout.fillWidth: true
     implicitHeight: Math.max(48, spalte.implicitHeight + 14)

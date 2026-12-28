@@ -59,16 +59,18 @@ Blatt {
             Layout.preferredWidth: 28
             Layout.preferredHeight: 28
             radius: 14
-            color: Qt.alpha("#e0465e", 0.14)
+            color: Qt.alpha(Optik.akzent, 0.16)
             Schrift {
                 anchors.centerIn: parent
                 text: String(schritt.nr)
-                color: "#e0465e"
+                color: Optik.akzent
                 font.weight: Font.Bold
             }
         }
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: 4
             spacing: 4
             Schrift {
                 Layout.fillWidth: true
@@ -115,7 +117,7 @@ Blatt {
             anchors.margins: 12
             visible: parent.pfad === ""
             text: parent.ersatz
-            color: "#3a3a3c"
+            color: "#3a3a3c" // fest: steht immer auf der weißen QR-Fläche
             groesse: Optik.klein
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
@@ -195,7 +197,7 @@ Blatt {
         width: parent.width
         height: 44
         radius: 12
-        color: wurzel.angekommen ? Qt.alpha("#13a07f", 0.14) : Optik.erhoben
+        color: wurzel.angekommen ? Qt.alpha(Optik.gut, 0.14) : Optik.erhoben
         Row {
             anchors.centerIn: parent
             spacing: 8
@@ -203,12 +205,12 @@ Blatt {
                 anchors.verticalCenter: parent.verticalCenter
                 name: wurzel.angekommen ? "check_circle" : "hourglass_top"
                 groesse: 18
-                color: wurzel.angekommen ? "#13a07f" : Optik.leise
+                color: wurzel.angekommen ? Optik.gut : Optik.leise
             }
             Schrift {
                 anchors.verticalCenter: parent.verticalCenter
                 text: wurzel.angekommen ? Sprache.t("Daten sind angekommen – fertig!", "Data has arrived – done!") : Sprache.t("Warte auf die erste Lieferung … (in der App „Sync“ tippen)", "Waiting for the first delivery … (tap “Sync” in the app)")
-                color: wurzel.angekommen ? "#13a07f" : Optik.leise
+                color: wurzel.angekommen ? Optik.gut : Optik.leise
             }
         }
     }

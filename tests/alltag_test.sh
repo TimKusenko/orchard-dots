@@ -64,6 +64,8 @@ done
 # Sport: Strecke ohne Kartendienst (keine Kacheln/Adressen aus dem Netz), Hinweis „kein ärztlicher Rat“ beim Plan
 assert_eq "Strecke ohne Kartendienst" "" "$(grep -lE 'https?://|tile|Map ?\{' "$O/apps/alltag/Strecke.qml" "$O/apps/alltag/TrainingBlatt.qml" || true)"
 assert_eq "Plan-Vorschau zeigt den Hinweis" "1" "$(grep -c 'wurzel.vorschau.hinweis' "$O/apps/alltag/PlanBlatt.qml")"
+# Die QML-Engine der Shell kennt Array.flatMap nicht (TypeError zur Laufzeit, in der VM gefunden)
+assert_eq "kein flatMap in Alltag" "" "$(grep -rln 'flatMap(' "$O/apps/alltag" || true)"
 # Health Bridge: aus per Vorgabe, Socket-Aktivierung (kein Dauerprozess), Leerlauf-Ende, nur Heimnetz, Token, Paket da
 assert_file "$ROOT/systemd/orchard-healthbridge.socket"
 assert_file "$ROOT/systemd/orchard-healthbridge.service"

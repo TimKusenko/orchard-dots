@@ -215,7 +215,7 @@ Seite {
             }
         }
         Repeater {
-            model: wurzel.dieseWoche.flatMap(t => t.einheiten)
+            model: wurzel.dieseWoche.reduce((alle, t) => alle.concat(t.einheiten), [])
             EinheitZeile {
                 required property var modelData
                 e: modelData

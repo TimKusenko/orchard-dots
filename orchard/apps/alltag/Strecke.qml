@@ -49,14 +49,14 @@ Item {
                 c.lineWidth = 3.5;
                 c.stroke();
                 const a = s.punkte[0], z = s.punkte[s.punkte.length - 1];
-                c.fillStyle = Optik.dunkel ? "#1c1c1e" : "#ffffff";
+                c.fillStyle = Optik.grund;
                 c.strokeStyle = wurzel.farbe;
                 c.lineWidth = 3;
                 c.beginPath();
                 c.arc(px(z), py(z), 7, 0, Math.PI * 2);
                 c.fill();
                 c.stroke();
-                c.fillStyle = "#22c55e";
+                c.fillStyle = Optik.gut;
                 c.beginPath();
                 c.arc(px(a), py(a), 6, 0, Math.PI * 2);
                 c.fill();
