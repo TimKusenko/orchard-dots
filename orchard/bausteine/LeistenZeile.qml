@@ -1,8 +1,9 @@
 import QtQuick
 import qs.dienste
 
-// Zeile der Seitenleiste im Programmrahmen: 36 px hoch, Pille mit Radius 8.
-// Gewählt: leise Akzentfläche, Symbol in Akzentfarbe, Text halbfett.
+// Zeile der Seitenleiste im Programmrahmen: 36 px hoch, Pille (Rundung folgt Einstellungen → Rundung, 4–12 px).
+// Gewählt: leise Akzentfläche, Symbol in Akzentfarbe, Text halbfett. Maus darüber: ein Hauch Fläche,
+// gedrückt etwas mehr – die Farben gleiten kurz, damit das Wandern durch die Liste ruhig wirkt.
 Item {
     id: wurzel
 
@@ -25,10 +26,18 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: 8
-        color: wurzel.an ? Qt.alpha(Optik.akzent, Optik.dunkel ? 0.26 : 0.18) : maus.containsMouse ? Optik.beruehrt : "transparent"
-        border.width: wurzel.activeFocus ? 2 : 0
-        border.color: Optik.akzent
+        radius: Math.max(4, Math.min(12, Math.round(Optik.rundung * 0.35)))
+        color: wurzel.an ? Qt.alpha(Optik.akzent, Optik.dunkel ? 0.24 : 0.16) : maus.pressed ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.1)) : maus.containsMouse ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05)) : "transparent"
+        Behavior on color {
+            ColorAnimation {
+                duration: Bewegung.effekt * 0.6
+            }
+        }
+        Fokusring {
+            an: wurzel.activeFocus
+            rundung: parent.radius
+            abstand: 0
+        }
     }
     Symbol {
         id: bild

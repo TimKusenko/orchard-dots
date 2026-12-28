@@ -16,12 +16,39 @@ Item {
     implicitHeight: 36
     implicitWidth: 260
 
+    // Ruhend eine gefüllte Mulde mit feiner Kante; beim Tippen eine Akzentkante mit weichem Lichthof darum
+    // (ein Ring mit Abstand statt einer dicken Kante, damit der Text nicht springt).
     Rectangle {
+        id: mulde
         anchors.fill: parent
         radius: Math.min(height / 2, Optik.rundung * 0.7)
-        color: Optik.erhoben
-        border.width: feld.activeFocus ? 2 : 1
-        border.color: feld.activeFocus ? Optik.akzent : Optik.linie
+        color: feld.activeFocus ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(1, 1, 1, 0.95)) : wegMaus.containsMouse || feldMaus.hovered ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.07)) : (Optik.dunkel ? Optik.erhoben : Qt.rgba(0, 0, 0, 0.05))
+        border.width: 1
+        border.color: feld.activeFocus ? Optik.akzent : Optik.kartenLinie
+        Behavior on color {
+            ColorAnimation {
+                duration: Bewegung.effekt * 0.6
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: parent.radius + 3
+            color: "transparent"
+            border.width: 3
+            border.color: Qt.alpha(Optik.akzent, 0.28)
+            opacity: feld.activeFocus ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Bewegung.effekt
+                }
+            }
+        }
+    }
+    HoverHandler {
+        id: feldMaus
+        cursorShape: Qt.IBeamCursor
     }
     Symbol {
         id: lupe
@@ -29,7 +56,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         name: wurzel.symbol
         groesse: wurzel.groesse + 4
-        color: Optik.leise
+        color: feld.activeFocus ? Optik.text : Optik.leise
     }
     TextInput {
         id: feld
