@@ -337,6 +337,59 @@ class Notizen(unittest.TestCase):
 
 
 
+class Eigenschaften(unittest.TestCase):
+    """Kopfdaten (Symbol, Titelbild, Eigenschaften) lesen und atomar setzen – Rest bleibt unberührt."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.w = os.path.join(self.tmp.name, "Notizen")
+        os.makedirs(os.path.join(self.w, "Projekte"))
+        with open(os.path.join(self.w, "Projekte", "Plan.md"), "w", encoding="utf-8") as f:
+            f.write("---\nsymbol: 🚀\ntags:\n  - a\n  - b\nstatus: offen\n---\n# Plan\n\nText.\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def text(self):
+        with open(os.path.join(self.w, "Projekte", "Plan.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_liste_zeigt_symbol_und_eigenschaften(self):
+        code, aus = rufe("liste", {"ordner": self.w})
+        self.assertEqual(code, 0)
+        n = [e for t in aus if "teil" in t for e in t["teil"] if e["pfad"] == "Projekte/Plan.md"][0]
+        self.assertEqual(n["symbol"], "🚀")
+        self.assertEqual(n["eigen"]["status"], "offen")
+        self.assertEqual(n["eigen"]["tags"], "a, b")
+
+    def test_setzen_aendern_entfernen(self):
+        code, _ = rufe("eigenschaft", {"ordner": self.w, "pfad": "Projekte/Plan.md", "schluessel": "status", "wert": "fertig"})
+        self.assertEqual(code, 0)
+        self.assertIn("status: fertig\n", self.text())
+        self.assertTrue(self.text().endswith("---\n# Plan\n\nText.\n"))
+        rufe("eigenschaft", {"ordner": self.w, "pfad": "Projekte/Plan.md", "schluessel": "zeit", "wert": "10:30"})
+        self.assertIn('zeit: "10:30"', self.text())
+        rufe("eigenschaft", {"ordner": self.w, "pfad": "Projekte/Plan.md", "schluessel": "neu", "wert": "", "leer": True})
+        self.assertIn("\nneu:\n", self.text())
+        rufe("eigenschaft", {"ordner": self.w, "pfad": "Projekte/Plan.md", "schluessel": "status", "wert": ""})
+        self.assertNotIn("status", self.text())
+        self.assertIn("  - b\n", self.text())
+
+    def test_kein_ausbruch_aus_dem_ordner(self):
+        code, _ = rufe("eigenschaft", {"ordner": self.w, "pfad": "../x.md", "schluessel": "a", "wert": "b"})
+        self.assertNotEqual(code, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "x.md")))
+
+    def test_oberflaeche_verdrahtet(self):
+        with open(os.path.join(HIER, "..", "orchard", "apps", "notizen", "Notizen.qml"), encoding="utf-8") as f:
+            n = f.read()
+        for stueck in ("Seitenbaum {", "Datenbank {", "function setzeKopf", "Kopf.setze(", "\"eigenschaft\"", "papierFarbe", "notizen.aufbau"):
+            self.assertIn(stueck, n)
+        with open(os.path.join(HIER, "..", "orchard", "standard.json"), encoding="utf-8") as f:
+            std = json.load(f)
+        self.assertEqual(std["notizen"]["aufbau"], "baum")
+
+
 class KonfliktBeimWechsel(unittest.TestCase):
     """W6: Wer mitten in einem Konflikt die Notiz wechselt, eine neue anlegt, umbenennt oder schließt,
     verliert seinen Text nicht – sofort() legt ihn als Kopie daneben."""

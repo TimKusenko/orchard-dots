@@ -9,6 +9,7 @@ import "../dateien" as D
 import "Zeilen.js" as Zeilen
 import "Schreiben.js" as Schreiben
 import "Editor.js" as Ed
+import "Kopf.js" as Kopf
 
 // Notizen wie ein Notizbuch: links Ordner und Schlagwörter, daneben die Liste, rechts die Notiz.
 // Geschrieben wird mit echter Formatierung (Editor.qml), gespeichert bleibt reines Markdown.
@@ -179,6 +180,73 @@ FocusScope {
     readonly property bool titelLeer: notiz !== null && Schreiben.autoName(notiz.titel) && Schreiben.titelAus(editor.md) === ""
     readonly property string filterName: schlagwort !== "" ? "#" + schlagwort : filter !== "" ? filter.split("/").pop() : Sprache.t("Notizen", "Notes")
 
+    // --- Aufbau wie ein Dokument-Arbeitsplatz ---
+    // „baum“: links der Seitenbaum, rechts die Seite (die Liste kommt nur bei Suche, Schlagwort, „Alle Notizen“
+    // und Papierkorb dazu); „spalten“: Ordner, Liste und Notiz nebeneinander wie bisher.
+    readonly property string aufbau: String(Einstellungen.wert("notizen.aufbau", "baum"))
+    readonly property bool baum: breit && aufbau === "baum"
+    property bool listeAn: false
+    readonly property bool mitListe: !baum || imPapierkorb || listeAn || schlagwort !== "" || hervor !== ""
+    property string ordnerOffen: "" // Ordnerseite mit Datenbank-Ansicht statt einer Notiz
+    readonly property var aufgeklappt: Einstellungen.wert("notizen.aufgeklappt", [])
+    readonly property var zuletzt: Einstellungen.wert("notizen.zuletzt", [])
+    readonly property var dbAnsichten: Einstellungen.wert("notizen.datenbank", ({}))
+    // Deckende Flächen (kein Glas): die Seite ruhig dunkel bzw. weiß, die Leiste leicht abgesetzt
+    readonly property color papierFarbe: {
+        const c = Optik.dunkel ? Qt.tint(Optik.grund, Qt.rgba(1, 1, 1, 0.025)) : Qt.tint(Optik.grund, Qt.rgba(1, 1, 1, 0.92));
+        return Qt.rgba(c.r, c.g, c.b, 1);
+    }
+    readonly property color leistenFarbe: {
+        const c = Optik.dunkel ? Qt.tint(Optik.grund, Qt.rgba(1, 1, 1, 0.055)) : Qt.tint(Optik.grund, Qt.rgba(0, 0, 0, 0.025));
+        return Qt.rgba(c.r, c.g, c.b, 1);
+    }
+    // Kopfdaten der offenen Notiz: Symbol, Titelbild, Eigenschaften
+    readonly property var kopfInfo: Kopf.lies(editor.md)
+    readonly property string seitenSymbol: offen !== "" ? (kopfInfo.eigen.symbol ?? "") : ""
+    readonly property string titelbild: offen !== "" ? (kopfInfo.eigen.titelbild ?? "") : ""
+    readonly property var eigenschaften: kopfInfo.reihe.filter(k => k !== "symbol" && k !== "titelbild")
+    // Eigenschaft der offenen Notiz setzen (mit Rückgängig); „“ entfernt sie
+    function setzeKopf(k, w, leer) {
+        if (offen === "" || !schreibt || !Kopf.gueltig(k))
+            return;
+        editor.abgleichJetzt();
+        const r = Kopf.setze(editor.md, k, w, leer === true);
+        let neu = r.neu;
+        if (neu !== "" && editor.md.length === r.bis)
+            neu += "\n"; // hinter den (versteckten) Kopfdaten muss eine Zeile zum Schreiben bleiben
+        const c = editor.cursor, d = neu.length - (r.bis - r.von);
+        const z = c >= r.bis ? c + d : neu.length;
+        editor.ersetze(r.von, r.bis, neu, z, z);
+    }
+    // Eigenschaft einer beliebigen Seite (Datenbank-Ansicht): die offene über den Editor, sonst über den Helfer
+    function setzeEigenschaft(rel, k, w) {
+        if (rel === offen) {
+            setzeKopf(k, w);
+            sofort();
+            Qt.callLater(lies);
+            return;
+        }
+        rufe.weiter = () => wurzel.lies();
+        rufe.rufe(["orchard-notizen", "eigenschaft", "-"], JSON.stringify({ ordner: ordner, pfad: rel, schluessel: k, wert: w }));
+    }
+    function oeffneOrdner(o) {
+        verlasse();
+        speichereJetzt();
+        ordnerOffen = o;
+        listeAn = false;
+        imPapierkorb = false;
+        if (aufgeklappt.indexOf(o) < 0)
+            Einstellungen.setze("notizen.aufgeklappt", aufgeklappt.concat([o]));
+    }
+    function klappe(o) {
+        Einstellungen.setze("notizen.aufgeklappt", aufgeklappt.indexOf(o) >= 0 ? aufgeklappt.filter(x => x !== o) : aufgeklappt.concat([o]));
+    }
+    function merkeZuletzt(rel) {
+        const l = [rel].concat(zuletzt.filter(x => x !== rel)).slice(0, 10);
+        if (JSON.stringify(l) !== JSON.stringify(zuletzt))
+            Einstellungen.setze("notizen.zuletzt", l);
+    }
+
     focus: true
     Component.onCompleted: {
         liesWache();
@@ -272,10 +340,12 @@ FocusScope {
         liste.rufe(["orchard-notizen", "liste", "-"], JSON.stringify({ ordner: ordner }));
     }
     function oeffne(rel) {
+        ordnerOffen = "";
         if (rel === offen)
             return;
         verlasse();
         offen = rel;
+        merkeZuletzt(rel);
         lesemodus = false;
         geaendert = false;
         verweise = [];
@@ -409,9 +479,12 @@ FocusScope {
     }
     // Neue Notiz: der Cursor steht gleich im Text, die erste Zeile wird der Name (wie im Notizbuch).
     // vorlage: Name aus Editor.js (besprechung, tagebuch, aufgaben) oder leer
-    function neu(vorlage) {
+    function neu(vorlage, unter, schluessel, wert) {
         verlasse();
         schlagwort = "";
+        const ziel = unter ?? filter;
+        if (ziel !== "" && aufgeklappt.indexOf(ziel) < 0)
+            Einstellungen.setze("notizen.aufgeklappt", aufgeklappt.concat([ziel]));
         rufe.weiter = o => {
             wurzel.offen = "";
             wurzel.alle = wurzel.alle.concat([{ pfad: o.pfad, titel: o.pfad.split("/").pop().replace(/\.md$/, ""), ordner: o.pfad.indexOf("/") >= 0 ? o.pfad.slice(0, o.pfad.lastIndexOf("/")) : "", anfang: "", zeit: Math.floor(Date.now() / 1000), offen: 0, fertig: 0, tags: [] }]);
@@ -421,9 +494,11 @@ FocusScope {
                 const t = Ed.vorlage(vorlage, Sprache.deutsch, new Date());
                 editor.ersetze(0, 0, t, Ed.ersteLuecke(t));
             }
+            if (schluessel)
+                wurzel.setzeKopf(schluessel, wert ?? "");
             lies();
         };
-        rufe.rufe(["orchard-notizen", "neu", "-"], JSON.stringify({ ordner: ordner, unter: filter }));
+        rufe.rufe(["orchard-notizen", "neu", "-"], JSON.stringify({ ordner: ordner, unter: ziel }));
     }
     function umbenennen(name) {
         umbenenneDatei(offen, name);
@@ -870,38 +945,194 @@ FocusScope {
         e.accepted = true;
     }
 
-    // --- Ganz links: Ordner und Schlagwörter (nur, wenn das Fenster breit genug ist) ---
-    Item {
+    // Hinweise über der Seite: Konflikt, einfache Ansicht
+    component Hinweis: Rectangle {
+        id: hw
+        property string titel: ""
+        property string text: ""
+        property color ton: Optik.warnung
+        default property alias knoepfe: hwReihe.data
+        x: rechts.spalteX
+        width: rechts.spalte
+        height: visible ? 92 : 0
+        radius: Optik.kartenRundung
+        color: Qt.alpha(ton, 0.14)
+        border.width: 1
+        border.color: Qt.alpha(ton, 0.45)
+        Schrift {
+            x: 16
+            y: 12
+            width: parent.width - 32
+            text: hw.titel
+            font.weight: Font.DemiBold
+        }
+        Schrift {
+            x: 16
+            y: 32
+            width: parent.width - 32
+            text: hw.text
+            leise: true
+            groesse: Optik.klein
+        }
+        Row {
+            id: hwReihe
+            x: 12
+            y: 52
+            spacing: 6
+        }
+    }
+
+    // Deckender Grund des ganzen Fensters: nichts scheint durch, die Seite ist ruhig dunkel (bzw. weiß)
+    Rectangle {
+        z: -10
+        anchors.fill: parent
+        color: wurzel.papierFarbe
+    }
+
+    // Menü eines Ordners (Seitenbaum, Ordnerleiste)
+    function ordnerKontext(o, x, y) {
+        menue.zeige(x, y, [
+            { symbol: "table_chart", text: Sprache.t("Als Datenbank öffnen", "Open as database"), tun: () => wurzel.oeffneOrdner(o) },
+            { symbol: "edit_square", text: Sprache.t("Neue Seite darin", "New page inside"), tun: () => wurzel.neu(undefined, o) },
+            { symbol: "create_new_folder", text: Sprache.t("Neuer Unterordner …", "New subfolder …"), tun: () => wurzel.neuerOrdner(null, o) },
+            { symbol: "folder_open", text: Sprache.t("Im Dateimanager zeigen", "Show in file manager"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", wurzel.ganz(o)]) },
+            null,
+            { symbol: "edit", text: Sprache.t("Umbenennen …", "Rename …"), tun: () => wurzel.ordnerUmbenennen(o) },
+            { symbol: "delete", text: Sprache.t("In den Papierkorb …", "Move to trash …"), gefahr: true, tun: () => wurzel.ordnerWeg(o) }
+        ], 250);
+    }
+    // Ansicht einer Ordnerseite merken: { ordner: { a: Ansicht, g: Gruppe } }
+    function setzeDb(o, k, w) {
+        const m = Object.assign({}, dbAnsichten);
+        m[o] = Object.assign({}, m[o] ?? {}, { [k]: w });
+        Einstellungen.setze("notizen.datenbank", m);
+    }
+    // Pfad oben über der Seite: Ordner (anklickbar) › Seite
+    readonly property var brotkrumen: {
+        const o = ordnerOffen !== "" ? ordnerOffen : notiz ? notiz.ordner : "";
+        const l = [];
+        if (o !== "") {
+            const t = o.split("/");
+            for (let i = 0; i < t.length; i++)
+                l.push({ text: t[i], ordner: t.slice(0, i + 1).join("/") });
+        }
+        if (ordnerOffen === "" && notiz)
+            l.push({ text: (seitenSymbol !== "" ? seitenSymbol + " " : "") + titelText, ordner: null });
+        return l;
+    }
+
+    // --- Links: die Seitenleiste (deckend, bündig am Rand) ---
+    Rectangle {
         id: leiste
         visible: wurzel.breit && !wurzel.fokus
-        x: 8
-        y: 8
-        width: visible ? Rahmen.leiste_ : 0
-        height: parent.height - 16
-        LeistenGrund {
-            anchors.fill: parent
-            ortX: leiste.x
-            ortY: leiste.y
-            schirmB: wurzel.width
-            schirmH: wurzel.height
+        x: 0
+        y: 0
+        width: visible ? 264 : 0
+        height: parent.height
+        color: wurzel.leistenFarbe
+        Rectangle {
+            anchors.right: parent.right
+            width: 1
+            height: parent.height
+            color: Optik.linie
         }
         Schrift {
             id: leistenKopf
-            x: 20
-            y: 16 + wurzel.knopfTiefe
-            height: 28
+            x: 18
+            y: 12 + wurzel.knopfTiefe
+            height: 32
+            verticalAlignment: Text.AlignVCenter
             text: Sprache.t("Notizen", "Notes")
-            groesse: Optik.gross + 7
+            groesse: Optik.gross + 4
             font.weight: Font.Bold
         }
+        Knopf {
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            anchors.verticalCenter: leistenKopf.verticalCenter
+            width: 32
+            height: 32
+            flach: true
+            symbol: "edit_square"
+            symbolGroesse: 18
+            Accessible.name: Sprache.t("Neue Seite (Strg+N)", "New page (Ctrl+N)")
+            onGedrueckt: wurzel.neu(undefined, wurzel.ordnerOffen !== "" ? wurzel.ordnerOffen : wurzel.notiz ? wurzel.notiz.ordner : "")
+        }
+        Item {
+            id: suchPlatzLeiste
+            x: 10
+            anchors.top: leistenKopf.bottom
+            anchors.topMargin: 10
+            width: parent.width - 20
+            height: wurzel.baum ? 32 : 0
+        }
+        Seitenbaum {
+            id: baumAnsicht
+            visible: wurzel.baum
+            anchors {
+                top: suchPlatzLeiste.bottom
+                topMargin: 6
+                left: parent.left
+                right: parent.right
+                bottom: fuss.top
+                bottomMargin: 4
+            }
+            alle: wurzel.alle
+            ordnerListe: wurzel.ordnerListe
+            angeheftet: wurzel.angeheftet
+            zuletzt: wurzel.zuletzt
+            aufgeklappt: wurzel.aufgeklappt
+            offen: wurzel.offen
+            ordnerOffen: wurzel.ordnerOffen
+            schlagwort: wurzel.schlagwort
+            listeAn: wurzel.listeAn
+            onOeffne: p => {
+                wurzel.listeAn = false;
+                wurzel.imPapierkorb = false;
+                wurzel.schlagwort = "";
+                wurzel.oeffne(p);
+            }
+            onOeffneOrdner: o => wurzel.oeffneOrdner(o)
+            onKlappe: o => wurzel.klappe(o)
+            onNeuIn: o => wurzel.neu(undefined, o)
+            onNotizMenue: (n, x, y) => {
+                const p = baumAnsicht.mapToItem(wurzel, x, y);
+                wurzel.notizMenue(n, p.x, p.y);
+            }
+            onOrdnerMenue: (o, x, y) => {
+                const p = baumAnsicht.mapToItem(wurzel, x, y);
+                wurzel.ordnerKontext(o, p.x, p.y);
+            }
+            onVerschiebeNach: (pfad, o) => {
+                const n = wurzel.alle.find(x => x.pfad === pfad);
+                if (n && n.ordner !== o)
+                    wurzel.verschiebe(pfad, o);
+            }
+            onWaehleSchlagwort: t => {
+                wurzel.imPapierkorb = false;
+                wurzel.filter = "";
+                wurzel.schlagwort = t;
+            }
+            onAlleZeigen: {
+                wurzel.imPapierkorb = false;
+                wurzel.schlagwort = "";
+                wurzel.filter = "";
+                wurzel.listeAn = !wurzel.listeAn;
+            }
+            onHeute: wurzel.tagesnotiz()
+            onVorlagen: (x, y) => {
+                const p = baumAnsicht.mapToItem(wurzel, x, y);
+                wurzel.vorlagenMenue(p.x + 20, p.y + 10);
+            }
+        }
         Ordnerleiste {
+            visible: !wurzel.baum
             anchors {
                 top: leistenKopf.bottom
                 topMargin: 10
                 left: parent.left
                 right: parent.right
-                bottom: parent.bottom
-                bottomMargin: 8
+                bottom: fuss.top
             }
             alle: wurzel.alle
             ordnerListe: wurzel.ordnerListe
@@ -922,31 +1153,53 @@ FocusScope {
             onWaehlePapierkorb: wurzel.zeigePapierkorb()
             onOrdnerMenue: (o, x, y) => {
                 const p = mapToItem(wurzel, x, y);
-                menue.zeige(p.x, p.y, [
-                    { symbol: "edit_square", text: Sprache.t("Neue Notiz hier", "New note here"), tun: () => {
-                            wurzel.schlagwort = "";
-                            wurzel.filter = o;
-                            wurzel.neu();
-                        } },
-                    { symbol: "create_new_folder", text: Sprache.t("Neuer Unterordner …", "New subfolder …"), tun: () => wurzel.neuerOrdner(null, o) },
-                    { symbol: "folder_open", text: Sprache.t("Im Dateimanager zeigen", "Show in file manager"), tun: () => Quickshell.execDetached(["orchard-app", "dateien", wurzel.ganz(o)]) },
-                    null,
-                    { symbol: "edit", text: Sprache.t("Umbenennen …", "Rename …"), tun: () => wurzel.ordnerUmbenennen(o) },
-                    { symbol: "delete", text: Sprache.t("In den Papierkorb …", "Move to trash …"), gefahr: true, tun: () => wurzel.ordnerWeg(o) }
-                ], 240);
+                wurzel.ordnerKontext(o, p.x, p.y);
+            }
+        }
+        Column {
+            id: fuss
+            x: 6
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 10
+            width: parent.width - 12
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Optik.linie
+            }
+            Item {
+                width: 1
+                height: 6
+            }
+            LeistenZeile {
+                visible: wurzel.baum
+                width: parent.width
+                implicitHeight: 32
+                symbol: "create_new_folder"
+                text: Sprache.t("Neuer Ordner", "New folder")
+                onGewaehlt: wurzel.neuerOrdner(null)
+            }
+            LeistenZeile {
+                visible: wurzel.baum
+                width: parent.width
+                implicitHeight: 32
+                symbol: "delete"
+                text: Sprache.t("Papierkorb", "Trash")
+                an: wurzel.imPapierkorb
+                onGewaehlt: wurzel.zeigePapierkorb()
             }
         }
     }
 
-    // --- Daneben: die Liste ---
+    // --- Daneben: die Liste (im Seitenbaum-Aufbau nur bei Suche, Schlagwort, „Alle Notizen“, Papierkorb) ---
     // Ist das Fenster schmal, übernimmt sie die Seitenleiste (Ordner dann als Knöpfe über der Liste).
     Item {
         id: seite
-        visible: !wurzel.fokus
+        visible: !wurzel.fokus && wurzel.mitListe
         x: wurzel.breit ? leiste.x + leiste.width : 8
-        y: 8
-        width: wurzel.breit ? (wurzel.galerie && !wurzel.imPapierkorb && wurzel.width >= 1280 ? 410 : 290) : Math.max(230, Math.min(280, wurzel.width * 0.3))
-        height: parent.height - 16
+        y: wurzel.breit ? 0 : 8
+        width: !visible ? 0 : wurzel.breit ? (wurzel.galerie && !wurzel.imPapierkorb && wurzel.width >= 1280 ? 410 : 300) : Math.max(230, Math.min(280, wurzel.width * 0.3))
+        height: parent.height - (wurzel.breit ? 0 : 16)
         LeistenGrund {
             visible: !wurzel.breit
             anchors.fill: parent
@@ -958,18 +1211,17 @@ FocusScope {
         Rectangle {
             visible: wurzel.breit
             anchors.right: parent.right
-            y: 8
             width: 1
-            height: parent.height - 16
+            height: parent.height
             color: Optik.linie
         }
         Schrift {
             id: kopf
             x: 20
-            y: 16 + wurzel.knopfTiefe
+            y: 16 + (wurzel.breit ? (wurzel.baum ? 30 : 0) : wurzel.knopfTiefe)
             width: parent.width - 124
             height: 28
-            text: wurzel.imPapierkorb ? Sprache.t("Zuletzt gelöscht", "Recently deleted") : wurzel.breit ? wurzel.filterName : Sprache.t("Notizen", "Notes")
+            text: wurzel.imPapierkorb ? Sprache.t("Zuletzt gelöscht", "Recently deleted") : wurzel.hervor !== "" && wurzel.baum ? Sprache.t("Suche", "Search") : wurzel.breit ? wurzel.filterName : Sprache.t("Notizen", "Notes")
             groesse: Optik.gross + (wurzel.breit ? 3 : 7)
             font.weight: Font.Bold
         }
@@ -1011,26 +1263,19 @@ FocusScope {
                 wurzel.vorlagenMenue(p.x, p.y);
             }
         }
-        Suchfeld {
-            id: suche
+        Item {
+            id: suchPlatzSeite
             x: 10
             anchors.top: kopf.bottom
-            anchors.topMargin: 12
+            anchors.topMargin: wurzel.baum ? 0 : 12
             width: parent.width - 20
-            height: 32
-            hinweis: Sprache.t("Suchen", "Search")
-            onTextChanged: volltext.restart()
-            Keys.onEscapePressed: text = ""
-            Keys.onDownPressed: if (wurzel.gezeigt.length > 0)
-                wurzel.oeffne(wurzel.gezeigt[0].pfad)
-            onAngenommen: if (wurzel.gezeigt.length > 0)
-                wurzel.oeffne(wurzel.gezeigt[0].pfad)
+            height: wurzel.baum ? 0 : 32
         }
         Flow {
             id: ordnerWahl
             visible: !wurzel.breit && wurzel.ordnerListe.length > 0
             x: 10
-            anchors.top: suche.bottom
+            anchors.top: suchPlatzSeite.bottom
             anchors.topMargin: 8
             width: parent.width - 20
             spacing: 4
@@ -1055,7 +1300,7 @@ FocusScope {
             id: galerieAnsicht
             visible: wurzel.galerie && !wurzel.imPapierkorb
             anchors.fill: ansicht
-            model: visible ? wurzel.gezeigt : []
+            model: visible && seite.visible ? wurzel.gezeigt : []
             gewaehlt: wurzel.offen
             stellen: wurzel.treffer ?? {}
             hervor: wurzel.hervor
@@ -1071,14 +1316,14 @@ FocusScope {
             id: ansicht
             visible: !galerieAnsicht.visible
             anchors {
-                top: ordnerWahl.visible ? ordnerWahl.bottom : suche.bottom
+                top: ordnerWahl.visible ? ordnerWahl.bottom : suchPlatzSeite.bottom
                 topMargin: 8
                 left: parent.left
                 right: parent.right
                 bottom: parent.bottom
                 margins: 6
             }
-            model: wurzel.imPapierkorb ? wurzel.geloeschtListe : wurzel.gezeigt
+            model: !seite.visible ? [] : wurzel.imPapierkorb ? wurzel.geloeschtListe : wurzel.gezeigt
             gewaehlt: wurzel.imPapierkorb ? wurzel.geloeschtWahl : wurzel.offen
             angeheftet: wurzel.angeheftet
             stellen: wurzel.treffer ?? {}
@@ -1104,34 +1349,48 @@ FocusScope {
             leise: true
         }
     }
+    // Ein Suchfeld: im Seitenbaum oben in der Leiste, sonst über der Liste
+    Suchfeld {
+        id: suche
+        parent: wurzel.baum ? suchPlatzLeiste : suchPlatzSeite
+        anchors.fill: parent
+        visible: parent.height > 0
+        hinweis: Sprache.t("Suchen", "Search")
+        onTextChanged: volltext.restart()
+        Keys.onEscapePressed: text = ""
+        Keys.onDownPressed: if (wurzel.gezeigt.length > 0)
+            wurzel.oeffne(wurzel.gezeigt[0].pfad)
+        onAngenommen: if (wurzel.gezeigt.length > 0)
+            wurzel.oeffne(wurzel.gezeigt[0].pfad)
+    }
 
-    // --- Rechts: die Notiz ---
+    // --- Rechts: die Seite ---
     Item {
         id: rechts
         anchors {
-            left: wurzel.fokus ? parent.left : seite.right
+            left: wurzel.fokus ? parent.left : seite.visible ? seite.right : leiste.right
             right: parent.right
             top: parent.top
             bottom: parent.bottom
-            leftMargin: 10
         }
         // Gliederung daneben (die Textspalte rückt zur Seite und wird bei Bedarf schmaler, aber nie unter
         // 460 px); nur wenn auch das nicht passt, schwebt sie rechts über dem Text
         readonly property real gliederungBreite: 200
-        readonly property bool gliederungDaneben: width - 56 - gliederungBreite - 24 >= 460
-        readonly property bool gliederungSichtbar: wurzel.gliederungAn && wurzel.offen !== ""
+        readonly property bool gliederungDaneben: width - 96 - gliederungBreite - 24 >= 460
+        readonly property bool gliederungSichtbar: wurzel.gliederungAn && wurzel.offen !== "" && wurzel.ordnerOffen === ""
         readonly property bool mitGliederung: gliederungSichtbar && gliederungDaneben
-        readonly property real spalte: Math.min(width - 56 - (mitGliederung ? gliederungBreite + 24 : 0), wurzel.spalteMax)
-        readonly property real spalteX: mitGliederung ? Math.max(28, (width - spalte - gliederungBreite - 24) / 2) : (width - spalte) / 2
+        readonly property real spalte: Math.min(width - 96 - (mitGliederung ? gliederungBreite + 24 : 0), wurzel.spalteMax)
+        readonly property real spalteX: mitGliederung ? Math.max(48, (width - spalte - gliederungBreite - 24) / 2) : (width - spalte) / 2
+        readonly property bool seiteOffen: wurzel.offen !== "" && wurzel.ordnerOffen === ""
 
         // Leer
         Leer {
             anchors.centerIn: parent
-            visible: wurzel.offen === "" && wurzel.geladen
+            visible: wurzel.offen === "" && wurzel.ordnerOffen === "" && wurzel.geladen
             symbol: "sticky_note_2"
-            titel: wurzel.alle.length === 0 ? Sprache.t("Noch keine Notizen", "No notes yet") : Sprache.t("Wähle links eine Notiz", "Pick a note on the left")
+            titel: wurzel.alle.length === 0 ? Sprache.t("Noch keine Notizen", "No notes yet") : Sprache.t("Wähle links eine Seite", "Pick a page on the left")
             text: Sprache.t("Jede Notiz ist eine Datei in %1", "Every note is a file in %1").arg(wurzel.kurzPfad)
-            knopf: Sprache.t("Neue Notiz", "New note")
+            knopf: Sprache.t("Neue Seite", "New page")
             knopfSymbol: "edit_square"
             onGedrueckt: wurzel.neu()
             Knopf {
@@ -1151,60 +1410,75 @@ FocusScope {
             }
         }
 
-        // Kopf der Notiz: Name, Zustand, Knöpfe
+        // Kopfleiste: Pfad (Ordner › Seite), Zustand, Knöpfe – schmal und ruhig
         Item {
             id: notizKopf
-            visible: wurzel.offen !== ""
-            x: rechts.spalteX
-            y: 14
-            width: rechts.spalte
-            height: 56
-            TextInput {
-                id: titel
-                anchors.left: parent.left
-                anchors.right: knoepfe.left
-                anchors.rightMargin: 12
+            visible: wurzel.offen !== "" || wurzel.ordnerOffen !== ""
+            x: 0
+            y: 8
+            width: parent.width
+            height: 40
+            Row {
+                id: pfadReihe
+                x: wurzel.fokus ? 96 : 16
                 anchors.verticalCenter: parent.verticalCenter
-                text: wurzel.titelText
-                // Steht derselbe Name schon als Überschrift im Text, wird der Kopf zur leisen Namenszeile
-                color: (wurzel.titelLeer || wurzel.titelDoppelt) && !activeFocus ? Optik.leise : Optik.text
-                selectionColor: Optik.akzent
-                selectedTextColor: Optik.aufAkzent
-                font.family: Optik.schriftKopf
-                font.pixelSize: wurzel.titelDoppelt && !activeFocus ? 15 : 26
-                font.weight: wurzel.titelDoppelt && !activeFocus ? Font.DemiBold : Font.Bold
+                width: Math.min(implicitWidth, knoepfe.x - x - 12)
                 clip: true
-                selectByMouse: true
-                readOnly: datei.nurLesen
-                Accessible.name: Sprache.t("Name der Notiz", "Note name")
-                onAccepted: {
-                    wurzel.umbenennen(text);
-                    editor.fokus();
+                spacing: 0
+                Repeater {
+                    model: wurzel.brotkrumen
+                    Row {
+                        required property var modelData
+                        required property int index
+                        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                        Schrift {
+                            visible: parent.index > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "  /  "
+                            leise: true
+                            groesse: Optik.klein + 1
+                        }
+                        Rectangle {
+                            width: krumenText.implicitWidth + 12
+                            height: 26
+                            radius: 6
+                            color: krumenMaus.containsMouse && parent.modelData.ordner !== null ? Optik.beruehrt : "transparent"
+                            Schrift {
+                                id: krumenText
+                                anchors.centerIn: parent
+                                text: parent.parent.modelData.text
+                                groesse: Optik.klein + 1
+                                leise: parent.parent.modelData.ordner !== null
+                                font.weight: parent.parent.modelData.ordner === null ? Font.DemiBold : Font.Normal
+                            }
+                            MouseArea {
+                                id: krumenMaus
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: parent.parent.modelData.ordner !== null
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: wurzel.oeffneOrdner(parent.parent.modelData.ordner)
+                            }
+                        }
+                    }
                 }
-                onActiveFocusChanged: if (!activeFocus && text !== (wurzel.notiz?.titel ?? "") && text !== wurzel.titelText)
-                    wurzel.umbenennen(text)
-                Keys.onEscapePressed: {
-                    text = Qt.binding(() => wurzel.titelText);
-                    editor.fokus();
-                }
-                Keys.onDownPressed: editor.fokus()
             }
             Row {
                 id: knoepfe
+                visible: rechts.seiteOffen
                 anchors.right: parent.right
+                anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 2
                 Schrift {
                     anchors.verticalCenter: parent.verticalCenter
                     rightPadding: 8
-                    text: (datei.nurLesen ? Sprache.t("Nur lesen", "Read-only") : wurzel.geaendert ? "…" : Sprache.t("Gespeichert", "Saved")) + " · " + (editor.hatAuswahl ? Sprache.t("%1 von %2 Wörtern", "%1 of %2 words").arg(editor.auswahlWoerter).arg(editor.woerter) : (editor.woerter === 1 ? Sprache.t("1 Wort", "1 word") : Sprache.t("%1 Wörter", "%1 words").arg(editor.woerter)) + " · " + Sprache.t("%1 Zeichen", "%1 characters").arg(editor.zeichen))
+                    text: (datei.nurLesen ? Sprache.t("Nur lesen", "Read-only") : wurzel.geaendert ? Sprache.t("Wird gesichert …", "Saving …") : Sprache.t("Gesichert", "Saved")) + "  ·  " + (editor.hatAuswahl ? Sprache.t("%1 von %2 Wörtern", "%1 of %2 words").arg(editor.auswahlWoerter).arg(editor.woerter) : (editor.woerter === 1 ? Sprache.t("1 Wort", "1 word") : Sprache.t("%1 Wörter", "%1 words").arg(editor.woerter)))
                     leise: true
                     groesse: Optik.klein
                 }
                 Repeater {
                     model: [
-                        ["checklist", Sprache.t("Checkliste (Strg+Umschalt+L)", "Checklist (Ctrl+Shift+L)"), () => editor.art("aufgabe"), wurzel.schreibt],
-                        ["table", Sprache.t("Tabelle", "Table"), () => editor.befehl("tabelle"), wurzel.schreibt],
                         ["toc", Sprache.t("Gliederung (Strg+Umschalt+O)", "Outline (Ctrl+Shift+O)"), () => Einstellungen.setze("notizen.gliederung", !wurzel.gliederungAn), true],
                         ["search", Sprache.t("Suchen und Ersetzen (Strg+F)", "Find and replace (Ctrl+F)"), () => {
                                 wurzel.suchtImText = !wurzel.suchtImText;
@@ -1215,38 +1489,42 @@ FocusScope {
                     Knopf {
                         required property var modelData
                         visible: modelData[3]
+                        width: 32
+                        height: 32
                         flach: true
                         aktiv: (modelData[0] === "toc" && wurzel.gliederungAn) || (modelData[0] === "search" && wurzel.suchtImText)
                         symbol: modelData[0]
+                        symbolGroesse: 18
                         Accessible.name: modelData[1]
                         onGedrueckt: modelData[2]()
                     }
                 }
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 1
-                    height: 20
-                    color: Optik.linie
-                }
                 Knopf {
+                    width: 32
+                    height: 32
                     flach: true
-                    symbol: "push_pin"
+                    symbol: "star"
+                    symbolGroesse: 18
                     aktiv: wurzel.angeheftet.indexOf(wurzel.offen) >= 0
-                    Accessible.name: Sprache.t("Anheften", "Pin")
+                    Accessible.name: Sprache.t("Favorit", "Favourite")
                     onGedrueckt: wurzel.anheften(wurzel.offen)
                 }
                 Knopf {
                     id: mehr
+                    width: 32
+                    height: 32
                     flach: true
                     symbol: "more_horiz"
+                    symbolGroesse: 18
                     Accessible.name: Sprache.t("Mehr", "More")
                     onGedrueckt: {
                         const p = mehr.mapToItem(wurzel, 0, mehr.height + 4);
                         const n = wurzel.notiz;
-                        menue.zeige(p.x - 250, p.y, [
+                        menue.zeige(p.x - 260, p.y, [
                             { symbol: wurzel.lesemodus ? "edit" : "chrome_reader_mode", text: wurzel.lesemodus ? Sprache.t("Schreiben", "Write") : Sprache.t("Nur lesen", "Read only"), taste: Sprache.t("Strg+E", "Ctrl+E"), aus: datei.nurLesen, tun: () => wurzel.lesemodus = !wurzel.lesemodus },
+                            { symbol: "text_fields", text: wurzel.offenSchlicht ? Sprache.t("Mit Formatierung zeigen", "Show with formatting") : Sprache.t("Einfache Ansicht", "Plain view"), tun: () => wurzel.setzeSchlicht(!wurzel.offenSchlicht) },
                             { symbol: "content_copy", text: Sprache.t("Duplizieren", "Duplicate"), aus: !n, tun: () => wurzel.dupliziere(n.pfad) },
-                            { symbol: "drive_file_move", text: Sprache.t("In Ordner verschieben …", "Move to folder …"), aus: !n, tun: () => wurzel.ordnerMenue(n, p.x - 250, p.y) },
+                            { symbol: "drive_file_move", text: Sprache.t("In Ordner verschieben …", "Move to folder …"), aus: !n, tun: () => wurzel.ordnerMenue(n, p.x - 260, p.y) },
                             { symbol: "assignment", text: Sprache.t("Text kopieren", "Copy text"), tun: () => wurzel.kopiereText(wurzel.offen) },
                             { symbol: "history", text: Sprache.t("Versionsverlauf …", "Version history …"), tun: () => wurzel.zeigeVerlauf() },
                             null,
@@ -1261,7 +1539,7 @@ FocusScope {
                             { symbol: "drive_folder_upload", text: Sprache.t("Notizordner wählen …", "Choose notes folder …"), tun: () => wurzel.ordnerWaehlen() },
                             null,
                             { symbol: "delete", text: Sprache.t("In den Papierkorb", "Move to trash"), gefahr: true, tun: () => wurzel.wegwerfen(wurzel.offen) }
-                        ], 290);
+                        ], 300);
                     }
                 }
             }
@@ -1269,8 +1547,8 @@ FocusScope {
         // Suchen und Ersetzen in der Notiz
         Suchleiste {
             id: suchLeiste
-            visible: wurzel.suchtImText && wurzel.offen !== ""
-            x: notizKopf.x
+            visible: wurzel.suchtImText && rechts.seiteOffen
+            x: rechts.spalteX
             anchors.top: notizKopf.bottom
             width: rechts.spalte
             height: visible ? implicitHeight : 0
@@ -1282,172 +1560,431 @@ FocusScope {
                 editor.fokus();
             }
         }
-        // Konflikt
-        Rectangle {
+        Hinweis {
             id: konflikt
-            visible: datei.konflikt
-            x: notizKopf.x
+            visible: datei.konflikt && rechts.seiteOffen
             anchors.top: suchLeiste.bottom
-            anchors.topMargin: visible && suchLeiste.visible ? 6 : 0
-            width: rechts.spalte
-            height: visible ? 92 : 0
-            radius: Optik.kartenRundung
-            color: Qt.alpha(Optik.warnung, 0.18)
-            border.width: 1
-            border.color: Qt.alpha(Optik.warnung, 0.5)
-            Schrift {
-                x: 16
-                y: 12
-                width: parent.width - 32
-                text: Sprache.t("Die Notiz wurde woanders geändert.", "The note was changed elsewhere.")
-                font.weight: Font.DemiBold
+            anchors.topMargin: visible ? 6 : 0
+            titel: Sprache.t("Die Notiz wurde woanders geändert.", "The note was changed elsewhere.")
+            text: Sprache.t("Nichts geht verloren: die andere Fassung kommt als Kopie daneben.", "Nothing is lost: the other version is kept as a copy next to it.")
+            Knopf {
+                height: 30
+                aktiv: true
+                text: Sprache.t("Meine behalten", "Keep mine")
+                onGedrueckt: wurzel.behalteMeine()
             }
-            Schrift {
-                x: 16
-                y: 32
-                width: parent.width - 32
-                text: Sprache.t("Nichts geht verloren: die andere Fassung kommt als Kopie daneben.", "Nothing is lost: the other version is kept as a copy next to it.")
-                leise: true
-                groesse: Optik.klein
+            Knopf {
+                height: 30
+                text: Sprache.t("Die andere laden", "Load the other")
+                onGedrueckt: wurzel.nimmDraussen()
             }
-            Row {
-                x: 12
-                y: 52
-                spacing: 6
-                Knopf {
-                    height: 30
-                    aktiv: true
-                    text: Sprache.t("Meine behalten", "Keep mine")
-                    onGedrueckt: wurzel.behalteMeine()
-                }
-                Knopf {
-                    height: 30
-                    text: Sprache.t("Die andere laden", "Load the other")
-                    onGedrueckt: wurzel.nimmDraussen()
-                }
+        }
+        Hinweis {
+            id: einfachHinweis
+            visible: rechts.seiteOffen && editor.einfach
+            anchors.top: konflikt.bottom
+            anchors.topMargin: visible ? 6 : 0
+            ton: Optik.akzent
+            titel: wurzel.absturzNotiz === wurzel.offen ? Sprache.t("Einfache Ansicht – Notizen wurde mit dieser Seite unerwartet beendet", "Plain view – Notes quit unexpectedly with this page open") : editor.md.length > editor.grenzeGross ? Sprache.t("Einfache Ansicht – sehr große Seite", "Plain view – very large page") : Sprache.t("Einfache Ansicht", "Plain view")
+            text: Sprache.t("Der Text ist vollständig da und wird normal gespeichert, nur ohne Formatierung.", "All text is here and saves normally, just without formatting.")
+            Knopf {
+                height: 30
+                aktiv: true
+                visible: editor.md.length <= editor.grenzeGross
+                text: Sprache.t("Mit Formatierung zeigen", "Show with formatting")
+                onGedrueckt: wurzel.setzeSchlicht(false)
             }
         }
 
         Flickable {
             id: blatt
-            visible: wurzel.offen !== ""
+            visible: rechts.seiteOffen
             anchors {
-                top: konflikt.bottom
-                topMargin: 8
+                top: einfachHinweis.bottom
+                topMargin: 4
                 left: parent.left
                 right: parent.right
                 bottom: parent.bottom
             }
-            contentHeight: papier.height + 80
+            contentHeight: seitenInhalt.height + 120
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             function zeige(r) {
-                if (r.y < contentY)
-                    contentY = Math.max(0, r.y - 20);
-                else if (r.y + r.height > contentY + height - 30)
-                    contentY = Math.min(contentHeight - height, r.y + r.height - height + 60);
+                const o = papier.y;
+                if (r.y + o < contentY)
+                    contentY = Math.max(0, r.y + o - 20);
+                else if (r.y + o + r.height > contentY + height - 30)
+                    contentY = Math.min(contentHeight - height, r.y + o + r.height - height + 60);
             }
             Column {
-                id: papier
-                x: rechts.spalteX
-                width: rechts.spalte
-                spacing: 0
-                Editor {
-                    id: editor
+                id: seitenInhalt
+                width: blatt.width
+                // Titelbild über die ganze Breite
+                Item {
+                    id: titelbildFlaeche
                     width: parent.width
-                    height: Math.max(implicitHeight, blatt.height - 60 - rueckBlock.height)
-                    nurLesen: wurzel.lesemodus || datei.nurLesen
-                    gesperrt: datei.nurLesen
-                    notizPfad: wurzel.offen !== "" ? wurzel.ganz(wurzel.offen) : ""
-                    wurzelPfad: wurzel.wurzelPfad
-                    anhang: wurzel.anhangName
-                    titel: wurzel.alle.filter(n => n.pfad !== wurzel.offen).map(n => n.titel)
-                    ueber: wurzel
-                    sichtOben: blatt.contentY - 100
-                    sichtUnten: blatt.contentY + blatt.height + 100
-                    hinweis: Sprache.t("Die erste Zeile wird der Name. Einfach losschreiben – „/“ für Blöcke …", "The first line becomes the name. Just start writing – “/” for blocks …")
-                    onGeaendert: {
-                        if (!wurzel.geaendert && md !== Zeilen.zumZeigen(datei.basis))
-                            wurzel.geaendert = true;
-                        if (wurzel.geaendert)
-                            speichern.restart();
+                    height: wurzel.titelbild !== "" ? Math.round(Math.min(260, Math.max(160, blatt.height * 0.28))) : 28
+                    Image {
+                        id: titelbildBild
+                        anchors.fill: parent
+                        visible: wurzel.titelbild !== ""
+                        source: wurzel.titelbild !== "" ? editor.bildQuelle(wurzel.titelbild) : ""
+                        sourceSize.width: 1800
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                        cache: true
                     }
-                    onZeige: r => blatt.zeige(r)
-                    onFolge: z => wurzel.folge(z)
-                    onMenue: (x, y, l) => menue.zeige(x, y, l, 250)
-                    onMeldung: t => wurzel.melde(t)
-                    // Klick unter den Text: ans Ende
-                    MouseArea {
-                        z: -1
-                        anchors.left: parent.left
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: wurzel.titelbild !== "" && titelbildBild.status !== Image.Ready
+                        color: Qt.alpha(Optik.akzent, 0.18)
+                        Schrift {
+                            anchors.centerIn: parent
+                            visible: titelbildBild.status === Image.Error
+                            text: Sprache.t("Titelbild nicht gefunden: %1", "Cover image not found: %1").arg(wurzel.titelbild)
+                            leise: true
+                            groesse: Optik.klein
+                        }
+                    }
+                    HoverHandler {
+                        id: titelbildMaus
+                    }
+                    Row {
+                        visible: wurzel.titelbild !== "" && titelbildMaus.hovered && wurzel.schreibt
                         anchors.right: parent.right
+                        anchors.rightMargin: rechts.width - rechts.spalteX - rechts.spalte
                         anchors.bottom: parent.bottom
-                        height: Math.max(0, parent.height - editor.flaeche.contentHeight)
-                        cursorShape: Qt.IBeamCursor
-                        onClicked: editor.geheZu(editor.md.length)
+                        anchors.bottomMargin: 12
+                        spacing: 6
+                        Knopf {
+                            height: 28
+                            symbol: "image"
+                            symbolGroesse: 15
+                            text: Sprache.t("Ändern", "Change")
+                            onGedrueckt: titelbildWahl.open()
+                        }
+                        Knopf {
+                            height: 28
+                            symbol: "close"
+                            symbolGroesse: 15
+                            text: Sprache.t("Entfernen", "Remove")
+                            onGedrueckt: wurzel.setzeKopf("titelbild", "")
+                        }
                     }
                 }
-                // Rückverweise: welche Notizen zeigen hierher?
-                Column {
-                    id: rueckBlock
-                    width: parent.width
-                    visible: wurzel.verweise.length > 0
-                    height: visible ? implicitHeight : 0
-                    spacing: 6
-                    topPadding: 18
-                    Rectangle {
+                // Kopf der Seite: Symbol, Knöpfe beim Überfahren, Titel, Eigenschaften
+                Item {
+                    id: seitenKopf
+                    x: rechts.spalteX
+                    width: rechts.spalte
+                    height: kopfSpalte.implicitHeight + 10
+                    HoverHandler {
+                        id: kopfMaus
+                    }
+                    Column {
+                        id: kopfSpalte
                         width: parent.width
-                        height: 1
-                        color: Optik.linie
-                    }
-                    Schrift {
-                        topPadding: 8
-                        text: Sprache.t("Verweise auf diese Notiz (%1)", "Linked from (%1)").arg(wurzel.verweise.length)
-                        leise: true
-                        groesse: Optik.klein
-                        font.weight: Font.DemiBold
-                    }
-                    Repeater {
-                        model: wurzel.verweise
-                        Rectangle {
-                            required property var modelData
-                            width: rueckBlock.width
-                            height: 50
-                            radius: 12
-                            color: rueckMaus.containsMouse ? Optik.beruehrt : Qt.alpha(Optik.text, 0.04)
-                            Symbol {
-                                x: 12
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: "subdirectory_arrow_right"
-                                groesse: 18
-                                color: Optik.akzent
-                            }
-                            Schrift {
-                                x: 40
-                                y: 7
-                                width: parent.width - 52
-                                text: parent.modelData.titel
-                                font.weight: Font.DemiBold
-                            }
-                            Schrift {
-                                x: 40
-                                y: 26
-                                width: parent.width - 52
-                                text: parent.modelData.stelle
-                                leise: true
-                                groesse: Optik.klein
-                            }
+                        spacing: 2
+                        topPadding: wurzel.titelbild !== "" && wurzel.seitenSymbol !== "" ? 0 : 18
+                        Text {
+                            id: grossSymbol
+                            visible: wurzel.seitenSymbol !== ""
+                            text: wurzel.seitenSymbol
+                            font.pixelSize: 64
+                            height: visible ? 84 : 0
+                            // Ein Klick wählt ein anderes
                             MouseArea {
-                                id: rueckMaus
                                 anchors.fill: parent
-                                hoverEnabled: true
+                                enabled: wurzel.schreibt
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: wurzel.oeffne(parent.modelData.pfad)
+                                onClicked: symbolWahl.zeigeBei(grossSymbol.mapToItem(wurzel, 0, grossSymbol.height))
+                            }
+                        }
+                        // Symbol / Titelbild / Eigenschaft hinzufügen – leise, erst beim Überfahren deutlich
+                        Row {
+                            id: kopfAktionen
+                            height: 30
+                            spacing: 2
+                            visible: wurzel.schreibt
+                            opacity: kopfMaus.hovered || editor.md.trim() === "" ? 1 : 0
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Bewegung.effekt
+                                }
+                            }
+                            Knopf {
+                                visible: wurzel.seitenSymbol === ""
+                                height: 28
+                                flach: true
+                                symbol: "add_reaction"
+                                symbolGroesse: 16
+                                text: Sprache.t("Symbol", "Icon")
+                                onGedrueckt: symbolWahl.zeigeBei(mapToItem(wurzel, 0, height + 4))
+                            }
+                            Knopf {
+                                visible: wurzel.titelbild === ""
+                                height: 28
+                                flach: true
+                                symbol: "image"
+                                symbolGroesse: 16
+                                text: Sprache.t("Titelbild", "Cover")
+                                onGedrueckt: titelbildWahl.open()
+                            }
+                            Knopf {
+                                height: 28
+                                flach: true
+                                symbol: "list_alt_add"
+                                symbolGroesse: 16
+                                text: Sprache.t("Eigenschaft", "Property")
+                                onGedrueckt: wurzel.neueEigenschaftFrage(wurzel.offen)
+                            }
+                        }
+                        TextInput {
+                            id: titel
+                            visible: !wurzel.titelDoppelt
+                            width: parent.width
+                            text: wurzel.titelText
+                            color: wurzel.titelLeer && !activeFocus ? Optik.leise : Optik.text
+                            selectionColor: Optik.akzent
+                            selectedTextColor: Optik.aufAkzent
+                            font.family: Optik.schriftKopf
+                            font.pixelSize: 38
+                            font.weight: Font.Bold
+                            wrapMode: TextInput.Wrap
+                            selectByMouse: true
+                            readOnly: datei.nurLesen
+                            Accessible.name: Sprache.t("Name der Notiz", "Note name")
+                            onAccepted: {
+                                wurzel.umbenennen(text);
+                                editor.fokus();
+                            }
+                            onActiveFocusChanged: if (!activeFocus && text !== (wurzel.notiz?.titel ?? "") && text !== wurzel.titelText)
+                                wurzel.umbenennen(text)
+                            Keys.onEscapePressed: {
+                                text = Qt.binding(() => wurzel.titelText);
+                                editor.fokus();
+                            }
+                            Keys.onDownPressed: editor.fokus()
+                            Schrift {
+                                visible: wurzel.titelLeer && !titel.activeFocus && titel.text === ""
+                                text: Sprache.t("Ohne Titel", "Untitled")
+                                leise: true
+                                groesse: 38
+                                font.weight: Font.Bold
+                            }
+                        }
+                        // Eigenschaften aus den Kopfdaten
+                        Column {
+                            width: parent.width
+                            topPadding: wurzel.eigenschaften.length > 0 ? 10 : 0
+                            bottomPadding: wurzel.eigenschaften.length > 0 ? 6 : 0
+                            Repeater {
+                                model: wurzel.eigenschaften
+                                Item {
+                                    id: eig
+                                    required property string modelData
+                                    readonly property string wert: String(wurzel.kopfInfo.eigen[modelData] ?? "")
+                                    width: parent.width
+                                    height: 32
+                                    HoverHandler {
+                                        id: eigMaus
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 6
+                                        color: eigMaus.hovered ? Qt.alpha(Optik.text, 0.04) : "transparent"
+                                    }
+                                    Symbol {
+                                        x: 6
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: /datum|date|termin|fällig|faellig/i.test(eig.modelData) ? "calendar_today" : /status|stand/i.test(eig.modelData) ? "radio_button_checked" : /tags|schlagw/i.test(eig.modelData) ? "sell" : /url|link|adresse/i.test(eig.modelData) ? "link" : "notes"
+                                        groesse: 16
+                                        color: Optik.leise
+                                    }
+                                    Schrift {
+                                        x: 30
+                                        width: 150
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: eig.modelData
+                                        leise: true
+                                        groesse: Optik.klein + 1
+                                    }
+                                    TextInput {
+                                        x: 190
+                                        width: parent.width - 190 - 34
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: eig.wert
+                                        color: Optik.text
+                                        selectionColor: Optik.akzent
+                                        selectedTextColor: Optik.aufAkzent
+                                        font.family: Optik.schrift
+                                        font.pixelSize: Optik.gross
+                                        clip: true
+                                        selectByMouse: true
+                                        readOnly: !wurzel.schreibt
+                                        Accessible.name: eig.modelData
+                                        onEditingFinished: if (text !== eig.wert)
+                                            wurzel.setzeKopf(eig.modelData, text, true)
+                                        Keys.onEscapePressed: {
+                                            text = eig.wert;
+                                            editor.fokus();
+                                        }
+                                        Schrift {
+                                            visible: parent.text === "" && !parent.activeFocus
+                                            text: Sprache.t("Leer", "Empty")
+                                            leise: true
+                                        }
+                                    }
+                                    Knopf {
+                                        visible: eigMaus.hovered && wurzel.schreibt
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 26
+                                        height: 26
+                                        flach: true
+                                        symbol: "close"
+                                        symbolGroesse: 14
+                                        Accessible.name: Sprache.t("Eigenschaft entfernen", "Remove property")
+                                        onGedrueckt: wurzel.setzeKopf(eig.modelData, "")
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: wurzel.eigenschaften.length > 0
+                            width: parent.width
+                            height: 1
+                            color: Optik.linie
+                        }
+                    }
+                }
+                Column {
+                    id: papier
+                    x: rechts.spalteX
+                    width: rechts.spalte
+                    spacing: 0
+                    Editor {
+                        id: editor
+                        width: parent.width
+                        height: Math.max(implicitHeight, blatt.height - seitenKopf.height - titelbildFlaeche.height - 60 - rueckBlock.height)
+                        nurLesen: wurzel.lesemodus || datei.nurLesen
+                        gesperrt: datei.nurLesen
+                        notizPfad: wurzel.offen !== "" ? wurzel.ganz(wurzel.offen) : ""
+                        wurzelPfad: wurzel.wurzelPfad
+                        anhang: wurzel.anhangName
+                        titel: wurzel.alle.filter(n => n.pfad !== wurzel.offen).map(n => n.titel)
+                        ueber: wurzel
+                        sichtOben: blatt.contentY - papier.y - 100
+                        sichtUnten: blatt.contentY - papier.y + blatt.height + 100
+                        hinweis: Sprache.t("Einfach losschreiben – „/“ für Blöcke, Tabellen, Bilder, Vorlagen …", "Just start writing – “/” for blocks, tables, images, templates …")
+                        onGeaendert: {
+                            if (!wurzel.geaendert && md !== Zeilen.zumZeigen(datei.basis))
+                                wurzel.geaendert = true;
+                            if (wurzel.geaendert)
+                                speichern.restart();
+                        }
+                        onZeige: r => blatt.zeige(r)
+                        onFolge: z => wurzel.folge(z)
+                        onMenue: (x, y, l) => menue.zeige(x, y, l, 250)
+                        onMeldung: t => wurzel.melde(t)
+                        // Klick unter den Text: ans Ende
+                        MouseArea {
+                            z: -1
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: Math.max(0, parent.height - editor.flaeche.contentHeight)
+                            cursorShape: Qt.IBeamCursor
+                            onClicked: editor.geheZu(editor.md.length)
+                        }
+                    }
+                    // Rückverweise: welche Notizen zeigen hierher?
+                    Column {
+                        id: rueckBlock
+                        width: parent.width
+                        visible: wurzel.verweise.length > 0
+                        height: visible ? implicitHeight : 0
+                        spacing: 6
+                        topPadding: 18
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: Optik.linie
+                        }
+                        Schrift {
+                            topPadding: 8
+                            text: Sprache.t("Verweise auf diese Seite (%1)", "Linked from (%1)").arg(wurzel.verweise.length)
+                            leise: true
+                            groesse: Optik.klein
+                            font.weight: Font.DemiBold
+                        }
+                        Repeater {
+                            model: wurzel.verweise
+                            Rectangle {
+                                required property var modelData
+                                width: rueckBlock.width
+                                height: 50
+                                radius: 12
+                                color: rueckMaus.containsMouse ? Optik.beruehrt : Qt.alpha(Optik.text, 0.04)
+                                Symbol {
+                                    x: 12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: "subdirectory_arrow_right"
+                                    groesse: 18
+                                    color: Optik.akzent
+                                }
+                                Schrift {
+                                    x: 40
+                                    y: 7
+                                    width: parent.width - 52
+                                    text: parent.modelData.titel
+                                    font.weight: Font.DemiBold
+                                }
+                                Schrift {
+                                    x: 40
+                                    y: 26
+                                    width: parent.width - 52
+                                    text: parent.modelData.stelle
+                                    leise: true
+                                    groesse: Optik.klein
+                                }
+                                MouseArea {
+                                    id: rueckMaus
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: wurzel.oeffne(parent.modelData.pfad)
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+
+        // Ordnerseite: die Seiten des Ordners als Datenbank
+        Datenbank {
+            id: datenbank
+            visible: wurzel.ordnerOffen !== ""
+            x: Math.max(40, (parent.width - Math.max(rechts.spalte, Math.min(parent.width - 80, 1100))) / 2)
+            width: Math.min(parent.width - 80, 1100)
+            anchors.top: notizKopf.bottom
+            anchors.topMargin: 24
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 16
+            ordner: wurzel.ordnerOffen
+            seiten: visible ? wurzel.alle.filter(n => n.ordner === wurzel.ordnerOffen) : []
+            unterordner: visible ? wurzel.ordnerListe.filter(o => o.startsWith(wurzel.ordnerOffen + "/") && o.indexOf("/", wurzel.ordnerOffen.length + 1) < 0) : []
+            ansicht: (wurzel.dbAnsichten[wurzel.ordnerOffen] ?? {}).a ?? "tabelle"
+            gruppe: (wurzel.dbAnsichten[wurzel.ordnerOffen] ?? {}).g ?? ""
+            wurzelPfad: wurzel.wurzelPfad
+            onOeffne: p => wurzel.oeffne(p)
+            onOeffneOrdner: o => wurzel.oeffneOrdner(o)
+            onNeu: (k, w) => wurzel.neu(undefined, wurzel.ordnerOffen, k, w)
+            onSetzeEigenschaft: (p, k, w) => wurzel.setzeEigenschaft(p, k, w)
+            onWaehleAnsicht: a => wurzel.setzeDb(wurzel.ordnerOffen, "a", a)
+            onWaehleGruppe: k => wurzel.setzeDb(wurzel.ordnerOffen, "g", k)
+            onNeueEigenschaft: wurzel.neueEigenschaftFrage("")
         }
 
         // Gliederung: Überschriften der Notiz, Klick springt hin
@@ -1461,6 +1998,153 @@ FocusScope {
             punkte: editor.gliederung
             cursor: editor.cursor
             onGehe: pos => editor.geheZu(pos)
+        }
+    }
+
+    // Eigenschaft anlegen: für die offene Seite (rel = offen) oder für alle Seiten der offenen Ordnerseite (rel = "")
+    function neueEigenschaftFrage(rel) {
+        eingabe.frage(Sprache.t("Neue Eigenschaft", "New property"), "", Sprache.t("Anlegen", "Add"), name => {
+            const k = name.trim();
+            if (!Kopf.gueltig(k) || k === "symbol" || k === "titelbild") {
+                wurzel.melde(Sprache.t("Name nur aus Buchstaben, Ziffern, Leerzeichen, - und _", "Use only letters, digits, spaces, - and _"));
+                return;
+            }
+            if (rel !== "") {
+                wurzel.setzeKopf(k, "", true);
+                return;
+            }
+            for (const n of wurzel.alle.filter(x => x.ordner === wurzel.ordnerOffen))
+                if (!((n.eigen ?? {})[k] !== undefined))
+                    eigenRuf.rufe(["orchard-notizen", "eigenschaft", "-"], JSON.stringify({ ordner: wurzel.ordner, pfad: n.pfad, schluessel: k, wert: "", leer: true }));
+        });
+    }
+    Ruf {
+        id: eigenRuf
+        reihe: true
+        onFertig: (code, m) => {
+            if (code !== 0)
+                wurzel.melde(m);
+            nachEigen.restart();
+        }
+    }
+    Timer {
+        id: nachEigen
+        interval: 300
+        onTriggered: wurzel.lies()
+    }
+
+    // Titelbild wählen: das Bild kommt in den Anhang-Ordner neben der Notiz
+    FileDialog {
+        id: titelbildWahl
+        title: Sprache.t("Titelbild wählen", "Choose cover image")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [Sprache.t("Bilder", "Images") + " (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.avif)"]
+        onAccepted: {
+            const p = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""));
+            if (p.startsWith("/") && wurzel.offen !== "")
+                titelbildRuf.rufe(["orchard-notizen", "anhang", "-"], JSON.stringify({ notiz: wurzel.ganz(wurzel.offen), pfade: [p], anhang: wurzel.anhangName }));
+        }
+    }
+    Ruf {
+        id: titelbildRuf
+        onZeile: o => {
+            const m = /!\[[^\]]*\]\(<?([^)<>]+?)>?\)/.exec(o.markdown ?? "");
+            if (m)
+                wurzel.setzeKopf("titelbild", decodeURI(m[1]));
+            else if (o.meldung)
+                wurzel.melde(o.meldung);
+        }
+        onFertig: (code, m) => {
+            if (code !== 0)
+                wurzel.melde(m);
+        }
+    }
+
+    // Symbol der Seite wählen
+    Item {
+        id: symbolWahl
+        anchors.fill: parent
+        z: 70
+        visible: false
+        property point ort: Qt.point(0, 0)
+        function zeigeBei(p) {
+            ort = p;
+            visible = true;
+        }
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: symbolWahl.visible = false
+            onWheel: w => w.accepted = true
+        }
+        Rectangle {
+            x: Math.max(8, Math.min(symbolWahl.ort.x, symbolWahl.width - width - 8))
+            y: Math.max(8, Math.min(symbolWahl.ort.y, symbolWahl.height - height - 8))
+            width: 10 * 36 + 24
+            height: symbolSpalte.implicitHeight + 24
+            radius: 14
+            color: Optik.dunkel ? Qt.tint(Rahmen.inhalt, Qt.rgba(1, 1, 1, 0.08)) : Rahmen.inhalt
+            border.width: 1
+            border.color: Optik.linie
+            MouseArea {
+                anchors.fill: parent
+            }
+            Column {
+                id: symbolSpalte
+                x: 12
+                y: 12
+                spacing: 8
+                Row {
+                    width: 10 * 36
+                    Schrift {
+                        width: parent.width - entfernen.width
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Sprache.t("Symbol der Seite", "Page icon")
+                        leise: true
+                        groesse: Optik.klein
+                        font.weight: Font.DemiBold
+                    }
+                    Knopf {
+                        id: entfernen
+                        visible: wurzel.seitenSymbol !== ""
+                        height: 26
+                        flach: true
+                        text: Sprache.t("Entfernen", "Remove")
+                        onGedrueckt: {
+                            symbolWahl.visible = false;
+                            wurzel.setzeKopf("symbol", "");
+                        }
+                    }
+                }
+                Grid {
+                    columns: 10
+                    Repeater {
+                        model: Kopf.symbole()
+                        Rectangle {
+                            required property string modelData
+                            width: 36
+                            height: 36
+                            radius: 8
+                            color: zMaus.containsMouse ? Optik.beruehrt : "transparent"
+                            Text {
+                                anchors.centerIn: parent
+                                text: parent.modelData
+                                font.pixelSize: 22
+                            }
+                            MouseArea {
+                                id: zMaus
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    symbolWahl.visible = false;
+                                    wurzel.setzeKopf("symbol", parent.modelData);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

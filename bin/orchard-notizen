@@ -31,6 +31,7 @@ nichts umgeschrieben: Lesen und Schreiben des Inhalts macht die App selbst, atom
   geloescht  {ordner}                  Notizen aus diesem Ordner, die im Papierkorb liegen (neueste zuerst)
   zurueck    {ordner, tonne}           eine gelöschte Notiz an ihren Ort zurück (orchard-dateien)
   vernichte  {ordner, tonne}           eine gelöschte Notiz endgültig löschen (orchard-dateien)
+  eigenschaft {ordner, pfad, schluessel, wert}  Eigenschaft in den Kopfdaten setzen („“ = entfernen), atomar
 """
 import html.parser
 import json
@@ -171,6 +172,84 @@ def schlagwoerter(text):
     return aus[:20]
 
 
+KOPF = re.compile(r"^---\n(.*?)\n---(?:\n|$)", re.S)
+SCHLUESSEL = re.compile(r"^[A-Za-zÄÖÜäöüß_][\wÄÖÜäöüß -]{0,39}$")
+
+
+def kopfdaten(text):
+    """Einfache Kopfdaten (YAML-Zeilen „schlüssel: wert“) als Wörterbuch aus Texten; Listen bleiben Text.
+    Mehrzeilige Werte (z. B. „tags:“ mit Spiegelstrichen) werden zu „a, b“ zusammengefasst."""
+    m = KOPF.match(text)
+    if not m:
+        return {}
+    aus, letzter = {}, None
+    for z in m.group(1).splitlines()[:60]:
+        k = re.match(r"^([^:#\s][^:]{0,39}):\s*(.*)$", z)
+        if k and SCHLUESSEL.match(k.group(1).strip()):
+            letzter = k.group(1).strip()
+            aus[letzter] = k.group(2).strip().strip("'\"")[:300]
+        elif letzter and re.match(r"^\s+-\s*(.+)$", z):
+            w = re.match(r"^\s+-\s*(.+)$", z).group(1).strip().strip("'\"")
+            aus[letzter] = (aus[letzter] + ", " if aus[letzter] else "") + w
+        if len(aus) >= 30:
+            break
+    return aus
+
+
+def kopf_setzen(text, schluessel, wert, leer=False):
+    """Eigenschaft in den Kopfdaten setzen oder (wert „“) entfernen; der Rest bleibt Zeichen für Zeichen.
+    leer: ohne Wert stehen lassen („status:“), etwa für eine neue Spalte der Datenbank-Ansicht."""
+    wert = str(wert).replace("\n", " ").strip()
+    bleibt = bool(wert) or leer
+    if wert and (re.search(r"[:#\[\]{}]|^[-'\"]", wert) and not re.match(r"^\[.*\]$", wert)):
+        wert = '"' + wert.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    m = KOPF.match(text)
+    zeile = "%s: %s" % (schluessel, wert) if wert else "%s:" % schluessel
+    if not m:
+        return text if not bleibt else "---\n%s\n---\n%s" % (zeile, text)
+    zeilen = m.group(1).split("\n")
+    neu, gefunden, i = [], False, 0
+    while i < len(zeilen):
+        z = zeilen[i]
+        k = re.match(r"^([^:#\s][^:]{0,39}):", z)
+        if k and k.group(1).strip() == schluessel:
+            gefunden = True
+            i += 1
+            while i < len(zeilen) and re.match(r"^\s+-", zeilen[i]):
+                i += 1  # mehrzeiliger Wert gehört dazu
+            if bleibt:
+                neu.append(zeile)
+            continue
+        neu.append(z)
+        i += 1
+    if not gefunden and bleibt:
+        neu.append(zeile)
+    rest = text[m.end():]
+    if not [z for z in neu if z.strip()]:
+        return rest  # keine Kopfdaten mehr
+    return "---\n" + "\n".join(neu) + "\n---\n" + rest
+
+
+def eigenschaft(a):
+    w = wurzel(a)
+    p = innen(w, a.get("pfad"))
+    schluessel = str(a.get("schluessel") or "").strip()
+    if not SCHLUESSEL.match(schluessel):
+        raise Fehler("Ungültiger Name für eine Eigenschaft.", "Invalid property name.")
+    if not os.path.isfile(p) or not ist_notiz(os.path.basename(p)):
+        raise Fehler("Diese Notiz gibt es nicht.", "This note does not exist.")
+    with open(p, "rb") as f:
+        roh = f.read()
+    try:
+        text = roh.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Fehler("Die Notiz ist kein gültiger Text und bleibt unverändert.", "The note is not valid text and stays unchanged.")
+    neu = kopf_setzen(text, schluessel, a.get("wert", ""), a.get("leer") is True)
+    if neu != text:
+        schreibe_atomar(p, neu)
+    sag(ok=True, pfad=os.path.relpath(p, w), eigen=kopfdaten(neu))
+
+
 def aufgaben(text):
     offen = len(re.findall(r"^\s*[-*+]\s+\[ \]", text, re.M))
     fertig = len(re.findall(r"^\s*[-*+]\s+\[[xX]\]", text, re.M))
@@ -192,7 +271,8 @@ def eintrag(w, p):
     vorn = anfang(text)
     if erste.lower() == titel.lower() and vorn.lower().startswith(titel.lower()):
         vorn = vorn[len(titel):].strip()  # erste Zeile = Name: die Vorschau zeigt, was danach kommt
-    return {"pfad": rel, "titel": titel, "ordner": os.path.dirname(rel), "anfang": vorn, "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig, "tags": schlagwoerter(text), "bild": erstes_bild(text)}
+    eigen = kopfdaten(text)
+    return {"pfad": rel, "titel": titel, "ordner": os.path.dirname(rel), "anfang": vorn, "zeit": int(st.st_mtime), "offen": offen, "fertig": fertig, "tags": schlagwoerter(text), "bild": eigen.get("titelbild") or erstes_bild(text), "symbol": eigen.get("symbol", "")[:8], "eigen": eigen}
 
 
 def erstes_bild(text):
@@ -1364,7 +1444,7 @@ def druck(seiten, a):
     sag(gedruckt=True, pfad="")
 
 
-BEFEHLE = {"dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf, "tagesnotiz": tagesnotiz, "verlauf_sichere": verlauf_sichere, "verlauf": verlauf, "verlauf_lies": verlauf_lies, "export_html": export_html, "importiere": importiere,
+BEFEHLE = {"eigenschaft": eigenschaft, "dupliziere": dupliziere, "verschiebe": verschiebe, "neuer_ordner": neuer_ordner, "liste": liste, "suche": suche, "neu": neu, "benenne": benenne, "sichere": sichere, "papierkorb": papierkorb, "einfuegen": einfuegen, "anhang": anhang, "rueckverweise": rueckverweise, "export_md": export_md, "pdf": pdf, "tagesnotiz": tagesnotiz, "verlauf_sichere": verlauf_sichere, "verlauf": verlauf, "verlauf_lies": verlauf_lies, "export_html": export_html, "importiere": importiere,
             "ordner_benennen": ordner_benennen, "ordner_weg": ordner_weg, "geloescht": geloescht, "zurueck": zurueck, "vernichte": vernichte}
 
 

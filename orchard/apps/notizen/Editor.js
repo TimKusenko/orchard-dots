@@ -49,7 +49,8 @@ function analysiere(md) {
         const s = z[i];
         let m;
         if (i <= kopfEnde) {
-            aus.push({ art: "kopf" });
+            // Kopfdaten (Symbol, Titelbild, Eigenschaften) zeigt die Seite oben als Eigenschaften; im Text versteckt
+            aus.push({ art: "kopf", zu: true });
             continue;
         }
         if (zaun) {
