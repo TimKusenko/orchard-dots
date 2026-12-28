@@ -405,7 +405,7 @@ class Katalog(Grund):
                     '<component type="desktop-application"><id>org.blender.Blender</id><pkgname>blender</pkgname><name>Blender</name><summary>3D creation</summary>'
                     '<categories><category>Graphics</category><category>3DGraphics</category></categories></component>'
                     '<component type="desktop-application"><id>htop.desktop</id><pkgname>htop</pkgname><name>Htop</name><summary>Process viewer</summary>'
-                    '<categories><category>System</category><category>Monitor</category></categories></component>'
+                    '<categories><category>System</category><category>Monitor</category></categories><recommends><memory>200</memory></recommends></component>'
                     '<component type="desktop-application"><id>nur.testing</id><pkgname>fehlt-in-quellen</pkgname><name>Weg</name></component>'
                     '<component type="addon"><id>org.gimp.GIMP.Plugin.Resynthesizer</id><pkgname>gimp-plugin-resynth</pkgname><name>Resynthesizer</name>'
                     '<summary>Fill areas</summary><extends>org.gimp.GIMP</extends></component></components>')
@@ -573,6 +573,9 @@ class Einschaetzung(unittest.TestCase):
         electron = m.einschaetzung(self.an(["Network", "Chat"], "discord", ["electron37"]), I3)
         self.assertEqual(electron["ampel"], 0)
         self.assertTrue(any(p["stufe"] == 3 and "XWayland" in p["text"] for p in electron["punkte"]))
+        # Eigene Angabe des Programms (<requires><memory>) geht vor der Schätzung
+        self.assertEqual(m.einschaetzung(m.anspruch(["Utility"], "x", "x", (), "x", "", "", 9000), I3)["kurz"], "Zu wenig Arbeitsspeicher")
+        self.assertEqual(m.einschaetzung(m.anspruch(["Utility"], "x", "x", (), "x", "", "", 5000), I3)["ampel"], 1)
         # Gründe: Probleme zuerst, Hinweise zuletzt
         self.assertEqual([p["stufe"] for p in blender["punkte"]][0], 1)
 

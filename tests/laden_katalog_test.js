@@ -51,6 +51,10 @@ function los() {
     // Filtern nach Kategorie und Unterkategorie, „-“ = ohne
     if (filtere(zeilen, p, "grafik", "").length !== 3 || filtere(zeilen, p, "grafik", "malen").length !== 2 || filtere(zeilen, p, "grafik", "-").map(x => x[p.paket]).join() !== "pinta" || filtere(zeilen, p, "", "").length !== 5)
         return "filtere";
+    const gemischt = [z("A", "a", "repo", "", "", 1, 0, 0, 0, ""), z("B", "b", "repo", "", "", 1, 0, 0, 0, "")];
+    gemischt[1][p.ampel] = 1;
+    if (nurGruen(gemischt, p, true).length !== 1 || nurGruen(gemischt, p, false).length !== 2)
+        return "nurGruen";
     if (ampelFarbe(0) !== "gut" || ampelFarbe(1) !== "vorsicht" || ampelFarbe(2) !== "warnung")
         return "ampelFarbe";
     if (sterneText(43, true) !== "4,3" || sterneText(43, false) !== "4.3" || sterneText(50, true) !== "5,0")

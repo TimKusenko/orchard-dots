@@ -61,6 +61,30 @@ Item {
     property var lokal: [] // Suchtreffer aus dem Katalog (sofort, ohne Helfer)
     property bool indexLaeuft: false
     property string sortierung: "beliebt"
+    property bool nurGut: false // Raster: nur, was bei dir gut läuft (grüne Ampel)
+    // Der Rechner in einer Zeile: „Intel Core i3-6006U · 7,6 GB Arbeitsspeicher · Intel-Grafik · 58 GB frei“
+    readonly property string geraet: {
+        const f = kat?.fakten;
+        if (!f)
+            return "";
+        const gb = mb => (Math.round(mb / 1024 * 10) / 10).toLocaleString(Sprache.gebiet, "f", mb >= 10240 ? 0 : 1).replace(/[,.]0$/, "") + " GB";
+        const teile = [];
+        const cpu = String(f.cpu ?? "").replace(/\(R\)|\(TM\)|CPU|Processor|@.*$/g, "").replace(/\s+/g, " ").trim();
+        if (cpu !== "")
+            teile.push(cpu);
+        if (f.ram)
+            teile.push(Sprache.t("%1 Arbeitsspeicher", "%1 memory").arg(gb(f.ram)));
+        const g = ({
+                intel: Sprache.t("Intel-Grafik", "Intel graphics"),
+                amd: Sprache.t("AMD-Grafik", "AMD graphics"),
+                nvidia: Sprache.t("NVIDIA-Grafik", "NVIDIA graphics")
+            })[f.gpu ?? ""];
+        if (g)
+            teile.push(g);
+        if (f.frei)
+            teile.push(Sprache.t("%1 frei", "%1 free").arg(gb(f.frei)));
+        return teile.join(" · ");
+    }
     property string pille: ""
     readonly property bool katalogDa: kat !== null && (kat.apps?.length ?? 0) > 0
     readonly property bool ampelAn: Einstellungen.wert("laden.ampel", true)
@@ -90,7 +114,7 @@ Item {
             return {
                 symbol: k.symbol, titel: Sprache.t(k.de, k.en), zeile: "", sortierbar: true,
                 pillen: [["", "Alle", "All", k.anzahl]].concat(k.unter.map(u => [u.id, u.de, u.en, u.anzahl])).concat(ohne > 0 && k.unter.length > 0 ? [["-", "Weitere", "More", ohne]] : []),
-                zeilen: K.sortiere(K.filtere(kat.apps, p, k.id, pille), p, sortierung)
+                zeilen: K.nurGruen(K.sortiere(K.filtere(kat.apps, p, k.id, pille), p, sortierung), p, nurGut)
             };
         }
         if (seite.startsWith("liste:")) {
@@ -101,7 +125,7 @@ Item {
                     neu: ["new_releases", "Neu", "New", "Gerade auf Flathub erschienen.", "Just arrived on Flathub."],
                     passt: ["laptop_chromebook", "Passt gut zu deinem Laptop", "A good fit for your laptop", "Leicht, flüssig, unter Wayland zu Hause – geschätzt für deinen Rechner.", "Light, smooth, at home on Wayland – estimated for your computer."]
                 })[art] ?? ["apps", art, art, "", ""];
-            return { symbol: kopf[0], titel: Sprache.t(kopf[1], kopf[2]), zeile: Sprache.t(kopf[3], kopf[4]), sortierbar: false, pillen: [], zeilen: liste(art) };
+            return { symbol: kopf[0], titel: Sprache.t(kopf[1], kopf[2]), zeile: Sprache.t(kopf[3], kopf[4]), sortierbar: false, pillen: [], zeilen: K.nurGruen(liste(art), p, nurGut && art !== "passt") };
         }
         const b = seite.slice(2);
         const alle = kat.bereiche?.[b] ?? [];
@@ -314,6 +338,7 @@ Item {
         pille = "";
         _pilleGesetzt = false;
         sortierung = "beliebt";
+        nurGut = false;
         if (seite === "installiert")
             liste.rufe(["orchard-laden", "installiert", "-"], "{}");
         if (seite === "updates" && updates === null && !updatesSucht)
@@ -499,6 +524,9 @@ Item {
         pille: wurzel.raster?.pille ?? wurzel.pille
         sortierbar: wurzel.raster?.sortierbar ?? false
         sortierung: wurzel.sortierung
+        filterbar: wurzel.ampelAn && !wurzel.seite.startsWith("b:") && wurzel.seite !== "liste:passt"
+        nurGut: wurzel.nurGut
+        onNurGutUmgeschaltet: wurzel.nurGut = !wurzel.nurGut
         onPilleGewaehlt: id => {
             wurzel._pilleGesetzt = true;
             wurzel.pille = id;

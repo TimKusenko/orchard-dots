@@ -100,6 +100,11 @@ function sortiere(zeilen, p, art) {
     return l.sort((a, b) => b[p.pop] - a[p.pop]);
 }
 
+// Nur grüne Ampel („läuft gut bei dir“), wenn an
+function nurGruen(zeilen, p, an) {
+    return an ? zeilen.filter(z => !z[p.ampel]) : zeilen;
+}
+
 // Zeilen einer Kategorie (und Unterkategorie; "" = alle, "-" = ohne Unterkategorie)
 function filtere(zeilen, p, kat, unter) {
     return zeilen.filter(z => (!kat || z[p.kat] === kat) && (!unter || (unter === "-" ? !z[p.unter] : z[p.unter] === unter)));

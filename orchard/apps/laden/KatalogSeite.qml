@@ -17,7 +17,10 @@ GridView {
     property string pille: ""
     property bool sortierbar: true
     property string sortierung: "beliebt"
+    property bool filterbar: false // Schalter „Läuft gut bei dir“
+    property bool nurGut: false
     signal pilleGewaehlt(string id)
+    signal nurGutUmgeschaltet
     signal sortiert(string art)
 
     readonly property int spalten: Math.max(1, Math.floor((width - 2 * Rahmen.rand + 12) / 312))
@@ -31,8 +34,15 @@ GridView {
     reuseItems: true
     boundsBehavior: Flickable.StopAtBounds
     model: zeilen
-    // Neue Liste: ganz oben anfangen, mit Kopf
-    onZeilenChanged: Qt.callLater(() => contentY = originY)
+    // Neue Liste: ganz oben anfangen, mit Kopf – auch wenn der Kopf erst danach seine Höhe bekommt
+    property bool _oben: true
+    onZeilenChanged: {
+        _oben = true;
+        contentY = originY;
+    }
+    onOriginYChanged: if (_oben)
+        contentY = originY
+    onMovementStarted: _oben = false
 
     header: Column {
         width: wurzel.width - wurzel.leftMargin - wurzel.rightMargin
@@ -87,12 +97,67 @@ GridView {
             }
         }
         Flow {
-            visible: wurzel.pillen.length > 1
+            visible: wurzel.pillen.length > 1 || wurzel.filterbar
             x: 6
             width: parent.width - 12
             spacing: 8
+            // Nur, was bei dir gut läuft (grüne Ampel)
+            Rectangle {
+                id: gutPille
+                visible: wurzel.filterbar
+                width: gutReihe.implicitWidth + 26
+                height: 32
+                radius: 16
+                color: wurzel.nurGut ? Qt.alpha(Optik.gut, 0.22) : gutMaus.containsMouse ? Optik.beruehrt : Optik.erhoben
+                border.width: 1
+                border.color: wurzel.nurGut ? Qt.alpha(Optik.gut, 0.6) : Optik.kartenLinie
+                activeFocusOnTab: true
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: gutText.text
+                Accessible.checked: wurzel.nurGut
+                Keys.onReturnPressed: wurzel.nurGutUmgeschaltet()
+                Row {
+                    id: gutReihe
+                    anchors.centerIn: parent
+                    spacing: 7
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 9
+                        height: 9
+                        radius: 4.5
+                        color: Optik.gut
+                    }
+                    Schrift {
+                        id: gutText
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Sprache.t("Läuft gut bei dir", "Runs well for you")
+                        font.weight: wurzel.nurGut ? Font.DemiBold : Font.Normal
+                    }
+                    Symbol {
+                        visible: wurzel.nurGut
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "check"
+                        groesse: 16
+                        color: Optik.gut
+                    }
+                }
+                MouseArea {
+                    id: gutMaus
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: wurzel.nurGutUmgeschaltet()
+                }
+            }
+            // Trenner zwischen Schalter und Unterkategorien
+            Rectangle {
+                visible: wurzel.filterbar && wurzel.pillen.length > 1
+                width: 1
+                height: 32
+                color: Optik.linie
+            }
             Repeater {
-                model: wurzel.pillen
+                model: wurzel.pillen.length > 1 ? wurzel.pillen : []
                 Rectangle {
                     id: p
                     required property var modelData

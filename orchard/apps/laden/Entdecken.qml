@@ -12,29 +12,8 @@ Column {
     property int spalten: 2
     property real karte: 300
     property string auswahl: "" // Thema der Orchard-Auswahl
-    readonly property var f: laden.kat?.fakten ?? ({})
     readonly property var passt: laden.liste("passt")
     spacing: 12
-
-    function gb(mb) {
-        return mb >= 1000 ? (Math.round(mb / 1024 * 10) / 10).toLocaleString(Sprache.gebiet, "f", mb >= 10240 ? 0 : 1).replace(/[,.]0$/, "") + " GB" : mb + " MB";
-    }
-    readonly property string geraet: {
-        const teile = [];
-        const cpu = String(f.cpu ?? "").replace(/\(R\)|\(TM\)|CPU|Processor|@.*$|\d+th Gen|Gen \d+/g, "").replace(/\s+/g, " ").trim();
-        if (cpu !== "")
-            teile.push(cpu);
-        if (f.ram)
-            teile.push(Sprache.t("%1 Arbeitsspeicher", "%1 memory").arg(gb(f.ram)));
-        const g = ({
-                intel: Sprache.t("Intel-Grafik", "Intel graphics"),
-                amd: Sprache.t("AMD-Grafik", "AMD graphics"),
-                nvidia: Sprache.t("NVIDIA-Grafik", "NVIDIA graphics")
-            })[f.gpu ?? ""];
-        if (g)
-            teile.push(g);
-        return teile.join("  ·  ");
-    }
 
     // --- Für deinen Laptop ---
     Rectangle {
@@ -85,7 +64,7 @@ Column {
             }
             Schrift {
                 width: parent.width
-                text: (wurzel.geraet !== "" ? wurzel.geraet + "  –  " : "") + Sprache.t("leicht, flüssig und unter Wayland zu Hause.", "light, smooth and at home on Wayland.")
+                text: (wurzel.laden.geraet !== "" ? wurzel.laden.geraet + "  –  " : "") + Sprache.t("leicht, flüssig und unter Wayland zu Hause.", "light, smooth and at home on Wayland.")
                 leise: true
             }
             Knopf {

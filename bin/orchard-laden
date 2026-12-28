@@ -123,7 +123,7 @@ def _appstream_lesen():
     try:
         with open(ablage, encoding="utf-8") as f:
             alt = json.load(f)
-        if alt.get("stempel") == stempel and alt.get("sprache") == DE and alt.get("stand") == 4:
+        if alt.get("stempel") == stempel and alt.get("sprache") == DE and alt.get("stand") == 5:
             return alt["pakete"], alt.get("zusaetze") or {}
     except (OSError, ValueError, KeyError):
         pass
@@ -192,19 +192,26 @@ def _appstream_lesen():
                                         break
                             kennung = (el.findtext("launchable") or el.findtext("id") or "").removesuffix(".desktop")
                             kats = [c.text.strip() for c in el.iter("category") if c.text][:12]
+                            # Was das Programm selbst an Arbeitsspeicher verlangt (<requires>/<recommends><memory> in MiB)
+                            speicher = 0
+                            for m in el.findall("requires/memory") + el.findall("recommends/memory"):
+                                try:
+                                    speicher = max(speicher, int((m.text or "0").strip()))
+                                except ValueError:
+                                    pass
                             worte = []
                             for kw in el.iter("keyword"):
                                 if kw.text and kw.get("{http://www.w3.org/XML/1998/namespace}lang") in (None, sprache) and kw.text.strip() not in worte:
                                     worte.append(kw.text.strip()[:30])
                             l.setdefault(paket, {"name": wahl("name")[:80], "text": wahl("summary")[:200], "icon": symbol[:120], "id": kennung[:120], "lang": lang[:900], "bild": (bilder or [""])[0], "bilder": bilder[:4], "kennung": (el.findtext("id") or "")[:160], "zwischen": zwischen[:160], "herkunft": herkunft,
-                                                 "kats": kats, "worte": worte[:10]})
+                                                 "kats": kats, "worte": worte[:10], "speicher": min(speicher, 262144)})
                     el.clear()
         except (OSError, ET.ParseError, EOFError):
             continue
     try:
         os.makedirs(puffer(), mode=0o700, exist_ok=True)
         with open(ablage + ".neu", "w", encoding="utf-8") as f:
-            json.dump({"stempel": stempel, "sprache": DE, "stand": 4, "pakete": l, "zusaetze": zus}, f, ensure_ascii=False)
+            json.dump({"stempel": stempel, "sprache": DE, "stand": 5, "pakete": l, "zusaetze": zus}, f, ensure_ascii=False)
         os.replace(ablage + ".neu", ablage)
     except OSError:
         pass
@@ -813,7 +820,7 @@ def warte(code):
 # Netzdaten (Flathub-Liste, alle Sterne von odrs.gnome.org, Beliebtheit von pkgstats.archlinux.org) höchstens einmal
 # pro Woche; ohne Netz bleibt der letzte Stand. Gefragt wird nur nach öffentlichen Listen, nie mit eigenen Angaben.
 
-KATALOG_STAND = 1
+KATALOG_STAND = 2
 WOCHE = 7 * 86400
 FLATHUB_API = os.environ.get("ORCHARD_FLATHUB_API", "https://flathub.org/api/v2")  # Umgebung nur für Tests
 PKGSTATS_URL = os.environ.get("ORCHARD_PKGSTATS", "https://pkgstats.archlinux.org/api/packages")
@@ -930,7 +937,7 @@ SCHWER = {
 }
 
 
-def anspruch(kats, paket, kennung="", deps=(), name="", text="", runtime=""):
+def anspruch(kats, paket, kennung="", deps=(), name="", text="", runtime="", speicher=0):
     """Schätzung, was ein Programm braucht: {ram (MB), merk (n/3/s), wl (w = Wayland, x = XWayland, "" = unklar), e (Electron)}."""
     k = set(kats or [])
     worte = set(re.split(r"[.\-_ ]+", (paket or "").lower())) | set(re.split(r"[.\-_ ]+", (kennung or "").lower()))
@@ -956,6 +963,8 @@ def anspruch(kats, paket, kennung="", deps=(), name="", text="", runtime=""):
         if wort in worte:
             ram, merk = max(ram, mb), "".join(sorted(set(merk + m)))
             break
+    if speicher:  # eigene Angabe des Programms geht vor der Schätzung
+        ram = max(ram, int(speicher))
     if re.search(r"\bCUDA\b", text or ""):
         merk = "".join(sorted(set(merk + "n")))
     deps = [d for d in deps or []]
@@ -1376,7 +1385,7 @@ def katalog_bauen(f, flathub, odrs, pkgstats, mit_flathub=True):
             continue  # AppStream kennt es, die eingerichteten Quellen nicht (z. B. testing)
         kats = a.get("kats") or []
         kat, unter = kategorie(kats)
-        an = anspruch(kats, paket, a.get("kennung", ""), s.get("deps"), a.get("name", ""), a.get("text", ""))
+        an = anspruch(kats, paket, a.get("kennung", ""), s.get("deps"), a.get("name", ""), a.get("text", ""), "", a.get("speicher", 0))
         st = sterne(a.get("kennung"), a.get("id"), paket)
         e = {"id": (a.get("kennung") or a.get("id") or paket).removesuffix(".desktop"), "name": a.get("name") or paket,
              "text": a.get("text") or s.get("text", ""), "kat": kat, "unter": unter, "quelle": "repo", "paket": paket,

@@ -2,9 +2,11 @@ import QtQuick
 import Quickshell
 import qs.dienste
 import qs.bausteine
+import "katalog.js" as K
 
 // Ein Programm im Einzelnen: Symbol, Name, Kurzbeschreibung, großer Laden-Knopf mit Fortschritt,
-// Abzeichen (Quelle, Sterne bzw. AUR-Stimmen, Größe, Version), Bildschirmfotos zum Durchblättern und ein Steckbrief.
+// Abzeichen (Quelle, Sterne bzw. AUR-Stimmen, Größe, Version), „Läuft bei dir?“ mit Ampel und Begründung,
+// Bildschirmfotos zum Durchblättern und ein Steckbrief.
 // Entfernen fragt erst hier nach und läuft dann sichtbar im Terminal; dort fragt pacman noch einmal (nie --noconfirm).
 Item {
     id: wurzel
@@ -16,6 +18,9 @@ Item {
 
     readonly property bool da: d ? d.da : e ? e.da === true : false
     readonly property bool aurOhneHelfer: e !== null && e.quelle === "aur" && laden.aur === ""
+    readonly property bool flatpakFehlt: e !== null && e.quelle === "flatpak" && d !== null && d.flatpakFehlt === true
+    readonly property var lb: d?.laeuft ?? null // „Läuft bei dir?“ aus den Details
+    readonly property color ampelFarbe: Optik[K.ampelFarbe(lb?.ampel ?? 0)]
     readonly property var zeige: e ? Object.assign({}, e, { da: da }) : null
     readonly property var bilder: (d?.bilder ?? []).filter(b => /^https:\/\//.test(b))
     property int bildNr: 0
@@ -88,7 +93,7 @@ Item {
                     da: wurzel.da
                     prozent: wurzel.e && wurzel.laden.holt === wurzel.e.paket ? wurzel.laden.prozent : -1
                     wartet: wurzel.e !== null && wurzel.laden.wartet === wurzel.e.paket
-                    gesperrt: wurzel.laden.beschaeftigt || wurzel.d === null || !wurzel.d.gibt || wurzel.aurOhneHelfer
+                    gesperrt: wurzel.laden.beschaeftigt || wurzel.d === null || !wurzel.d.gibt || wurzel.aurOhneHelfer || wurzel.flatpakFehlt
                     oeffnenGeht: wurzel.da && wurzel.e !== null && wurzel.laden.kannOeffnen(wurzel.e)
                     onLaden: wurzel.laden.hole(wurzel.e)
                     onOeffnen: wurzel.laden.programmOeffnen(wurzel.e)
@@ -103,6 +108,7 @@ Item {
                     model: !wurzel.d || !wurzel.e ? [] : [
                         [wurzel.e.quelle === "aur" ? "group" : wurzel.e.quelle === "flatpak" ? "deployed_code" : "verified", wurzel.d.abzeichen ?? ""],
                         ["star", wurzel.d.bewertung ? wurzel.d.bewertung.schnitt.toLocaleString(Sprache.gebiet, "f", 1) + "  ·  " + (wurzel.d.bewertung.anzahl === 1 ? Sprache.t("1 Bewertung", "1 rating") : Sprache.t("%1 Bewertungen", "%1 ratings").arg(wurzel.d.bewertung.anzahl)) : ""],
+                        ["circle", wurzel.lb ? wurzel.lb.satz : ""],
                         ["thumb_up", wurzel.d.stimmen !== undefined && wurzel.d.stimmen !== null ? (wurzel.d.stimmen === 1 ? Sprache.t("1 Stimme", "1 vote") : Sprache.t("%1 Stimmen", "%1 votes").arg(wurzel.d.stimmen)) : ""],
                         ["schedule", wurzel.d.veraltet === true ? Sprache.t("Als veraltet gemeldet", "Flagged out of date") : ""],
                         ["hard_drive", wurzel.d.groesse ?? ""],
@@ -121,8 +127,9 @@ Item {
                             Symbol {
                                 anchors.verticalCenter: parent.verticalCenter
                                 name: modelData[0]
-                                groesse: 15
-                                color: Optik.leise
+                                groesse: modelData[0] === "circle" ? 11 : 15
+                                voll: modelData[0] === "circle"
+                                color: modelData[0] === "circle" ? wurzel.ampelFarbe : Optik.leise
                             }
                             Schrift {
                                 anchors.verticalCenter: parent.verticalCenter
@@ -132,6 +139,129 @@ Item {
                             }
                         }
                     }
+                }
+            }
+
+            // Läuft bei dir? Ampel, ein Satz und die Gründe – geschätzt aus Arbeitsspeicher, Grafik, Kernen, Platz und Wayland
+            Rectangle {
+                visible: wurzel.lb !== null
+                width: parent.width
+                height: lbInhalt.implicitHeight + 32
+                radius: Optik.kartenRundung + 4
+                color: Qt.alpha(wurzel.ampelFarbe, Optik.dunkel ? 0.10 : 0.07)
+                border.width: 1
+                border.color: Qt.alpha(wurzel.ampelFarbe, 0.35)
+                Row {
+                    id: lbInhalt
+                    x: 18
+                    y: 16
+                    width: parent.width - 36
+                    spacing: 16
+                    // Ampel: drei Lichter, das passende leuchtet
+                    Rectangle {
+                        width: 30
+                        height: 78
+                        radius: 15
+                        color: Optik.dunkel ? Qt.rgba(0, 0, 0, 0.35) : Qt.rgba(0, 0, 0, 0.07)
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Repeater {
+                                model: [2, 1, 0]
+                                Rectangle {
+                                    required property int modelData
+                                    readonly property bool an: (wurzel.lb?.ampel ?? -1) === modelData
+                                    width: 18
+                                    height: 18
+                                    radius: 9
+                                    color: an ? Optik[K.ampelFarbe(modelData)] : Qt.alpha(Optik[K.ampelFarbe(modelData)], 0.18)
+                                }
+                            }
+                        }
+                    }
+                    Column {
+                        width: parent.width - 46
+                        spacing: 8
+                        Schrift {
+                            width: parent.width
+                            text: Sprache.t("Läuft bei dir?", "Runs on your laptop?")
+                            leise: true
+                            groesse: Optik.klein
+                            font.weight: Font.DemiBold
+                        }
+                        Schrift {
+                            width: parent.width
+                            text: wurzel.lb?.satz ?? ""
+                            groesse: Optik.gross + 3
+                            font.weight: Font.Bold
+                            color: wurzel.ampelFarbe
+                        }
+                        Repeater {
+                            model: wurzel.lb?.punkte ?? []
+                            Row {
+                                required property var modelData
+                                width: parent.width
+                                spacing: 8
+                                Symbol {
+                                    name: ["check_circle", "error", "cancel", "info"][parent.modelData.stufe] ?? "info"
+                                    groesse: 17
+                                    voll: parent.modelData.stufe < 3
+                                    color: parent.modelData.stufe === 3 ? Optik.leise : Optik[K.ampelFarbe(parent.modelData.stufe)]
+                                }
+                                Schrift {
+                                    width: parent.width - 25
+                                    text: parent.modelData.text
+                                    wrapMode: Text.Wrap
+                                    elide: Text.ElideNone
+                                    leise: parent.modelData.stufe === 3
+                                }
+                            }
+                        }
+                        Schrift {
+                            width: parent.width
+                            topPadding: 2
+                            text: (wurzel.laden.geraet !== "" ? Sprache.t("Dein Laptop: ", "Your laptop: ") + wurzel.laden.geraet + ". " : "") + Sprache.t("Eine Schätzung aus den Angaben des Programms und deinem Rechner – kein Versprechen.", "An estimate from the program's details and your computer – not a promise.")
+                            leise: true
+                            groesse: Optik.klein - 1
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideNone
+                        }
+                    }
+                }
+            }
+            // Flathub-Programm, aber Flatpak fehlt: erst Flatpak holen (Arch-Paket, eine Passwortfrage)
+            Rectangle {
+                visible: wurzel.flatpakFehlt
+                width: parent.width
+                height: 64
+                radius: Optik.kartenRundung
+                color: Optik.erhoben
+                border.width: 1
+                border.color: Optik.kartenLinie
+                Symbol {
+                    x: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "deployed_code"
+                    groesse: 24
+                    color: Optik.akzent
+                }
+                Schrift {
+                    x: 54
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - x - fpKnopf.width - 30
+                    text: Sprache.t("Dieses Programm kommt von Flathub. Dafür braucht es einmal Flatpak.", "This program comes from Flathub. It needs Flatpak once.")
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                }
+                Knopf {
+                    id: fpKnopf
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    symbol: "download"
+                    text: Sprache.t("Flatpak holen", "Get Flatpak")
+                    enabled: !wurzel.laden.beschaeftigt
+                    onGedrueckt: wurzel.laden.hole({ quelle: "repo", paket: "flatpak", name: "Flatpak", id: "flatpak" })
                 }
             }
 
@@ -222,7 +352,7 @@ Item {
                     }
                     Schrift {
                         text: wurzel.sterne(wurzel.d?.bewertung?.schnitt ?? 0)
-                        color: Optik.warnung
+                        color: Optik.vorsicht
                     }
                 }
                 Column {
@@ -250,7 +380,7 @@ Item {
                                     width: parent.width * (parent.parent.zahl / Math.max(1, wurzel.d?.bewertung?.anzahl ?? 1))
                                     height: parent.height
                                     radius: 3
-                                    color: Optik.warnung
+                                    color: Optik.vorsicht
                                 }
                             }
                         }
@@ -312,7 +442,7 @@ Item {
                 leise: true
             }
             Schrift {
-                visible: wurzel.d !== null && !wurzel.d.gibt && !wurzel.da && !wurzel.aurOhneHelfer
+                visible: wurzel.d !== null && !wurzel.d.gibt && !wurzel.da && !wurzel.aurOhneHelfer && !wurzel.flatpakFehlt
                 width: parent.width
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
@@ -340,6 +470,7 @@ Item {
                             [Sprache.t("Webseite", "Website"), wurzel.d.url],
                             [Sprache.t("Lizenz", "License"), wurzel.d.lizenz ?? ""],
                             [Sprache.t("Betreut von", "Maintained by"), wurzel.d.betreuer ?? ""],
+                            [Sprache.t("Auch erhältlich", "Also available"), wurzel.e && wurzel.e.fp ? "Flathub · " + wurzel.e.fp : ""],
                             [Sprache.t("Status", "Status"), wurzel.da ? Sprache.t("Installiert", "Installed") : Sprache.t("Nicht installiert", "Not installed")]
                         ].filter(z => z[1])
                         Item {
