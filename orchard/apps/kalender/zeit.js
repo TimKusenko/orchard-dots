@@ -43,8 +43,10 @@ function kw(d) {
     const j = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
     return Math.ceil(((t - j) / 86400000 + 1) / 7);
 }
-// Sichtbarer Bereich je Ansicht → [von, bis) als Date
-function bereich(ansicht, d, beginn) {
+// Sichtbarer Bereich je Ansicht → [von, bis) als Date (liste: ab dem Tag d so viele Tage wie listeTage)
+function bereich(ansicht, d, beginn, listeTage) {
+    if (ansicht === "liste")
+        return [tag(d), plusTage(tag(d), listeTage || 30)];
     if (ansicht === "tag")
         return [tag(d), plusTage(tag(d), 1)];
     if (ansicht === "woche") {
@@ -57,7 +59,9 @@ function bereich(ansicht, d, beginn) {
     }
     return [new Date(d.getFullYear(), 0, 1), new Date(d.getFullYear() + 1, 0, 1)];
 }
-function schritt(ansicht, d, n) {
+function schritt(ansicht, d, n, listeTage) {
+    if (ansicht === "liste")
+        return plusTage(d, n * (listeTage || 30));
     if (ansicht === "tag")
         return plusTage(d, n);
     if (ansicht === "woche")
@@ -165,4 +169,14 @@ function spanne(x) {
 function puffer(ansicht, von, bis) {
     const p = ansicht === "tag" ? 7 : ansicht === "woche" ? 14 : ansicht === "monat" ? 35 : ansicht === "liste" ? 7 : 0;
     return [plusTage(von, -p), plusTage(bis, p)];
+}
+// Liste: Tage mit Terminen im Bereich [von, bis) → [{ tag, termine }], mehrtägige an jedem ihrer Tage
+function nachTagen(termine, von, bis) {
+    const l = [];
+    for (let d = tag(von); d < bis; d = plusTage(d, 1)) {
+        const t = amTag(termine, d).sort((a, b) => (b.ganztag - a.ganztag) || a.beginn.localeCompare(b.beginn));
+        if (t.length > 0)
+            l.push({ tag: d, termine: t });
+    }
+    return l;
 }

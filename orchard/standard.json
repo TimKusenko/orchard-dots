@@ -21,7 +21,7 @@
   "video": { "ordner": "", "fortsetzen": true, "weiter": true, "lautstaerke": 80, "sprung": 10, "untertitel": "automatisch", "untertitelSprache": "", "untertitelGroesse": 100, "untertitelStil": "kasten", "untertitelVersatz": 0, "tonSprache": "", "streamHoehe": 720 },
   "kamera": { "geraet": "", "aufloesung": "mittel", "spiegeln": true, "selbstausloeser": 0, "ton": true, "raster": false, "klang": true, "filter": "keiner" },
   "fehler": { "mitteilung": true },
-  "kalender": { "ansicht": "woche", "standard": "", "dauer": 60, "erinnerung": 15, "erinnerungGanztag": -540, "mitteilungen": true, "abgleichMinuten": 15, "stundenHoehe": 48, "kontoHinweis": true, "klick": "info", "kw": true, "punkte": true, "vergangene": true },
+  "kalender": { "ansicht": "woche", "standard": "", "dauer": 60, "erinnerung": 15, "erinnerungGanztag": -540, "mitteilungen": true, "abgleichMinuten": 15, "stundenHoehe": 48, "kontoHinweis": true, "klick": "info", "kw": true, "punkte": true, "vergangene": true, "listeTage": 30 },
   "uhr": { "ton": "sanft", "tonDatei": "", "lautstaerke": 70, "schlummerMinuten": 9, "klingelMinuten": 10, "zonen": ["America/New_York", "Asia/Tokyo"], "seite": "weltzeit", "sekunden": true },
   "alltag": { "start": "heute", "blockMinuten": 60, "blockErinnerung": 5, "tagBeginn": 7, "planName": "", "zielSchritte": 8000, "zielSchlaf": 8, "zielTraining": 150, "zielGewicht": 0, "stravaAuto": true, "stravaPort": "8978", "sportUhrzeit": "18:00", "hbPort": "8743" },
   "anzeige": { "an": true, "dauer": 1600, "art": "pille", "lage": "rechts", "prozent": true },

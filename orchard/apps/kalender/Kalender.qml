@@ -10,10 +10,11 @@ import "zeit.js" as Z
 FocusScope {
     id: wurzel
 
-    property string ansicht: "" // tag | woche | monat | jahr | aufgaben
+    property string ansicht: "" // tag | woche | monat | jahr | liste | aufgaben
     property date datum: new Date()
     readonly property int wochenBeginn: Einstellungen.wert("uebersicht.woche", "mo") === "so" ? 0 : 1
-    readonly property var raum: Z.bereich(ansicht === "aufgaben" ? "woche" : ansicht, datum, wochenBeginn)
+    readonly property int listeTage: Einstellungen.wert("kalender.listeTage", 30)
+    readonly property var raum: Z.bereich(ansicht === "aufgaben" ? "woche" : ansicht, datum, wochenBeginn, listeTage)
     readonly property date von: raum[0]
     readonly property date bis: raum[1]
     property var kalender: []
@@ -51,6 +52,10 @@ FocusScope {
         }
         if (ansicht === "monat")
             return datum.toLocaleDateString(Sprache.gebiet, "MMMM yyyy");
+        if (ansicht === "liste") {
+            const e = Z.plusTage(bis, -1);
+            return von.toLocaleDateString(Sprache.gebiet, von.getFullYear() === e.getFullYear() ? "d. MMM" : "d. MMM yyyy") + " – " + e.toLocaleDateString(Sprache.gebiet, "d. MMM yyyy");
+        }
         return String(datum.getFullYear());
     }
     readonly property string unterTitel: ansicht === "woche" ? Sprache.t("KW ", "Week ") + Z.kw(Z.plusTage(von, 3)) : ansicht === "tag" ? datum.toLocaleDateString(Sprache.gebiet, "dddd") : ""
@@ -189,7 +194,7 @@ FocusScope {
         datum = new Date();
     }
     function blaettere(n) {
-        datum = Z.schritt(ansicht === "aufgaben" ? "woche" : ansicht, datum, n);
+        datum = Z.schritt(ansicht === "aufgaben" ? "woche" : ansicht, datum, n, listeTage);
     }
     function zeigeTag(d) {
         datum = d;
@@ -428,6 +433,13 @@ FocusScope {
             sourceComponent: Jahr {
                 kal: wurzel
                 datum: wurzel.datum
+            }
+        }
+        Loader {
+            anchors.fill: parent
+            active: wurzel.ansicht === "liste"
+            sourceComponent: Liste {
+                kal: wurzel
             }
         }
         Loader {
