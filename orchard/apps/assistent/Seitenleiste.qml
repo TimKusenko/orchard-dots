@@ -217,7 +217,7 @@ Item {
                 color: Optik.linie
             }
             Repeater {
-                model: [["lage", "monitor_heart", Sprache.t("Lage", "Status")], ["protokoll", "receipt_long", Sprache.t("Protokoll", "Activity log")], ["anbieter", "tune", Sprache.t("Anbieter und Rechte", "Providers and permissions")]]
+                model: [["lage", "monitor_heart", Sprache.t("Lage", "Status")], ["protokoll", "receipt_long", Sprache.t("Protokoll", "Activity log")], ["agent", "smart_toy", Sprache.t("Agent", "Agent")], ["anbieter", "tune", Sprache.t("Anbieter und Rechte", "Providers and permissions")]]
                 LeistenZeile {
                     required property var modelData
                     width: fuss.width

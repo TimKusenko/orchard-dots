@@ -16,7 +16,7 @@ ShellRoot {
         // Neben einem anderen Fenster ist es eng: dann klappt die Seitenleiste nur auf Knopfdruck auf.
         readonly property bool schmal: an && width < 600
         property bool offen: false
-        property string bereich: "chat" // chat, lage, protokoll, anbieter, einrichten
+        property string bereich: "chat" // chat, lage, protokoll, agent, anbieter, einrichten
         readonly property bool an: Einstellungen.wert("assistent.an", false)
 
         // Text von außen landet nur im Eingabefeld, gesendet wird er nie von selbst.
@@ -156,6 +156,11 @@ ShellRoot {
                 anchors.fill: parent
                 active: fenster.an && fenster.bereich === "protokoll"
                 sourceComponent: Protokoll {}
+            }
+            Loader {
+                anchors.fill: parent
+                active: fenster.an && fenster.bereich === "agent"
+                sourceComponent: AgentSeite {}
             }
             Loader {
                 anchors.fill: parent
