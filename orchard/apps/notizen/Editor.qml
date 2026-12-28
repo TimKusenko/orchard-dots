@@ -102,6 +102,7 @@ Item {
             akzent: String(Optik.akzent),
             code: String(druck ? Qt.rgba(0, 0, 0, 0.06) : Optik.beruehrt),
             mark: String(Qt.alpha(Optik.akzent, 0.28)),
+            chip: String(druck ? Qt.rgba(0, 0, 0, 0.06) : Qt.alpha(Optik.akzent, 0.16)),
             fest: Optik.schriftFest,
             groesse: flaeche.font.pixelSize,
             abstand: ({ eng: 0.9, normal: 1, luftig: 1.15 })[String(Einstellungen.wert("notizen.abstand", "normal"))] ?? 1,
@@ -366,6 +367,12 @@ Item {
         if (notfall) {
             flaeche.remove(von + 1, bis + 1);
             flaeche.insert(von + 1, neu);
+        } else if ((altInfo[za]?.art === "kopf" || info[za]?.art === "kopf") && za === 0) {
+            // Kopfdaten (versteckte Zeilen oben): ganz neu setzen – stückweise erbte die erste sichtbare
+            // Zeile sonst das Absatzformat der versteckten und rutschte um eine Zeile nach unten
+            _intern = false;
+            voll(a ?? von + neu.length);
+            _intern = true;
         } else {
             _ersetzeZeilen(za, zbAlt, zb, altAnf, altMd);
             if (ende > zb)
@@ -647,6 +654,16 @@ Item {
             block(E.neueTabelle(de), 2);
         else if (id === "linie")
             block("---\n", 4);
+        else if (id.startsWith("callout:")) {
+            const typ = id.slice(8), t = { info: Sprache.t("Hinweis", "Note"), tip: Sprache.t("Tipp", "Tip"), warning: Sprache.t("Achtung", "Careful") }[typ] ?? "";
+            const kopf = "> [!" + typ + "] " + t + "\n> ";
+            block(kopf + "\n", kopf.length);
+        } else if (id === "spalten2" || id === "spalten3")
+            block(E.spaltenTabelle(id === "spalten2" ? 2 : 3, de), 2);
+        else if (id === "erwaehnung") {
+            setzeEin("@");
+            _oeffneMenue("erwaehnung", cursor);
+        }
         else if (id === "bild")
             bildWahl.open();
         else if (id === "datei")
@@ -663,7 +680,7 @@ Item {
             setzeEin("[[");
             _oeffneMenue("verweis", cursor);
         } else if (id === "datum")
-            setzeEin(E.datumText(new Date(), de));
+            setzeEin("@" + E.datumText(new Date(), de) + " ");
         else if (id.startsWith("vorlage:")) {
             const t = E.vorlage(id.slice(8), de, new Date());
             block(t, E.ersteLuecke(t));
@@ -748,8 +765,15 @@ Item {
     property int _menueStelle: 0
     readonly property string _menueFrage: _menueArt !== "" ? md.slice(_menueVon, cursor) : ""
     readonly property var _menuePunkte: {
+        const de = Sprache.deutsch;
         if (_menueArt === "befehl")
-            return E.filtere(E.befehle(), _menueFrage, Sprache.deutsch).map(b => ({ id: b.id, symbol: b.symbol, text: Sprache.deutsch ? b.de : b.en }));
+            return E.filtere(E.befehle(de), _menueFrage, de).map(b => ({ id: b.id, symbol: b.symbol, text: de ? b.de : b.en, info: de ? b.ide : b.ien, bsp: b.bsp, gruppe: de ? b.gde : b.gen }));
+        if (_menueArt === "erwaehnung") {
+            const f = _menueFrage.toLowerCase();
+            const tage = E.datumsVorschlaege(new Date(), de).filter(d => f === "" || d.text.toLowerCase().startsWith(f)).map(d => Object.assign(d, { symbol: "today", gruppe: Sprache.t("Datum", "Date") }));
+            const seiten = titel.filter(t => f === "" || t.toLowerCase().includes(f)).slice(0, 6).map(t => ({ id: "seite:" + t, symbol: "description", text: t, info: Sprache.t("Verweis – die Seite zeigt ihn als Rückverweis", "Link – shown on that page as a backlink"), gruppe: Sprache.t("Seiten", "Pages") }));
+            return tage.concat(seiten);
+        }
         if (_menueArt === "verweis") {
             const f = _menueFrage.toLowerCase();
             return titel.filter(t => t.toLowerCase().includes(f)).slice(0, 8).map(t => ({ id: t, symbol: "description", text: t }));
@@ -768,7 +792,7 @@ Item {
         const p = cursor, z = E.zeileVon(anf, p), vor = md.slice(anf[z], p);
         if (_menueArt !== "") {
             const f = _menueFrage;
-            if (p < _menueVon || E.zeileVon(anf, _menueVon) !== z || f.length > 40 || /\s\s/.test(f) || (_menueArt === "verweis" && /[\]|]/.test(f)) || (_menuePunkte.length === 0 && f.length > 2 && _menueArt === "befehl"))
+            if (p < _menueVon || E.zeileVon(anf, _menueVon) !== z || f.length > 40 || /\s\s/.test(f) || (_menueArt === "verweis" && /[\]|]/.test(f)) || (_menuePunkte.length === 0 && f.length > 2 && _menueArt !== "verweis") || (_menueArt === "erwaehnung" && /\s$/.test(f) && _menuePunkte.length === 0))
                 _schliesseMenue();
             return;
         }
@@ -776,6 +800,8 @@ Item {
             _oeffneMenue("befehl", p);
         else if (d.alt === "" && d.neu === "[" && vor.endsWith("[[") && titel.length > 0)
             _oeffneMenue("verweis", p);
+        else if (d.alt === "" && d.neu === "@" && /(^|[\s(])@$/.test(vor) && info[z]?.art !== "code")
+            _oeffneMenue("erwaehnung", p);
     }
     function _waehle(punkt) {
         const a = _menueArt, von = _menueVon;
@@ -789,6 +815,10 @@ Item {
         } else if (a === "verweis") {
             const zu = md.slice(cursor, cursor + 2) === "]]" ? 2 : 0;
             ersetze(von, cursor + zu, punkt.id + "]]");
+        } else if (a === "erwaehnung") {
+            // „@“ samt Getipptem wird ein Datum-Chip oder ein Verweis auf die Seite
+            const t = punkt.id.startsWith("datum:") ? "@" + punkt.id.slice(6) + " " : "[[" + punkt.id.slice(6) + "]] ";
+            ersetze(von - 1, cursor, t);
         }
     }
 
@@ -875,6 +905,32 @@ Item {
                     height: 1
                     color: grund.border.color
                 }
+            }
+        }
+    }
+    // Hinweis-Kästen („> [!info] …“): getönter Kasten mit Symbol je nach Art
+    Repeater {
+        model: ed._dekoSicht.filter(d => d.art === "callout")
+        Rectangle {
+            required property var modelData
+            readonly property rect a: ed._rect(modelData.zeile)
+            readonly property rect b: ed._rect(modelData.bisZeile)
+            readonly property string typ: modelData.text
+            readonly property color ton: /^(warning|caution|danger|attention|error|bug|fail)/.test(typ) ? Optik.warnung : /^(tip|hint|success|check|done|important)/.test(typ) ? Optik.gut : Optik.akzent
+            x: modelData.links || 0
+            y: a.y - 10
+            width: ed.width - x
+            height: Math.max(a.height + 20, b.y + b.height + 10 - y)
+            radius: 10
+            color: ed.druck ? Qt.rgba(0, 0, 0, 0.045) : Qt.alpha(ton, Optik.dunkel ? 0.13 : 0.1)
+            border.width: 1
+            border.color: Qt.alpha(ton, ed.druck ? 0.5 : 0.32)
+            Symbol {
+                x: 14
+                y: 10 + (parent.a.height - 20) / 2
+                name: /^(warning|caution|danger|attention|error|bug|fail)/.test(parent.typ) ? "warning" : /^(tip|hint)/.test(parent.typ) ? "lightbulb" : /^(success|check|done)/.test(parent.typ) ? "check_circle" : /^(question|faq|help)/.test(parent.typ) ? "help" : /^(quote|cite)/.test(parent.typ) ? "format_quote" : "info"
+                groesse: 20
+                color: parent.ton
             }
         }
     }
@@ -1107,7 +1163,7 @@ Item {
 
     // --- Vordergrund-Deko: Punkte, Nummern, Kästchen, Linien, Bilder ---
     Repeater {
-        model: ed._dekoSicht.filter(d => d.art !== "code" && d.art !== "tabelle" && d.art !== "zitat")
+        model: ed._dekoSicht.filter(d => d.art !== "code" && d.art !== "tabelle" && d.art !== "zitat" && d.art !== "callout")
         Item {
             id: dk
             required property var modelData
@@ -1638,7 +1694,8 @@ Item {
         }
     }
 
-    // --- Menü für „/“ (Blöcke) und [[ (Verweise) ---
+    // --- Menü für „/“ (Blöcke), [[ (Verweise) und @ (Erwähnungen) ---
+    // Links die Einträge nach Gruppen (Pfeiltasten, Enter, Tippen filtert), rechts eine kleine Vorschau.
     Rectangle {
         id: befehlsMenue
         parent: ed.ueber
@@ -1651,64 +1708,198 @@ Item {
             const r = flaeche.positionToRectangle(Math.min(flaeche.length, Math.max(1, ed._menueVon)));
             return flaeche.mapToItem(ed.ueber, r.x, r.y + r.height);
         }
-        visible: ed._menueArt !== "" && ed._menuePunkte.length > 0 && flaeche.activeFocus
-        readonly property bool oben: parent && ort.y + height + 8 > parent.height
+        // Einträge samt Gruppenüberschriften: [{ kopf, text } | { punkt, i }]
+        readonly property var zeilen: {
+            const l = [];
+            let g = null;
+            ed._menuePunkte.forEach((p, i) => {
+                if ((p.gruppe ?? "") !== "" && p.gruppe !== g) {
+                    g = p.gruppe;
+                    l.push({ kopf: true, text: g });
+                }
+                l.push({ kopf: false, punkt: p, i: i });
+            });
+            return l;
+        }
+        readonly property real zeileH: 44
+        readonly property real kopfH: 28
+        readonly property var gewaehlt: ed._menuePunkte[Math.min(ed._menueStelle, ed._menuePunkte.length - 1)] ?? null
+        readonly property bool mitVorschau: ed._menueArt === "befehl" && (parent ? parent.width : 0) > 700
+        readonly property real stelleY: {
+            let y = 0;
+            for (const z of zeilen) {
+                if (!z.kopf && z.i === ed._menueStelle)
+                    return y;
+                y += z.kopf ? kopfH : zeileH;
+            }
+            return 0;
+        }
+        // Wird nur das Fenster kurz inaktiv (Eingabehilfe, Fokuswechsel), bleibt das Menü stehen
+        visible: ed._menueArt !== "" && ed._menuePunkte.length > 0 && (flaeche.activeFocus || !(flaeche.Window.window?.active ?? true))
+        // Unter die Zeile, wenn es passt; sonst dahin, wo mehr Platz ist (Höhe darauf begrenzt)
+        readonly property real platzUnten: (parent ? parent.height : 0) - ort.y - 14
+        readonly property real platzOben: ort.y - 38
+        readonly property real hoeheVoll: Math.min(spalteM.implicitHeight + 16, 400)
+        readonly property bool oben: platzUnten < hoeheVoll && platzOben > platzUnten
         x: Math.max(8, Math.min(ort.x - 8, (parent ? parent.width : 0) - width - 8))
         y: oben ? ort.y - height - 30 : ort.y + 6
-        width: 260
-        height: Math.min(spalteM.implicitHeight + 12, 330)
+        width: mitVorschau ? 560 : 320
+        height: Math.min(hoeheVoll, Math.max(150, oben ? platzOben : platzUnten))
         radius: Math.min(14, Optik.rundung)
         color: Optik.dunkel ? Qt.tint(Rahmen.inhalt, Qt.rgba(1, 1, 1, 0.08)) : Rahmen.inhalt
         border.width: 1
         border.color: Optik.linie
         Flickable {
             id: rolleM
-            anchors.fill: parent
-            anchors.margins: 6
+            x: 8
+            y: 8
+            width: befehlsMenue.mitVorschau ? 316 : parent.width - 16
+            height: parent.height - 16
             contentHeight: spalteM.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            contentY: Math.max(0, Math.min(ed._menueStelle * 34 - height / 2, contentHeight - height))
+            contentY: Math.max(0, Math.min(befehlsMenue.stelleY - height / 2 + befehlsMenue.zeileH / 2, contentHeight - height))
+            Behavior on contentY {
+                NumberAnimation {
+                    duration: Bewegung.effekt
+                }
+            }
             Column {
                 id: spalteM
                 width: rolleM.width
                 Schrift {
+                    visible: befehlsMenue.zeilen.length > 0 && befehlsMenue.zeilen[0].kopf !== true
                     x: 8
-                    height: 24
+                    height: visible ? 26 : 0
                     verticalAlignment: Text.AlignVCenter
-                    text: ed._menueArt === "verweis" ? Sprache.t("Verweis auf Notiz", "Link to note") : Sprache.t("Block einfügen", "Insert block")
+                    text: ed._menueArt === "verweis" ? Sprache.t("Verweis auf Seite", "Link to page") : Sprache.t("Einfügen", "Insert")
                     leise: true
                     groesse: Optik.klein
                 }
                 Repeater {
-                    model: ed._menuePunkte
-                    Rectangle {
+                    model: befehlsMenue.zeilen
+                    Item {
+                        id: mz
                         required property var modelData
-                        required property int index
+                        readonly property bool an: !modelData.kopf && modelData.i === ed._menueStelle
                         width: spalteM.width
-                        height: 34
-                        radius: 8
-                        color: index === ed._menueStelle ? Optik.beruehrt : "transparent"
-                        Symbol {
-                            x: 9
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: parent.modelData.symbol
-                            groesse: 18
-                            color: Optik.text
-                        }
+                        height: modelData.kopf ? befehlsMenue.kopfH : befehlsMenue.zeileH
                         Schrift {
-                            x: 38
-                            width: parent.width - 46
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: parent.modelData.text
+                            visible: mz.modelData.kopf
+                            x: 8
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 5
+                            text: mz.modelData.kopf ? mz.modelData.text : ""
+                            leise: true
+                            groesse: Optik.klein
+                            font.weight: Font.DemiBold
                         }
-                        MouseArea {
+                        Rectangle {
+                            visible: !mz.modelData.kopf
                             anchors.fill: parent
-                            hoverEnabled: true
-                            onEntered: ed._menueStelle = parent.index
-                            onClicked: ed._waehle(parent.modelData)
+                            radius: 8
+                            color: mz.an ? Optik.beruehrt : "transparent"
+                            Rectangle {
+                                x: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 32
+                                height: 32
+                                radius: 8
+                                color: Qt.alpha(Optik.text, Optik.dunkel ? 0.07 : 0.05)
+                                border.width: 1
+                                border.color: Optik.linie
+                                Symbol {
+                                    anchors.centerIn: parent
+                                    name: mz.modelData.kopf ? "" : mz.modelData.punkt.symbol
+                                    groesse: 18
+                                    color: Optik.text
+                                }
+                            }
+                            Column {
+                                x: 48
+                                width: parent.width - 56
+                                anchors.verticalCenter: parent.verticalCenter
+                                Schrift {
+                                    width: parent.width
+                                    text: mz.modelData.kopf ? "" : mz.modelData.punkt.text
+                                    font.weight: Font.Medium
+                                }
+                                Schrift {
+                                    visible: text !== ""
+                                    width: parent.width
+                                    text: mz.modelData.kopf ? "" : (mz.modelData.punkt.info ?? "")
+                                    leise: true
+                                    groesse: Optik.klein
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onEntered: ed._menueStelle = mz.modelData.i
+                                onClicked: ed._waehle(mz.modelData.punkt)
+                            }
                         }
                     }
+                }
+            }
+        }
+        // Vorschau des gewählten Blocks
+        Rectangle {
+            visible: befehlsMenue.mitVorschau
+            x: rolleM.x + rolleM.width + 8
+            y: 8
+            width: parent.width - x - 8
+            height: parent.height - 16
+            radius: 10
+            color: Qt.alpha(Optik.text, Optik.dunkel ? 0.04 : 0.03)
+            Column {
+                x: 14
+                y: 14
+                width: parent.width - 28
+                spacing: 8
+                Schrift {
+                    text: Sprache.t("Vorschau", "Preview")
+                    leise: true
+                    groesse: Optik.klein
+                    font.weight: Font.DemiBold
+                }
+                Schrift {
+                    width: parent.width
+                    text: befehlsMenue.gewaehlt ? befehlsMenue.gewaehlt.text : ""
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                }
+                Rectangle {
+                    width: parent.width
+                    height: vorschauText.implicitHeight + 20
+                    radius: 8
+                    color: Rahmen.inhalt
+                    border.width: 1
+                    border.color: Optik.linie
+                    Text {
+                        id: vorschauText
+                        x: 10
+                        y: 10
+                        width: parent.width - 20
+                        readonly property string roh: befehlsMenue.gewaehlt ? String(befehlsMenue.gewaehlt.bsp ?? "") : ""
+                        text: E.vorschauHtml(roh)
+                        color: Optik.text
+                        font.family: /[│─┼]|```/.test(roh) ? Optik.schriftFest : Optik.schrift
+                        font.pixelSize: Optik.klein + 1
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 12
+                        elide: Text.ElideRight
+                        textFormat: Text.StyledText
+                    }
+                }
+                Schrift {
+                    width: parent.width
+                    visible: text !== ""
+                    text: befehlsMenue.gewaehlt ? (befehlsMenue.gewaehlt.info ?? "") : ""
+                    leise: true
+                    groesse: Optik.klein
+                    wrapMode: Text.Wrap
                 }
             }
         }

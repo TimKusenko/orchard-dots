@@ -432,6 +432,8 @@ class KonfliktBeimWechsel(unittest.TestCase):
         self.assertIn('mv -f "$log" "$log.1"', app)
         self.assertIn("coredumpctl info", app)
         self.assertNotIn("exec qs", app)
+        self.assertIn("von außen beendet", app)  # TERM von außen ist kein Absturz, steht aber im Log
+        self.assertIn('-le 192', app)  # Exit-Code 255 (Sitzung weg) ist kein Signal
         # Einfache Ansicht leert erst ganz (sonst erbt der Text das 1-px-Format des Kopf-Absatzes)
         e = self.quelle("Editor.qml")
         v = e[e.index("function voll("):]
