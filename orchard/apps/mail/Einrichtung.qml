@@ -161,8 +161,7 @@ Rectangle {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: wurzel.aendern ? Sprache.t("Kontoangaben", "Account details") : wurzel.v === null ? Sprache.t("Mail-Konto hinzufügen", "Add a mail account") : (wurzel.v.id === "andere" ? Sprache.t("Anderes Konto", "Other account") : wurzel.v.name)
-                groesse: Optik.gross + 9
-                font.weight: Font.Bold
+                stufe: "titel"
             }
             Schrift {
                 width: parent.width
@@ -399,8 +398,7 @@ Rectangle {
                 }
                 Schrift {
                     width: parent.width
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
                     text: Sprache.t("Das Passwort liegt verschlüsselt im Schlüsselbund dieses Rechners, nie in einer Einstellungsdatei.", "The password is stored encrypted in this computer’s keyring, never in a settings file.")

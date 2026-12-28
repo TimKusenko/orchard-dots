@@ -66,8 +66,7 @@ Rectangle {
                         width: parent.width
                         visible: modelData.name !== ""
                         text: modelData.adresse
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                 }
                 MouseArea {
