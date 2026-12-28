@@ -8,12 +8,15 @@ import qs.bausteine
 // Die Zeichen erscheinen, sobald die Maus über der Gruppe ist. Ist das Fenster nicht vorn, sind alle drei grau.
 // Ausblenden schiebt das Fenster auf die Arbeitsfläche „minimiert“ (das Dock holt es zurück),
 // Vollbild schaltet um; mit gedrückter Alt-Taste wird nur maximiert.
+// Für fremde Programme (Leiste, TeilAppmenue): ohne ziel, mit adresse und immerVorn – dann wirkt alles über orchard-fenster.
 Row {
     id: wurzel
 
     property var ziel: null // das Fenster, das „Schließen“ ausblendet (AppFenster beendet sich dann)
+    property string adresse: "" // address:0x… eines fremden Fensters; leer = das aktive
+    property bool immerVorn: false // farbig, auch wenn das eigene Fenster (etwa die Leiste) nicht vorn ist
     property int groesse: 12
-    readonly property bool vorn: Window.active
+    readonly property bool vorn: immerVorn || Window.active
     readonly property bool zeigt: zeiger.hovered
     signal schliessen // statt fenster.visible = false, wenn gesetzt (z. B. Einstellungen)
     property bool eigenesSchliessen: false
@@ -27,14 +30,17 @@ Row {
     }
 
     function tu(was, alt) {
-        if (was === "schliessen") {
+        if (was === "schliessen" && (eigenesSchliessen || ziel)) {
             if (eigenesSchliessen)
                 schliessen();
-            else if (ziel)
+            else
                 ziel.visible = false;
             return;
         }
-        Quickshell.execDetached(["orchard-fenster", was === "vollbild" && alt ? "maximieren" : was]);
+        const befehl = ["orchard-fenster", was === "vollbild" && alt ? "maximieren" : was];
+        if (/^address:0x[0-9a-fA-F]{1,16}$/.test(adresse))
+            befehl.push(adresse);
+        Quickshell.execDetached(befehl);
     }
 
     Repeater {

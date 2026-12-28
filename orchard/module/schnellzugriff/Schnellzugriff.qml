@@ -22,6 +22,8 @@ Klappe {
     // Fällt immer von oben unter der Leiste heraus, nie seitlich vom Rand.
     lage: seite === "links" ? "obenlinks" : seite === "mitte" ? "oben" : "obenrechts"
     haftet: Einstellungen.wert("schnellzugriff.haftet", false)
+    // Hintergrund (Einstellungen → Schnellzugriff → Hintergrund): Vorgabe ganz wenig, die Symbole tragen.
+    deckung: Math.max(0, Math.min(100, Number(Einstellungen.wert("schnellzugriff.deckkraft", 25)) || 0)) / 100
     breite: Math.max(320, Math.min(560, Einstellungen.wert("schnellzugriff.breite", 384)))
     hoehe: (ansicht !== "" && unter.item ? unter.item.implicitHeight : haupt.item?.implicitHeight ?? 300) + 2 * rand
 

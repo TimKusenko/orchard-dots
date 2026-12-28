@@ -3,7 +3,7 @@ import qs.dienste
 import qs.bausteine
 
 // Was gerade läuft, als großes Quadrat (2×2) mit allen Knöpfen. Ohne Musik steht sie nur beim Bearbeiten da.
-Karte {
+KachelGrund {
     id: wurzel
 
     property bool gross: true

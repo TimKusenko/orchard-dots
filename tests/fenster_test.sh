@@ -106,6 +106,7 @@ JS
   assert_eq "Menüs rechnen richtig" "gut" "$(node "$TMP/m.js" 2>&1)"
   { sed '/^\.pragma/d' "$REPO/orchard/module/leiste/belegt.js"; cat <<'JS'; } >"$TMP/b.js"
 const b = { x: 0, y: 0, width: 1366, height: 768, arbeitsflaeche: 1, besondere: 0 };
+const mon = { name: "HDMI-A-1", x: 1920, y: 0, width: 2560, height: 1440, scale: 2, transform: 0, activeWorkspace: { address: "3", id: 3, type: "normal", name: "3" }, specialWorkspace: { address: "", type: "", name: "" } };
 const w = (o) => Object.assign({ at: [300, 200], size: [600, 400], floating: true, fullscreen: 0, mapped: true, hidden: false, workspace: { id: 1 } }, o);
 const f = [
   [belegt([], b, "oben", 52), false],
@@ -121,7 +122,20 @@ const f = [
   [belegt([w({ at: [300, 700], size: [600, 40] })], b, "unten", 52), true],
   [belegt([w({ at: [300, 30] })], b, "unten", 52), false],
   [belegt([null, w({ floating: false })], b, "oben", 52), true],
-  [modus("nie") + modus("immer") + modus("automatisch") + modus(true), "nieimmerautomatischautomatisch"]
+  [modus("nie") + modus("immer") + modus("automatisch") + modus(true), "nieimmerautomatischautomatisch"],
+  // Quickshell reicht Listen als QVariantList durch (Array.isArray falsch): zählt trotzdem.
+  [belegt([w({ floating: false, at: { length: 2, 0: 0, 1: 46 }, size: { length: 2, 0: 1366, 1: 700 } })], b, "oben", 52), true],
+  [belegt({ length: 1, 0: w({ floating: false }) }, b, "oben", 52), true],
+  [belegt([w({ at: { length: 2, 0: 300, 1: 30 }, size: { length: 2, 0: 600, 1: 400 } })], b, "oben", 52), true],
+  // Hyprland 0.57: hyprctl -j monitors (besondere Fläche nur mit Namen) → Bildschirm in logischen Punkten.
+  [JSON.stringify(bildschirm(mon)), '{"x":1920,"y":0,"width":1280,"height":720,"arbeitsflaeche":3,"besondere":0,"besondereName":""}'],
+  [bildschirm({ name: "leer", width: 0, height: 0 }), null],
+  [bildschirm(null), null],
+  [bildschirm({ width: 1080, height: 1920, transform: 1, scale: 1 }).width, 1920],
+  [belegt([w({ floating: false, workspace: { id: -98, name: "special:minimiert" } })], bildschirm(Object.assign({}, mon, { x: 0, specialWorkspace: { name: "special:minimiert" } })), "oben", 52), true],
+  [belegt([w({ floating: false, workspace: { id: -97, name: "special:anders" } })], bildschirm(Object.assign({}, mon, { x: 0, specialWorkspace: { name: "special:minimiert" } })), "oben", 52), false],
+  [belegt([w({ floating: false, workspace: { id: 3, name: "3" } })], bildschirm(mon), "oben", 52), false], // liegt links daneben
+  [belegt([w({ floating: false, at: [1920, 0], workspace: { id: 3, name: "3" } })], bildschirm(mon), "oben", 52), true]
 ];
 const i = f.findIndex(([ist, soll]) => ist !== soll);
 console.log(i < 0 ? "gut" : "Fall " + i + ": " + f[i][0]);
@@ -129,6 +143,39 @@ JS
   assert_eq "Leiste: belegt rechnet richtig" "gut" "$(node "$TMP/b.js" 2>&1)"
 else
   echo "Hinweis: node fehlt – Rechnungen übersprungen"
+fi
+# Leiste (Welle 9): eigene Monitorabfrage statt der leeren Quickshell-Monitore, kein Platz bei „automatisch“,
+# der Übersichts-Fühler oben weicht, solange die Leiste weg ist.
+L="$REPO/orchard/module/leiste/Leiste.qml"
+H="$REPO/orchard/dienste/Hypr.qml"
+assert_eq "Hypr fragt die Bildschirme selbst ab" "ja ja" "$(grep -q 'command: \["hyprctl", "-j", "monitors"\]' "$H" && echo ja) $(grep -q 'Belegt.bildschirm(monitore\[bildschirm\])' "$H" && echo ja)"
+assert_eq "ohne Hyprland keine Abfrage" "1" "$(grep -c 'if (!wurzel.mitHyprland)' "$H")"
+assert_eq "Platz nur bei nie/Fernzugriff/ohne Fensterangaben" "ja ja" "$(grep -q 'exclusiveZone: reserviert ? hoehe + abstand : 0' "$L" && echo ja) $(grep -q 'ausblenden === "automatisch" && !Hypr.fensterBekannt' "$L" && echo ja)"
+assert_eq "Leiste meldet, wann sie oben weg ist" "ja" "$(grep -q 'onObenWegChanged: Flaechen.setzeLeisteWeg(modelData.name, obenWeg)' "$L" && echo ja)"
+assert_eq "Übersichts-Fühler weicht der weggeglittenen Leiste" "1" "$(grep -c 'Flaechen.leisteWeg\[modelData.name\] !== true' "$REPO/orchard/module/raender/Raender.qml")"
+# Fremde Programme (Welle 9): ohne hyprbars stehen die drei Punkte in der Leiste vor dem Programmnamen.
+T="$REPO/orchard/module/leiste/teile/TeilAppmenue.qml"
+K="$REPO/orchard/apps/gemeinsam/Fensterknoepfe.qml"
+assert_eq "Leiste zeigt Punkte für fremde Fenster" "1" "$(grep -c 'Gemeinsam.Fensterknoepfe {' "$T")"
+assert_eq "nur fremde, nur mit Einstellung, nicht doppelt mit hyprbars" "ja" "$(grep -q 'fremd && Einstellungen.wert("fenster.knoepfeFremd", true) === true && !Hypr.leistenDa' "$T" && echo ja)"
+assert_eq "Orchard-Fenster sind nicht fremd" "ja" "$(grep -q 'orchard === "" && appId !== "" && !/\^(orchard-.\*|org\\.quickshell)\$/.test(appId)' "$T" && echo ja)"
+assert_eq "Menütitel rücken um die Punkte" "1" "$(grep -c 'let summe = punkteBreite;' "$T")"
+assert_eq "Hypr erkennt geladenes hyprbars" "ja ja" "$(grep -q 'command: \["hyprctl", "plugin", "list"\]' "$H" && echo ja) $(grep -q '/hyprbars/i.test(text)' "$H" && echo ja)"
+assert_eq "nach Neuladen wird neu gefragt" "ja" "$(grep -q '"configreloaded", ' "$H" && echo ja)"
+assert_eq "Knöpfe: Adresse nur geprüft weiter" "1" "$(grep -c '/\^address:0x\[0-9a-fA-F\]{1,16}\$/.test(adresse)' "$K")"
+assert_eq "Knöpfe: Schließen ohne ziel geht an orchard-fenster" "ja" "$(grep -q 'if (was === "schliessen" && (eigenesSchliessen || ziel))' "$K" && echo ja)"
+if command -v node >/dev/null 2>&1; then
+  # Der Befehl, den die Punkte bauen: Schließen eines fremden Fensters, Alt+Vollbild = maximieren, Unsinn fällt weg.
+  { sed -n '/^    function tu(was, alt) {/,/^    }/p' "$K" | sed 's/^    function/function/'; cat <<'JS'; } >"$TMP/k.js"
+let aufrufe = [], adresse = "", eigenesSchliessen = false, ziel = null;
+const Quickshell = { execDetached: b => aufrufe.push(b.join(" ")) };
+const schliessen = () => aufrufe.push("eigen");
+adresse = "address:0xaaab1f9ae3f0"; tu("schliessen", false);
+adresse = "address:0x1\"); os.exit()"; tu("vollbild", true);
+adresse = ""; ziel = { visible: true }; tu("schliessen", false);
+console.log(aufrufe.join("|") + "|" + ziel.visible);
+JS
+  assert_eq "Knöpfe bauen die richtigen Befehle" "orchard-fenster schliessen address:0xaaab1f9ae3f0|orchard-fenster maximieren|false" "$(node "$TMP/k.js" 2>&1)"
 fi
 
 # --- Einbau ------------------------------------------------------------------------------------

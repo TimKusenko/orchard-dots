@@ -32,11 +32,10 @@ Item {
     Keys.onReturnPressed: seiteGewuenscht(k.seite)
     Keys.onMenuPressed: seiteGewuenscht(k.seite)
 
-    Karte {
+    KachelGrund {
         anchors.fill: parent
         beruehrt: maus.containsMouse && !maus.pressed
-        border.width: wurzel.activeFocus ? 2 : 1
-        border.color: wurzel.activeFocus ? Optik.akzent : Optik.kartenLinie
+        fokus: wurzel.activeFocus
     }
     MouseArea {
         anchors.fill: parent

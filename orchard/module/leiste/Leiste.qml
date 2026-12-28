@@ -42,10 +42,20 @@ PanelWindow {
     readonly property bool fernFehlt: Geraete.fern !== null && !Teile.seiten.some(s => Teile.wert(s[0]).indexOf("fern") >= 0)
 
     // leiste.ausblenden: automatisch = nur, solange ein Fenster bis an die Leiste reicht (gekachelt, maximiert oder
-    // hineingeschoben); dann bekommt es den Platz, und die Maus am Rand holt die Leiste über das Fenster zurück.
+    // hineingeschoben); dann gleitet sie weg, und die Maus am Rand holt sie schwebend über das Fenster zurück.
+    // Ohne Fenster steht sie ganz normal da.
     readonly property string ausblenden: Belegt.modus(Teile.wert("ausblenden"))
     readonly property bool belegt: ausblenden === "automatisch" && Hypr.belegt(modelData.name, unten ? "unten" : "oben", hoehe + abstand + 6)
     readonly property bool versteckt: Geraete.fern === null && (ausblenden === "immer" || belegt)
+    // Platz hält sie nur bei „nie“ (und bei Fernzugriff) frei. Automatisch reserviert sie nichts, solange Hyprland die
+    // Fenster meldet: ein neues Fenster bekommt gleich die volle Höhe und springt nicht, wenn die Leiste weggleitet.
+    // Ohne Fensterangaben (Test-VM mit sway) gilt automatisch wie „nie“, sonst lägen Fenster unter der Leiste.
+    readonly property bool reserviert: Geraete.fern !== null || ausblenden === "nie" || ausblenden === "automatisch" && !Hypr.fensterBekannt
+    // Der Fühler oben in der Mitte (Übersicht) überlässt den Rand dann der Leiste: Maus nach oben holt erst sie.
+    readonly property bool obenWeg: versteckt && !unten
+    onObenWegChanged: Flaechen.setzeLeisteWeg(modelData.name, obenWeg)
+    Component.onCompleted: Flaechen.setzeLeisteWeg(modelData.name, obenWeg)
+    Component.onDestruction: Flaechen.setzeLeisteWeg(modelData.name, false)
     property bool nachlauf: false
     readonly property bool gezeigt: !versteckt || zeiger.hovered || nachlauf || aufklapper.offen || Flaechen.offen !== "" && Flaechen.offen !== "einstellungen" && Flaechen.bildschirm === modelData.name
 
@@ -57,7 +67,7 @@ PanelWindow {
         right: true
     }
     implicitHeight: hoehe + abstand
-    exclusiveZone: versteckt ? 0 : hoehe + abstand
+    exclusiveZone: reserviert ? hoehe + abstand : 0
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "orchard-leiste"
     color: "transparent"

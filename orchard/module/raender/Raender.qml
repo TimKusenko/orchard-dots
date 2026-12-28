@@ -16,7 +16,8 @@ PanelWindow {
     // Welche Ränder einen Fühler haben (Einstellungen → Bildschirmränder, Schnellzugriff).
     readonly property var raender: {
         const l = [];
-        if (Einstellungen.wert("raender.oben", true) && Einstellungen.wert("uebersicht.an", true))
+        // Ist die Leiste über einem Fenster weggeglitten, gehört der obere Rand ihr (Maus nach oben holt sie hervor).
+        if (Einstellungen.wert("raender.oben", true) && Einstellungen.wert("uebersicht.an", true) && Flaechen.leisteWeg[modelData.name] !== true)
             l.push({ rand: "oben", name: "uebersicht" });
         if (Einstellungen.wert("raender.links", true))
             l.push({ rand: "links", name: "randlinks" });

@@ -86,28 +86,61 @@ Singleton {
 
     // Welche Fenster stoßen an die Leiste? Hyprland meldet Änderungen als Ereignis; erst dann wird nachgefragt
     // (kurz gesammelt), nie im Takt. belegt() ist eine Bindung: die Leiste blendet sich danach aus und ein.
+    // Die Bildschirme fragt Orchard selbst ab (hyprctl -j monitors): Quickshell 0.3 liefert unter Hyprland 0.57
+    // mit Lua-Konfiguration leere Monitore (Breite 0, keine aktive Arbeitsfläche) – damit blendete sich nie etwas aus.
     property int fensterStand: 0
+    property bool _modulGefragt: false
+    property bool _neuGeladen: false
+    property var monitore: ({}) // Name → Eintrag aus hyprctl -j monitors
+    readonly property bool mitHyprland: (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") ?? "") !== ""
+    // Hat Hyprland schon geantwortet? Ohne Antwort (etwa unter sway) weiß Orchard nichts über die Fenster.
+    readonly property bool fensterBekannt: Object.keys(monitore).length > 0
     function belegt(bildschirm, rand, reserve) {
         fensterStand;
         const m = Hyprland.monitors.values.find(x => x.name === bildschirm);
-        if (!m)
-            return false;
-        const j = m.lastIpcObject ?? {};
-        const s = m.scale > 0 ? m.scale : 1;
-        const quer = (j.transform ?? 0) % 2 === 1;
-        return Belegt.belegt(Hyprland.toplevels.values.map(t => t.lastIpcObject), {
+        const b = Belegt.bildschirm(monitore[bildschirm]) ?? Belegt.bildschirm(m ? Object.assign({}, m.lastIpcObject ?? {}, {
             x: m.x,
             y: m.y,
-            width: (quer ? m.height : m.width) / s,
-            height: (quer ? m.width : m.height) / s,
-            arbeitsflaeche: m.activeWorkspace?.id ?? 0,
-            besondere: j.specialWorkspace?.id ?? 0
-        }, rand, reserve);
+            width: m.width,
+            height: m.height,
+            scale: m.scale,
+            activeWorkspace: { id: m.activeWorkspace?.id ?? 0 }
+        }) : null);
+        return b !== null && Belegt.belegt(Hyprland.toplevels.values.map(t => t.lastIpcObject), b, rand, reserve);
     }
-    readonly property var _ereignisse: ["openwindow", "closewindow", "movewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspace", "workspacev2", "activespecial", "activespecialv2", "focusedmon", "focusedmonv2", "monitoradded", "monitoraddedv2", "monitorremoved", "activewindowv2"]
+    // Ist das Zusatzmodul hyprbars geladen? Dann zeichnet Hyprland die Knöpfe fremder Fenster selbst, und die
+    // Leiste lässt ihre eigenen weg (keine doppelten). Gefragt wird beim Start und nach jedem Neuladen.
+    property bool leistenDa: false
+    Process {
+        id: modulAbfrage
+        command: ["hyprctl", "plugin", "list"]
+        stdout: StdioCollector {
+            onStreamFinished: wurzel.leistenDa = /hyprbars/i.test(text)
+        }
+    }
+    Process {
+        id: monitorAbfrage
+        command: ["hyprctl", "-j", "monitors"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const neu = {};
+                try {
+                    for (const x of JSON.parse(text))
+                        if (x && typeof x.name === "string")
+                            neu[x.name] = x;
+                } catch (e) {
+                    return;
+                }
+                wurzel.monitore = neu;
+            }
+        }
+    }
+    readonly property var _ereignisse: ["configreloaded", "openwindow", "closewindow", "movewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspace", "workspacev2", "activespecial", "activespecialv2", "focusedmon", "focusedmonv2", "monitoradded", "monitoraddedv2", "monitorremoved", "activewindowv2"]
     Connections {
         target: Hyprland
         function onRawEvent(e) {
+            if (e.name === "configreloaded")
+                wurzel._neuGeladen = true;
             if (wurzel._ereignisse.indexOf(e.name) >= 0)
                 nachfragen.restart();
         }
@@ -117,11 +150,19 @@ Singleton {
         interval: 90
         running: true
         onTriggered: {
-            // Ohne Hyprland (etwa in der Test-VM) gibt es nichts zu fragen.
-            if (Hyprland.monitors.values.length === 0)
+            // Ohne Hyprland (etwa in der Test-VM unter sway) gibt es nichts zu fragen.
+            if (!wurzel.mitHyprland)
                 return;
             Hyprland.refreshToplevels();
             Hyprland.refreshMonitors();
+            if (!monitorAbfrage.running)
+                monitorAbfrage.running = true;
+            if (!wurzel._modulGefragt || wurzel._neuGeladen) {
+                wurzel._modulGefragt = true;
+                wurzel._neuGeladen = false;
+                if (!modulAbfrage.running)
+                    modulAbfrage.running = true;
+            }
             gemeldet.restart();
         }
     }

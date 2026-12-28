@@ -13,6 +13,8 @@ Item {
     property real schirmB: 1920
     property real schirmH: 1080
     property real deckung: Optik.deckung
+    // Fest: die Deckung gilt auch ohne Grafikkarte (sonst nimmt die Ersatzfläche bei Glas 0.9, damit sie lesbar bleibt).
+    property bool festeDeckung: false
     property string haftet: ""
     property size bildMass: Optik.bildMass
     readonly property bool mitGpu: GraphicsInfo.api !== GraphicsInfo.Software
@@ -31,7 +33,7 @@ Item {
             topRightRadius: wurzel.haftet === "oben" || wurzel.haftet === "rechts" ? 0 : radius
             bottomLeftRadius: wurzel.haftet === "unten" || wurzel.haftet === "links" ? 0 : radius
             bottomRightRadius: wurzel.haftet === "unten" || wurzel.haftet === "rechts" ? 0 : radius
-            color: Qt.alpha(Optik.glasGrund, Optik.glas ? 0.9 : wurzel.deckung)
+            color: Qt.alpha(Optik.glasGrund, Optik.glas && !wurzel.festeDeckung ? 0.9 : wurzel.deckung)
             border.width: 1
             border.color: Optik.linie
             // Ein Hauch Licht von oben: gibt der flachen Fläche Tiefe, kostet nichts.

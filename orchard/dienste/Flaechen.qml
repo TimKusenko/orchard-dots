@@ -12,6 +12,15 @@ Singleton {
 
     property string offen: ""
     property bool gesperrt: false // dann sieht niemand Karten und Widgets
+    // Bildschirmname → true, solange die obere Leiste dort über einem Fenster weggeglitten ist (Leiste.qml).
+    property var leisteWeg: ({})
+    function setzeLeisteWeg(bildschirm, weg) {
+        if ((leisteWeg[bildschirm] === true) === weg)
+            return;
+        const neu = Object.assign({}, leisteWeg);
+        neu[bildschirm] = weg;
+        leisteWeg = neu;
+    }
     property string bildschirm: "" // wo sie aufging; die Maus darf danach auf den anderen wandern
     property string seite: "" // Unterseite, z. B. für die Einstellungen
     property bool perMaus: false // am Bildschirmrand aufgegangen: schließt, sobald die Maus weggeht
