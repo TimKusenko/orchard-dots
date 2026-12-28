@@ -33,7 +33,11 @@ Computer) und bei Fehlern den Grund mit Knopf „Erneut“ bzw. „Freischalten�
 spotifyd (`$XDG_RUNTIME_DIR/orchard-spotify/spotifyd.log`, nur im Arbeitsspeicher): Freischaltung ungültig, keine
 Tonausgabe, kein Netz. Eine zu lange Antwort von Spotify gilt nicht als „kein Netz“: der Dienst sieht nach, ob es doch spielt.
 
+## Lange Listen
+Playlists mit Tausenden Titeln: Die Detailseite baut die Zeilen stückweise (120 auf einmal, mehr beim Scrollen).
+Der Dienst nimmt Befehle bis 8 MB an – „Abspielen“ schickt die ganze Liste in einer Zeile.
+
 ## Dateien
 `~/.config/orchard/musik.json` (Quellen), Gruppe `musik` in `einstellungen.json`,
-`~/.local/share/orchard/musik/mediathek.db`, `~/.cache/orchard/musik/cover/`, `~/.local/state/orchard/musik.log`.
+`~/.local/share/orchard/musik/mediathek.db`, `~/.cache/orchard/musik/cover/`, `~/.local/state/orchard/musik-dienst.log` (Dienst; `musik.log` ist das Fenster).
 Test: `bash tests/musikplayer_test.sh` (eigene Server-Attrappe auf 127.0.0.1).

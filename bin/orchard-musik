@@ -3585,6 +3585,8 @@ class Dienst:
             return await self.schleife.run_in_executor(self.arbeit, f, a)
         return f(a)
 
+    ZEILE_MAX = 8 * 1024 * 1024
+
     async def kunde(self, r, w):
         self.kunden.add(w)
         self.letzter_kunde = time.time()
@@ -3605,7 +3607,7 @@ class Dienst:
                 z = await r.readline()
                 if not z:
                     break
-                if len(z) > 1_000_000:
+                if len(z) > self.ZEILE_MAX:
                     continue
                 try:
                     a = json.loads(z)
@@ -3678,7 +3680,9 @@ class Dienst:
         with contextlib.suppress(OSError):
             os.unlink(SOCKEL)
         alt = os.umask(0o177)
-        srv = await asyncio.start_unix_server(self.kunde, path=SOCKEL)
+        # Großes Zeilenlimit: „Abspielen“ einer langen Playlist schickt alle Titel (bis 20 000 Kennungen, mehrere 100 KB).
+        # Mit dem Standard (64 KB) brach die Verbindung der App dabei still ab.
+        srv = await asyncio.start_unix_server(self.kunde, path=SOCKEL, limit=self.ZEILE_MAX)
         os.umask(alt)
         pid_merken("dienst", os.getpid())
         threading.Thread(target=self.lader, daemon=True).start()
@@ -3724,7 +3728,8 @@ def start():
         return 0
     os.makedirs(LAUFZEIT, mode=0o700, exist_ok=True)
     os.makedirs(ZUSTAND, mode=0o700, exist_ok=True)
-    with open(ZUSTAND + "/musik.log", "a") as log:
+    # Eigener Name: musik.log schreibt das Fenster (orchard-app) und leert es bei jedem Öffnen.
+    with open(ZUSTAND + "/musik-dienst.log", "a") as log:
         subprocess.Popen([sys.executable, os.path.abspath(__file__), "dienst"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
     for _ in range(100):
         with contextlib.suppress(OSError):

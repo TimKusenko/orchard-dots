@@ -357,5 +357,27 @@ class Prozesse(unittest.TestCase):
             self.fail("Kind lebt nach dem Ende des Dienstes weiter")
 
 
+class LangeBefehle(unittest.TestCase):
+    """„Abspielen“/„Liste anlegen“ mit Tausenden Titeln: ein Befehl über 64 KB darf die Verbindung nicht kappen."""
+
+    def test_befehl_ueber_64_kb(self):
+        tmp = tempfile.mkdtemp(dir="/tmp")  # kurzer Pfad: Unix-Sockel vertragen nur ~100 Zeichen
+        heim = tmp + "/h"
+        os.makedirs(heim + "/.config/orchard")
+        umg = dict(os.environ, HOME=heim, XDG_CONFIG_HOME=heim + "/.config", XDG_STATE_HOME=heim + "/.local/state",
+                   XDG_DATA_HOME=heim + "/.local/share", XDG_CACHE_HOME=heim + "/.cache", XDG_RUNTIME_DIR=tmp + "/l", ORCHARD_LANG="de")
+        os.makedirs(tmp + "/l", mode=0o700)
+        prog = WURZEL + "/bin/orchard-musik"
+        try:
+            ids = ["lokal:%020x" % i for i in range(4000)]  # gut 100 KB
+            p = subprocess.run([sys.executable, prog, "befehl", json.dumps({"b": "liste_neu", "name": "Riesig", "titel": ids})],
+                               env=umg, capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertTrue(json.loads(p.stdout)["ok"])
+        finally:
+            subprocess.run([sys.executable, prog, "stopp"], env=umg, capture_output=True, timeout=30)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
