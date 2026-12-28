@@ -32,8 +32,8 @@ Item {
             datei: Sprache.t("Datei", "File")
         })
     signal oeffne(var eintrag)
-    signal vorschau
-    signal mehr
+    signal zeigeVorschau
+    signal zeigeEigenschaften
 
     // Art mit Endung, wie man sie kennt: „Bild (JPG)“
     function artText(x) {
@@ -179,12 +179,12 @@ Item {
                     visible: wurzel.e !== null && wurzel.e.art !== "ordner"
                     symbol: "visibility"
                     Accessible.name: Sprache.t("Vorschau (Leertaste)", "Preview (Space)")
-                    onGedrueckt: wurzel.vorschau()
+                    onGedrueckt: wurzel.zeigeVorschau()
                 }
                 Knopf {
                     symbol: "info"
                     Accessible.name: Sprache.t("Eigenschaften", "Properties")
-                    onGedrueckt: wurzel.mehr()
+                    onGedrueckt: wurzel.zeigeEigenschaften()
                 }
             }
             Item {

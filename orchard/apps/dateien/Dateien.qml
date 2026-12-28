@@ -563,6 +563,8 @@ FocusScope {
             ordner: ordner
             geschnitten: wurzel.geschnitten
             onOeffne: e => wurzel.oeffne(e)
+            onNeuerOrdner: wurzel.neuerEintrag(false)
+            onEinfuegen: wurzel.einfuegen()
             onMenue: (x, y, auf) => {
                 const p = ansicht.mapToItem(wurzel, x, y);
                 if (auf)
@@ -589,9 +591,9 @@ FocusScope {
             sourceComponent: Info {
                 ordner: wurzel.offenerOrdner
                 onOeffne: e => wurzel.oeffne(e)
-                onVorschau: if (ordner.gewaehlt.length === 1)
+                onZeigeVorschau: if (ordner.gewaehlt.length === 1)
                     vorschau.zeige(ordner.gewaehlt[0], wurzel.pfade[0])
-                onMehr: eigenschaften.zeige(wurzel.pfade)
+                onZeigeEigenschaften: eigenschaften.zeige(wurzel.pfade)
             }
         }
         Item {
@@ -858,6 +860,8 @@ FocusScope {
 
     Vorschau {
         id: vorschau
+        nr: ordner.stelle + 1
+        anzahl: ordner.liste.length
         onWeiter: um => {
             const i = Math.max(0, Math.min(ordner.liste.length - 1, ordner.stelle + um));
             ordner.waehle(i);

@@ -41,6 +41,8 @@ FocusScope {
     signal oeffne(var eintrag)
     signal menue(real x, real y, bool aufEintrag)
     signal abgelegt(var daten, string ziel, real x, real y)
+    signal neuerOrdner
+    signal einfuegen
 
     function zeigeStelle(i) {
         sicht.positionViewAtIndex(i, GridView.Contain);
@@ -899,16 +901,26 @@ FocusScope {
 
     // Leerzustand wie in allen Programmen: Symbol, Titel, ein Satz, bei Fehlern ein Knopf.
     Leer {
+        id: leer
         anchors.centerIn: parent
         visible: wurzel.liste.length === 0 && !wurzel.inSpalten && (!wurzel.ordner.laedt || warte.lang)
         readonly property var o: wurzel.ordner
         warnt: o.fehler !== ""
         symbol: o.laedt ? "hourglass_empty" : o.fehler !== "" ? "folder_off" : o.papierkorb ? "delete" : o.filter !== "" ? "search_off" : "folder_open"
         titel: o.laedt ? Sprache.t("Wird gelesen …", "Reading …") + (o.gelesen > 0 ? " " + o.gelesen : "") : o.fehler !== "" ? Sprache.t("Ordner nicht lesbar", "Folder cannot be read") : o.papierkorb ? Sprache.t("Der Papierkorb ist leer", "The trash is empty") : o.filter !== "" ? Sprache.t("Nichts gefunden", "Nothing found") : Sprache.t("Dieser Ordner ist leer", "This folder is empty")
-        text: o.laedt ? "" : o.fehler !== "" ? o.fehler : o.filter !== "" && !o.sucht ? Sprache.t("Enter sucht auch in den Unterordnern.", "Enter also searches the subfolders.") : ""
-        knopf: o.fehler !== "" ? Sprache.t("Noch einmal", "Try again") : ""
-        knopfSymbol: "refresh"
-        onGedrueckt: o.neuLaden()
+        // Gleich das Naheliegende anbieten: neu laden, tiefer suchen oder im leeren Ordner etwas anlegen.
+        readonly property bool frei: !o.laedt && o.fehler === "" && o.filter === "" && o.schreibbar && !o.papierkorb && !o.sammlung && !o.archiv && !o.sucht
+        text: o.laedt ? "" : o.fehler !== "" ? o.fehler : o.filter !== "" && !o.sucht ? Sprache.t("Auch in den Unterordnern suchen? (Enter)", "Also search the subfolders? (Enter)") : frei ? Sprache.t("Zieh Dateien hierher oder leg einen Ordner an.", "Drag files here or create a folder.") : ""
+        knopf: o.fehler !== "" ? Sprache.t("Noch einmal", "Try again") : o.filter !== "" && !o.sucht && !o.laedt ? Sprache.t("Unterordner durchsuchen", "Search subfolders") : frei ? Sprache.t("Neuer Ordner", "New folder") : ""
+        knopfSymbol: o.fehler !== "" ? "refresh" : o.filter !== "" ? "manage_search" : "create_new_folder"
+        onGedrueckt: o.fehler !== "" ? o.neuLaden() : o.filter !== "" ? o.suche() : wurzel.neuerOrdner()
+        Knopf {
+            visible: leer.frei
+            implicitHeight: 36
+            symbol: "content_paste"
+            text: Sprache.t("Einfügen", "Paste")
+            onGedrueckt: wurzel.einfuegen()
+        }
     }
     Timer {
         id: warte
