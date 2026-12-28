@@ -22,7 +22,10 @@ d = os.path.join(os.environ["HOME"], "kalender")
 roh = sys.stdin.read() if len(sys.argv) > 2 else ""
 with open(os.path.join(d, "log"), "a") as f:
     f.write(json.dumps({"befehl": sys.argv[1], "auftrag": json.loads(roh or "{}")}) + "\n")
-if sys.argv[1] == "kalender":
+p = os.path.join(d, sys.argv[1] + ".json")
+if os.path.exists(p):
+    print(open(p).read().strip())
+elif sys.argv[1] == "kalender":
     print(json.dumps({"kalender": [{"id": "plan1", "name": "Tagesplan"}]}))
 elif sys.argv[1] == "kalender_neu":
     print(json.dumps({"ok": True, "id": "plan1"}))
@@ -353,6 +356,69 @@ class Gpx(Grund):
         t = self.ruf("trainings")["trainings"]
         self.assertEqual(t[0]["titel"], "Alt")
         self.assertFalse(t[0]["strecke"])
+
+
+class Assistent(Grund):
+    def test_werkzeuge_sind_vollstaendig(self):
+        m = lade_modul()
+        w = self.ruf("werkzeuge")["werkzeuge"]
+        namen = [x["name"] for x in w]
+        self.assertEqual(len(namen), len(set(namen)))
+        self.assertIn("alltag_zusammenfassung", namen)
+        self.assertIn("trainingsplan_vorschlagen", namen)
+        for x in w:
+            self.assertIn(x["befehl"], m.BEFEHLE, x["name"])
+            self.assertIn(x["art"], ("privat", "frage"))
+            self.assertTrue(set(x["pflicht"]) <= set(x["eigenschaften"]), x["name"])
+            self.assertRegex(x["name"], r"^[a-z_]{3,40}$")
+        # was etwas ändert, muss nachfragen
+        self.assertEqual({x["name"]: x["art"] for x in w}["trainingsplan_anlegen"], "frage")
+
+    def test_zusammenfassung(self):
+        with open(os.path.join(self.heim, "kalender", "ueberblick.json"), "w") as f:
+            json.dump({"termine": [{"titel": "Zahnarzt", "beginn": HEUTE.isoformat() + "T09:00:00", "ganztag": False},
+                                   {"titel": "Morgen", "beginn": (HEUTE + dt.timedelta(days=1)).isoformat() + "T09:00:00"}]}, f)
+        with open(os.path.join(self.heim, "kalender", "aufgaben.json"), "w") as f:
+            json.dump({"aufgaben": [{"titel": "Steuer", "faellig": (HEUTE - dt.timedelta(days=2)).isoformat()}, {"titel": "Milch", "faellig": ""}]}, f)
+        m = lade_modul()
+        m.DATEN = self.daten
+        sam = m.Sammler()
+        for i in range(7):
+            tag = (HEUTE - dt.timedelta(days=i)).isoformat()
+            sam.plus("schritte", tag, 9000 if i % 2 else 5000)
+            sam.schlaf_tag[tag] = 420
+        sam.training("t1", beginn=dt.datetime.combine(HEUTE, dt.time(7)).astimezone().isoformat(), dauer=1800, art="laufen", titel="", distanz=5200)
+        m.speichere_import("xml", "export.zip", sam)
+        self.ruf("sport_plan_neu", {"ziel": "10k", "tage": 3, "stufe": "mittel"})
+        self.ruf("sport_ziel", {"art": "termin", "titel": "Stadtlauf", "datum": (HEUTE + dt.timedelta(days=40)).isoformat()})
+        o = self.ruf("zusammenfassung", {"tage": 7})
+        text = o["text"]
+        self.assertIn("09:00 Zahnarzt", text)
+        self.assertNotIn("Morgen", text)
+        self.assertIn("2 offen, 1 heute fällig, davon 1 überfällig (Steuer)", text)
+        self.assertIn("Ø Schlaf 7 h 00", text)
+        self.assertIn("5,2 km", text)
+        self.assertIn("Trainingsplan „10 km laufen“", text)
+        self.assertIn("Stadtlauf: in 40 Tagen", text)
+        self.assertEqual(o["daten"]["aufgabenOffen"], 2)
+        self.assertEqual(o["daten"]["trainingMinutenWoche"], 30)
+        self.assertLess(len(text), 2000, "kurz genug für kleine Modelle")
+
+    def test_zusammenfassung_ohne_alles(self):
+        os.remove(os.path.join(self.heim, "bin", "orchard-kalender"))
+        o = self.ruf("zusammenfassung")
+        self.assertIn("Kalender: nicht erreichbar.", o["text"])
+        self.assertIn("noch keine Daten", o["text"])
+
+    def test_plan_vorschlag_als_text(self):
+        o = self.ruf("plan_vorschlag", {"ziel": "halbmarathon", "tage": 4, "wochen": 12, "stufe": "mittel"})
+        zeilen = o["text"].splitlines()
+        self.assertEqual(len(zeilen), 12 + 2)
+        self.assertTrue(zeilen[1].startswith("Woche 1 ("))
+        self.assertIn("Ziel: 21,1 km", zeilen[12])
+        self.assertIn("kein ärztlicher Rat", zeilen[-1])
+        self.assertFalse(os.path.exists(os.path.join(self.daten, "sport.json")))
+        self.assertIn("fehler", self.ruf("plan_vorschlag", {"ziel": "mond"}))
 
 
 if __name__ == "__main__":

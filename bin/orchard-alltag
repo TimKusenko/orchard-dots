@@ -40,6 +40,11 @@ Health Bridge (iPhone-App „A Health Bridge“ schickt Health-Daten per HTTPS a
   hb_status | hb_schalte {an} | hb_token_neu | hb_qr {adresse?, mitToken?, weg?} (QR-Bilder im Laufzeitordner)
   hb_dienst                      der Empfänger (systemd-Socket orchard-healthbridge.socket, nur Heimnetz, Token, TLS)
 
+Für den Assistenten (nur lokale Daten; Einbau über die Beschreibung aus „werkzeuge“):
+  werkzeuge                      Werkzeuge mit Name, Art (privat|frage), Beschreibung, JSON-Schema, Befehl, Antwortfeld
+  zusammenfassung {tage?}        Lagebild als Text + Daten: Termine, Aufgaben, Gesundheit, Training, Plan, Ziele
+  plan_vorschlag {ziel, tage?, wochen?, stufe?, start?}  Plan als Text (eine Zeile je Woche), speichert nichts
+
 Strava (eigene App; Client-ID/-Secret und Tokens nur in orchard-geheim):
   strava_status | strava_verbinde {clientId, clientSecret, port?} (Browser-Freigabe, Empfänger auf 127.0.0.1)
   strava_abgleich {alles?, wennFaellig?} | strava_trenne {app?}
@@ -2313,16 +2318,19 @@ def b_sport(a):
     sag(**st)
 
 
-def b_sport_vorschlag(a):
-    """Plan berechnen, ohne zu speichern (für die Vorschau in der App und für den Assistenten)."""
+def _vorschlag(a):
+    """Plan aus Vorlage oder Ziel berechnen (Beginn: Montag der gewählten Woche, frühestens diese Woche)."""
     v = next((v for v in SPORT_VORLAGEN if v[0] == a.get("vorlage")), None)
     p = plan_erzeuge(a.get("ziel") or (v[1] if v else "fit"), a.get("tage") or (v[2] if v else 3), a.get("wochen"),
                      a.get("stufe") or (v[3] if v else "einstieg"), str(a.get("name") or ""))
     start = _montag(dt.date.fromisoformat(_datum_ok(a.get("start")) or dt.date.today().isoformat()))
-    if start < _montag(dt.date.today()):
-        start = _montag(dt.date.today())
-    p["start"] = start.isoformat()
-    sag(plan=p, hinweis=t("Ein allgemeiner Plan, kein ärztlicher Rat. Bei Schmerzen pausieren; mit Vorerkrankungen vorher ärztlich abklären.",
+    p["start"] = max(start, _montag(dt.date.today())).isoformat()
+    return p
+
+
+def b_sport_vorschlag(a):
+    """Plan berechnen, ohne zu speichern (Vorschau in der App)."""
+    sag(plan=_vorschlag(a), hinweis=t("Ein allgemeiner Plan, kein ärztlicher Rat. Bei Schmerzen pausieren; mit Vorerkrankungen vorher ärztlich abklären.",
                           "A general plan, not medical advice. Pause if something hurts; with health conditions, check with a doctor first."))
 
 
@@ -2969,6 +2977,173 @@ def b_hb_dienst(a):
         srv.server_close()
 
 
+# ───────────────────────── Schnittstelle für den Assistenten ─────────────────────────
+# Der Assistent (orchard-ki/orchard-agent) bindet diese Befehle über „werkzeuge“ ein: Name, Art (privat = liest eigene
+# Daten, frage = ändert etwas, der Nutzer bestätigt), Beschreibung, JSON-Schema, Befehl, Feld der Antwort für das Modell.
+# Alles kommt aus den lokalen Daten von Alltag; dieser Befehl selbst schickt nichts ins Netz.
+AGENT_WERKZEUGE = [
+    {"name": "alltag_zusammenfassung", "befehl": "zusammenfassung", "art": "privat", "antwort": "text",
+     "beschreibung": "Lagebild aus Alltag: Termine heute (mit Tagesplan) und fällige Aufgaben, Gesundheit (Schritte, Schlaf, Ruhepuls, Gewicht), "
+                     "Training dieser Woche, aktiver Trainingsplan mit nächster Einheit und Ziele.",
+     "eigenschaften": {"tage": {"type": "integer", "description": "Zeitraum für Gesundheit in Tagen (1–90, Vorgabe 7)"}}, "pflicht": []},
+    {"name": "trainingsplan_vorschlagen", "befehl": "plan_vorschlag", "art": "privat", "antwort": "text",
+     "beschreibung": "Trainingsplan berechnen und als Text zeigen, ohne ihn zu speichern. Ziele: " + ", ".join(SPORT_ZIELE) + ".",
+     "eigenschaften": {"ziel": {"type": "string", "enum": list(SPORT_ZIELE)}, "tage": {"type": "integer", "description": "Tage je Woche, 2–6"},
+                       "wochen": {"type": "integer", "description": "2–24, leer: passend zum Ziel"},
+                       "stufe": {"type": "string", "enum": list(SPORT_STUFEN)}, "start": {"type": "string", "description": "Beginn, z. B. 2027-01-04"}},
+     "pflicht": ["ziel"]},
+    {"name": "trainingsplan_anlegen", "befehl": "sport_plan_neu", "art": "frage", "antwort": "ok",
+     "beschreibung": "Den vorgeschlagenen Trainingsplan in Alltag anlegen (wird der aktive Plan). Der Nutzer muss zustimmen.",
+     "eigenschaften": {"ziel": {"type": "string", "enum": list(SPORT_ZIELE)}, "tage": {"type": "integer"}, "wochen": {"type": "integer"},
+                       "stufe": {"type": "string", "enum": list(SPORT_STUFEN)}, "start": {"type": "string"}},
+     "pflicht": ["ziel"]},
+]
+
+
+def b_werkzeuge(a):
+    sag(werkzeuge=AGENT_WERKZEUGE)
+
+
+def _min_text(m):
+    m = int(round(m or 0))
+    return f"{m // 60} h {m % 60:02d}" if m >= 60 else f"{m} min"
+
+
+def _zahl_text(x, stellen=0):
+    s = f"{x:,.{stellen}f}"
+    return s.replace(",", "·").replace(".", ",").replace("·", ".") if DE else s
+
+
+def _datum_text(iso):
+    d = dt.date.fromisoformat(iso[:10])
+    heute = dt.date.today()
+    if d == heute:
+        return t("heute", "today")
+    if d == heute + dt.timedelta(days=1):
+        return t("morgen", "tomorrow")
+    if d == heute - dt.timedelta(days=1):
+        return t("gestern", "yesterday")
+    tage = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So") if DE else ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    return f"{tage[d.weekday()]} {d.day}.{d.month}." if DE else f"{tage[d.weekday()]} {d.isoformat()}"
+
+
+def alltag_lage(tage=7):
+    """Lagebild als Daten und als kurzer Text für ein Sprachmodell."""
+    tage = max(1, min(90, int(tage or 7)))
+    heute = dt.date.today()
+    h = heute.isoformat()
+    d = parallel({"kalender": lambda: helfer("orchard-kalender", "ueberblick", {"tage": 2, "anzahl": 40}),
+                  "aufgaben": lambda: helfer("orchard-kalender", "aufgaben", {"erledigte": False})})
+    z = []
+    z.append(t("Heute ist ", "Today is ") + heute.strftime("%Y-%m-%d") + ".")
+    termine = [x for x in ((d.get("kalender") or {}).get("termine") or []) if str(x.get("beginn", ""))[:10] <= h]
+    if d.get("kalender") is None:
+        z.append(t("Kalender: nicht erreichbar.", "Calendar: not reachable."))
+    elif termine:
+        z.append(t("Termine heute: ", "Events today: ") + "; ".join(
+            (("ganztägig " if DE else "all day ") if x.get("ganztag") else str(x.get("beginn", ""))[11:16] + " ") + str(x.get("titel", ""))[:60] for x in termine[:8]))
+    else:
+        z.append(t("Keine Termine heute.", "No events today."))
+    offen = (d.get("aufgaben") or {}).get("aufgaben") or []
+    faellig = [x for x in offen if x.get("faellig") and str(x["faellig"])[:10] <= h]
+    ueber = [x for x in faellig if str(x["faellig"])[:10] < h]
+    if d.get("aufgaben") is not None:
+        z.append(t(f"Aufgaben: {len(offen)} offen, {len(faellig)} heute fällig, davon {len(ueber)} überfällig",
+                   f"Tasks: {len(offen)} open, {len(faellig)} due today, {len(ueber)} of them overdue") +
+                 (" (" + ", ".join(str(x.get("titel", ""))[:40] for x in faellig[:5]) + ")" if faellig else "") + ".")
+    ziele = einstellungen()
+    ziel_schritte, ziel_schlaf, ziel_training = int(ziele.get("zielSchritte", 8000)), float(ziele.get("zielSchlaf", 8)), int(ziele.get("zielTraining", 150))
+    g = None
+    with contextlib.suppress(sqlite3.DatabaseError, OSError):
+        g = gesundheit_daten(max(tage, 30))
+    daten = {"datum": h, "termine": len(termine), "aufgabenOffen": len(offen), "ueberfaellig": len(ueber)}
+    if g and g["da"]:
+        bereich = g["tage"][-tage:]
+        def mittel(art):
+            w = [x[art] for x in bereich if x.get(art) is not None]
+            return sum(w) / len(w) if w else None
+        schritte, schlaf, ruhe = mittel("schritte"), mittel("schlaf"), mittel("ruhepuls")
+        teile = []
+        if schritte is not None:
+            erreicht = sum(1 for x in bereich if (x.get("schritte") or 0) >= ziel_schritte)
+            teile.append(t(f"Ø {_zahl_text(schritte)} Schritte (Ziel {_zahl_text(ziel_schritte)}, an {erreicht} von {len(bereich)} Tagen erreicht)",
+                           f"avg {_zahl_text(schritte)} steps (goal {_zahl_text(ziel_schritte)}, reached on {erreicht} of {len(bereich)} days)"))
+        if schlaf is not None:
+            teile.append(t(f"Ø Schlaf {_min_text(schlaf)} (Ziel {_zahl_text(ziel_schlaf, 1 if ziel_schlaf % 1 else 0)} h)",
+                           f"avg sleep {_min_text(schlaf)} (goal {_zahl_text(ziel_schlaf, 1 if ziel_schlaf % 1 else 0)} h)"))
+        if ruhe is not None:
+            teile.append(t(f"Ruhepuls Ø {_zahl_text(ruhe)}", f"resting HR avg {_zahl_text(ruhe)}"))
+        gew = g.get("gewichte") or []
+        if gew:
+            letzt = gew[-1]
+            alt = next((x for x in gew if x["datum"] >= (heute - dt.timedelta(days=30)).isoformat()), None)
+            diff = letzt["wert"] - alt["wert"] if alt and alt is not letzt else None
+            teile.append(t(f"Gewicht {_zahl_text(letzt['wert'], 1)} kg", f"weight {_zahl_text(letzt['wert'], 1)} kg") +
+                         (t(f" ({'+' if diff >= 0 else '−'}{_zahl_text(abs(diff), 1)} kg in 30 Tagen)", f" ({'+' if diff >= 0 else '−'}{_zahl_text(abs(diff), 1)} kg in 30 days)") if diff is not None else ""))
+        if teile:
+            z.append(t(f"Gesundheit ({tage} Tage): ", f"Health ({tage} days): ") + ", ".join(teile) + ".")
+        daten.update(schritte=round(schritte) if schritte is not None else None, schlaf=round(schlaf) if schlaf is not None else None,
+                     ruhepuls=round(ruhe, 1) if ruhe is not None else None)
+        mo = _montag(heute).isoformat()
+        woche = [x for x in g["trainings"] if x["beginn"][:10] >= mo]
+        minuten = round(sum(x["dauer"] for x in woche) / 60)
+        zeile = t(f"Training diese Woche: {minuten} von {ziel_training} min ({len(woche)} Einheiten)",
+                  f"Training this week: {minuten} of {ziel_training} min ({len(woche)} sessions)")
+        lt = g.get("letztesTraining")
+        if lt:
+            name = t(*ART_NAMEN.get(lt["art"], ART_NAMEN["training"]))
+            zeile += t("; zuletzt ", "; last ") + name + (f", {_zahl_text(lt['distanz'] / 1000, 1)} km" if lt.get("distanz") else "") + \
+                f", {_min_text(lt['dauer'] / 60)}, {_datum_text(lt['beginn'])}"
+        z.append(zeile + ".")
+        daten.update(trainingMinutenWoche=minuten, trainingZiel=ziel_training)
+    else:
+        z.append(t("Gesundheit: noch keine Daten eingelesen.", "Health: no data imported yet."))
+    with contextlib.suppress(OSError, ValueError, KeyError, sqlite3.DatabaseError):
+        sp = sport_stand()
+        aktiv = next((p for p in sp["plaene"] if p.get("aktiv")), None)
+        if aktiv:
+            zeile = t(f"Trainingsplan „{aktiv['name']}“: Woche {aktiv['woche']} von {aktiv['wochen']}, {aktiv['erledigt']} von {aktiv['gesamt']} Einheiten geschafft",
+                      f"Training plan “{aktiv['name']}”: week {aktiv['woche']} of {aktiv['wochen']}, {aktiv['erledigt']} of {aktiv['gesamt']} sessions done")
+            verpasst = sum(1 for e in aktiv["einheiten"] if e["stand"] == "verpasst" and e["datum"] >= (heute - dt.timedelta(days=14)).isoformat())
+            if verpasst:
+                zeile += t(f", {verpasst} in den letzten 2 Wochen verpasst", f", {verpasst} missed in the last 2 weeks")
+            n = sp.get("naechste")
+            if n:
+                zeile += t("; nächste Einheit: ", "; next session: ") + f"{n['titel']}, {_datum_text(n['datum'])}, {_min_text(n['dauer'])}"
+            z.append(zeile + ".")
+            daten["plan"] = {"name": aktiv["name"], "woche": aktiv["woche"], "erledigt": aktiv["erledigt"], "gesamt": aktiv["gesamt"]}
+        if sp["ziele"]:
+            teile = []
+            for zz in sp["ziele"][:6]:
+                if zz.get("art") == "termin":
+                    teile.append(f"{zz.get('titel')}: " + t(f"in {zz.get('tageBis')} Tagen", f"in {zz.get('tageBis')} days"))
+                elif "ist" in zz:
+                    teile.append(f"{zz.get('titel') or zz['art']}: {_zahl_text(zz['ist'], 1 if zz['art'] == 'kmMonat' else 0)} / {_zahl_text(zz['wert'])}")
+            if teile:
+                z.append(t("Ziele: ", "Goals: ") + "; ".join(teile) + ".")
+    return {"text": "\n".join(z), "daten": daten}
+
+
+def b_zusammenfassung(a):
+    sag(**alltag_lage(a.get("tage") or 7))
+
+
+def b_plan_vorschlag(a):
+    """Wie sport_vorschlag, dazu der Plan als kurzer Text (eine Zeile je Woche) für den Assistenten."""
+    p = _vorschlag(a)
+    start = dt.date.fromisoformat(p["start"])
+    kurz = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So") if DE else ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    z = [t(f"Plan „{p['name']}“: {p['wochen']} Wochen ab {start.day}.{start.month}.{start.year}, {p['tage']} Tage je Woche ({', '.join(kurz[i] for i in SPORT_TAGE[p['tage']])}), Stufe {p['stufe']}.",
+           f"Plan “{p['name']}”: {p['wochen']} weeks from {start.isoformat()}, {p['tage']} days per week ({', '.join(kurz[i] for i in SPORT_TAGE[p['tage']])}), level {p['stufe']}.")]
+    for w in range(1, p["wochen"] + 1):
+        es = [e for e in p["einheiten"] if e["woche"] == w]
+        z.append(t(f"Woche {w} ({_min_text(sum(e['dauer'] for e in es))}): ", f"Week {w} ({_min_text(sum(e['dauer'] for e in es))}): ") +
+                 " · ".join(f"{kurz[e['tag']]} {e['titel']} {e['dauer']} min" for e in es))
+    z.append(t("Ein allgemeiner Plan, kein ärztlicher Rat. Zum Übernehmen: trainingsplan_anlegen mit denselben Werten.",
+               "A general plan, not medical advice. To adopt it: trainingsplan_anlegen with the same values."))
+    sag(plan=p, text="\n".join(z))
+
+
 BEFEHLE = {"heute": b_heute, "importiere": b_importiere, "suche_exporte": b_suche_exporte, "gesundheit": b_gesundheit,
            "trainings": b_trainings, "quellen": b_quellen, "quelle_loesche": b_quelle_loesche,
            "strava_status": b_strava_status, "strava_verbinde": b_strava_verbinde, "strava_abgleich": b_strava_abgleich,
@@ -2977,7 +3152,8 @@ BEFEHLE = {"heute": b_heute, "importiere": b_importiere, "suche_exporte": b_such
            "block_loesche": b_block_loesche, "sport": b_sport, "sport_vorschlag": b_sport_vorschlag, "sport_plan_neu": b_sport_plan_neu,
            "sport_plan_aendere": b_sport_plan_aendere, "sport_plan_loesche": b_sport_plan_loesche, "sport_erledigt": b_sport_erledigt,
            "sport_einplanen": b_sport_einplanen, "sport_ziel": b_sport_ziel, "training": b_training,
-           "hb_status": b_hb_status, "hb_schalte": b_hb_schalte, "hb_token_neu": b_hb_token_neu, "hb_qr": b_hb_qr, "hb_dienst": b_hb_dienst}
+           "hb_status": b_hb_status, "hb_schalte": b_hb_schalte, "hb_token_neu": b_hb_token_neu, "hb_qr": b_hb_qr, "hb_dienst": b_hb_dienst,
+           "werkzeuge": b_werkzeuge, "zusammenfassung": b_zusammenfassung, "plan_vorschlag": b_plan_vorschlag}
 
 
 def main():
