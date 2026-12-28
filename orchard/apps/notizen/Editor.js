@@ -87,6 +87,18 @@ function analysiere(md) {
     for (let i = 0; i + 1 < aus.length; i++)
         if (aus[i].art === "tabelle" && aus[i + 1].art === "trenn")
             aus[i].kopf = true;
+    // Hinweis-Kasten („> [!info] Titel“ wie in Obsidian): die folgenden Zitatzeilen gehören dazu
+    for (let i = 0; i < aus.length; i++) {
+        if (aus[i].art !== "callout")
+            continue;
+        let j = i;
+        while (j + 1 < aus.length && aus[j + 1].art === "zitat" && !aus[j + 1].zu) {
+            aus[j + 1] = Object.assign({}, aus[j + 1], { art: "callout", typ: aus[i].typ });
+            j++;
+        }
+        aus[j] = Object.assign({}, aus[j], { letzte: true });
+        i = j;
+    }
     return aus;
 }
 
@@ -110,6 +122,8 @@ function zeileArt(s) {
         return { art: "punkt", ebene: tiefe(m[1]), marke: m[0].length };
     if ((m = /^(\s*)(\d{1,9}[.)])(\s+)/.exec(s)))
         return { art: "nummer", ebene: tiefe(m[1]), marke: m[0].length, nummer: m[2] };
+    if ((m = /^\s{0,3}>\s?\[!([A-Za-z]+)\][+-]?\s?/.exec(s)))
+        return { art: "callout", typ: m[1].toLowerCase(), erste: true, marke: m[0].length };
     if ((m = /^\s{0,3}>\s?/.exec(s)))
         return { art: "zitat", marke: m[0].length };
     if (/^\s*\|/.test(s)) {
@@ -140,6 +154,8 @@ function aendereZeile(info, md, anf, i) {
     const ende = i + 1 < anf.length ? anf[i + 1] - 1 : md.length;
     const s = md.slice(anf[i], ende);
     if (/^\s{0,3}(`{3,}|~{3,})/.test(s) || (i === 0 && s === "---") || /^\s*<\/?(details|summary)\b/i.test(s))
+        return null;
+    if (alt.art === "callout" || (/^\s{0,3}>/.test(s) && (info[i - 1]?.art === "callout" || info[i + 1]?.art === "callout" || s.indexOf("[!") >= 0)))
         return null;
     const l = info.slice();
     l[i] = zeileArt(s);
@@ -210,6 +226,8 @@ function blockStil(info, f) {
         links += 28 * (info.ebene + 1);
     else if (a === "zitat")
         links += 22;
+    else if (a === "callout")
+        links += 46, s += "margin-right:16px;" + (info.erste ? "margin-top:10px;" : "") + (info.letzte ? "margin-bottom:12px;" : "");
     else if (a === "code" || a === "zaun")
         s += "margin-right:16px;", links += 16;
     else if (a === "tabelle" || a === "trenn")
@@ -225,6 +243,13 @@ function blockStil(info, f) {
     return s;
 }
 
+// Versteckter Vorlauf („- “, „- [ ] “, „> “ …). Steht dahinter nichts, behält das letzte Zeichen seine
+// normale Größe (nur durchsichtig): sonst fiele die leere Zeile auf kaum 1 px zusammen
+function vorlauf(s, marke) {
+    if (s.length > marke || marke < 1)
+        return span(VERSTECKT, s.slice(0, marke));
+    return span(VERSTECKT, s.slice(0, marke - 1)) + span("color:transparent;", s.slice(marke - 1, marke));
+}
 function span(stil, t) {
     return t === "" ? "" : '<span style="white-space:pre-wrap;' + stil + '">' + weg(t) + "</span>";
 }
@@ -328,6 +353,14 @@ function elemente(s, von, bis) {
             i = j;
             continue;
         }
+        if (c === "@" && (i === 0 || /[\s(]/.test(s[i - 1]))) {
+            const m = /^@(\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2})(?![\w.-])/.exec(s.slice(i, bis));
+            if (m) {
+                aus.push({ art: "datum", von: i, bis: i + m[0].length, marken: [[i, i + 1]], inhalt: [i + 1, i + m[0].length] });
+                i += m[0].length;
+                continue;
+            }
+        }
         if (c === "#" && (i === 0 || /\s/.test(s[i - 1])) && /[A-Za-z_\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/.test(s[i + 1] || "")) {
             let j = i + 1;
             while (j < bis && ZEICHEN_TAG.test(s[j]))
@@ -387,6 +420,8 @@ function stilVon(art, f, e) {
     case "wiki":
     case "tag":
         return "color:" + f.akzent + ";";
+    case "datum": // Datum-Chip: leicht hinterlegt, in Akzentfarbe
+        return "color:" + f.akzent + ";background-color:" + (f.chip || f.code) + ";font-weight:500;";
     }
     return "";
 }
@@ -410,7 +445,7 @@ function innen(s, von, bis, abs, cursor, grund, f, aktiv) {
             j = m[1];
         }
         if (j < e.bis)
-            aus += e.art === "code" || e.art === "url" || e.art === "tag" || e.art === "wiki" ? span(stil, s.slice(j, e.bis)) : innen(s, j, e.bis, abs, cursor, stil, f, aktiv);
+            aus += e.art === "code" || e.art === "url" || e.art === "tag" || e.art === "wiki" || e.art === "datum" ? span(stil, s.slice(j, e.bis)) : innen(s, j, e.bis, abs, cursor, stil, f, aktiv);
         i = e.bis;
     }
     return aus + span(grund, s.slice(i, bis));
@@ -464,10 +499,13 @@ function zeileHtml(s, info, abs, cursor, f) {
     case "punkt":
     case "nummer":
     case "zitat":
-        h = span(VERSTECKT, s.slice(0, info.marke)) + innen(s, info.marke, s.length, abs, cursor, info.art === "zitat" ? "color:" + f.leise + ";" : "", f, aktiv);
+        h = vorlauf(s, info.marke) + innen(s, info.marke, s.length, abs, cursor, info.art === "zitat" ? "color:" + f.leise + ";" : "", f, aktiv);
+        break;
+    case "callout":
+        h = vorlauf(s, info.marke) + innen(s, info.marke, s.length, abs, cursor, info.erste ? "font-weight:600;" : "", f, aktiv);
         break;
     case "aufgabe":
-        h = span(VERSTECKT, s.slice(0, info.marke)) + innen(s, info.marke, s.length, abs, cursor, info.an ? "color:" + f.leise + ";text-decoration:line-through;" : "", f, aktiv);
+        h = vorlauf(s, info.marke) + innen(s, info.marke, s.length, abs, cursor, info.an ? "color:" + f.leise + ";text-decoration:line-through;" : "", f, aktiv);
         break;
     case "trenn":
         // Trennzeile unter dem Kopf: nur am Cursor zu sehen, sonst ein schmaler Abstand
@@ -922,6 +960,11 @@ function blockUmfang(info, z) {
             a--;
         while (b + 1 < info.length && /^(tabelle|trenn)$/.test(info[b + 1].art))
             b++;
+    } else if (art === "callout") {
+        while (a > 0 && !info[a].erste && info[a - 1].art === "callout")
+            a--;
+        while (b + 1 < info.length && info[b + 1].art === "callout" && !info[b + 1].erste)
+            b++;
     } else if (art === "zitat") {
         while (a > 0 && info[a - 1].art === "zitat")
             a--;
@@ -1116,6 +1159,25 @@ function neueTabelle(de) {
     return de ? "| Spalte 1 | Spalte 2 |\n| -------- | -------- |\n|          |          |" : "| Column 1 | Column 2 |\n| -------- | -------- |\n|          |          |";
 }
 
+// Spalten: Markdown kennt kein Nebeneinander – eine Tabelle mit n Spalten (Kopf = Spaltenname),
+// die andere Programme genauso lesen. → Text; der Cursor gehört in die erste Zelle
+function spaltenTabelle(n, de) {
+    const k = [], t = [], z = [];
+    for (let i = 1; i <= n; i++) {
+        k.push((de ? "Spalte " : "Column ") + i);
+        t.push("--------");
+        z.push("        ");
+    }
+    return "| " + k.join(" | ") + " |\n| " + t.join(" | ") + " |\n| " + z.join(" | ") + " |";
+}
+// Vorschläge für „@“: Tage → [{ id: "datum:…", text, info }]
+function datumsVorschlaege(heute, de) {
+    const tag = n => new Date(heute.getFullYear(), heute.getMonth(), heute.getDate() + n);
+    const montag = tag(((8 - heute.getDay()) % 7) || 7);
+    const l = [[de ? "Heute" : "Today", tag(0)], [de ? "Morgen" : "Tomorrow", tag(1)], [de ? "Gestern" : "Yesterday", tag(-1)], [de ? "Nächster Montag" : "Next Monday", montag], [de ? "In einer Woche" : "In a week", tag(7)]];
+    return l.map(x => ({ id: "datum:" + datumText(x[1], de), text: x[0], info: datumText(x[1], de) }));
+}
+
 // --- Überblick ---
 // Gliederung: [{ ebene, text, pos }]
 function gliederung(md, info) {
@@ -1159,30 +1221,53 @@ function woerter(t) {
 }
 
 // --- Befehlsmenü („/“) und Vorlagen ---
-function befehle() {
-    return [
-        { id: "absatz", symbol: "notes", de: "Text", en: "Text", such: "text absatz paragraph normal" },
-        { id: "titel1", symbol: "format_h1", de: "Überschrift 1", en: "Heading 1", such: "h1 titel ueberschrift heading" },
-        { id: "titel2", symbol: "format_h2", de: "Überschrift 2", en: "Heading 2", such: "h2 titel ueberschrift heading" },
-        { id: "titel3", symbol: "format_h3", de: "Überschrift 3", en: "Heading 3", such: "h3 titel ueberschrift heading" },
-        { id: "punkt", symbol: "format_list_bulleted", de: "Liste", en: "Bulleted list", such: "liste aufzaehlung bullet list ul" },
-        { id: "nummer", symbol: "format_list_numbered", de: "Nummerierte Liste", en: "Numbered list", such: "nummer zahlen numbered ol" },
-        { id: "aufgabe", symbol: "checklist", de: "Checkliste", en: "Checklist", such: "aufgabe todo checkliste task" },
-        { id: "zitat", symbol: "format_quote", de: "Zitat", en: "Quote", such: "zitat quote" },
-        { id: "code", symbol: "code_blocks", de: "Code", en: "Code", such: "code quelltext snippet" },
-        { id: "tabelle", symbol: "table", de: "Tabelle", en: "Table", such: "tabelle table" },
-        { id: "linie", symbol: "horizontal_rule", de: "Trennlinie", en: "Divider", such: "linie trenner divider hr" },
-        { id: "aufklapp", symbol: "arrow_drop_down_circle", de: "Aufklapp-Block", en: "Toggle block", such: "aufklappen einklappen toggle details falten" },
-        { id: "bild", symbol: "image", de: "Bild …", en: "Image …", such: "bild foto image picture" },
-        { id: "datei", symbol: "attach_file", de: "Datei anhängen …", en: "Attach file …", such: "datei anhang anhaengen file attachment pdf" },
-        { id: "inhalt", symbol: "toc", de: "Inhaltsverzeichnis", en: "Table of contents", such: "inhalt verzeichnis toc gliederung contents" },
-        { id: "verweis", symbol: "link", de: "Verweis auf Notiz", en: "Link to note", such: "verweis link notiz wiki" },
-        { id: "datum", symbol: "today", de: "Datum von heute", en: "Today's date", such: "datum heute date today" },
-        { id: "vorlage:besprechung", symbol: "groups", de: "Vorlage: Besprechung", en: "Template: Meeting", such: "vorlage besprechung meeting template" },
-        { id: "vorlage:tagebuch", symbol: "auto_stories", de: "Vorlage: Tagebuch", en: "Template: Journal", such: "vorlage tagebuch journal template" },
-        { id: "vorlage:aufgaben", symbol: "task_alt", de: "Vorlage: Aufgaben", en: "Template: Tasks", such: "vorlage aufgaben tasks todo template" },
-        { id: "vorlage:projekt", symbol: "rocket_launch", de: "Vorlage: Projekt", en: "Template: Project", such: "vorlage projekt project plan template" }
-    ];
+const BSP_EN = {
+    absatz: "Just start writing.", titel1: "# Heading", titel2: "## Heading", titel3: "### Heading", zitat: "> A wise sentence.",
+    "callout:info": "> [!info] Note\n> The important bits at a glance.", "callout:tip": "> [!tip] Tip\n> Here is a shortcut.", "callout:warning": "> [!warning] Careful\n> Don't forget!",
+    linie: "Above\n───────────\nBelow", aufklapp: "▸ More\n    Hidden content", punkt: "• Milk\n• Bread", nummer: "1. First\n2. Second", aufgabe: "☐ Shopping\n☑ Workout",
+    tabelle: "Name  │ Value\n──────┼──────\nA     │ 1", spalten2: "Left    │ Right\n…       │ …", spalten3: "One │ Two │ Three\n…   │ …   │ …",
+    bild: "🖼  Image from your files", datei: "📎 Invoice.pdf", code: "```\necho hello\n```", verweis: "See [[Project plan]]", erwaehnung: "Due @2026-12-28", datum: "@2026-12-28",
+    inhalt: "- [Introduction](#introduction)\n- [Plan](#plan)"
+};
+// gruppe: Abschnitt im Menü; info: kurze Beschreibung; bsp: kleine Vorschau (Markdown, schlicht gezeigt)
+function befehle(de) {
+    const g = (gde, gen, l) => l.map(b => Object.assign({ gde: gde, gen: gen }, b, de === false && BSP_EN[b.id] ? { bsp: BSP_EN[b.id] } : {}));
+    return [].concat(
+        g("Grundblöcke", "Basic blocks", [
+            { id: "absatz", symbol: "notes", de: "Text", en: "Text", ide: "Einfacher Absatz", ien: "Plain paragraph", such: "text absatz paragraph normal", bsp: "Einfach losschreiben." },
+            { id: "titel1", symbol: "format_h1", de: "Überschrift 1", en: "Heading 1", ide: "Große Abschnittsüberschrift", ien: "Big section heading", such: "h1 titel ueberschrift heading", bsp: "# Überschrift" },
+            { id: "titel2", symbol: "format_h2", de: "Überschrift 2", en: "Heading 2", ide: "Mittlere Überschrift", ien: "Medium heading", such: "h2 titel ueberschrift heading", bsp: "## Überschrift" },
+            { id: "titel3", symbol: "format_h3", de: "Überschrift 3", en: "Heading 3", ide: "Kleine Überschrift", ien: "Small heading", such: "h3 titel ueberschrift heading", bsp: "### Überschrift" },
+            { id: "zitat", symbol: "format_quote", de: "Zitat", en: "Quote", ide: "Text mit Balken links", ien: "Text with a bar on the left", such: "zitat quote", bsp: "> Ein kluger Satz." },
+            { id: "callout:info", symbol: "info", de: "Hinweis-Kasten", en: "Callout", ide: "Hervorgehobener Kasten mit Symbol", ien: "Highlighted box with an icon", such: "callout hinweis kasten info box notiz", bsp: "> [!info] Hinweis\n> Wichtiges auf einen Blick." },
+            { id: "callout:tip", symbol: "lightbulb", de: "Tipp-Kasten", en: "Tip callout", ide: "Grüner Kasten für Tipps", ien: "Green box for tips", such: "callout tipp tip kasten idee", bsp: "> [!tip] Tipp\n> So geht es schneller." },
+            { id: "callout:warning", symbol: "warning", de: "Achtung-Kasten", en: "Warning callout", ide: "Roter Kasten für Warnungen", ien: "Red box for warnings", such: "callout achtung warnung warning kasten", bsp: "> [!warning] Achtung\n> Nicht vergessen!" },
+            { id: "linie", symbol: "horizontal_rule", de: "Trennlinie", en: "Divider", ide: "Linie zwischen Abschnitten", ien: "Line between sections", such: "linie trenner divider hr", bsp: "Oben\n───────────\nUnten" },
+            { id: "aufklapp", symbol: "arrow_drop_down_circle", de: "Aufklapp-Block", en: "Toggle block", ide: "Inhalt zum Ein- und Ausklappen", ien: "Content you can fold", such: "aufklappen einklappen toggle details falten", bsp: "▸ Mehr dazu\n    Versteckter Inhalt" }
+        ]),
+        g("Listen", "Lists", [
+            { id: "punkt", symbol: "format_list_bulleted", de: "Liste", en: "Bulleted list", ide: "Einfache Aufzählung", ien: "Simple bullets", such: "liste aufzaehlung bullet list ul", bsp: "• Milch\n• Brot" },
+            { id: "nummer", symbol: "format_list_numbered", de: "Nummerierte Liste", en: "Numbered list", ide: "Schritte der Reihe nach", ien: "Steps in order", such: "nummer zahlen numbered ol", bsp: "1. Erstens\n2. Zweitens" },
+            { id: "aufgabe", symbol: "checklist", de: "Checkliste", en: "Checklist", ide: "Aufgaben zum Abhaken", ien: "Tasks to tick off", such: "aufgabe todo checkliste task", bsp: "☐ Einkaufen\n☑ Sport" }
+        ]),
+        g("Tabellen und Spalten", "Tables and columns", [
+            { id: "tabelle", symbol: "table", de: "Tabelle", en: "Table", ide: "Zeilen und Spalten, Tab springt weiter", ien: "Rows and columns, Tab moves on", such: "tabelle table", bsp: "Name  │ Wert\n──────┼─────\nA     │ 1" },
+            { id: "spalten2", symbol: "view_column_2", de: "Zwei Spalten", en: "Two columns", ide: "Zwei Bereiche nebeneinander", ien: "Two areas side by side", such: "spalten zwei columns nebeneinander layout", bsp: "Links   │ Rechts\n…       │ …" },
+            { id: "spalten3", symbol: "view_week", de: "Drei Spalten", en: "Three columns", ide: "Drei Bereiche nebeneinander", ien: "Three areas side by side", such: "spalten drei columns nebeneinander layout", bsp: "Eins │ Zwei │ Drei\n…    │ …    │ …" }
+        ]),
+        g("Medien", "Media", [
+            { id: "bild", symbol: "image", de: "Bild …", en: "Image …", ide: "Foto oder Grafik einfügen", ien: "Insert a photo or graphic", such: "bild foto image picture", bsp: "🖼  Bild aus deinen Dateien" },
+            { id: "datei", symbol: "attach_file", de: "Datei anhängen …", en: "Attach file …", ide: "PDF oder andere Datei als Karte", ien: "PDF or other file as a card", such: "datei anhang anhaengen file attachment pdf", bsp: "📎 Rechnung.pdf" },
+            { id: "code", symbol: "code_blocks", de: "Code", en: "Code", ide: "Quelltext in fester Schrift", ien: "Source code in monospace", such: "code quelltext snippet", bsp: "```\necho hallo\n```" }
+        ]),
+        g("Verweise und Datum", "Links and dates", [
+            { id: "verweis", symbol: "link", de: "Verweis auf Seite", en: "Link to page", ide: "Die Zielseite zeigt ihn unten als Rückverweis", ien: "The target lists it as a backlink", such: "verweis link notiz seite wiki", bsp: "Siehe [[Projektplan]]" },
+            { id: "erwaehnung", symbol: "alternate_email", de: "Erwähnung (@)", en: "Mention (@)", ide: "Datum oder Seite erwähnen", ien: "Mention a date or page", such: "erwaehnung mention at datum seite", bsp: "Fällig @28.12.2026" },
+            { id: "datum", symbol: "today", de: "Datum von heute", en: "Today's date", ide: "Als Datum-Chip", ien: "As a date chip", such: "datum heute date today", bsp: "@28.12.2026" },
+            { id: "inhalt", symbol: "toc", de: "Inhaltsverzeichnis", en: "Table of contents", ide: "Alle Überschriften als Verweise", ien: "All headings as links", such: "inhalt verzeichnis toc gliederung contents", bsp: "- [Einleitung](#einleitung)\n- [Plan](#plan)" }
+        ]),
+        g("Vorlagen", "Templates", vorlagen().map(v => ({ id: "vorlage:" + v.id, symbol: v.symbol, de: "Vorlage: " + v.de, en: "Template: " + v.en, ide: v.ide, ien: v.ien, such: "vorlage template " + v.id + " " + v.en.toLowerCase(), bsp: vorlage(v.id, de !== false, new Date()) })))
+    );
 }
 function filtere(liste, frage, de) {
     const f = String(frage).toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
@@ -1200,6 +1285,39 @@ function ersteLuecke(t) {
     const m = /[^\n]* \n|[^\n]* $/.exec(t);
     return m ? m.index + m[0].replace(/\n$/, "").length : t.length;
 }
+// Kleine Vorschau (Menü, Vorlagen-Galerie): Markdown → schlichtes StyledText-HTML
+function vorschauHtml(md) {
+    return String(md).split("\n").slice(0, 40).map(z => {
+        const w = z.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        let m;
+        if ((m = /^(#{1,3}) (.*)$/.exec(w)))
+            return "<b><font size=\"" + (m[1].length === 1 ? 5 : 4) + "\">" + m[2] + "</font></b>";
+        if ((m = /^- \[ \] ?(.*)$/.exec(w)))
+            return "○ " + m[1];
+        if ((m = /^- (.*)$/.exec(w)))
+            return "• " + m[1];
+        if ((m = /^&gt; \[!(\w+)\] ?(.*)$/.exec(w)))
+            return "<b>" + (/^(warning|caution|danger)/.test(m[1]) ? "⚠️ " : /^tip/.test(m[1]) ? "💡 " : "ℹ️ ") + m[2] + "</b>";
+        if ((m = /^&gt; ?(.*)$/.exec(w)))
+            return "<i>" + m[1] + "</i>";
+        if (/^\| ?-/.test(w))
+            return "";
+        if (/^\|/.test(w))
+            return "<tt>" + w.replace(/^\|\s*|\s*\|$/g, "").split("|").map(c => c.trim() || "…").join("  │  ") + "</tt>";
+        return w.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|\s)@(\S+)/g, "$1<u>$2</u>").replace(/\[\[([^\]|]+)\]\]/g, "<u>$1</u>");
+    }).join("<br>");
+}
+// Vorlagen für die Galerie und das „/“-Menü
+function vorlagen() {
+    return [
+        { id: "besprechung", symbol: "groups", de: "Besprechung", en: "Meeting", ide: "Teilnehmer, Themen, Beschlüsse, Aufgaben", ien: "Attendees, topics, decisions, action items" },
+        { id: "projekt", symbol: "rocket_launch", de: "Projekt", en: "Project", ide: "Ziel, Meilensteine, nächste Schritte", ien: "Goal, milestones, next steps" },
+        { id: "tagebuch", symbol: "auto_stories", de: "Tagebuch", en: "Journal", ide: "Was gut war, was du gelernt hast, morgen", ien: "Good things, lessons, tomorrow" },
+        { id: "leseliste", symbol: "menu_book", de: "Leseliste", en: "Reading list", ide: "Bücher und Artikel mit Stand", ien: "Books and articles with status" },
+        { id: "wochenplan", symbol: "date_range", de: "Wochenplan", en: "Weekly plan", ide: "Ziele und jeder Tag der Woche", ien: "Goals and each day of the week" },
+        { id: "aufgaben", symbol: "task_alt", de: "Aufgaben", en: "Tasks", ide: "Heute, diese Woche, irgendwann", ien: "Today, this week, someday" }
+    ];
+}
 function vorlage(name, de, d) {
     const tage = de ? ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"] : ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const heute = datumText(d, de);
@@ -1209,6 +1327,16 @@ function vorlage(name, de, d) {
         return de ? "# " + tage[d.getDay()] + ", " + heute + "\n\n## Heute war gut\n- \n\n## Gelernt\n- \n\n## Morgen\n- [ ] " : "# " + tage[d.getDay()] + ", " + heute + "\n\n## Good things today\n- \n\n## Learned\n- \n\n## Tomorrow\n- [ ] ";
     if (name === "projekt")
         return de ? "# Projekt \n\n**Ziel:** \n**Bis:** \n**Stand:** Geplant\n\n## Worum es geht\n\n\n## Meilensteine\n- [ ] \n\n## Nächste Schritte\n- [ ] \n\n## Notizen\n" : "# Project \n\n**Goal:** \n**Due:** \n**Status:** Planned\n\n## What it is about\n\n\n## Milestones\n- [ ] \n\n## Next steps\n- [ ] \n\n## Notes\n";
+    if (name === "leseliste")
+        return de ? "# Leseliste\n\n> [!tip] So geht's\n> Stand: offen, lese ich, gelesen. Sterne von 1 bis 5.\n\n| Titel | Autor | Stand | Sterne |\n| --- | --- | --- | --- |\n|  |  | offen |  |\n\n## Gedanken\n- " : "# Reading list\n\n> [!tip] How it works\n> Status: to read, reading, done. Stars from 1 to 5.\n\n| Title | Author | Status | Stars |\n| --- | --- | --- | --- |\n|  |  | to read |  |\n\n## Thoughts\n- ";
+    if (name === "wochenplan") {
+        const mo = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7);
+        const tag = k => { const x = new Date(mo.getFullYear(), mo.getMonth(), mo.getDate() + k); return tage[x.getDay()] + " @" + datumText(x, de); };
+        let t = (de ? "# Woche ab " : "# Week of ") + datumText(mo, de) + "\n\n## " + (de ? "Ziele" : "Goals") + "\n- [ ] \n";
+        for (let k = 0; k < 7; k++)
+            t += "\n## " + tag(k) + "\n- [ ] \n";
+        return t;
+    }
     if (name === "aufgaben")
         return de ? "# Aufgaben\n\n## Heute\n- [ ] \n\n## Diese Woche\n- [ ] \n\n## Irgendwann\n- [ ] " : "# Tasks\n\n## Today\n- [ ] \n\n## This week\n- [ ] \n\n## Someday\n- [ ] ";
     return "";
@@ -1231,7 +1359,13 @@ function deko(info) {
             l.push({ art: "klapp", zeile: i, bisZeile: i, marke: x.marke, ebene: 0, an: !!x.offen, stelle: 0, text: x.leer ? "leer" : "", ziel: "", links: links });
         else if (a === "datei")
             l.push({ art: "datei", zeile: i, bisZeile: i, marke: x.marke, ebene: 0, an: false, stelle: x.ende, text: "", ziel: x.ziel, links: links });
-        else if (a === "zitat" || a === "code" || a === "zaun" || a === "tabelle" || a === "trenn") {
+        else if (a === "callout") {
+            const vorher = l[l.length - 1];
+            if (!x.erste && vorher && vorher.art === "callout" && vorher.bisZeile === i - 1)
+                vorher.bisZeile = i;
+            else
+                l.push({ art: "callout", zeile: i, bisZeile: i, marke: 0, ebene: 0, an: false, stelle: 0, text: x.typ || "info", ziel: "", links: links });
+        } else if (a === "zitat" || a === "code" || a === "zaun" || a === "tabelle" || a === "trenn") {
             const gruppe = a === "zaun" || a === "code" ? "code" : a === "trenn" ? "tabelle" : a;
             const vorher = l[l.length - 1];
             if (vorher && vorher.art === gruppe && vorher.bisZeile === i - 1 && !(gruppe === "code" && vorher.zu))

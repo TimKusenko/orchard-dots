@@ -29,7 +29,14 @@ log="$zustand/$name.log"
 qs -p "$datei" >"$log" 2>&1 &
 pid=$!
 # Signale an orchard-app gehen an das Programm weiter (Abmelden, kill).
-trap 'kill -TERM "$pid" 2>/dev/null' TERM INT HUP
+# Das Log vermerkt es, damit ein Beenden von außen nicht wie ein rätselhafter Absturz aussieht.
+von_aussen() {
+  printf '\n=== orchard-app: %s von außen beendet (%s) am %s ===\n' "$name" "$1" "$(date '+%F %T')" >>"$log"
+  kill -TERM "$pid" 2>/dev/null
+}
+trap 'von_aussen TERM' TERM
+trap 'von_aussen INT' INT
+trap 'von_aussen HUP' HUP
 wait "$pid"
 code=$?
 while kill -0 "$pid" 2>/dev/null; do
@@ -37,7 +44,9 @@ while kill -0 "$pid" 2>/dev/null; do
   code=$?
 done
 # Beendet durch ein Signal (Absturz): Signal und, falls vorhanden, die Rückverfolgung aus coredumpctl ins Log.
-if [ "$code" -gt 128 ] && [ "$code" -ne 143 ] && [ "$code" -ne 130 ]; then
+# Nur echte Signale (129–192) zählen; HUP/INT/TERM sind gewolltes Beenden, 255 ist ein normaler
+# Fehler-Ausgang (etwa wenn die Wayland-Sitzung endet) und kein Absturz
+if [ "$code" -gt 128 ] && [ "$code" -le 192 ] && [ "$code" -ne 129 ] && [ "$code" -ne 130 ] && [ "$code" -ne 143 ]; then
   {
     printf '\n=== orchard-app: %s abgestürzt (Signal %s) am %s ===\n' "$name" "$((code - 128))" "$(date '+%F %T')"
     printf 'Qt %s, %s\n' "$(pacman -Q qt6-base 2>/dev/null | cut -d' ' -f2)" "$(pacman -Q quickshell 2>/dev/null)"

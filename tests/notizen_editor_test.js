@@ -237,4 +237,30 @@ gleich("Zwei Codeblöcke getrennt", deko(analysiere("```\na\n```\n```\nb\n```"))
     gleich("Befehl Aufklapp und Datei", ["aufklapp", "datei", "inhalt", "vorlage:projekt"].every(id => befehle().some(b => b.id === id)), true);
     gleich("Vorlage Projekt", vorlage("projekt", true, new Date(2026, 11, 25)).split("\n")[0], "# Projekt ");
 }
+{
+    // Hinweis-Kasten: Kopfzeile + folgende Zitatzeilen gehören zusammen, Vorlauf versteckt
+    const t = "Vorher\n> [!tip] Tipp\n> Inhalt\n> mehr\n\n> Zitat";
+    const ci = analysiere(t);
+    gleich("Callout Arten", ci.map(x => x.art), ["absatz", "callout", "callout", "callout", "leer", "zitat"]);
+    gleich("Callout Typ und Rand", [ci[1].typ, ci[1].erste, ci[3].letzte, ci[1].marke], ["tip", true, true, 9]);
+    gleich("Callout Deko", deko(ci).filter(d => d.art === "callout").map(d => [d.zeile, d.bisZeile, d.text]), [[1, 3, "tip"]]);
+    gleich("Callout als Block", blockUmfang(ci, 2), [1, 3]);
+    gleich("Callout Zeile braucht Zusammenhang", aendereZeile(ci, t, anfaenge(t), 2), null);
+    // Datum-Chip: @TT.MM.JJJJ und @JJJJ-MM-TT, nicht mitten im Wort (Mail-Adresse)
+    gleich("Datum-Chip", elemente("Fällig @28.12.2026 und @2027-01-05").filter(e => e.art === "datum").map(e => [e.von, e.bis]), [[7, 18], [23, 34]]);
+    gleich("Kein Chip in Adresse", elemente("a@28.12.2026").filter(e => e.art === "datum").length, 0);
+    gleich("Erwähnung Tage", datumsVorschlaege(new Date(2026, 11, 28), true).map(d => d.info).slice(0, 4), ["28.12.2026", "29.12.2026", "27.12.2026", "04.01.2027"]);
+    gleich("Spalten", spaltenTabelle(3, true).split("\n")[0], "| Spalte 1 | Spalte 2 | Spalte 3 |");
+    gleich("Spalten sind Tabelle", analysiere(spaltenTabelle(2, false)).map(x => x.art), ["tabelle", "trenn", "tabelle"]);
+    // Menü: Gruppen, Beschreibung, Vorschau, neue Vorlagen in beiden Sprachen
+    const b = befehle(true);
+    gleich("Befehle mit Gruppe und Vorschau", b.every(x => x.gde && x.gen && x.ide && x.ien && x.bsp), true);
+    gleich("Neue Befehle", ["callout:info", "spalten2", "spalten3", "erwaehnung", "vorlage:leseliste", "vorlage:wochenplan"].every(id => b.some(x => x.id === id)), true);
+    gleich("Vorschau englisch", befehle(false).find(x => x.id === "punkt").bsp, "• Milk\n• Bread");
+    gleich("Wochenplan ab Montag", vorlage("wochenplan", true, new Date(2026, 11, 31)).split("\n")[0], "# Woche ab 28.12.2026");
+    gleich("Wochenplan Tage", (vorlage("wochenplan", false, new Date(2026, 11, 31)).match(/^## \w+ @/gm) || []).length, 7);
+    gleich("Leseliste", analysiere(vorlage("leseliste", true, new Date())).some(x => x.art === "callout") && analysiere(vorlage("leseliste", true, new Date())).some(x => x.art === "tabelle"), true);
+    gleich("Vorschau", vorschauHtml("# T\n> [!tip] Tipp\n- [ ] a\n<b>"), "<b><font size=\"5\">T</font></b><br><b>💡 Tipp</b><br>○ a<br>&lt;b&gt;");
+    gleich("Vorlagen vollständig", vorlagen().every(v => vorlage(v.id, true, new Date()) !== "" && vorlage(v.id, false, new Date()) !== ""), true);
+}
 console.log(fehler.length ? fehler.join("\n") : "gut");

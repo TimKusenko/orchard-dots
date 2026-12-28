@@ -206,6 +206,13 @@ FocusScope {
     readonly property string titelbild: offen !== "" ? (kopfInfo.eigen.titelbild ?? "") : ""
     readonly property var eigenschaften: kopfInfo.reihe.filter(k => k !== "symbol" && k !== "titelbild")
     // Eigenschaft der offenen Notiz setzen (mit Rückgängig); „“ entfernt sie
+    // Für PDF und Druck: Symbol und Seitentitel oben als Überschrift (die Seite zeigt sie außerhalb des Textes)
+    function druckText() {
+        const md = editor.md, ende = Kopf.lies(md).ende;
+        if (titelDoppelt || titelLeer)
+            return md;
+        return md.slice(0, ende) + "# " + (seitenSymbol !== "" ? seitenSymbol + " " : "") + titelText + "\n\n" + md.slice(ende);
+    }
     function setzeKopf(k, w, leer) {
         if (offen === "" || !schreibt || !Kopf.gueltig(k))
             return;
@@ -217,6 +224,9 @@ FocusScope {
         const c = editor.cursor, d = neu.length - (r.bis - r.von);
         const z = c >= r.bis ? c + d : neu.length;
         editor.ersetze(r.von, r.bis, neu, z, z);
+        // Seitenbaum, Tabelle und Board sofort mitziehen (nicht erst beim nächsten Einlesen)
+        const e = Kopf.lies(editor.md).eigen, rel = offen;
+        alle = alle.map(n => n.pfad === rel ? Object.assign({}, n, { symbol: String(e.symbol ?? "").slice(0, 8), eigen: e }) : n);
     }
     // Eigenschaft einer beliebigen Seite (Datenbank-Ansicht): die offene über den Editor, sonst über den Helfer
     function setzeEigenschaft(rel, k, w) {
@@ -547,7 +557,7 @@ FocusScope {
         sofort();
         melde(Sprache.t("Wird für den Drucker vorbereitet …", "Preparing for the printer …"));
         pdf.drucken = true;
-        pdf.los(editor.md, ganz(offen), titelText, "");
+        pdf.los(druckText(), ganz(offen), titelText, "");
     }
     // Pfad in Anheften und offener Notiz nachziehen, wenn eine Datei umzieht
     function umgezogen(alt, neu) {
@@ -639,14 +649,13 @@ FocusScope {
     }
     function vorlagenMenue(x, y) {
         menue.zeige(x, y, [
-            { symbol: "groups", text: Sprache.t("Besprechung", "Meeting"), tun: () => wurzel.neu("besprechung") },
-            { symbol: "auto_stories", text: Sprache.t("Tagebuch", "Journal"), tun: () => wurzel.neu("tagebuch") },
-            { symbol: "task_alt", text: Sprache.t("Aufgaben", "Tasks"), tun: () => wurzel.neu("aufgaben") },
-            { symbol: "rocket_launch", text: Sprache.t("Projekt", "Project"), tun: () => wurzel.neu("projekt") },
+            { symbol: "dashboard_customize", text: Sprache.t("Vorlagen-Galerie …", "Template gallery …"), tun: () => vorlagenGalerie.auf() },
+            null
+        ].concat(Ed.vorlagen().map(v => ({ symbol: v.symbol, text: Sprache.deutsch ? v.de : v.en, tun: () => wurzel.neu(v.id) }))).concat([
             null,
             { symbol: "today", text: Sprache.t("Notiz für heute", "Today's note"), taste: Sprache.t("Strg+T", "Ctrl+T"), tun: () => wurzel.tagesnotiz() },
             { symbol: "upload_file", text: Sprache.t("Markdown importieren …", "Import Markdown …"), tun: () => wurzel.importieren() }
-        ], 250);
+        ]), 250);
     }
     // Export: Ordner (leer = der Ordner über dem Notizordner, meist „Dokumente“)
     property string exportArt: "pdf"
@@ -666,7 +675,7 @@ FocusScope {
         if (exportArt === "pdf") {
             melde(Sprache.t("PDF wird erstellt …", "Creating PDF …"));
             pdf.drucken = false;
-            pdf.los(editor.md, ganz(offen), titelText, ordner);
+            pdf.los(druckText(), ganz(offen), titelText, ordner);
         } else if (exportArt === "html") {
             rufe.weiter = o => wurzel.melde(Sprache.t("Gespeichert: %1", "Saved: %1").arg(o.pfad.replace(Quickshell.env("HOME"), "~")));
             rufe.rufe(["orchard-notizen", "export_html", "-"], JSON.stringify({ notiz: ganz(offen), ziel: ordner, titel: titelText }));
@@ -1120,10 +1129,7 @@ FocusScope {
                 wurzel.listeAn = !wurzel.listeAn;
             }
             onHeute: wurzel.tagesnotiz()
-            onVorlagen: (x, y) => {
-                const p = baumAnsicht.mapToItem(wurzel, x, y);
-                wurzel.vorlagenMenue(p.x + 20, p.y + 10);
-            }
+            onVorlagen: (x, y) => vorlagenGalerie.auf()
         }
         Ordnerleiste {
             visible: !wurzel.baum
@@ -1397,10 +1403,7 @@ FocusScope {
                 implicitHeight: 36
                 symbol: "library_add"
                 text: Sprache.t("Aus Vorlage …", "From template …")
-                onGedrueckt: {
-                    const p = mapToItem(wurzel, 0, height + 4);
-                    wurzel.vorlagenMenue(p.x, p.y);
-                }
+                onGedrueckt: vorlagenGalerie.auf()
             }
             Knopf {
                 implicitHeight: 36
@@ -2146,6 +2149,14 @@ FocusScope {
                 }
             }
         }
+    }
+
+    Vorlagen {
+        id: vorlagenGalerie
+        onVerwenden: id => wurzel.neu(id, wurzel.ordnerOffen !== "" ? wurzel.ordnerOffen : undefined)
+        onLeer: wurzel.neu(undefined, wurzel.ordnerOffen !== "" ? wurzel.ordnerOffen : undefined)
+        onVisibleChanged: if (!visible)
+            wurzel.forceActiveFocus()
     }
 
     // Meldung unten
