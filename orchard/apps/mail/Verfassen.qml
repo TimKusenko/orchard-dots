@@ -42,10 +42,11 @@ FloatingWindow {
         bcc.text = vorlage.bcc ?? "";
         betreff.text = vorlage.betreff ?? "";
         // Neue Mail und Antwort: Unterschrift über dem Zitat; ein Entwurf hat sie schon.
-        koerper.text = vorlage.id ? (vorlage.text ?? "") : (vorlage.text !== undefined ? signatur() + vorlage.text : signatur());
-        geaendert = false;
+        // „eingabe“: schon Geschriebenes aus der Schnellantwort, steht über der Unterschrift.
+        koerper.text = vorlage.id ? (vorlage.text ?? "") : (vorlage.eingabe ?? "") + (vorlage.text !== undefined ? signatur() + vorlage.text : signatur());
+        geaendert = (vorlage.eingabe ?? "") !== ""; // sonst ginge das Mitgebrachte beim Schließen verloren
         (an.text === "" ? an.feld : koerper).forceActiveFocus();
-        koerper.cursorPosition = 0;
+        koerper.cursorPosition = (vorlage.eingabe ?? "").length;
     }
     function aenderung() {
         geaendert = true;
@@ -227,8 +228,7 @@ FloatingWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: wurzel.entwurf > 0 && !wurzel.geaendert
                 text: Sprache.t("Entwurf gesichert", "Draft saved")
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
             Knopf {
                 flach: true
