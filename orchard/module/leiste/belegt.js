@@ -63,3 +63,29 @@ function bildschirm(j) {
 function modus(ausblenden) {
     return ["automatisch", "nie", "immer"].indexOf(ausblenden) < 0 ? "automatisch" : ausblenden;
 }
+
+// Steht auf der sichtbaren Arbeitsfläche dieses Bildschirms ein Fenster im Vollbild? (Leiste und Ränder treten dann
+// zurück.) bildschirm wie aus bildschirm() oben; fenster wie bei belegt(). Quickshell 0.3 meldet hasFullscreen unter
+// Hyprland 0.57 nicht mehr – deshalb aus den Fensterangaben gerechnet.
+function vollbild(fenster, bildschirm) {
+    if (!bildschirm || !fenster || typeof fenster.length !== "number")
+        return false;
+    for (let i = 0; i < fenster.length; i++) {
+        const f = fenster[i];
+        if (!f || f.mapped === false || f.hidden === true || !f.workspace)
+            continue;
+        if (f.workspace.id === bildschirm.arbeitsflaeche && bildschirm.arbeitsflaeche !== 0 && Number(f.fullscreen ?? 0) >= 2)
+            return true;
+    }
+    return false;
+}
+
+// Name des Bildschirms mit dem Fokus aus „hyprctl -j monitors“ (Name → Eintrag); ohne Angabe "".
+function fokus(monitore) {
+    if (!monitore || typeof monitore !== "object")
+        return "";
+    for (const n in monitore)
+        if (monitore[n] && monitore[n].focused === true)
+            return n;
+    return "";
+}

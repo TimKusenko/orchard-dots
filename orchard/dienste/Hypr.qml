@@ -108,6 +108,44 @@ Singleton {
         }) : null);
         return b !== null && Belegt.belegt(Hyprland.toplevels.values.map(t => t.lastIpcObject), b, rand, reserve);
     }
+    // Bildschirm mit dem Fokus, aktive Arbeitsfläche, Vollbild: Quickshell 0.3 liefert das unter Hyprland 0.57 nicht
+    // mehr (focusedMonitor und monitorFor(…).activeWorkspace bleiben leer). Deshalb aus der eigenen Abfrage oben, mit
+    // Quickshell als Rückfall (ältere Hyprland-Versionen) und – ohne jede Angabe, etwa unter sway – dem ersten Bildschirm.
+    readonly property string fokusSchirm: Belegt.fokus(monitore) || (Hyprland.focusedMonitor?.name ?? "") || (Quickshell.screens.length === 1 ? Quickshell.screens[0].name : "")
+    function arbeitsflaeche(bildschirm) {
+        const j = monitore[bildschirm];
+        if (j && typeof j.activeWorkspace?.id === "number" && j.activeWorkspace.id !== 0)
+            return j.activeWorkspace.id;
+        return Hyprland.monitors.values.find(x => x.name === bildschirm)?.activeWorkspace?.id ?? 0;
+    }
+    function vollbild(bildschirm) {
+        fensterStand;
+        const b = Belegt.bildschirm(monitore[bildschirm]);
+        if (b === null)
+            return Hyprland.monitors.values.find(x => x.name === bildschirm)?.activeWorkspace?.hasFullscreen ?? false;
+        return Belegt.vollbild(Hyprland.toplevels.values.map(t => t.lastIpcObject), b);
+    }
+    readonly property int fokusFlaeche: arbeitsflaeche(fokusSchirm)
+    // Fenster einer Arbeitsfläche und welche Flächen überhaupt Fenster haben (Quickshells Arbeitsflächen-Liste ist
+    // unter 0.57 ebenfalls leer): aus den Fensterangaben, Rückfall auf Quickshells Zuordnung.
+    function flaecheVon(t) {
+        const id = t?.lastIpcObject?.workspace?.id;
+        return typeof id === "number" ? id : (t?.workspace?.id ?? 0);
+    }
+    function fensterAuf(id) {
+        fensterStand;
+        return Hyprland.toplevels.values.filter(t => flaecheVon(t) === id);
+    }
+    readonly property var flaechenMitFenstern: {
+        fensterStand;
+        const l = [];
+        for (const t of Hyprland.toplevels.values) {
+            const id = flaecheVon(t);
+            if (id > 0 && l.indexOf(id) < 0)
+                l.push(id);
+        }
+        return l;
+    }
     // Ist das Zusatzmodul hyprbars geladen? Dann zeichnet Hyprland die Knöpfe fremder Fenster selbst, und die
     // Leiste lässt ihre eigenen weg (keine doppelten). Gefragt wird beim Start und nach jedem Neuladen.
     property bool leistenDa: false

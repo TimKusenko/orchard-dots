@@ -12,7 +12,7 @@ Item {
     property bool knapp: false
     property bool aufSchreibtisch: false
     readonly property var d: Wetter.daten
-    readonly property bool schreibtischFrei: (Hyprland.focusedWorkspace?.toplevels.values.length ?? 1) === 0
+    readonly property bool schreibtischFrei: Hypr.fensterBekannt && Hypr.fensterAuf(Hypr.fokusFlaeche).length === 0
     onSchreibtischFreiChanged: if (schreibtischFrei)
         kurz.restart()
     Component.onCompleted: Wetter.gebraucht++

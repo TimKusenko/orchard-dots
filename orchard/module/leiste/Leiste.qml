@@ -12,7 +12,6 @@ PanelWindow {
     id: fenster
 
     required property var modelData
-    readonly property var monitor: Hyprland.monitorFor(modelData)
     readonly property bool unten: Teile.wert("lage") === "unten"
     readonly property string form: ["voll", "schwebend", "inseln", "pillen"].indexOf(Teile.wert("form")) >= 0 ? Teile.wert("form") : "voll"
     readonly property bool grund: Teile.wert("grund")
@@ -25,7 +24,7 @@ PanelWindow {
     readonly property int luecke: Math.max(0, Math.min(30, Teile.wert("lueckeBausteine")))
     readonly property real radius: Math.min(hoehe / 2, Optik.rundung)
     readonly property real ortY: unten ? modelData.height - height : 0
-    readonly property bool vollbild: monitor?.activeWorkspace?.hasFullscreen ?? false
+    readonly property bool vollbild: Hypr.vollbild(modelData.name)
     readonly property bool sichtbar: !vollbild && !Flaechen.gesperrt && gezeigt // sonst messen die Bausteine nichts
 
     // Ohne Glas zählt für die Schrift, ob das Bild hell oder dunkel ist, nicht der gewählte Modus.

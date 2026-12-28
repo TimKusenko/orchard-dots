@@ -12,7 +12,7 @@ PanelWindow {
 
     required property var modelData
     required property var ecken // Ecken.qml: liste und tue()
-    readonly property bool vollbild: Hyprland.monitorFor(modelData)?.activeWorkspace?.hasFullscreen ?? false
+    readonly property bool vollbild: Hypr.vollbild(modelData.name)
     // Welche Ränder einen Fühler haben (Einstellungen → Bildschirmränder, Schnellzugriff).
     readonly property var raender: {
         const l = [];

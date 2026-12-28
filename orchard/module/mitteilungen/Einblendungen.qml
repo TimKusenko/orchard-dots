@@ -52,7 +52,7 @@ PanelWindow {
     readonly property real gesamt: stapelHoehe + (uebrig > 0 ? mehr.height + abstand : 0)
 
     visible: Mitteilungen.neu.length > 0 && !Mitteilungen.zentraleOffen || nachlauf.running
-    screen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]
+    screen: Quickshell.screens.find(s => s.name === Hypr.fokusSchirm) ?? Quickshell.screens[0]
     anchors {
         top: !fenster.unten
         bottom: fenster.unten

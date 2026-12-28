@@ -46,7 +46,7 @@ Singleton {
         }
         seite = unterseite || "";
         perMaus = false;
-        bildschirm = Hyprland.focusedMonitor?.name ?? "";
+        bildschirm = Hypr.fokusSchirm;
         offen = name;
         return true;
     }
