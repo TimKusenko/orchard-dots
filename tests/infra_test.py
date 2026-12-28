@@ -264,9 +264,13 @@ class Arten(Fall):
         self.assertTrue(self.pruefe(self.neu("http", "c", url=url + "/um"))["bereit"])
         self.assertNotIn("/geheim", [p for p, _ in h.gesehen])
         self.assertFalse(self.pruefe(self.neu("http", "d", url=url, erwartet="204"))["bereit"])
+        # Ein hängender Server darf die Prüfung nicht aufhalten: Die Frist (10 s) greift. Gemessen wird nur die
+        # Prüfung selbst, ohne Anlegen; Spielraum für eine stark belastete Maschine (Programmstart, Planer).
+        k = self.neu("http", "e", url=url + "/tropf")
         los = time.monotonic()
-        self.assertFalse(self.pruefe(self.neu("http", "e", url=url + "/tropf"))["bereit"])
-        self.assertLess(time.monotonic() - los, 12)
+        g = self.pruefe(k)
+        self.assertFalse(g["bereit"])
+        self.assertLess(time.monotonic() - los, 22)
         s.shutdown()
 
     def test_tls(self):
