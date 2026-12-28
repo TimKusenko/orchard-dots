@@ -1298,6 +1298,8 @@ def info(a):
                 "typ": "" if stat.S_ISDIR(st.st_mode) or link else inhaltsart(p),
                 "link": os.readlink(p) if link else "",
                 "zeit": int(st.st_mtime),
+                "zugriff": int(st.st_atime),
+                "masse": list(bildmasse(p) or ()) if stat.S_ISREG(st.st_mode) and art_von(p, st.st_mode) == "bild" else [],
                 "rechte": stat.filemode(st.st_mode),
                 "besitzer": wer(pwd.getpwuid, st.st_uid),
                 "gruppe": wer(grp.getgrgid, st.st_gid),
@@ -1323,6 +1325,70 @@ def info(a):
             zuletzt = time.monotonic()
             sag(summe={"bytes": b, "dateien": d, "ordner": o})
     sag(summe={"bytes": b, "dateien": d, "ordner": o}, fertig=True)
+
+
+def bildmasse(p):
+    """(Breite, Höhe) aus dem Kopf von PNG, JPEG, GIF, WebP und BMP, ohne das Bild zu laden; sonst None."""
+    try:
+        with open(p, "rb") as f:
+            k = f.read(32)
+            if k[:8] == b"\x89PNG\r\n\x1a\n" and k[12:16] == b"IHDR":
+                return int.from_bytes(k[16:20], "big"), int.from_bytes(k[20:24], "big")
+            if k[:6] in (b"GIF87a", b"GIF89a"):
+                return int.from_bytes(k[6:8], "little"), int.from_bytes(k[8:10], "little")
+            if k[:2] == b"BM" and len(k) >= 26:
+                return abs(int.from_bytes(k[18:22], "little", signed=True)), abs(int.from_bytes(k[22:26], "little", signed=True))
+            if k[:4] == b"RIFF" and k[8:12] == b"WEBP" and len(k) >= 30:
+                if k[12:16] == b"VP8X":
+                    return int.from_bytes(k[24:27], "little") + 1, int.from_bytes(k[27:30], "little") + 1
+                if k[12:16] == b"VP8L" and k[20] == 0x2F:
+                    b = int.from_bytes(k[21:25], "little")
+                    return (b & 0x3FFF) + 1, ((b >> 14) & 0x3FFF) + 1
+                if k[12:16] == b"VP8 " and k[23:26] == b"\x9d\x01\x2a":
+                    return int.from_bytes(k[26:28], "little") & 0x3FFF, int.from_bytes(k[28:30], "little") & 0x3FFF
+                return None
+            if k[:2] != b"\xff\xd8":
+                return None
+            # JPEG: Abschnitt für Abschnitt bis zum Bildkopf (SOF), höchstens 1 MB weit.
+            f.seek(2)
+            while f.tell() < 1 << 20:
+                b = f.read(1)
+                while b and b != b"\xff":
+                    b = f.read(1)
+                while b == b"\xff":
+                    b = f.read(1)
+                if not b:
+                    return None
+                m = b[0]
+                if m == 0x01 or 0xD0 <= m <= 0xD8:
+                    continue
+                n = int.from_bytes(f.read(2), "big")
+                if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                    d = f.read(5)
+                    return (int.from_bytes(d[3:5], "big"), int.from_bytes(d[1:3], "big")) if len(d) == 5 else None
+                if n < 2:
+                    return None
+                f.seek(n - 2, 1)
+    except OSError:
+        pass
+    return None
+
+
+def steckbrief(a):
+    """Kurz für den Infobereich: Bildmaße oder die Zahl der Einträge eines Ordners (eine Ebene, nie im Netz)."""
+    p = pfad(a.get("pfad"))
+    o = {}
+    if not im_netz(p, netzpunkte()):
+        if os.path.isdir(p):
+            try:
+                o["inhalt"] = sum(1 for n in os.listdir(p) if a.get("versteckt") or not n.startswith("."))
+            except OSError:
+                pass
+        else:
+            m = bildmasse(p)
+            if m and m[0] > 0 and m[1] > 0:
+                o["masse"] = list(m)
+    sag(steckbrief=o)
 
 
 def text(a):
@@ -1933,6 +1999,8 @@ def orte(_):
         for f in t:
             zahl[f] = zahl.get(f, 0) + 1
     sag(abschnitt="tags", orte=[{"farbe": f, "anzahl": zahl[f]} for f in TAGFARBEN if f in zahl])
+    # Wie voll der Papierkorb ist (für das Symbol unten in der Seitenleiste); gezählt, nicht gelesen.
+    sag(abschnitt="papierkorb", orte=[{"anzahl": sum(1 for _ in tonneninhalt())}])
 
 
 def lies_json_still(name):
@@ -2203,6 +2271,7 @@ def fuehre_aus(tun, auftrag):
 BEFEHLE = {
     "liste": (liste, ["pfad"], STILL),
     "info": (info, ["pfade…"], STILL),
+    "steckbrief": (steckbrief, ["pfad"], STILL),
     "suche": (suche, ["pfad", "text"], STILL),
     "text": (text, ["pfad"], STILL),
     "orte": (orte, [], STILL),
