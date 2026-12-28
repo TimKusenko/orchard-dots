@@ -23,7 +23,7 @@
   "fehler": { "mitteilung": true },
   "kalender": { "ansicht": "woche", "standard": "", "dauer": 60, "erinnerung": 15, "erinnerungGanztag": -540, "mitteilungen": true, "abgleichMinuten": 15, "stundenHoehe": 48, "kontoHinweis": true },
   "uhr": { "ton": "sanft", "tonDatei": "", "lautstaerke": 70, "schlummerMinuten": 9, "klingelMinuten": 10, "zonen": ["America/New_York", "Asia/Tokyo"], "seite": "weltzeit", "sekunden": true },
-  "alltag": { "start": "heute", "blockMinuten": 60, "blockErinnerung": 5, "tagBeginn": 7, "planName": "", "zielSchritte": 8000, "zielSchlaf": 8, "zielTraining": 150, "zielGewicht": 0, "stravaAuto": true, "stravaPort": "8978" },
+  "alltag": { "start": "heute", "blockMinuten": 60, "blockErinnerung": 5, "tagBeginn": 7, "planName": "", "zielSchritte": 8000, "zielSchlaf": 8, "zielTraining": 150, "zielGewicht": 0, "stravaAuto": true, "stravaPort": "8978", "sportUhrzeit": "18:00", "hbPort": "8743" },
   "anzeige": { "an": true, "dauer": 1600, "art": "pille", "lage": "rechts", "prozent": true },
   "suche": { "an": true, "lage": "mitte", "leer": "schlank", "breite": 780, "symbolGroesse": 44, "vorschau": true, "haftet": false, "emojis": true, "treffer": 6, "gruppen": ["programme", "fenster", "dateien", "einstellungen", "rechnen", "aktionen", "assistent", "web"], "webSeite": "https://duckduckgo.com/?q=%s", "genutzt": {}, "zuletzt": [] },
   "mitteilungen": { "an": true, "dauer": 6000, "verlauf": 50, "ruhe": false, "lage": "obenrechts", "breite": 360, "gruppieren": true, "vorschau": true },

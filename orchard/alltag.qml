@@ -22,7 +22,7 @@ ShellRoot {
             { id: "projekte", symbol: "folder_special", de: "Projekte", en: "Projects" },
             { id: "plan", symbol: "view_timeline", de: "Tagesplan", en: "Day plan" },
             { id: "gesundheit", symbol: "monitor_heart", de: "Gesundheit", en: "Health" },
-            { id: "training", symbol: "directions_run", de: "Training", en: "Workouts" },
+            { id: "training", symbol: "directions_run", de: "Sport", en: "Sport" },
             { id: "quellen", symbol: "download", de: "Quellen", en: "Sources" }
         ]
         seiten: bereiche
@@ -90,6 +90,7 @@ ShellRoot {
                     { id: "neu.aufgabe", de: "Neue Aufgabe", en: "New Task", taste: "Strg+N" },
                     { id: "neu.projekt", de: "Neues Projekt", en: "New Project" },
                     { id: "neu.block", de: "Zeitblock planen", en: "Plan Time Block" },
+                    { id: "neu.plan", de: "Neuer Trainingsplan", en: "New Training Plan" },
                     { id: "import", de: "Gesundheitsdaten einlesen …", en: "Import Health Data …" }] }]
         onMenuePunkt: id => {
             if (id === "neu.aufgabe")
@@ -98,6 +99,8 @@ ShellRoot {
                 seite = "projekte";
             else if (id === "neu.block")
                 seite = "plan";
+            else if (id === "neu.plan")
+                seite = "training";
             else if (id === "import")
                 seite = "quellen";
         }

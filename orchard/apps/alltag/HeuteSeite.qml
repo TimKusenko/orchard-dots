@@ -284,7 +284,7 @@ Seite {
 
         // Gesundheit in Kürze (nur wenn Daten eingelesen sind)
         Kachel {
-            visible: wurzel.d?.gesundheit ? true : false
+            visible: wurzel.d?.gesundheit || wurzel.d?.sport ? true : false
             Layout.alignment: Qt.AlignTop
             symbol: "monitor_heart"
             titel: Sprache.t("Gesundheit", "Health")
@@ -292,18 +292,29 @@ Seite {
             verweis: Sprache.t("Mehr", "More")
             onVerweisGewaehlt: Alltag.oeffne("gesundheit")
             Eintrag {
+                visible: wurzel.d?.sport ? true : false
+                farbe: "#13a07f"
+                titel: wurzel.d?.sport ? wurzel.d.sport.titel : ""
+                text: wurzel.d?.sport ? wurzel.d.sport.planName : ""
+                rechts: wurzel.d?.sport ? Alltag.tagName(wurzel.d.sport.datum) + " · " + G.dauer(wurzel.d.sport.dauer) : ""
+                onGewaehlt: Alltag.oeffne("training")
+            }
+            Eintrag {
+                visible: wurzel.d?.gesundheit ? true : false
                 klickbar: false
                 farbe: "#f08a24"
                 titel: Sprache.t("Schritte heute", "Steps today")
                 rechts: wurzel.d?.gesundheit?.schritte != null ? Alltag.zahl(wurzel.d.gesundheit.schritte) + " / " + Alltag.zahl(Einstellungen.wert("alltag.zielSchritte", 8000)) : "–"
             }
             Eintrag {
+                visible: wurzel.d?.gesundheit ? true : false
                 klickbar: false
                 farbe: "#6b6bd6"
                 titel: Sprache.t("Schlaf letzte Nacht", "Sleep last night")
                 rechts: wurzel.d?.gesundheit?.schlaf != null ? G.dauer(wurzel.d.gesundheit.schlaf) : "–"
             }
             Eintrag {
+                visible: wurzel.d?.gesundheit ? true : false
                 klickbar: false
                 farbe: "#13a07f"
                 titel: Sprache.t("Training, 7 Tage", "Workouts, 7 days")

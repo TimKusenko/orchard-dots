@@ -16,6 +16,7 @@ Seite {
     property bool sucht: false
     property string loeschen: "" // Quelle, deren Löschen gerade nachgefragt wird
     property var strava: ({})
+    property var hb: ({})
     property bool stravaWartet: false
     property var _stravaAntwort: null
     readonly property string heim: Quickshell.env("HOME") || ""
@@ -26,6 +27,8 @@ Seite {
             hc: [Sprache.t("Auf Android: Einstellungen → Health Connect → Daten und Zugriff → „Exportieren“ (Android 14+). Die ZIP-Datei mit der Datenbank einlesen.", "On Android: Settings → Health Connect → Data and access → “Export” (Android 14+). Import the ZIP file with the database."), "android"],
             takeout: [Sprache.t("Bei takeout.google.com nur „Fit“ auswählen und herunterladen. Das ZIP oder den entpackten Ordner einlesen.", "At takeout.google.com select only “Fit” and download it. Import the ZIP or the unpacked folder."), "cloud_download"],
             huawei: [Sprache.t("In Huawei Health: Ich → Datenschutz-Center → „Daten anfordern“. Die ZIP kommt mit Passwort – bitte erst entpacken und den Ordner wählen.", "In Huawei Health: Me → Privacy center → “Request data”. The ZIP is password protected – please unpack it first and choose the folder."), "watch"],
+            gpx: [Sprache.t("Strecken als GPX-Datei: von der Uhr, aus Sport-Apps oder dem Strava-Datenexport (ZIP mit activities/*.gpx). Die Strecke erscheint im Training als Linienzeichnung.", "Routes as GPX files: from your watch, sport apps or the Strava data export (ZIP with activities/*.gpx). The route shows up in the workout as a line drawing."), "route"],
+            healthbridge: [Sprache.t("Kommt von selbst von der iPhone-App „A Health Bridge“ (siehe oben).", "Arrives by itself from the iPhone app “A Health Bridge” (see above)."), "phone_iphone"],
             gadgetbridge: [Sprache.t("In Gadgetbridge: Einstellungen → Datenbank-Verwaltung → „Datenbank exportieren“ (oder die Sicherungs-ZIP). Die Datei Gadgetbridge einlesen.", "In Gadgetbridge: Settings → Database management → “Export database” (or the backup ZIP). Import the Gadgetbridge file."), "bluetooth"]
         })
 
@@ -36,7 +39,8 @@ Seite {
         return anleitung[id] ? anleitung[id][0] : "";
     }
     function lade() {
-        Alltag.hole("alltag", "quellen", {}, o => wurzel.quellen = (o.quellen ?? []).filter(q => q.id !== "strava"));
+        Alltag.hole("alltag", "quellen", {}, o => wurzel.quellen = (o.quellen ?? []).filter(q => q.id !== "strava" && (q.id !== "healthbridge" || q.import)));
+        Alltag.hole("alltag", "hb_status", {}, o => wurzel.hb = o);
         Alltag.hole("alltag", "strava_status", {}, o => {
             wurzel.strava = o;
             if (o.clientId && stravaId.text === "")
@@ -320,6 +324,62 @@ Seite {
         }
     }
 
+    // Health Bridge: das iPhone schickt selbst, Empfang nur im Heimnetz
+    Kachel {
+        symbol: "phone_iphone"
+        titel: Sprache.t("Health Bridge (iPhone)", "Health Bridge (iPhone)")
+        ton: wurzel.hb.an ? "#e0465e" : Optik.leise
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Schrift {
+                Layout.fillWidth: true
+                text: wurzel.hb.an ? Sprache.t("Empfang an · %1:%2", "Receiving · %1:%2").arg(wurzel.hb.adresse || "?").arg(wurzel.hb.port) + "  ·  " + (wurzel.hb.zuletzt ? Sprache.t("zuletzt %1 · %2 Messwerte", "last %1 · %2 readings").arg(Alltag.tagName(new Date(wurzel.hb.zuletzt * 1000).toISOString().slice(0, 10)) + ", " + Qt.formatTime(new Date(wurzel.hb.zuletzt * 1000), "hh:mm")).arg(Alltag.zahl(wurzel.hb.proben ?? 0)) : Sprache.t("noch nichts angekommen", "nothing received yet")) : Sprache.t("Aus – kein offener Port", "Off – no open port")
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            Schalter {
+                an: wurzel.hb.an === true
+                name: Sprache.t("Health-Bridge-Empfang", "Health Bridge receiver")
+                onUmgeschaltet: neu => Alltag.tue("alltag", "hb_schalte", { an: neu }, () => wurzel.lade())
+            }
+        }
+        Schrift {
+            Layout.fillWidth: true
+            text: Sprache.t("Die iPhone-App „A Health Bridge“ schickt Schritte, Strecke, Energie, Puls, Ruhepuls, Schlaf und Gewicht von selbst an diesen Rechner, sobald beide im selben WLAN sind. Nur Geräte aus dem Heimnetz mit dem richtigen Schlüssel kommen durch; nichts geht an fremde Server. Der Empfänger startet erst, wenn das iPhone sich meldet.", "The iPhone app “A Health Bridge” sends steps, distance, energy, heart rate, resting heart rate, sleep and weight to this computer by itself whenever both are on the same Wi-Fi. Only devices on your home network with the right key get through; nothing goes to third-party servers. The receiver only starts when the iPhone calls.")
+            leise: true
+            groesse: Optik.klein + 1
+            wrapMode: Text.Wrap
+        }
+        Schrift {
+            visible: wurzel.hb.neuNoetig === true || (wurzel.hb.fehlt ?? []).length > 0
+            Layout.fillWidth: true
+            text: wurzel.hb.neuNoetig ? Sprache.t("Die Adresse dieses Rechners hat sich geändert – bitte „Einrichten“ öffnen und den QR-Code neu scannen. Tipp: im Router eine feste Adresse vergeben.", "This computer's address has changed – please open “Set up” and scan the QR code again. Tip: assign a fixed address in your router.") : Sprache.t("Es fehlt: %1. „System aktualisieren“ installiert es nach.", "Missing: %1. “Update system” installs it.").arg((wurzel.hb.fehlt ?? []).join(", "))
+            color: Optik.warnung
+            groesse: Optik.klein + 1
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Item {
+                Layout.fillWidth: true
+            }
+            Knopf {
+                visible: wurzel.hb.tokenDa === true
+                flach: true
+                symbol: "key"
+                text: Sprache.t("Neuer Schlüssel", "New key")
+                onGedrueckt: Alltag.tue("alltag", "hb_token_neu", {}, () => Alltag.melde(Sprache.t("Neuer Schlüssel – das iPhone muss den QR-Code neu scannen.", "New key – the iPhone has to scan the QR code again."), true))
+            }
+            Knopf {
+                symbol: "qr_code_2"
+                aktiv: !wurzel.hb.zuletzt
+                text: Sprache.t("Einrichten", "Set up")
+                onGedrueckt: hbBlatt.zeige()
+            }
+        }
+    }
+
     // Die Quellen einzeln
     Schrift {
         Layout.topMargin: 6
@@ -383,10 +443,14 @@ Seite {
         id: dateiWahl
         title: Sprache.t("Export einlesen", "Import export")
         currentFolder: "file://" + wurzel.heim + "/Downloads"
-        nameFilters: [Sprache.t("Exporte", "Exports") + " (*.zip *.xml *.db *.sqlite Gadgetbridge*)", Sprache.t("Alle Dateien", "All files") + " (*)"]
+        nameFilters: [Sprache.t("Exporte", "Exports") + " (*.zip *.xml *.db *.sqlite *.gpx Gadgetbridge*)", Sprache.t("Alle Dateien", "All files") + " (*)"]
         onAccepted: Alltag.importiere(decodeURIComponent(String(selectedFile).replace(/^file:\/\//, "")))
     }
     blaetter: [
+        HealthBridgeBlatt {
+            id: hbBlatt
+            onGeschlossen: wurzel.lade()
+        },
         Ordnerbrowser {
             id: ordnerWahl
             titel: Sprache.t("Entpackten Export wählen", "Choose an unpacked export")

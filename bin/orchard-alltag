@@ -29,6 +29,22 @@ Gesundheit: Exporte werden nur gelesen (streamend), gespeichert werden Tageswert
   gesundheit {tage, bis?}        Tageswerte zusammengeführt, Trainings, Gewichtsverlauf
   trainings {anzahl?} | quellen | quelle_loesche {quelle}
 
+Sport (sport.json): Trainingspläne aus Vorlagen oder eigenen Einheiten, Stand je Einheit (abgehakt oder passendes Training
+am selben Tag), Ziele, Einheiten als Zeitblöcke im Tagesplan; Training im Detail mit Strecke als Linienzeichnung.
+  sport | sport_vorschlag {vorlage? | ziel, tage, wochen, stufe, start?} (rechnet nur, speichert nicht)
+  sport_plan_neu {vorlage? | ziel … | name, wochen, einheiten} | sport_plan_aendere {id, …} | sport_plan_loesche {id}
+  sport_erledigt {schluessel, an: true|false|null} | sport_einplanen {plan, woche?, uhrzeit?} | sport_ziel {id?, art, wert … | weg}
+  training {id}                  ein Training samt Strecke (x/y 0…1) und Höhenprofil
+
+Health Bridge (iPhone-App „A Health Bridge“ schickt Health-Daten per HTTPS an diesen Rechner; standardmäßig aus):
+  hb_status | hb_schalte {an} | hb_token_neu | hb_qr {adresse?, mitToken?, weg?} (QR-Bilder im Laufzeitordner)
+  hb_dienst                      der Empfänger (systemd-Socket orchard-healthbridge.socket, nur Heimnetz, Token, TLS)
+
+Für den Assistenten (nur lokale Daten; Einbau über die Beschreibung aus „werkzeuge“):
+  werkzeuge                      Werkzeuge mit Name, Art (privat|frage), Beschreibung, JSON-Schema, Befehl, Antwortfeld
+  zusammenfassung {tage?}        Lagebild als Text + Daten: Termine, Aufgaben, Gesundheit, Training, Plan, Ziele
+  plan_vorschlag {ziel, tage?, wochen?, stufe?, start?}  Plan als Text (eine Zeile je Woche), speichert nichts
+
 Strava (eigene App; Client-ID/-Secret und Tokens nur in orchard-geheim):
   strava_status | strava_verbinde {clientId, clientSecret, port?} (Browser-Freigabe, Empfänger auf 127.0.0.1)
   strava_abgleich {alles?, wennFaellig?} | strava_trenne {app?}
@@ -38,16 +54,20 @@ import contextlib
 import csv
 import datetime as dt
 import fcntl
+import gzip
 import hashlib
 import http.client
 import http.server
 import io
+import ipaddress
 import json
+import math
 import os
 import re
 import secrets
 import shutil
 import signal
+import socket
 import sqlite3
 import ssl
 import subprocess
@@ -223,7 +243,7 @@ def b_heute(a):
         offen=len(offen), notizen=d.get("notizen") or [],
         geschaeft={"offenCent": g.get("offen_cent", 0), "ueberfaellig": g.get("ueberfaellig", 0),
                    "wartungen": g.get("wartungen_faellig", 0), "warnungen": (g.get("warnungen") or [])[:3]} if g else None,
-        gesundheit=gesundheit_kurz())
+        gesundheit=gesundheit_kurz(), sport=sport_kurz())
 
 
 def gesundheit_kurz():
@@ -237,6 +257,18 @@ def gesundheit_kurz():
     heute_, gestern_ = g["tage"][-1], g["tage"][-2]
     return {"schritte": heute_.get("schritte"), "schlaf": heute_.get("schlaf", gestern_.get("schlaf")),
             "training": sum(t.get("training", 0) for t in g["tage"]), "letztes": g["letztesTraining"]}
+
+
+def sport_kurz():
+    """Für „Heute“: die nächste offene Einheit des aktiven Plans (heute oder später) – oder None."""
+    try:
+        s = sport_lesen()
+        if not any(p.get("aktiv", True) for p in s["plaene"]):
+            return None
+        n = sport_stand(s)["naechste"]
+    except (sqlite3.DatabaseError, OSError, Fehler, ValueError, KeyError):
+        return None
+    return {k: n[k] for k in ("titel", "datum", "dauer", "art", "planName", "stand")} if n else None
 
 
 # ───────────────────────── Projekte ─────────────────────────
@@ -382,6 +414,7 @@ def b_plan(a):
         z = zusatz.get(x.get("uid", "")) or {}
         x["erledigt"] = bool(z.get("erledigt"))
         x["aufgabe"] = z.get("aufgabe")
+        x["sport"] = bool(z.get("sport"))
     offen = [x for x in (_kal("aufgaben", {"erledigte": False}).get("aufgaben", [])) if not x.get("nurLesen")]
     geplant = {(z.get("aufgabe") or {}).get("uid") for z in zusatz.values() if isinstance(z, dict)}
     offen = [x for x in offen if x.get("uid") not in geplant][:40]
@@ -389,6 +422,12 @@ def b_plan(a):
 
 
 def b_block(a):
+    uid, pid = _block_speichern(a)
+    sag(ok=True, uid=uid, kalender=pid)
+
+
+def _block_speichern(a):
+    """Zeitblock als Termin im Kalender „Tagesplan“ (+ Zusatz in plan.json) → (uid, kalender)."""
     tag = _datum_ok(a.get("datum"))
     if not tag:
         raise Fehler("Für welchen Tag?", "For which day?")
@@ -412,10 +451,12 @@ def b_block(a):
         af = a.get("aufgabe")
         z["aufgabe"] = {"liste": str(af.get("liste", "")), "uid": str(af.get("uid", "")), "titel": str(af.get("titel", ""))[:200]} if isinstance(af, dict) and af.get("uid") else None
     z["tag"] = tag
+    if a.get("sport"):
+        z["sport"] = str(a["sport"])[:80]
     zusatz[uid] = {k: v for k, v in z.items() if v}
     _raeume_plan(zusatz)
     _zusatz_schreiben("plan.json", zusatz)
-    sag(ok=True, uid=uid, kalender=pid)
+    return uid, pid
 
 
 def _raeume_plan(zusatz):
@@ -477,7 +518,15 @@ def db():
         CREATE INDEX IF NOT EXISTS training_beginn ON training (beginn);
         CREATE TABLE IF NOT EXISTS importe (quelle TEXT PRIMARY KEY, zeit INTEGER, datei TEXT, tage INTEGER, trainings INTEGER,
             von TEXT, bis TEXT);
+        CREATE TABLE IF NOT EXISTS hb_proben (id TEXT PRIMARY KEY, art TEXT NOT NULL, beginn INTEGER NOT NULL, ende INTEGER NOT NULL,
+            wert REAL NOT NULL, geraet TEXT) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS hb_proben_beginn ON hb_proben (beginn);
+        CREATE TABLE IF NOT EXISTS hb_lieferungen (batch TEXT PRIMARY KEY, geraet TEXT, zeit INTEGER, proben INTEGER) WITHOUT ROWID;
     """)
+    spalten = {r[1] for r in con.execute("PRAGMA table_info(training)")}
+    for sp in ("strecke", "profil"):  # später dazugekommen: Strecke als Polyline, Höhen als JSON-Liste
+        if sp not in spalten:
+            con.execute(f"ALTER TABLE training ADD COLUMN {sp} TEXT")
     for p in (db_pfad() + "-wal", db_pfad() + "-shm"):
         if os.path.exists(p):
             os.chmod(p, 0o600)
@@ -587,10 +636,11 @@ def speichere_import(quelle, datei, sammler):
         with con:
             con.executemany("INSERT OR REPLACE INTO tage (datum, quelle, art, wert) VALUES (?, ?, ?, ?)",
                             ((datum, quelle, art, float(w)) for datum, werte in tage.items() for art, w in werte.items() if art in ARTEN))
-            con.executemany("INSERT OR REPLACE INTO training (quelle, schluessel, beginn, dauer, art, titel, distanz, energie, puls, hoehe) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            con.executemany("INSERT OR REPLACE INTO training (quelle, schluessel, beginn, dauer, art, titel, distanz, energie, puls, hoehe, strecke, profil) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             ((quelle, k, t["beginn"], t.get("dauer"), t.get("art") or "training", (t.get("titel") or "")[:120], t.get("distanz"),
-                              t.get("energie"), t.get("puls"), t.get("hoehe")) for k, t in sammler.trainings.items()))
+                              t.get("energie"), t.get("puls"), t.get("hoehe"), t.get("strecke") or None, t.get("profil") or None)
+                             for k, t in sammler.trainings.items()))
             r = con.execute("SELECT MIN(datum), MAX(datum), COUNT(DISTINCT datum) FROM tage WHERE quelle = ?", (quelle,)).fetchone()
             n = con.execute("SELECT COUNT(*) FROM training WHERE quelle = ?", (quelle,)).fetchone()[0]
             con.execute("INSERT OR REPLACE INTO importe (quelle, zeit, datei, tage, trainings, von, bis) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1343,6 +1393,171 @@ def gadgetbridge_lies(pfad, teile, s, melde):
 GB_SPORT = {16: "laufen", 32: "gehen", 64: "schwimmen", 128: "rad", 256: "training"}
 
 
+# ── Strecken: Google-Polyline (so liefert Strava die Strecke) lesen und schreiben, Linienzeichnung ohne Kartendienst ──
+def polyline_lies(s, grenze=50000):
+    """Encoded Polyline → [(breite, länge)]. Kaputte Reste am Ende werden weggelassen."""
+    pkte, i, la, lo, n = [], 0, 0, 0, len(s or "")
+    while i < n and len(pkte) < grenze:
+        werte = []
+        for _ in range(2):
+            erg = schieb = 0
+            while True:
+                if i >= n:
+                    return pkte
+                b = ord(s[i]) - 63
+                i += 1
+                if b < 0 or b > 63:
+                    return pkte
+                erg |= (b & 0x1F) << schieb
+                schieb += 5
+                if b < 0x20:
+                    break
+            werte.append(~(erg >> 1) if erg & 1 else erg >> 1)
+        la += werte[0]
+        lo += werte[1]
+        pkte.append((la / 1e5, lo / 1e5))
+    return pkte
+
+
+def polyline_schreib(pkte):
+    aus, vla, vlo = [], 0, 0
+    for la, lo in pkte:
+        ila, ilo = round(la * 1e5), round(lo * 1e5)
+        for d in (ila - vla, ilo - vlo):
+            d = ~(d << 1) if d < 0 else d << 1
+            while d >= 0x20:
+                aus.append(chr((0x20 | (d & 0x1F)) + 63))
+                d >>= 5
+            aus.append(chr(d + 63))
+        vla, vlo = ila, ilo
+    return "".join(aus)
+
+
+def _ausduennen(liste, hoechstens):
+    if len(liste) <= hoechstens:
+        return list(liste)
+    schritt = len(liste) / (hoechstens - 1)
+    return [liste[min(len(liste) - 1, round(i * schritt))] for i in range(hoechstens - 1)] + [liste[-1]]
+
+
+def strecke_zeichnung(pkte, hoechstens=600):
+    """Punkte → Linienzeichnung: x/y 0…1 im Seitenverhältnis der Strecke (Norden oben), höchstens `hoechstens` Punkte."""
+    pkte = [(la, lo) for la, lo in pkte if -90 <= la <= 90 and -180 <= lo <= 180]
+    if len(pkte) < 2:
+        return None
+    pk = _ausduennen(pkte, hoechstens)
+    k = max(0.01, abs(math.cos(math.radians(sum(p[0] for p in pk) / len(pk)))))
+    xs, ys = [lo * k for _la, lo in pk], [-la for la, _lo in pk]
+    x0, y0 = min(xs), min(ys)
+    dx, dy = max(xs) - x0, max(ys) - y0
+    weite = max(dx, dy) or 1e-9
+    return {"punkte": [[round((x - x0) / weite, 4), round((y - y0) / weite, 4)] for x, y in zip(xs, ys)],
+            "breite": round(dx / weite, 4) or 0.01, "hoehe": round(dy / weite, 4) or 0.01}
+
+
+def _meter(a, b):
+    """Abstand zweier Punkte (Haversine) in Metern."""
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6371000 * math.asin(min(1.0, math.sqrt(h)))
+
+
+# ── Quelle „gpx“: Strecken als GPX (Uhr, Strava-Datenexport mit activities/*.gpx, andere Sport-Apps) ──
+def gpx_erkennt(teile):
+    for name, _g, _o in teile[:200000]:
+        if _endung(name).endswith((".gpx", ".gpx.gz")):
+            return name
+    return None
+
+
+def _gpx_datei(f):
+    """Eine GPX-Datei streamend lesen → {punkte, zeiten, hoehen, pulse, titel, typ}."""
+    o = {"punkte": [], "zeiten": [], "hoehen": [], "pulse": [], "titel": "", "typ": ""}
+    stapel, text, akt = [], [], {}
+
+    def start(tag, a):
+        tag = tag.rsplit(":", 1)[-1]
+        stapel.append(tag)
+        text.clear()
+        if tag in ("trkpt", "rtept"):
+            akt.clear()
+            la, lo = _zahl(a.get("lat")), _zahl(a.get("lon"))
+            if la is not None and lo is not None:
+                akt["p"] = (la, lo)
+
+    def ende(tag):
+        tag = tag.rsplit(":", 1)[-1]
+        inhalt = "".join(text).strip()
+        eltern = stapel[-2] if len(stapel) > 1 else ""
+        if tag == "ele" and eltern in ("trkpt", "rtept"):
+            akt["e"] = _zahl(inhalt)
+        elif tag == "time" and eltern in ("trkpt", "rtept"):
+            with contextlib.suppress(ValueError):
+                akt["t"] = dt.datetime.fromisoformat(inhalt.replace("Z", "+00:00"))
+        elif tag == "hr":
+            akt["h"] = _zahl(inhalt)
+        elif tag == "name" and eltern in ("trk", "rte", "metadata") and not o["titel"]:
+            o["titel"] = inhalt[:120]
+        elif tag == "type" and eltern in ("trk", "rte"):
+            o["typ"] = inhalt[:60]
+        elif tag in ("trkpt", "rtept") and "p" in akt and len(o["punkte"]) < 200000:
+            o["punkte"].append(akt["p"])
+            o["zeiten"].append(akt.get("t"))
+            o["hoehen"].append(akt.get("e"))
+            o["pulse"].append(akt.get("h"))
+        stapel.pop()
+        text.clear()
+
+    p = xml.parsers.expat.ParserCreate()
+    p.StartElementHandler, p.EndElementHandler = start, ende
+    p.CharacterDataHandler = lambda d: text.append(d) if len(text) < 64 else None
+    p.EntityDeclHandler = lambda *_: (_ for _ in ()).throw(ValueError("Entitäten sind nicht erlaubt"))  # keine Entitäten-Bomben
+    p.ParseFile(f)
+    return o
+
+
+def gpx_training(o):
+    """Gelesene GPX → Training für den Sammler (oder None ohne Zeiten)."""
+    zeiten = [z for z in o["zeiten"] if z is not None]
+    if len(o["punkte"]) < 2 or len(zeiten) < 2:
+        return None
+    beginn, schluss = zeiten[0], zeiten[-1]
+    if beginn.tzinfo is None:
+        beginn, schluss = beginn.astimezone(), schluss.astimezone()
+    dauer = (schluss - beginn).total_seconds()
+    if dauer <= 0:
+        return None
+    meter = sum(_meter(o["punkte"][i - 1], o["punkte"][i]) for i in range(1, len(o["punkte"])))
+    hoehen = [h for h in o["hoehen"] if h is not None]
+    anstieg = sum(max(0.0, hoehen[i] - hoehen[i - 1]) for i in range(1, len(hoehen))) if hoehen else None
+    pulse = [h for h in o["pulse"] if h and 25 <= h <= 250]
+    typ = o["typ"]
+    art = {"1": "rad", "9": "laufen", "10": "gehen", "11": "gehen"}.get(typ) or art_aus(typ or o["titel"])
+    return {"beginn": beginn.astimezone().isoformat(), "dauer": dauer, "art": art, "titel": o["titel"], "distanz": round(meter, 1),
+            "hoehe": round(anstieg) if anstieg is not None else None, "puls": round(sum(pulse) / len(pulse)) if pulse else None,
+            "strecke": polyline_schreib(_ausduennen(o["punkte"], 3000)),
+            "profil": json.dumps([round(h, 1) for h in _ausduennen(hoehen, 200)]) if len(hoehen) > 1 else None}
+
+
+def gpx_lies(pfad, teile, s, melde):
+    dateien = [(n, g, o) for n, g, o in teile if _endung(n).endswith((".gpx", ".gpx.gz"))]
+    gesamt = max(1, sum(g for _n, g, _o in dateien))
+    fertig = 0
+    for name, groesse, oeffnen in dateien:
+        with oeffnen() as f:
+            roh = gzip.GzipFile(fileobj=f) if _endung(name).endswith(".gz") else f
+            try:
+                o = _gpx_datei(Lesestrom(roh, groesse, melde, fertig / gesamt * 0.95, (fertig + groesse) / gesamt * 0.95))
+            except (xml.parsers.expat.ExpatError, ValueError, OSError, EOFError):
+                o = None
+        fertig += groesse
+        t_ = gpx_training(o) if o else None
+        if t_:
+            schluessel = hashlib.sha1((t_["beginn"] + repr(o["punkte"][0])).encode()).hexdigest()[:16]
+            s.training(schluessel, **t_)
+    return {}
+
+
 # Alle Quellen, die per Datei kommen. Eine neue Quelle braucht nur erkennt(teile) → Name oder None und lies(…).
 QUELLEN = {
     "xml": {"name": "Apple Health", "erkennt": xml_erkennt, "lies": xml_lies},
@@ -1350,6 +1565,7 @@ QUELLEN = {
     "takeout": {"name": "Google Fit (Takeout)", "erkennt": takeout_erkennt, "lies": takeout_lies},
     "huawei": {"name": "Huawei Health", "erkennt": huawei_erkennt, "lies": huawei_lies},
     "gadgetbridge": {"name": "Gadgetbridge", "erkennt": gadgetbridge_erkennt, "lies": gadgetbridge_lies},
+    "gpx": {"name": "GPX", "erkennt": gpx_erkennt, "lies": gpx_lies},
 }
 
 
@@ -1395,9 +1611,9 @@ def b_importiere(a):
     qid = a.get("art") or erkenne(pfad)
     if qid not in QUELLEN:
         raise Fehler("Diese Datei kenne ich nicht. Erwartet: Export der Health-App (export.zip), Health Connect, Google Takeout (Fit), "
-                     "Huawei Health (entpackt) oder die Datenbank von Gadgetbridge.",
+                     "Huawei Health (entpackt), die Datenbank von Gadgetbridge oder Strecken als GPX.",
                      "I do not know this file. Expected: Health app export (export.zip), Health Connect, Google Takeout (Fit), "
-                     "Huawei Health (unpacked) or the Gadgetbridge database.", art="unbekannt")
+                     "Huawei Health (unpacked), the Gadgetbridge database or routes as GPX.", art="unbekannt")
     sperre = _sperre_import()
     try:
         for alt in os.listdir(DATEN):  # Reste eines abgebrochenen Imports
@@ -1450,7 +1666,7 @@ def b_suche_exporte(a):
                     break
                 p = os.path.join(wurzel_, n)
                 nl = n.lower()
-                if not (nl.endswith((".zip", ".xml", ".db", ".sqlite")) or nl.startswith("gadgetbridge")):
+                if not (nl.endswith((".zip", ".xml", ".db", ".sqlite", ".gpx")) or nl.startswith("gadgetbridge")):
                     continue
                 try:
                     art = erkenne(p)
@@ -1483,24 +1699,24 @@ def _zusammen(con, von, bis):
 
 def trainings_liste(con, von=None, bis=None, anzahl=500):
     """Trainings neueste zuerst; dasselbe Training aus zwei Quellen (Beginn ±3 min, gleiche Art) nur einmal."""
-    sql = "SELECT quelle, schluessel, beginn, dauer, art, titel, distanz, energie, puls, hoehe FROM training"
+    sql = "SELECT quelle, schluessel, beginn, dauer, art, titel, distanz, energie, puls, hoehe, COALESCE(strecke, '') != '' FROM training"
     werte = []
     if von:
         sql += " WHERE substr(beginn, 1, 10) >= ? AND substr(beginn, 1, 10) <= ?"
         werte = [von, bis or "9999"]
     aus, gesehen = [], []
-    for q, k, b, dauer, art, titel, dist, energie, puls, hoehe in con.execute(sql + " ORDER BY beginn DESC", werte):
+    for q, k, b, dauer, art, titel, dist, energie, puls, hoehe, strecke in con.execute(sql + " ORDER BY beginn DESC", werte):
         try:
             zeit = dt.datetime.fromisoformat(b).timestamp()
         except ValueError:
             continue
         doppelt = next((x for x in gesehen if abs(x[0] - zeit) < 180 and x[1] == art), None)
-        eintrag = {"quelle": q, "quelleName": QUELLEN[q]["name"] if q in QUELLEN else q.capitalize(), "id": q + ":" + k, "beginn": b, "dauer": round(dauer or 0), "art": art, "titel": titel or "",
+        eintrag = {"quelle": q, "quelleName": QUELLEN[q]["name"] if q in QUELLEN else ANDERE_QUELLEN.get(q, q.capitalize()), "id": q + ":" + k, "beginn": b, "dauer": round(dauer or 0), "art": art, "titel": titel or "",
                    "distanz": round(dist, 1) if dist else 0, "energie": round(energie) if energie else 0, "puls": round(puls) if puls else 0,
-                   "hoehe": round(hoehe) if hoehe else 0}
+                   "hoehe": round(hoehe) if hoehe else 0, "strecke": bool(strecke)}
         if doppelt:
             alt = doppelt[2]
-            for f in ("distanz", "energie", "puls", "hoehe", "titel"):
+            for f in ("distanz", "energie", "puls", "hoehe", "titel", "strecke"):
                 if not alt[f] and eintrag[f]:
                     alt[f] = eintrag[f]
             continue
@@ -1555,6 +1771,9 @@ def b_trainings(a):
         con.close()
 
 
+ANDERE_QUELLEN = {"strava": "Strava", "healthbridge": "Health Bridge"}  # kommen nicht als Datei
+
+
 def b_quellen(a):
     importe = {}
     if os.path.exists(db_pfad()):
@@ -1564,12 +1783,12 @@ def b_quellen(a):
                 importe[q] = {"zeit": z, "datei": datei, "tage": tage, "trainings": trainings, "von": von, "bis": bis}
         finally:
             con.close()
-    sag(quellen=[{"id": qid, "name": q["name"], "import": importe.get(qid)} for qid, q in list(QUELLEN.items()) + [("strava", {"name": "Strava"})]])
+    sag(quellen=[{"id": qid, "name": q["name"], "import": importe.get(qid)} for qid, q in list(QUELLEN.items()) + [(k, {"name": v}) for k, v in ANDERE_QUELLEN.items()]])
 
 
 def b_quelle_loesche(a):
     q = str(a.get("quelle") or "")
-    if q not in QUELLEN and q != "strava":
+    if q not in QUELLEN and q not in ANDERE_QUELLEN:
         raise Fehler("Diese Quelle gibt es nicht.", "This source does not exist.")
     if os.path.exists(db_pfad()):
         con = db()
@@ -1577,6 +1796,9 @@ def b_quelle_loesche(a):
             with con:
                 for tabelle in ("tage", "training", "importe"):
                     con.execute(f"DELETE FROM {tabelle} WHERE quelle = ?", (q,))
+                if q == "healthbridge":  # auch die einzelnen Messwerte
+                    con.execute("DELETE FROM hb_proben")
+                    con.execute("DELETE FROM hb_lieferungen")
             con.execute("VACUUM")
         finally:
             con.close()
@@ -1843,7 +2065,8 @@ def b_strava_abgleich(a):
                        titel=str(x.get("name") or "")[:120], distanz=_zahl(x.get("distance")) or None, puls=_zahl(x.get("average_heartrate")),
                        hoehe=_zahl(x.get("total_elevation_gain")),
                        # Strava nennt bei Radfahrten Arbeit in kJ; als Energie gilt dort kJ ≈ kcal
-                       energie=_zahl(x.get("kilojoules")) if art == "rad" else _zahl(x.get("calories")))
+                       energie=_zahl(x.get("kilojoules")) if art == "rad" else _zahl(x.get("calories")),
+                       strecke=str((x.get("map") or {}).get("summary_polyline") or "")[:200000] if isinstance(x.get("map"), dict) else "")
         if len(liste) < 200:
             break
     speichere_import("strava", "Strava", s)
@@ -1873,12 +2096,1064 @@ def b_strava_trenne(a):
     sag(ok=True, zurueckgezogen=zurueck)
 
 
+# ───────────────────────── Sport: Trainingspläne, Einheiten, Ziele, Training im Detail ─────────────────────────
+# sport.json (0600): {"plaene": [Plan], "erledigt": {"<plan>:<einheit>": {"an": bool}}, "eingeplant": {"<plan>:<einheit>": uid},
+#                     "ziele": [Ziel]}
+# Plan: {id, name, ziel, start (ein Montag), wochen, aktiv, einheiten: [{id, woche 1…, tag 0 = Mo … 6, art, titel, dauer min,
+#        distanz m, stufe locker|mittel|hart, notiz}]}. Datum einer Einheit = start + (woche − 1)·7 + tag.
+# Erledigt ist eine Einheit, wenn sie abgehakt ist oder am selben Tag ein Training derselben Art aufgezeichnet wurde.
+SPORT_ZIELE = {  # id → (de, en, Hauptart, Wochen als Vorgabe)
+    "5k": ("5 km laufen", "Run 5 km", "laufen", 8),
+    "10k": ("10 km laufen", "Run 10 km", "laufen", 10),
+    "halbmarathon": ("Halbmarathon", "Half marathon", "laufen", 12),
+    "kraft": ("Kraft aufbauen", "Build strength", "kraft", 6),
+    "rad": ("Ausdauer auf dem Rad", "Cycling endurance", "rad", 8),
+    "fit": ("Fit bleiben", "Stay fit", "mix", 4),
+}
+SPORT_STUFEN = ("einstieg", "mittel", "erfahren")
+SPORT_TAGE = {2: [1, 5], 3: [0, 2, 5], 4: [0, 2, 4, 6], 5: [0, 1, 3, 4, 6], 6: [0, 1, 2, 4, 5, 6]}
+SPORT_VORLAGEN = [  # id, Ziel, Tage je Woche, Stufe, Beschreibung de/en
+    ("einstieg-5k", "5k", 3, "einstieg", "Vom Gehen zum Laufen: in 8 Wochen 5 km am Stück.", "From walking to running: 5 km non-stop in 8 weeks."),
+    ("10k", "10k", 3, "mittel", "Für alle, die 5 km schaffen: Tempo, langer Lauf, Erholung.", "For anyone who can run 5 km: tempo, long run, recovery."),
+    ("halbmarathon", "halbmarathon", 4, "mittel", "12 Wochen mit wachsendem langen Lauf und leichter Woche alle vier Wochen.", "12 weeks with a growing long run and an easy week every four weeks."),
+    ("kraft-ganzkoerper", "kraft", 3, "einstieg", "Ganzkörper A/B mit dem eigenen Körpergewicht, Sätze steigen langsam.", "Full body A/B with your own body weight, sets increase slowly."),
+    ("rad-ausdauer", "rad", 3, "mittel", "Locker, Tempo und eine lange Ausfahrt je Woche.", "Easy, tempo and one long ride per week."),
+    ("fit-basis", "fit", 3, "einstieg", "Gemischt: Ausdauer, Kraft und Beweglichkeit – 4 Wochen zum Reinkommen.", "Mixed: endurance, strength and mobility – 4 weeks to get going."),
+]
+
+
+def _fuenf(m):
+    return max(10, int(round(m / 5.0)) * 5)
+
+
+def _montag(d):
+    return d - dt.timedelta(days=d.weekday())
+
+
+def plan_erzeuge(ziel, tage=3, wochen=None, stufe="einstieg", name=""):
+    """Trainingsplan nach bewährtem Muster: langsam steigern (etwa 8 % je Woche), jede 4. Woche leichter,
+    vor einem Lauf-Ziel eine lockere Woche. Kein Ersatz für ärztlichen Rat – die App sagt das dazu."""
+    if ziel not in SPORT_ZIELE:
+        raise Fehler("Dieses Ziel kenne ich nicht.", "I do not know this goal.", art="eingabe")
+    de, en, haupt, std = SPORT_ZIELE[ziel]
+    try:
+        tage = max(2, min(6, int(tage)))
+        wochen = max(2, min(24, int(wochen or std)))
+    except (TypeError, ValueError):
+        raise Fehler("Tage und Wochen sind Zahlen.", "Days and weeks are numbers.", art="eingabe") from None
+    si = SPORT_STUFEN.index(stufe) if stufe in SPORT_STUFEN else 0
+    basis = (20, 30, 40)[si] if haupt != "rad" else (40, 50, 60)[si]
+    tage_liste = SPORT_TAGE[tage]
+    einheiten = []
+    for w in range(1, wochen + 1):
+        faktor = 1.08 ** (w - 1 - (w - 1) // 4)
+        leicht = w % 4 == 0 and w != wochen
+        letzte = w == wochen and haupt == "laufen" and ziel in ("5k", "10k", "halbmarathon")
+        if leicht:
+            faktor *= 0.8
+        if letzte:
+            faktor *= 0.7
+        for i, tag in enumerate(tage_liste):
+            lang = i == len(tage_liste) - 1
+            e = {"id": f"w{w}t{tag}", "woche": w, "tag": tag, "distanz": 0, "notiz": ""}
+            m = basis * faktor
+            if haupt == "laufen":
+                if letzte and lang:
+                    km = {"5k": 5, "10k": 10, "halbmarathon": 21.1}[ziel]
+                    e.update(art="laufen", titel=t(f"Ziel: {km:g} km".replace(".", ","), f"Goal: {km:g} km"), dauer=_fuenf(km * 7),
+                             distanz=int(km * 1000), stufe="hart", notiz=t("Locker anfangen, gleichmäßig laufen.", "Start easy, keep an even pace."))
+                elif ziel == "5k" and si == 0 and w <= wochen * 0.6:
+                    lauf = min(8, 1 + w)
+                    e.update(art="laufen", titel=t("Laufen und Gehen", "Run and walk"), dauer=_fuenf(25 + w * 2), stufe="locker",
+                             notiz=t(f"Im Wechsel {lauf} min laufen, 1–2 min gehen. 5 min Gehen zum Aufwärmen.",
+                                     f"Alternate {lauf} min running, 1–2 min walking. 5 min walking to warm up."))
+                elif lang:
+                    e.update(art="laufen", titel=t("Langer Lauf", "Long run"), dauer=_fuenf(m * (1.6 if ziel == "halbmarathon" else 1.4)), stufe="locker",
+                             notiz=t("So langsam, dass du dich unterhalten kannst.", "Slow enough to hold a conversation."))
+                elif i == 1 and si > 0 and not leicht and not letzte:
+                    n = min(10, 4 + w // 2)
+                    e.update(art="laufen", titel=t("Intervalle", "Intervals"), dauer=_fuenf(m), stufe="hart",
+                             notiz=t(f"Einlaufen, dann {n} × 2 min zügig mit 2 min locker dazwischen, auslaufen.",
+                                     f"Warm up, then {n} × 2 min fast with 2 min easy in between, cool down."))
+                else:
+                    e.update(art="laufen", titel=t("Lockerer Lauf", "Easy run"), dauer=_fuenf(m), stufe="locker", notiz="")
+            elif haupt == "kraft":
+                if tage >= 4 and i == len(tage_liste) - 1:
+                    e.update(art="rad", titel=t("Lockere Ausdauer", "Easy cardio"), dauer=_fuenf(30 + w * 2), stufe="locker",
+                             notiz=t("Rad, Gehen oder Crosstrainer – Hauptsache locker.", "Bike, walk or elliptical – keep it easy."))
+                else:
+                    a = i % 2 == 0
+                    saetze = 2 if w <= 2 else 3 if w <= 4 or si == 0 else 4
+                    if leicht:
+                        saetze = 2
+                    e.update(art="kraft", titel=t("Ganzkörper " + ("A" if a else "B"), "Full body " + ("A" if a else "B")),
+                             dauer=_fuenf(25 + saetze * 7 + si * 5), stufe="mittel",
+                             notiz=(t(f"Kniebeugen, Liegestütze, Rudern (Tisch/Band), Unterarmstütz – je {saetze} Sätze à 8–12.",
+                                      f"Squats, push-ups, rows (table/band), plank – {saetze} sets of 8–12 each.") if a else
+                                    t(f"Ausfallschritte, Schulterdrücken, Hüftheben, Seitstütz – je {saetze} Sätze à 8–12.",
+                                      f"Lunges, shoulder press, hip raises, side plank – {saetze} sets of 8–12 each.")))
+            elif haupt == "rad":
+                if lang:
+                    e.update(art="rad", titel=t("Lange Ausfahrt", "Long ride"), dauer=_fuenf(m * 1.8), stufe="locker", notiz="")
+                elif i == 1 and not leicht:
+                    e.update(art="rad", titel=t("Tempo", "Tempo"), dauer=_fuenf(m), stufe="hart",
+                             notiz=t("3 × 8 min zügig, dazwischen 4 min locker.", "3 × 8 min hard, 4 min easy in between."))
+                else:
+                    e.update(art="rad", titel=t("Lockere Runde", "Easy ride"), dauer=_fuenf(m), stufe="locker", notiz="")
+            else:  # fit: reihum Ausdauer, Kraft, Beweglichkeit
+                reihe = [("gehen" if si == 0 else "laufen", t("Ausdauer", "Endurance"), "locker"), ("kraft", t("Kraft", "Strength"), "mittel"),
+                         ("yoga", t("Beweglichkeit", "Mobility"), "locker"), ("rad", t("Radrunde", "Bike ride"), "locker")]
+                art_, titel, st = reihe[(i + w - 1) % len(reihe)]
+                e.update(art=art_, titel=titel, dauer=_fuenf(m + 10), stufe=st, notiz="")
+            einheiten.append(e)
+    return {"name": (name or t(de, en))[:80], "ziel": ziel, "stufe": SPORT_STUFEN[si], "tage": tage, "wochen": wochen, "einheiten": einheiten}
+
+
+def sport_lesen():
+    s = _zusatz("sport.json")
+    for k, art in (("plaene", list), ("ziele", list), ("erledigt", dict), ("eingeplant", dict)):
+        if not isinstance(s.get(k), art):
+            s[k] = art()
+    return s
+
+
+def sport_schreiben(s):
+    _zusatz_schreiben("sport.json", s)
+
+
+def _plan_von(s, pid):
+    p = next((p for p in s["plaene"] if p.get("id") == pid), None)
+    if not p:
+        raise Fehler("Diesen Plan gibt es nicht (mehr).", "This plan does not exist (any more).")
+    return p
+
+
+def _einheit_datum(p, e):
+    try:
+        return dt.date.fromisoformat(p["start"]) + dt.timedelta(days=(int(e["woche"]) - 1) * 7 + int(e["tag"]))
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+def _passt(einheit_art, training_art):
+    return einheit_art == training_art or "training" in (einheit_art, training_art) or {einheit_art, training_art} <= {"kraft", "hiit"}
+
+
+def _trainings_ab(von):
+    if not os.path.exists(db_pfad()):
+        return []
+    con = db()
+    try:
+        return trainings_liste(con, von.isoformat(), "9999", anzahl=2000)
+    finally:
+        con.close()
+
+
+def sport_stand(s=None, heute=None):
+    """Pläne mit Datum und Stand je Einheit, Fortschritt, Ziele, nächste Einheit."""
+    s = s or sport_lesen()
+    heute = heute or dt.date.today()
+    fruehste = min([dt.date.fromisoformat(p["start"]) for p in s["plaene"] if p.get("start")] + [heute - dt.timedelta(days=40)])
+    trainings = _trainings_ab(fruehste)
+    je_tag = {}
+    for tr in trainings:
+        je_tag.setdefault(tr["beginn"][:10], []).append(tr)
+    benutzt = set()
+    plaene, naechste = [], None
+    for p in s["plaene"]:
+        aus = []
+        for e in sorted(p.get("einheiten", []), key=lambda e: (e.get("woche", 0), e.get("tag", 0))):
+            d = _einheit_datum(p, e)
+            if d is None:
+                continue
+            k = f"{p['id']}:{e['id']}"
+            x = dict(e, datum=d.isoformat(), schluessel=k, eingeplant=k in s["eingeplant"])
+            hand = s["erledigt"].get(k)
+            tr = None
+            if not (isinstance(hand, dict) and hand.get("an") is False):
+                tr = next((t_ for t_ in je_tag.get(x["datum"], []) if t_["id"] not in benutzt and _passt(e.get("art", ""), t_["art"])), None)
+            if tr:
+                benutzt.add(tr["id"])
+                x["training"] = tr["id"]
+            x["stand"] = ("erledigt" if (isinstance(hand, dict) and hand.get("an")) or tr else
+                          "heute" if d == heute else "verpasst" if d < heute else "offen")
+            aus.append(x)
+            if p.get("aktiv", True) and x["stand"] in ("heute", "offen") and (naechste is None or x["datum"] < naechste["datum"]):
+                naechste = dict(x, plan=p["id"], planName=p.get("name", ""))
+        fertig = sum(1 for x in aus if x["stand"] == "erledigt")
+        start = dt.date.fromisoformat(p["start"])
+        woche = max(0, min(int(p.get("wochen", 1)), (heute - start).days // 7 + 1)) if heute >= start else 0
+        plaene.append(dict({k: v for k, v in p.items() if k != "einheiten"}, einheiten=aus, erledigt=fertig, gesamt=len(aus),
+                           woche=woche, minutenErledigt=sum(x.get("dauer", 0) for x in aus if x["stand"] == "erledigt"),
+                           ende=(start + dt.timedelta(days=int(p.get("wochen", 1)) * 7 - 1)).isoformat()))
+    return {"plaene": plaene, "naechste": naechste, "ziele": [_ziel_stand(z, trainings, heute) for z in s["ziele"]]}
+
+
+SPORT_ZIELARTEN = ("kmMonat", "einheitenWoche", "minutenWoche", "termin")
+
+
+def _ziel_stand(z, trainings, heute):
+    z = dict(z)
+    art = z.get("sportart") or ""
+    passend = [t_ for t_ in trainings if not art or t_["art"] == art]
+    if z.get("art") == "kmMonat":
+        z["ist"] = round(sum(t_["distanz"] for t_ in passend if t_["beginn"][:7] == heute.isoformat()[:7]) / 1000, 1)
+    elif z.get("art") in ("einheitenWoche", "minutenWoche"):
+        mo = _montag(heute).isoformat()
+        woche = [t_ for t_ in passend if t_["beginn"][:10] >= mo]
+        z["ist"] = len(woche) if z["art"] == "einheitenWoche" else round(sum(t_["dauer"] for t_ in woche) / 60)
+    elif z.get("art") == "termin":
+        with contextlib.suppress(ValueError, TypeError):
+            z["tageBis"] = (dt.date.fromisoformat(z.get("datum", "")) - heute).days
+    if "ist" in z and z.get("wert"):
+        z["anteil"] = round(min(1.0, z["ist"] / float(z["wert"])), 3)
+    return z
+
+
+def b_sport(a):
+    st = sport_stand()
+    st["vorlagen"] = [{"id": v[0], "ziel": v[1], "tage": v[2], "stufe": v[3], "name": t(*SPORT_ZIELE[v[1]][:2]),
+                       "text": t(v[4], v[5]), "wochen": SPORT_ZIELE[v[1]][3]} for v in SPORT_VORLAGEN]
+    st["ziele_arten"] = {k: t(*v[:2]) for k, v in SPORT_ZIELE.items()}
+    sag(**st)
+
+
+def _vorschlag(a):
+    """Plan aus Vorlage oder Ziel berechnen (Beginn: Montag der gewählten Woche, frühestens diese Woche)."""
+    v = next((v for v in SPORT_VORLAGEN if v[0] == a.get("vorlage")), None)
+    p = plan_erzeuge(a.get("ziel") or (v[1] if v else "fit"), a.get("tage") or (v[2] if v else 3), a.get("wochen"),
+                     a.get("stufe") or (v[3] if v else "einstieg"), str(a.get("name") or ""))
+    start = _montag(dt.date.fromisoformat(_datum_ok(a.get("start")) or dt.date.today().isoformat()))
+    p["start"] = max(start, _montag(dt.date.today())).isoformat()
+    return p
+
+
+def b_sport_vorschlag(a):
+    """Plan berechnen, ohne zu speichern (Vorschau in der App)."""
+    sag(plan=_vorschlag(a), hinweis=t("Ein allgemeiner Plan, kein ärztlicher Rat. Bei Schmerzen pausieren; mit Vorerkrankungen vorher ärztlich abklären.",
+                          "A general plan, not medical advice. Pause if something hurts; with health conditions, check with a doctor first."))
+
+
+def _einheiten_pruefen(liste, wochen):
+    aus, ids = [], set()
+    for e in liste if isinstance(liste, list) else []:
+        if not isinstance(e, dict):
+            continue
+        try:
+            w, tag, dauer = int(e.get("woche", 1)), int(e.get("tag", 0)), int(e.get("dauer", 30))
+        except (TypeError, ValueError):
+            continue
+        if not (1 <= w <= wochen and 0 <= tag <= 6):
+            continue
+        eid = re.sub(r"[^a-z0-9-]", "", str(e.get("id") or f"w{w}t{tag}"))[:24] or secrets.token_hex(4)
+        while eid in ids:
+            eid += "x"
+        ids.add(eid)
+        art = str(e.get("art") or "training")
+        aus.append({"id": eid, "woche": w, "tag": tag, "art": art if art in ART_NAMEN else "training",
+                    "titel": str(e.get("titel") or "").strip()[:80] or t(*ART_NAMEN.get(art, ART_NAMEN["training"])),
+                    "dauer": max(5, min(600, dauer)), "distanz": max(0, int(_zahl(e.get("distanz")) or 0)),
+                    "stufe": e.get("stufe") if e.get("stufe") in ("locker", "mittel", "hart") else "mittel", "notiz": str(e.get("notiz") or "")[:400]})
+    return aus
+
+
+def b_sport_plan_neu(a):
+    """Plan anlegen: aus einer Vorlage / einem Ziel (vorlage | ziel, tage, wochen, stufe) oder mit eigenen Einheiten."""
+    s = sport_lesen()
+    if len(s["plaene"]) >= 30:
+        raise Fehler("Höchstens 30 Pläne – lösche erst einen alten.", "At most 30 plans – delete an old one first.")
+    start = _montag(dt.date.fromisoformat(_datum_ok(a.get("start")) or dt.date.today().isoformat()))
+    if isinstance(a.get("einheiten"), list):
+        wochen = max(1, min(52, int(a.get("wochen") or max([int(e.get("woche", 1)) for e in a["einheiten"] if isinstance(e, dict)] + [1]))))
+        p = {"name": str(a.get("name") or t("Eigener Plan", "Own plan")).strip()[:80], "ziel": str(a.get("ziel") or "eigen")[:20],
+             "stufe": "", "tage": 0, "wochen": wochen, "einheiten": _einheiten_pruefen(a["einheiten"], wochen)}
+    else:
+        v = next((v for v in SPORT_VORLAGEN if v[0] == a.get("vorlage")), None)
+        p = plan_erzeuge(a.get("ziel") or (v[1] if v else "fit"), a.get("tage") or (v[2] if v else 3), a.get("wochen"),
+                         a.get("stufe") or (v[3] if v else "einstieg"), str(a.get("name") or ""))
+        p["vorlage"] = v[0] if v else ""
+    p.update(id=secrets.token_hex(6), start=start.isoformat(), aktiv=True, erstellt=int(time.time()))
+    if a.get("nurEiner", True):
+        for alt in s["plaene"]:
+            alt["aktiv"] = False
+    s["plaene"].append(p)
+    sport_schreiben(s)
+    sag(ok=True, id=p["id"])
+
+
+def b_sport_plan_aendere(a):
+    s = sport_lesen()
+    p = _plan_von(s, str(a.get("id") or ""))
+    if "name" in a and str(a["name"]).strip():
+        p["name"] = str(a["name"]).strip()[:80]
+    if "start" in a and a["start"]:
+        p["start"] = _montag(dt.date.fromisoformat(_datum_ok(a["start"]))).isoformat()
+    if "aktiv" in a:
+        if a["aktiv"]:
+            for alt in s["plaene"]:
+                alt["aktiv"] = False
+        p["aktiv"] = bool(a["aktiv"])
+    if isinstance(a.get("einheiten"), list):
+        p["einheiten"] = _einheiten_pruefen(a["einheiten"], int(p.get("wochen", 1)))
+    sport_schreiben(s)
+    sag(ok=True)
+
+
+def b_sport_plan_loesche(a):
+    s = sport_lesen()
+    pid = str(a.get("id") or "")
+    _plan_von(s, pid)
+    s["plaene"] = [p for p in s["plaene"] if p.get("id") != pid]
+    for k in ("erledigt", "eingeplant"):
+        s[k] = {x: v for x, v in s[k].items() if not x.startswith(pid + ":")}
+    sport_schreiben(s)
+    sag(ok=True)
+
+
+def b_sport_erledigt(a):
+    """Einheit abhaken (an: true), offen setzen (an: false = auch ein passendes Training zählt nicht) oder Automatik (an: null)."""
+    s = sport_lesen()
+    k = str(a.get("schluessel") or "")
+    _plan_von(s, k.split(":")[0])
+    if a.get("an") is None:
+        s["erledigt"].pop(k, None)
+    else:
+        s["erledigt"][k] = {"an": bool(a["an"]), "zeit": int(time.time())}
+    sport_schreiben(s)
+    sag(ok=True)
+
+
+def b_sport_einplanen(a):
+    """Einheiten einer Woche als Zeitblöcke in den Tagesplan (Kalender) legen – Erinnerung kommt vom Kalender."""
+    s = sport_lesen()
+    p = _plan_von(s, str(a.get("plan") or ""))
+    heute = dt.date.today()
+    woche = int(a.get("woche") or max(1, (heute - dt.date.fromisoformat(p["start"])).days // 7 + 1))
+    von = _uhr(a.get("uhrzeit") or einstellungen().get("sportUhrzeit") or "18:00")
+    erinnerung = a.get("erinnerung", einstellungen().get("blockErinnerung", 15))
+    neu = 0
+    for e in p.get("einheiten", []):
+        k = f"{p['id']}:{e['id']}"
+        d = _einheit_datum(p, e)
+        if int(e.get("woche", 0)) != woche or d is None or d < heute or k in s["eingeplant"]:
+            continue
+        bis = min(24 * 60, von + int(e.get("dauer", 30)))
+        uhr = lambda m: f"{m // 60:02d}:{m % 60:02d}"
+        uid, _pid = _block_speichern({"datum": d.isoformat(), "von": uhr(von), "bis": uhr(bis), "titel": e.get("titel", ""),
+                                      "notiz": e.get("notiz", ""), "erinnerung": erinnerung, "sport": k})
+        s["eingeplant"][k] = uid
+        neu += 1
+    sport_schreiben(s)
+    sag(ok=True, neu=neu, woche=woche)
+
+
+def b_sport_ziel(a):
+    """Ziel anlegen/ändern ({id?, art, wert, sportart?, titel?, datum?}) oder löschen ({id, weg: true})."""
+    s = sport_lesen()
+    zid = str(a.get("id") or "")
+    if a.get("weg"):
+        s["ziele"] = [z for z in s["ziele"] if z.get("id") != zid]
+    else:
+        art = a.get("art")
+        if art not in SPORT_ZIELARTEN:
+            raise Fehler("Diese Art von Ziel kenne ich nicht.", "I do not know this kind of goal.", art="eingabe")
+        z = {"id": zid or secrets.token_hex(5), "art": art, "titel": str(a.get("titel") or "").strip()[:80],
+             "sportart": a.get("sportart") if a.get("sportart") in ART_NAMEN else ""}
+        if art == "termin":
+            z["datum"] = _datum_ok(a.get("datum"))
+            if not z["datum"] or not z["titel"]:
+                raise Fehler("Ein Termin-Ziel braucht Titel und Datum.", "An event goal needs a title and a date.", art="eingabe")
+        else:
+            w = _zahl(a.get("wert"))
+            if not w or w <= 0 or w > 100000:
+                raise Fehler("Der Zielwert ist eine Zahl größer als 0.", "The goal value is a number greater than 0.", art="eingabe")
+            z["wert"] = w
+        s["ziele"] = [x for x in s["ziele"] if x.get("id") != z["id"]][:19] + [z]
+    sport_schreiben(s)
+    sag(ok=True)
+
+
+def b_training(a):
+    """Ein Training mit Strecke (Linienzeichnung) und Höhenprofil, falls bekannt."""
+    tid = str(a.get("id") or "")
+    if ":" not in tid or not os.path.exists(db_pfad()):
+        raise Fehler("Dieses Training gibt es nicht.", "This workout does not exist.")
+    quelle, schluessel = tid.split(":", 1)
+    con = db()
+    try:
+        r = con.execute("SELECT beginn, dauer, art, titel, distanz, energie, puls, hoehe, strecke, profil FROM training WHERE quelle = ? AND schluessel = ?",
+                        (quelle, schluessel)).fetchone()
+        if not r:
+            raise Fehler("Dieses Training gibt es nicht.", "This workout does not exist.")
+        strecke, profil = r[8], r[9]
+        if not strecke:  # dasselbe Training aus einer anderen Quelle (±3 min, gleiche Art) hat vielleicht die Strecke
+            b = dt.datetime.fromisoformat(r[0]).timestamp()
+            for b2, s2, p2, art2 in con.execute("SELECT beginn, strecke, profil, art FROM training WHERE COALESCE(strecke, '') != '' AND substr(beginn, 1, 10) = ?",
+                                                (r[0][:10],)):
+                with contextlib.suppress(ValueError):
+                    if abs(dt.datetime.fromisoformat(b2).timestamp() - b) < 180 and art2 == r[2]:
+                        strecke, profil = s2, profil or p2
+                        break
+    finally:
+        con.close()
+    zeichnung = strecke_zeichnung(polyline_lies(strecke)) if strecke else None
+    try:
+        hoehen = json.loads(profil) if profil else []
+    except ValueError:
+        hoehen = []
+    sag(id=tid, quelle=quelle, quelleName=QUELLEN[quelle]["name"] if quelle in QUELLEN else quelle.capitalize(), beginn=r[0],
+        dauer=round(r[1] or 0), art=r[2], titel=r[3] or "", distanz=round(r[4] or 0, 1), energie=round(r[5] or 0), puls=round(r[6] or 0),
+        hoehe=round(r[7] or 0), strecke=zeichnung, profil=hoehen if isinstance(hoehen, list) else [])
+
+
+# ───────────────────────── Health Bridge: Empfänger im Heimnetz ─────────────────────────
+# Die iPhone-App „A Health Bridge“ (App Store id6761038156, Quelle des Protokolls: github.com/ajde0606/apple-health-skills,
+# mac/collector) schickt Health-Daten per HTTPS-POST an einen eigenen Sammler: POST /ingest mit Kopf X-Ingest-Token und JSON
+# {batch_id, device_id, user_id, sent_at, samples: [{sample_id, kind: quantity, type, ts, value, unit, source, device} |
+# {sample_id, kind: category, type, start_ts, end_ts, category, source, device}]} → {ok, duplicate_batch, inserted, skipped}.
+# Eingerichtet wird per QR-Code „ahb://configure?host=…&scheme=https&token=…&user=…“. iOS lässt nur HTTPS mit vertrautem
+# Zertifikat zu: Orchard legt dafür eine eigene kleine Zertifizierungsstelle an, deren Zertifikat einmal aufs iPhone kommt.
+# Standardmäßig aus. An: systemd-Socket auf dem Port (alltag.hbPort), der Dienst startet erst bei einer Verbindung und
+# beendet sich nach 2 Minuten Ruhe. Nur Adressen aus dem Heimnetz (privat, link-lokal, 100.64/10) werden bedient.
+HB_ZUGANG = "alltag-healthbridge"
+HB_ORDNER = "healthbridge"
+HB_GRENZE = 48 << 20  # größter Auftrag (erster Abgleich mit langer Vorgeschichte)
+HB_LEERLAUF = float(os.environ.get("ORCHARD_HB_LEERLAUF", "120"))
+HB_ARTEN = {"stepcount": "schritte", "steps": "schritte", "distancewalkingrunning": "distanz", "walkingrunningdistance": "distanz",
+            "distance": "distanz", "activeenergyburned": "energie", "activeenergy": "energie", "activecalories": "energie",
+            "heartrate": "puls", "restingheartrate": "ruhepuls", "bodymass": "gewicht", "weight": "gewicht", "bodyweight": "gewicht"}
+HB_SCHLAF = {"sleepstage", "sleepanalysis", "sleep"}
+HB_TAILNET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _hb_ordner():
+    p = os.path.join(ordner(), HB_ORDNER)
+    os.makedirs(p, mode=0o700, exist_ok=True)
+    os.chmod(p, 0o700)
+    return p
+
+
+def hb_port():
+    try:
+        p = int(einstellungen().get("hbPort", 8743))
+    except (TypeError, ValueError):
+        p = 8743
+    return p if 1024 < p < 65536 else 8743
+
+
+def hb_heimnetz(adresse):
+    """Nur Geräte aus dem eigenen Netz: private, link-lokale und Loopback-Adressen sowie das Tailnet (100.64/10)."""
+    try:
+        ip = ipaddress.ip_address(str(adresse).split("%")[0])
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    return ip.is_private or ip.is_loopback or ip.is_link_local or (ip.version == 4 and ip in HB_TAILNET)
+
+
+def hb_adressen():
+    """IPv4-Adressen dieses Rechners im Heimnetz (die erste ist die, über die er ins Netz geht)."""
+    aus = []
+    with contextlib.suppress(OSError):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("192.0.2.1", 9))  # Dokumentations-Adresse: es wird nichts gesendet, nur der Weg bestimmt
+        aus.append(s.getsockname()[0])
+        s.close()
+    if shutil.which("ip"):
+        with contextlib.suppress(OSError, subprocess.SubprocessError, ValueError):
+            p = subprocess.run(["ip", "-j", "-4", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=5)
+            for g in json.loads(p.stdout or "[]"):
+                for a in g.get("addr_info", []):
+                    if a.get("local") and a["local"] not in aus:
+                        aus.append(a["local"])
+    return [a for a in aus if hb_heimnetz(a) and not a.startswith("127.")]
+
+
+def _openssl(*argv, eingabe=None):
+    if not shutil.which("openssl"):
+        raise Fehler("openssl fehlt (Paket openssl).", "openssl is missing (package openssl).", art="paket")
+    p = subprocess.run(["openssl", *argv], input=eingabe, capture_output=True, text=True, timeout=60)
+    if p.returncode != 0:
+        raise Fehler("Das Zertifikat ließ sich nicht anlegen: " + (p.stderr.strip().splitlines() or ["?"])[-1][:160],
+                     "The certificate could not be created: " + (p.stderr.strip().splitlines() or ["?"])[-1][:160], art="zertifikat")
+    return p.stdout
+
+
+def hb_zertifikat(adressen):
+    """Eigene Zertifizierungsstelle (einmal, 10 Jahre) + Server-Zertifikat für die Adressen (800 Tage, wie iOS es verlangt).
+    Neu ausgestellt wird nur, wenn eine Adresse fehlt oder es bald abläuft – das iPhone muss dann nichts neu lernen."""
+    d = _hb_ordner()
+    ca, ca_key, srv, srv_key = (os.path.join(d, n) for n in ("ca.crt", "ca.key", "server.crt", "server.key"))
+    if not (os.path.exists(ca) and os.path.exists(ca_key)):
+        _openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", ca_key, "-out", ca,
+                 "-days", "3650", "-subj", "/O=Orchard/CN=Orchard Alltag " + secrets.token_hex(3),
+                 "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                 "-addext", "subjectKeyIdentifier=hash")
+        with contextlib.suppress(OSError):
+            os.remove(srv)
+    namen = sorted(set(adressen) | {"127.0.0.1"})
+    stand_p = os.path.join(d, "server.json")
+    stand = lies_json(stand_p, {})
+    if os.path.exists(srv) and os.path.exists(srv_key) and set(namen) <= set(stand.get("namen", [])) and stand.get("bis", 0) > time.time() + 30 * 86400:
+        return stand
+    host = re.sub(r"[^A-Za-z0-9-]", "", socket.gethostname().split(".")[0])[:60] or "orchard"
+    san = ",".join(["IP:" + n for n in namen] + ["DNS:" + host + ".local", "DNS:localhost"])
+    ext = os.path.join(d, "server.ext")
+    with open(ext, "w") as f:
+        f.write(f"basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName={san}\n"
+                "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n")
+    csr = os.path.join(d, "server.csr")
+    _openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", srv_key, "-out", csr, "-subj", "/O=Orchard/CN=" + host)
+    _openssl("x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key, "-set_serial", str(secrets.randbits(63)), "-days", "800",
+             "-sha256", "-out", srv, "-extfile", ext)
+    for p in (csr, ext):
+        with contextlib.suppress(OSError):
+            os.remove(p)
+    for p in (ca_key, srv_key, ca, srv):
+        os.chmod(p, 0o600)
+    stand = {"namen": namen, "bis": int(time.time() + 799 * 86400), "fingerabdruck": _openssl("x509", "-in", ca, "-noout", "-fingerprint", "-sha256").strip().split("=")[-1]}
+    schreib_atomar(stand_p, json.dumps(stand))
+    return stand
+
+
+def hb_token(neu=False):
+    tok = None if neu else (geheim("lies", HB_ZUGANG) or "").strip()
+    if not tok:
+        tok = secrets.token_urlsafe(32)
+        if not geheim("setze", HB_ZUGANG, tok):
+            raise Fehler("Der Schlüssel lässt sich nicht sicher ablegen (orchard-geheim).", "The key cannot be stored securely (orchard-geheim).", art="geheim")
+    return tok
+
+
+def hb_zustand():
+    return lies_json(os.path.join(DATEN, HB_ORDNER, "zustand.json"), {})
+
+
+def _hb_zustand_setze(**neu):
+    z = hb_zustand()
+    z.update(neu)
+    schreib_atomar(os.path.join(_hb_ordner(), "zustand.json"), json.dumps(z))
+
+
+def _systemctl(*argv):
+    if os.environ.get("ORCHARD_HB_KEIN_SYSTEMD") or not shutil.which("systemctl"):
+        return False
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        return subprocess.run(["systemctl", "--user", *argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=20).returncode == 0
+    return False
+
+
+def _hb_port_dropin(port):
+    """Port des Sockets über eine Ergänzungsdatei (die Unit selbst bleibt aus dem Repo)."""
+    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HEIM, ".config"), "systemd", "user", "orchard-healthbridge.socket.d")
+    os.makedirs(d, exist_ok=True)
+    schreib_atomar(os.path.join(d, "port.conf"), f"[Socket]\nListenStream=\nListenStream={port}\n")
+
+
+def b_hb_schalte(a):
+    """Empfänger an (Token, Zertifikat, Socket) oder aus. Aus heißt: kein offener Port mehr."""
+    an = bool(a.get("an"))
+    if an:
+        hb_token()
+        stand = hb_zertifikat(hb_adressen())
+        port = hb_port()
+        _hb_port_dropin(port)
+        _systemctl("daemon-reload")
+        if _systemctl("is-active", "--quiet", "orchard-healthbridge.socket"):
+            _systemctl("restart", "orchard-healthbridge.socket")  # neuer Port
+        ok = _systemctl("enable", "--now", "orchard-healthbridge.socket")
+        _hb_zustand_setze(an=True, port=port)
+        sag(ok=True, an=True, systemd=ok, port=port, namen=stand.get("namen", []))
+    else:
+        _systemctl("disable", "--now", "orchard-healthbridge.socket")
+        _systemctl("stop", "orchard-healthbridge.service")
+        _hb_zustand_setze(an=False)
+        sag(ok=True, an=False)
+
+
+def b_hb_token_neu(a):
+    """Neuer Schlüssel: das alte iPhone kommt nicht mehr durch, bis es den neuen QR-Code liest."""
+    hb_token(neu=True)
+    _systemctl("stop", "orchard-healthbridge.service")  # der laufende Dienst kennt noch den alten
+    sag(ok=True)
+
+
+def b_hb_status(a):
+    z = hb_zustand()
+    d = os.path.join(DATEN, HB_ORDNER)
+    stand = lies_json(os.path.join(d, "server.json"), {})
+    adressen = hb_adressen()
+    geraete, proben = [], 0
+    if os.path.exists(db_pfad()):
+        con = db()
+        try:
+            proben = con.execute("SELECT COUNT(*) FROM hb_proben").fetchone()[0]
+            geraete = [{"id": g, "zuletzt": zt, "lieferungen": n} for g, zt, n in
+                       con.execute("SELECT geraet, MAX(zeit), COUNT(*) FROM hb_lieferungen GROUP BY geraet ORDER BY MAX(zeit) DESC LIMIT 10")]
+        finally:
+            con.close()
+    sag(an=bool(z.get("an")), port=hb_port(), adressen=adressen, adresse=adressen[0] if adressen else "",
+        zertifikat=bool(stand), fingerabdruck=stand.get("fingerabdruck", ""), neuNoetig=bool(z.get("an")) and bool(adressen) and adressen[0] not in stand.get("namen", []),
+        tokenDa=geheim("da", HB_ZUGANG) is True, proben=proben, geraete=geraete, zuletzt=z.get("zuletzt", 0),
+        fehlt=[p for p in ("openssl", "qrencode") if not shutil.which(p)])
+
+
+def _qr_svg(text, ziel):
+    if not shutil.which("qrencode"):
+        return ""
+    p = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-l", "M", "-o", "-", text], capture_output=True, timeout=10)
+    if p.returncode != 0 or not p.stdout:
+        return ""
+    fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(p.stdout)
+    return ziel
+
+
+def b_hb_qr(a):
+    """Zwei QR-Codes für die Einrichtung: 1) Zertifikat laden (Safari), 2) „A Health Bridge“ konfigurieren (mit Schlüssel).
+    Die Bilder liegen nur im Laufzeitordner (RAM) und werden mit hb_qr {weg: true} gelöscht."""
+    lauf = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "orchard")
+    os.makedirs(lauf, mode=0o700, exist_ok=True)
+    pfade = [os.path.join(lauf, "alltag-hb-zert.svg"), os.path.join(lauf, "alltag-hb-app.svg")]
+    if a.get("weg"):
+        for p in pfade:
+            with contextlib.suppress(OSError):
+                os.remove(p)
+        sag(ok=True)
+        return
+    adressen = hb_adressen()
+    adresse = str(a.get("adresse") or (adressen[0] if adressen else ""))
+    if not adresse or not hb_heimnetz(adresse):
+        raise Fehler("Kein Heimnetz gefunden. Ist der Rechner mit dem WLAN verbunden?", "No home network found. Is the computer connected to Wi-Fi?", art="netz")
+    hb_zertifikat(sorted(set(adressen + [adresse])))
+    host = f"{adresse}:{hb_port()}"
+    zert = f"https://{host}/"
+    konf = "ahb://configure?" + urllib.parse.urlencode({"host": host, "scheme": "https", "token": hb_token(), "user": "orchard"})
+    sag(ok=True, host=host, zertAdresse=zert, zertBild=_qr_svg(zert, pfade[0]), appBild=_qr_svg(konf, pfade[1]),
+        token=hb_token() if a.get("mitToken") else "", konfig=konf if a.get("mitToken") else "",
+        fingerabdruck=hb_zustand_zert().get("fingerabdruck", ""))
+
+
+def hb_zustand_zert():
+    return lies_json(os.path.join(DATEN, HB_ORDNER, "server.json"), {})
+
+
+# ── Proben speichern und Tageswerte neu rechnen (Proben in hb_proben, siehe db()) ──
+def _hb_sek(x):
+    v = _zahl(x)
+    if v is None or v != v:
+        return None
+    return v / 1000 if v > 1e11 else v  # Millisekunden ebenfalls verstehen
+
+
+def hb_probe(p):
+    """Eine Probe der App → (id, art, beginn, ende, wert, gerät) in eigenen Einheiten, oder None (unbekannt/unbrauchbar)."""
+    if not isinstance(p, dict):
+        return None
+    sid = str(p.get("sample_id") or "")[:120]
+    typ = re.sub(r"[^a-z]", "", str(p.get("type") or "").lower())
+    for vor in ("hkquantitytypeidentifier", "hkcategorytypeidentifier"):
+        typ = typ[len(vor):] if typ.startswith(vor) else typ
+    geraet = str(p.get("device") or p.get("source") or "")[:80]
+    if len(sid) < 8:
+        return None
+    if p.get("kind") == "category" or typ in HB_SCHLAF:
+        if typ not in HB_SCHLAF:
+            return None
+        kat = str(p.get("category") or "").lower()
+        if "asleep" not in kat and kat not in ("core", "deep", "rem"):
+            return None
+        b, e = _hb_sek(p.get("start_ts")), _hb_sek(p.get("end_ts"))
+        if b is None or e is None or not (0 < e - b < 24 * 3600):
+            return None
+        return (sid, "schlaf", int(b), int(e), 1.0, geraet)
+    art = HB_ARTEN.get(typ)
+    ts, wert = _hb_sek(p.get("ts")), _zahl(p.get("value"))
+    if not art or ts is None or wert is None or wert != wert or wert < 0:
+        return None
+    einheit = str(p.get("unit") or "")
+    if art == "distanz":
+        faktor = METER.get(einheit) or METER.get(einheit.lower()) or (1.0 if einheit == "" else None)
+        if faktor is None:
+            return None
+        wert *= faktor
+    elif art == "energie":
+        wert *= KCAL.get(einheit, 1.0)
+    elif art == "gewicht":
+        wert *= KG.get(einheit, 1.0)
+    if wert <= 0 and art != "schritte":
+        return None
+    return (sid, art, int(ts), int(ts), float(wert), geraet)
+
+
+def hb_neu_rechnen(con, tage):
+    """Tageswerte der Quelle „healthbridge“ für diese Tage aus den gespeicherten Proben neu rechnen."""
+    if not tage:
+        return
+    von = dt.datetime.combine(dt.date.fromisoformat(min(tage)) - dt.timedelta(days=1), dt.time()).astimezone().timestamp()
+    bis = dt.datetime.combine(dt.date.fromisoformat(max(tage)) + dt.timedelta(days=2), dt.time()).astimezone().timestamp()
+    s = Sammler()
+    for art, b, e, wert, geraet in con.execute("SELECT art, beginn, ende, wert, geraet FROM hb_proben WHERE beginn >= ? AND beginn < ?", (int(von) - 86400, int(bis))):
+        w, datum = _ort_von_epoch(b)
+        if art == "schlaf":
+            s.schlaeft(b, e, _ort_von_epoch(e)[1], geraet or "")
+        elif art == "puls":
+            s.herz(datum, wert)
+        elif art == "ruhepuls":
+            s.ruhe(datum, wert)
+        elif art == "gewicht":
+            s.waage(datum, b, wert)
+        else:
+            s.plus(art, datum, wert, geraet or "")
+    werte = s.tage()
+    con.executemany("DELETE FROM tage WHERE datum = ? AND quelle = 'healthbridge'", ((d,) for d in tage))
+    con.executemany("INSERT OR REPLACE INTO tage (datum, quelle, art, wert) VALUES (?, 'healthbridge', ?, ?)",
+                    ((d, art, float(w)) for d in tage for art, w in werte.get(d, {}).items() if art in ARTEN))
+    r = con.execute("SELECT MIN(datum), MAX(datum), COUNT(DISTINCT datum) FROM tage WHERE quelle = 'healthbridge'").fetchone()
+    con.execute("INSERT OR REPLACE INTO importe (quelle, zeit, datei, tage, trainings, von, bis) VALUES ('healthbridge', ?, 'Health Bridge', ?, 0, ?, ?)",
+                (int(time.time()), r[2], r[0] or "", r[1] or ""))
+
+
+def hb_annehmen(o):
+    """Eine Lieferung der App speichern → (http-Status, Antwort)."""
+    if not isinstance(o, dict) or not isinstance(o.get("samples"), list) or not str(o.get("batch_id") or "") or len(str(o.get("device_id") or "")) < 3:
+        return 422, {"detail": "invalid payload"}
+    batch, geraet = str(o["batch_id"])[:120], str(o["device_id"])[:80]
+    con = db()
+    try:
+        with con:
+            if con.execute("SELECT 1 FROM hb_lieferungen WHERE batch = ?", (batch,)).fetchone():
+                return 200, {"ok": True, "duplicate_batch": True, "inserted": 0, "skipped": len(o["samples"])}
+            proben = [x for x in (hb_probe(p) for p in o["samples"][:500000]) if x]
+            vorher = con.total_changes
+            con.executemany("INSERT OR IGNORE INTO hb_proben (id, art, beginn, ende, wert, geraet) VALUES (?, ?, ?, ?, ?, ?)", proben)
+            neu = con.total_changes - vorher
+            tage = set()
+            for _sid, art, b, e, _w, _g in proben:
+                tage.add(_ort_von_epoch(e if art == "schlaf" else b)[1])
+            hb_neu_rechnen(con, sorted(tage))
+            con.execute("INSERT INTO hb_lieferungen (batch, geraet, zeit, proben) VALUES (?, ?, ?, ?)", (batch, geraet, int(time.time()), neu))
+    finally:
+        con.close()
+    return 200, {"ok": True, "duplicate_batch": False, "inserted": neu, "skipped": len(o["samples"]) - neu}
+
+
+SEITE_ZERT = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orchard</title>
+<style>body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:28px;background:#f5f5f7;color:#1d1d1f;line-height:1.45}
+@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f5f5f7}}a.k{display:block;margin:22px 0;padding:14px;border-radius:14px;
+background:#13a07f;color:#fff;text-align:center;text-decoration:none;font-weight:600}ol{padding-left:1.2em}small{opacity:.7}</style>
+<h2>Orchard · Alltag</h2><p>Damit „A Health Bridge“ Daten sicher an diesen Rechner schicken darf, braucht das iPhone einmal sein Zertifikat.
+<br><small>So that “A Health Bridge” may send data securely to this computer, the iPhone needs its certificate once.</small></p>
+<a class="k" href="/orchard-ca.crt">Zertifikat laden · Download certificate</a>
+<ol><li>Einstellungen → Profil geladen → Installieren</li><li>Einstellungen → Allgemein → Info → Zertifikatsvertrauenseinstellungen →
+„Orchard Alltag …“ einschalten</li><li>Zurück in Alltag den zweiten QR-Code mit „A Health Bridge“ scannen</li></ol>
+<p><small>Fingerabdruck (SHA-256) · Fingerprint: %s</small></p>"""
+
+
+def b_hb_dienst(a):
+    """Der Empfänger selbst (vom systemd-Socket gestartet; ohne Socket bindet er selbst, z. B. in Tests)."""
+    tok = hb_token()
+    d = _hb_ordner()
+    hb_zertifikat(hb_adressen())
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(os.path.join(d, "server.crt"), os.path.join(d, "server.key"))
+    with open(os.path.join(d, "ca.crt"), "rb") as f:
+        ca_roh = f.read()
+    fp = hb_zustand_zert().get("fingerabdruck", "")
+    zuletzt = [time.time()]
+
+    class Empfang(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 60
+        server_version = "Orchard-Alltag"
+        sys_version = ""
+
+        def log_message(self, *_):
+            pass
+
+        def setup(self):
+            self.request.do_handshake()
+            super().setup()
+
+        def antwort(self, status, o, art="application/json"):
+            roh = o if isinstance(o, bytes) else json.dumps(o).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", art)
+            self.send_header("Content-Length", str(len(roh)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(roh)
+
+        def erlaubt(self):
+            if secrets.compare_digest(self.headers.get("X-Ingest-Token", ""), tok) or \
+                    secrets.compare_digest(self.headers.get("Authorization", ""), "Bearer " + tok):
+                return True
+            self.antwort(401, {"detail": "invalid token"})
+            return False
+
+        def do_GET(self):
+            zuletzt[0] = time.time()
+            pfad = urllib.parse.urlsplit(self.path).path
+            if pfad == "/healthz":
+                self.antwort(200, {"ok": "true", "ts": int(time.time())})
+            elif pfad == "/ping":
+                if self.erlaubt():
+                    self.antwort(200, {"ok": "true"})
+            elif pfad == "/orchard-ca.crt":
+                self.antwort(200, ca_roh, "application/x-x509-ca-cert")
+            elif pfad == "/":
+                self.antwort(200, (SEITE_ZERT % fp).encode(), "text/html; charset=utf-8")
+            else:
+                self.antwort(404, {"detail": "not found"})
+
+        def do_POST(self):
+            zuletzt[0] = time.time()
+            if urllib.parse.urlsplit(self.path).path != "/ingest":
+                self.antwort(404, {"detail": "not found"})
+                return
+            if not self.erlaubt():
+                return
+            try:
+                laenge = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                laenge = -1
+            if laenge < 0 or laenge > HB_GRENZE:
+                self.antwort(413, {"detail": "too large"})
+                self.close_connection = True
+                return
+            roh = self.rfile.read(laenge)
+            if (self.headers.get("Content-Encoding") or "").lower() == "gzip":
+                try:
+                    roh = gzip.decompress(roh)[:HB_GRENZE + 1]
+                except (OSError, EOFError):
+                    roh = b""
+            try:
+                o = json.loads(roh)
+            except ValueError:
+                self.antwort(422, {"detail": "invalid json"})
+                return
+            try:
+                status, aus = hb_annehmen(o)
+            except sqlite3.DatabaseError:
+                status, aus = 500, {"detail": "storage error"}
+            if status == 200:
+                with contextlib.suppress(OSError):
+                    _hb_zustand_setze(zuletzt=int(time.time()), geraet=str(o.get("device_id"))[:80])
+            self.antwort(status, aus)
+            zuletzt[0] = time.time()
+
+    class Server(http.server.ThreadingHTTPServer):
+        daemon_threads = True
+        request_queue_size = 16
+
+        def get_request(self):
+            sock, adr = self.socket.accept()
+            if not hb_heimnetz(adr[0]):
+                sock.close()
+                raise OSError("nicht aus dem Heimnetz")
+            sock.settimeout(30)
+            return ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), adr
+
+        def handle_error(self, request, client_address):
+            pass
+
+    aktiviert = os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid())
+    if aktiviert:
+        srv = Server(("127.0.0.1", 0), Empfang, bind_and_activate=False)
+        srv.socket.close()
+        srv.socket = socket.socket(fileno=3)
+    else:
+        srv = Server((os.environ.get("ORCHARD_HB_BIND", "0.0.0.0"), int(a.get("port") or hb_port())), Empfang)
+        sag(laeuft=True, port=srv.server_address[1])
+    srv.timeout = 2
+    try:
+        while time.time() - zuletzt[0] < HB_LEERLAUF:
+            srv.handle_request()
+    finally:
+        srv.server_close()
+
+
+# ───────────────────────── Schnittstelle für den Assistenten ─────────────────────────
+# Der Assistent (orchard-ki/orchard-agent) bindet diese Befehle über „werkzeuge“ ein: Name, Art (privat = liest eigene
+# Daten, frage = ändert etwas, der Nutzer bestätigt), Beschreibung, JSON-Schema, Befehl, Feld der Antwort für das Modell.
+# Alles kommt aus den lokalen Daten von Alltag; dieser Befehl selbst schickt nichts ins Netz.
+AGENT_WERKZEUGE = [
+    {"name": "alltag_zusammenfassung", "befehl": "zusammenfassung", "art": "privat", "antwort": "text",
+     "beschreibung": "Lagebild aus Alltag: Termine heute (mit Tagesplan) und fällige Aufgaben, Gesundheit (Schritte, Schlaf, Ruhepuls, Gewicht), "
+                     "Training dieser Woche, aktiver Trainingsplan mit nächster Einheit und Ziele.",
+     "eigenschaften": {"tage": {"type": "integer", "description": "Zeitraum für Gesundheit in Tagen (1–90, Vorgabe 7)"}}, "pflicht": []},
+    {"name": "trainingsplan_vorschlagen", "befehl": "plan_vorschlag", "art": "privat", "antwort": "text",
+     "beschreibung": "Trainingsplan berechnen und als Text zeigen, ohne ihn zu speichern. Ziele: " + ", ".join(SPORT_ZIELE) + ".",
+     "eigenschaften": {"ziel": {"type": "string", "enum": list(SPORT_ZIELE)}, "tage": {"type": "integer", "description": "Tage je Woche, 2–6"},
+                       "wochen": {"type": "integer", "description": "2–24, leer: passend zum Ziel"},
+                       "stufe": {"type": "string", "enum": list(SPORT_STUFEN)}, "start": {"type": "string", "description": "Beginn, z. B. 2027-01-04"}},
+     "pflicht": ["ziel"]},
+    {"name": "trainingsplan_anlegen", "befehl": "sport_plan_neu", "art": "frage", "antwort": "ok",
+     "beschreibung": "Den vorgeschlagenen Trainingsplan in Alltag anlegen (wird der aktive Plan). Der Nutzer muss zustimmen.",
+     "eigenschaften": {"ziel": {"type": "string", "enum": list(SPORT_ZIELE)}, "tage": {"type": "integer"}, "wochen": {"type": "integer"},
+                       "stufe": {"type": "string", "enum": list(SPORT_STUFEN)}, "start": {"type": "string"}},
+     "pflicht": ["ziel"]},
+]
+
+
+def b_werkzeuge(a):
+    sag(werkzeuge=AGENT_WERKZEUGE)
+
+
+def _min_text(m):
+    m = int(round(m or 0))
+    return f"{m // 60} h {m % 60:02d}" if m >= 60 else f"{m} min"
+
+
+def _zahl_text(x, stellen=0):
+    s = f"{x:,.{stellen}f}"
+    return s.replace(",", "·").replace(".", ",").replace("·", ".") if DE else s
+
+
+def _datum_text(iso):
+    d = dt.date.fromisoformat(iso[:10])
+    heute = dt.date.today()
+    if d == heute:
+        return t("heute", "today")
+    if d == heute + dt.timedelta(days=1):
+        return t("morgen", "tomorrow")
+    if d == heute - dt.timedelta(days=1):
+        return t("gestern", "yesterday")
+    tage = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So") if DE else ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    return f"{tage[d.weekday()]} {d.day}.{d.month}." if DE else f"{tage[d.weekday()]} {d.isoformat()}"
+
+
+def alltag_lage(tage=7):
+    """Lagebild als Daten und als kurzer Text für ein Sprachmodell."""
+    tage = max(1, min(90, int(tage or 7)))
+    heute = dt.date.today()
+    h = heute.isoformat()
+    d = parallel({"kalender": lambda: helfer("orchard-kalender", "ueberblick", {"tage": 2, "anzahl": 40}),
+                  "aufgaben": lambda: helfer("orchard-kalender", "aufgaben", {"erledigte": False})})
+    z = []
+    z.append(t("Heute ist ", "Today is ") + heute.strftime("%Y-%m-%d") + ".")
+    termine = [x for x in ((d.get("kalender") or {}).get("termine") or []) if str(x.get("beginn", ""))[:10] <= h]
+    if d.get("kalender") is None:
+        z.append(t("Kalender: nicht erreichbar.", "Calendar: not reachable."))
+    elif termine:
+        z.append(t("Termine heute: ", "Events today: ") + "; ".join(
+            (("ganztägig " if DE else "all day ") if x.get("ganztag") else str(x.get("beginn", ""))[11:16] + " ") + str(x.get("titel", ""))[:60] for x in termine[:8]))
+    else:
+        z.append(t("Keine Termine heute.", "No events today."))
+    offen = (d.get("aufgaben") or {}).get("aufgaben") or []
+    faellig = [x for x in offen if x.get("faellig") and str(x["faellig"])[:10] <= h]
+    ueber = [x for x in faellig if str(x["faellig"])[:10] < h]
+    if d.get("aufgaben") is not None:
+        z.append(t(f"Aufgaben: {len(offen)} offen, {len(faellig)} heute fällig, davon {len(ueber)} überfällig",
+                   f"Tasks: {len(offen)} open, {len(faellig)} due today, {len(ueber)} of them overdue") +
+                 (" (" + ", ".join(str(x.get("titel", ""))[:40] for x in faellig[:5]) + ")" if faellig else "") + ".")
+    ziele = einstellungen()
+    ziel_schritte, ziel_schlaf, ziel_training = int(ziele.get("zielSchritte", 8000)), float(ziele.get("zielSchlaf", 8)), int(ziele.get("zielTraining", 150))
+    g = None
+    with contextlib.suppress(sqlite3.DatabaseError, OSError):
+        g = gesundheit_daten(max(tage, 30))
+    daten = {"datum": h, "termine": len(termine), "aufgabenOffen": len(offen), "ueberfaellig": len(ueber)}
+    if g and g["da"]:
+        bereich = g["tage"][-tage:]
+        def mittel(art):
+            w = [x[art] for x in bereich if x.get(art) is not None]
+            return sum(w) / len(w) if w else None
+        schritte, schlaf, ruhe = mittel("schritte"), mittel("schlaf"), mittel("ruhepuls")
+        teile = []
+        if schritte is not None:
+            erreicht = sum(1 for x in bereich if (x.get("schritte") or 0) >= ziel_schritte)
+            teile.append(t(f"Ø {_zahl_text(schritte)} Schritte (Ziel {_zahl_text(ziel_schritte)}, an {erreicht} von {len(bereich)} Tagen erreicht)",
+                           f"avg {_zahl_text(schritte)} steps (goal {_zahl_text(ziel_schritte)}, reached on {erreicht} of {len(bereich)} days)"))
+        if schlaf is not None:
+            teile.append(t(f"Ø Schlaf {_min_text(schlaf)} (Ziel {_zahl_text(ziel_schlaf, 1 if ziel_schlaf % 1 else 0)} h)",
+                           f"avg sleep {_min_text(schlaf)} (goal {_zahl_text(ziel_schlaf, 1 if ziel_schlaf % 1 else 0)} h)"))
+        if ruhe is not None:
+            teile.append(t(f"Ruhepuls Ø {_zahl_text(ruhe)}", f"resting HR avg {_zahl_text(ruhe)}"))
+        gew = g.get("gewichte") or []
+        if gew:
+            letzt = gew[-1]
+            alt = next((x for x in gew if x["datum"] >= (heute - dt.timedelta(days=30)).isoformat()), None)
+            diff = letzt["wert"] - alt["wert"] if alt and alt is not letzt else None
+            teile.append(t(f"Gewicht {_zahl_text(letzt['wert'], 1)} kg", f"weight {_zahl_text(letzt['wert'], 1)} kg") +
+                         (t(f" ({'+' if diff >= 0 else '−'}{_zahl_text(abs(diff), 1)} kg in 30 Tagen)", f" ({'+' if diff >= 0 else '−'}{_zahl_text(abs(diff), 1)} kg in 30 days)") if diff is not None else ""))
+        if teile:
+            z.append(t(f"Gesundheit ({tage} Tage): ", f"Health ({tage} days): ") + ", ".join(teile) + ".")
+        daten.update(schritte=round(schritte) if schritte is not None else None, schlaf=round(schlaf) if schlaf is not None else None,
+                     ruhepuls=round(ruhe, 1) if ruhe is not None else None)
+        mo = _montag(heute).isoformat()
+        woche = [x for x in g["trainings"] if x["beginn"][:10] >= mo]
+        minuten = round(sum(x["dauer"] for x in woche) / 60)
+        zeile = t(f"Training diese Woche: {minuten} von {ziel_training} min ({len(woche)} Einheiten)",
+                  f"Training this week: {minuten} of {ziel_training} min ({len(woche)} sessions)")
+        lt = g.get("letztesTraining")
+        if lt:
+            name = t(*ART_NAMEN.get(lt["art"], ART_NAMEN["training"]))
+            zeile += t("; zuletzt ", "; last ") + name + (f", {_zahl_text(lt['distanz'] / 1000, 1)} km" if lt.get("distanz") else "") + \
+                f", {_min_text(lt['dauer'] / 60)}, {_datum_text(lt['beginn'])}"
+        z.append(zeile + ".")
+        daten.update(trainingMinutenWoche=minuten, trainingZiel=ziel_training)
+    else:
+        z.append(t("Gesundheit: noch keine Daten eingelesen.", "Health: no data imported yet."))
+    with contextlib.suppress(OSError, ValueError, KeyError, sqlite3.DatabaseError):
+        sp = sport_stand()
+        aktiv = next((p for p in sp["plaene"] if p.get("aktiv")), None)
+        if aktiv:
+            zeile = t(f"Trainingsplan „{aktiv['name']}“: Woche {aktiv['woche']} von {aktiv['wochen']}, {aktiv['erledigt']} von {aktiv['gesamt']} Einheiten geschafft",
+                      f"Training plan “{aktiv['name']}”: week {aktiv['woche']} of {aktiv['wochen']}, {aktiv['erledigt']} of {aktiv['gesamt']} sessions done")
+            verpasst = sum(1 for e in aktiv["einheiten"] if e["stand"] == "verpasst" and e["datum"] >= (heute - dt.timedelta(days=14)).isoformat())
+            if verpasst:
+                zeile += t(f", {verpasst} in den letzten 2 Wochen verpasst", f", {verpasst} missed in the last 2 weeks")
+            n = sp.get("naechste")
+            if n:
+                zeile += t("; nächste Einheit: ", "; next session: ") + f"{n['titel']}, {_datum_text(n['datum'])}, {_min_text(n['dauer'])}"
+            z.append(zeile + ".")
+            daten["plan"] = {"name": aktiv["name"], "woche": aktiv["woche"], "erledigt": aktiv["erledigt"], "gesamt": aktiv["gesamt"]}
+        if sp["ziele"]:
+            teile = []
+            for zz in sp["ziele"][:6]:
+                if zz.get("art") == "termin":
+                    teile.append(f"{zz.get('titel')}: " + t(f"in {zz.get('tageBis')} Tagen", f"in {zz.get('tageBis')} days"))
+                elif "ist" in zz:
+                    teile.append(f"{zz.get('titel') or zz['art']}: {_zahl_text(zz['ist'], 1 if zz['art'] == 'kmMonat' else 0)} / {_zahl_text(zz['wert'])}")
+            if teile:
+                z.append(t("Ziele: ", "Goals: ") + "; ".join(teile) + ".")
+    return {"text": "\n".join(z), "daten": daten}
+
+
+def b_zusammenfassung(a):
+    sag(**alltag_lage(a.get("tage") or 7))
+
+
+def b_plan_vorschlag(a):
+    """Wie sport_vorschlag, dazu der Plan als kurzer Text (eine Zeile je Woche) für den Assistenten."""
+    p = _vorschlag(a)
+    start = dt.date.fromisoformat(p["start"])
+    kurz = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So") if DE else ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    z = [t(f"Plan „{p['name']}“: {p['wochen']} Wochen ab {start.day}.{start.month}.{start.year}, {p['tage']} Tage je Woche ({', '.join(kurz[i] for i in SPORT_TAGE[p['tage']])}), Stufe {p['stufe']}.",
+           f"Plan “{p['name']}”: {p['wochen']} weeks from {start.isoformat()}, {p['tage']} days per week ({', '.join(kurz[i] for i in SPORT_TAGE[p['tage']])}), level {p['stufe']}.")]
+    for w in range(1, p["wochen"] + 1):
+        es = [e for e in p["einheiten"] if e["woche"] == w]
+        z.append(t(f"Woche {w} ({_min_text(sum(e['dauer'] for e in es))}): ", f"Week {w} ({_min_text(sum(e['dauer'] for e in es))}): ") +
+                 " · ".join(f"{kurz[e['tag']]} {e['titel']} {e['dauer']} min" for e in es))
+    z.append(t("Ein allgemeiner Plan, kein ärztlicher Rat. Zum Übernehmen: trainingsplan_anlegen mit denselben Werten.",
+               "A general plan, not medical advice. To adopt it: trainingsplan_anlegen with the same values."))
+    sag(plan=p, text="\n".join(z))
+
+
 BEFEHLE = {"heute": b_heute, "importiere": b_importiere, "suche_exporte": b_suche_exporte, "gesundheit": b_gesundheit,
            "trainings": b_trainings, "quellen": b_quellen, "quelle_loesche": b_quelle_loesche,
            "strava_status": b_strava_status, "strava_verbinde": b_strava_verbinde, "strava_abgleich": b_strava_abgleich,
            "strava_trenne": b_strava_trenne, "projekte": b_projekte, "projekt_neu": b_projekt_neu, "projekt_aendere": b_projekt_aendere,
            "projekt_loesche": b_projekt_loesche, "plan": b_plan, "block": b_block, "block_erledigt": b_block_erledigt,
-           "block_loesche": b_block_loesche}
+           "block_loesche": b_block_loesche, "sport": b_sport, "sport_vorschlag": b_sport_vorschlag, "sport_plan_neu": b_sport_plan_neu,
+           "sport_plan_aendere": b_sport_plan_aendere, "sport_plan_loesche": b_sport_plan_loesche, "sport_erledigt": b_sport_erledigt,
+           "sport_einplanen": b_sport_einplanen, "sport_ziel": b_sport_ziel, "training": b_training,
+           "hb_status": b_hb_status, "hb_schalte": b_hb_schalte, "hb_token_neu": b_hb_token_neu, "hb_qr": b_hb_qr, "hb_dienst": b_hb_dienst,
+           "werkzeuge": b_werkzeuge, "zusammenfassung": b_zusammenfassung, "plan_vorschlag": b_plan_vorschlag}
 
 
 def main():
