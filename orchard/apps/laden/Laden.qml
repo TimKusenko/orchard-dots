@@ -125,7 +125,7 @@ Item {
                     neu: ["new_releases", "Neu", "New", "Gerade auf Flathub erschienen.", "Just arrived on Flathub."],
                     passt: ["laptop_chromebook", "Passt gut zu deinem Laptop", "A good fit for your laptop", "Leicht, flüssig, unter Wayland zu Hause – geschätzt für deinen Rechner.", "Light, smooth, at home on Wayland – estimated for your computer."]
                 })[art] ?? ["apps", art, art, "", ""];
-            return { symbol: kopf[0], titel: Sprache.t(kopf[1], kopf[2]), zeile: Sprache.t(kopf[3], kopf[4]), sortierbar: false, pillen: [], zeilen: K.nurGruen(liste(art), p, nurGut && art !== "passt") };
+            return { symbol: kopf[0], titel: Sprache.t(kopf[1], kopf[2]), zeile: Sprache.t(kopf[3], kopf[4]), sortierbar: false, pillen: [], zeilen: K.nurGruen(wurzel.liste(art), p, nurGut && art !== "passt") };
         }
         const b = seite.slice(2);
         const alle = kat.bereiche?.[b] ?? [];
@@ -248,6 +248,7 @@ Item {
         console.info("laden: Katalog mit " + k.apps.length + " Programmen, gelesen in " + (Date.now() - t0) + " ms, bereit " + (Date.now() - _anfang) + " ms nach dem Start");
         if (sucheAktiv)
             lokalSucher.restart();
+        Qt.callLater(gc); // Reste des Einlesens (Text, Zwischenlisten) gleich freigeben
     }
 
     // --- Was die Karten und Zeilen brauchen ---

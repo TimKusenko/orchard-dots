@@ -237,7 +237,7 @@ Column {
                 model: {
                     const t = wurzel.laden.themen;
                     const th = t.find(x => x.name === wurzel.auswahl) ?? t[0];
-                    return th ? th.apps : [];
+                    return th ? th.apps.slice(0, wurzel.spalten * 2) : [];
                 }
                 Kachel {
                     required property var modelData
