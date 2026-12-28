@@ -209,7 +209,7 @@ Item {
                     height: 38
                     symbol: "heart_broken"
                     text: modelData.app
-                    zusatz: wurzel.zeit(modelData.zeit) + " · " + (modelData.code !== undefined && modelData.code !== null ? Sprache.t("Code ", "code ") + modelData.code : Sprache.t("Signal ", "signal ") + (modelData.signal ?? "?")) + (modelData.zeit > (wurzel.d?.gesehen ?? 0) ? Sprache.t(" · neu", " · new") : "")
+                    zusatz: (modelData.anzahl > 1 ? "×" + modelData.anzahl + Sprache.t(" · zuletzt ", " · last ") : "") + wurzel.zeit(modelData.zeit) + " · " + (modelData.code !== undefined && modelData.code !== null ? Sprache.t("Code ", "code ") + modelData.code : Sprache.t("Signal ", "signal ") + (modelData.signal ?? "?")) + (modelData.zeit > (wurzel.d?.gesehen ?? 0) ? Sprache.t(" · neu", " · new") : "")
                 }
             }
 

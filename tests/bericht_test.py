@@ -28,7 +28,7 @@ ATTRAPPEN = {
 if a == ["--version"]:
     print("quickshell 0.3.2"); sys.exit(0)
 if a and a[0] == "log":
-    print("INFO: Launching config: \\"/home/x/.config/quickshell/orchard/notizen.qml\\"")
+    print("INFO: Launching config: \\"/home/user/.config/quickshell/orchard/notizen.qml\\"")
     print("  WARN scene: QML FileView at @bausteine/AppFenster.qml[110:5]: Cannot write file, as no path has been specified.")
     sys.exit(0)
 sys.exit(1)
@@ -136,10 +136,10 @@ class Schwaerzen(Basis):
         lader = importlib.machinery.SourceFileLoader("orchard_bericht", HELFER)
         B = importlib.util.module_from_spec(importlib.util.spec_from_loader("orchard_bericht", lader))
         lader.exec_module(B)
-        s = B.schwaerze(f"{os.path.expanduser('~')}/Dokumente/a.txt /home/anna/b anna@example.org token=geheim123 "
+        s = B.schwaerze(f"{os.path.expanduser('~')}/Dokumente/a.txt /home/user/b anna@example.org token=geheim123 "
                         "password: hunter2 ip 192.0.2.7 fe80:0:0:0:1:2:3:4 aa:bb:cc:dd:ee:ff ?code=987654&x=1 "
                         "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 um 10:00:00 Qt 6.12.1 qml:110:5")
-        for weg in ("anna@example.org", "geheim123", "hunter2", "192.0.2.7", "fe80:", "aa:bb:cc", "987654", "AbCdEfGh", "/home/anna"):
+        for weg in ("anna@example.org", "geheim123", "hunter2", "192.0.2.7", "fe80:", "aa:bb:cc", "987654", "AbCdEfGh", "/home/user"):
             self.assertNotIn(weg, s)
         for bleibt in ("~/Dokumente/a.txt", "10:00:00", "Qt 6.12.1", "qml:110:5"):
             self.assertIn(bleibt, s)
@@ -175,6 +175,17 @@ class Sammeln(Basis):
         p = os.path.join(self.lauf, "quickshell", "by-id", "abc", "log.qslog")
         os.makedirs(os.path.dirname(p))
         open(p, "wb").close()
+
+    def test_farbige_protokolle(self):
+        # Quickshell färbt die Stufen: „\x1b[33m  WARN\x1b[0m: \x1b[31mQuickshell was built against Qt …“
+        self.schreibe("monitor.log", "\x1b[32m  INFO\x1b[0m: Configuration Loaded\n"
+                      "\x1b[33m  WARN\x1b[0m: \x1b[31mQuickshell was built against Qt 6.12.0 but the system has updated to Qt 6.12.1 without rebuilding\n"
+                      "\x1b[33m  WARN\x1b[97m qml\x1b[0m: TypeError: x is not a function\n")
+        d = self.json("sammeln")
+        self.assertEqual(d["brueche"][0]["id"], "quickshell-qt")
+        m = [g["meldung"] for g in d["gruppen"] if g["app"] == "monitor"]
+        self.assertIn("qml: TypeError: x is not a function", m)
+        self.assertFalse(any("\x1b" in x or "Configuration Loaded" in x for x in m))
 
     def test_qt_aus_paketdaten(self):
         pacman_db(self.db, "quickshell", "0.3.2-1", 1000)

@@ -210,6 +210,7 @@ def qs_protokolle(hoechstens=8):
     o = []
     for p in dateien[:hoechstens]:
         c, aus = lauf(["qs", "log", p], 6)
+        aus = ANSI.sub("", aus)
         if c != 0 or not aus.strip():
             continue
         m = re.search(r"orchard/([a-z]+)\.qml", aus)
@@ -442,12 +443,16 @@ def brueche(texte, gruendlich=False):
 
 # --- Sammeln -----------------------------------------------------------------------------------
 
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
 def lies(p, rest=400_000):
+    """Ende einer Protokolldatei, ohne Farb-Steuerzeichen (Quickshell färbt WARN/INFO)."""
     try:
         with open(p, "rb") as f:
             f.seek(0, 2)
             f.seek(max(0, f.tell() - rest))
-            return f.read().decode("utf-8", "replace")
+            return ANSI.sub("", f.read().decode("utf-8", "replace"))
     except OSError:
         return ""
 
@@ -464,7 +469,12 @@ def sammeln(gruendlich=False):
         texte.append((app, text))
         zeilen_gruppieren(app, text, "qs", int(os.path.getmtime(p)), gruppen)
     journal(gruppen)
-    abstuerze = sorted(eigene_abstuerze() + kernabbilder(), key=lambda a: -a["zeit"])[:60]
+    # Gleiche Programme zusammenfassen: neuester Absturz vorn, dazu die Anzahl (7 Tage).
+    abstuerze = {}
+    for a in sorted(eigene_abstuerze() + kernabbilder(), key=lambda a: -a["zeit"]):
+        g = abstuerze.setdefault((a["app"], a["quelle"]), {**a, "anzahl": 0})
+        g["anzahl"] += 1
+    abstuerze = sorted(abstuerze.values(), key=lambda a: -a["zeit"])[:60]
     dienste = fehlgeschlagene_dienste()
     for d in dienste:
         gruppen[("systemd", d)] = {"app": re.sub(r"\.service$", "", d), "meldung": t("Dienst ist fehlgeschlagen: ", "Service failed: ") + d,
@@ -491,7 +501,7 @@ def bericht_text(d, kurz=False):
         z += ["## Abstürze (neueste zuerst)"]
         for a in d["abstuerze"][: 10 if kurz else 40]:
             was = f"Code {a.get('code')}" if a.get("code") is not None else f"Signal {a.get('signal')}"
-            z.append(f"- {time.strftime('%d.%m. %H:%M', time.localtime(a['zeit']))} {a['app']} ({was}, {a['quelle']})")
+            z.append(f"- {time.strftime('%d.%m. %H:%M', time.localtime(a['zeit']))} {a['app']} ×{a.get('anzahl', 1)} ({was}, {a['quelle']})")
         z.append("")
     if d["gruppen"]:
         z += ["## Fehlermeldungen (gruppiert)"]
