@@ -2554,6 +2554,8 @@ def lagebild_sammeln():
         "fenster": lambda: sorted({str(f.get("class", ""))[:40] for f in fensterliste()} - {""})[:12],
         "updates": lambda: (updates_zustand() or {}).get("gesamt"),
         "alltag": lambda: {k: v for k, v in helfer_json(["orchard-alltag", "heute"], {"geschaeft": True}, 6).items() if k in ("ueberfaellig", "offen", "geschaeft", "gesundheit")},
+        "sport": lambda: {k: v for k, v in (helfer_json(["orchard-alltag", "zusammenfassung"], {"tage": 7}, 6).get("daten") or {}).items()
+                          if k in ("plan", "trainingMinutenWoche", "trainingZiel") and v not in (None, "")},
     }
     aus, faeden = {}, []
     for name, fn in quellen.items():
@@ -2597,6 +2599,8 @@ def lagebild_text(d):
         teile.append(t("Wartende Updates: %s", "Pending updates: %s") % d["updates"])
     if d.get("alltag"):
         teile.append(t("Alltag/Geschäft: ", "Life/Business: ") + json.dumps(d["alltag"], ensure_ascii=False)[:400])
+    if d.get("sport"):
+        teile.append(t("Sport: ", "Sport: ") + json.dumps(d["sport"], ensure_ascii=False)[:300])
     if d.get("system"):
         teile.append(t("System: ", "System: ") + " ".join(str(d["system"]).split())[:400])
     return "\n".join(teile)
@@ -3627,6 +3631,90 @@ GRUNDSTOCK = ("system_zustand", "programm_oeffnen", "einstellungen_suchen", "nac
 KNAPP_AB = 12  # so viele Werkzeuge verkraften kleine Modelle noch
 
 
+# ── Werkzeuge von Alltag (orchard-alltag werkzeuge) ──────────────────────────
+# Erst beim ersten Bedarf gefragt (nie beim Import), dann für diesen Prozess gemerkt. Fehlt Alltag oder antwortet es nicht
+# binnen einer Sekunde, fehlen nur diese Werkzeuge. Art aus Alltag: privat = liest eigene Daten (an die Cloud nur mit Ja),
+# frage = ändert etwas, nur nach Ja auf die Rückfrage. Was Alltag sonst meldet, gilt als frage; vorhandene Namen bleiben.
+ALLTAG_WERKZEUGE = None
+ALLTAG_ZEIT_S = 1
+ALLTAG_NAME = re.compile(r"[a-z][a-z0-9_]{2,40}")
+ALLTAG_FELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,30}")
+ALLTAG_THEMEN = {
+    "alltag_zusammenfassung": r"alltag|überblick|ueberblick|lage|heute|gesundheit|schritt|schlaf|puls|gewicht|training|sport|ziel|briefing|life|woche",
+    "trainingsplan_vorschlagen": r"trainingsplan|plan|training|sport|lauf|jogg|5 ?k|10 ?k|marathon|fit|kraft|abnehm",
+    "trainingsplan_anlegen": r"trainingsplan|plan|training|sport|lauf|jogg|5 ?k|10 ?k|marathon|fit|kraft|abnehm|anleg|übernehm|uebernehm",
+}
+ALLTAG_TYPEN = {"string": str, "integer": int, "number": (int, float), "boolean": bool}
+
+
+def alltag_vorbereiten(w):
+    """Nur bekannte Felder, Typ und Auswahl geprüft; die Rückfrage zeigt genau, was an Alltag geht."""
+    def vorbereiten(e):
+        auftrag = {}
+        for k, s in w["eigenschaften"].items():
+            if e.get(k) in (None, ""):
+                continue
+            v, typ = e[k], s.get("type")
+            if typ == "integer" and isinstance(v, str) and re.fullmatch(r"-?\d{1,6}", v.strip()):
+                v = int(v)
+            if typ in ALLTAG_TYPEN and (not isinstance(v, ALLTAG_TYPEN[typ]) or (typ != "boolean" and isinstance(v, bool))):
+                raise Gesperrt(t("„%s“ hat die falsche Art (erwartet: %s).", "“%s” has the wrong type (expected: %s).") % (k, typ))
+            if isinstance(s.get("enum"), list) and v not in s["enum"]:
+                raise Gesperrt(t("„%s“ muss eins davon sein: %s.", "“%s” must be one of: %s.") % (k, ", ".join(map(str, s["enum"]))))
+            auftrag[k] = v.strip()[:200] if isinstance(v, str) else v
+        fehlt = [k for k in w["pflicht"] if k not in auftrag]
+        if fehlt:
+            raise Gesperrt(t("Es fehlt: %s.", "Missing: %s.") % ", ".join(fehlt))
+        e["_auftrag"] = auftrag
+        return {"text": sichtbar(", ".join("%s: %s" % (k, v) for k, v in auftrag.items()) or w["name"])[:300], "hinweis": w["beschreibung"][:300]}
+    return vorbereiten
+
+
+def alltag_ausfuehren(w):
+    def ausfuehren(e):
+        o = helfer_json(["orchard-alltag", w["befehl"]], e.get("_auftrag", {}), 30)
+        v = o.get(w["antwort"])
+        if isinstance(v, str) and v.strip():
+            return v[:AUSGABE_MAX]
+        if v is True or o.get("ok") is True:
+            return t("Erledigt.", "Done.")
+        return json.dumps(o, ensure_ascii=False)[:AUSGABE_MAX]
+    return ausfuehren
+
+
+def lade_alltag():
+    """Hängt die Werkzeuge von Alltag einmal je Prozess in WERKZEUGE (und THEMEN für die knappe Auswahl)."""
+    global ALLTAG_WERKZEUGE
+    if ALLTAG_WERKZEUGE is not None:
+        return ALLTAG_WERKZEUGE
+    ALLTAG_WERKZEUGE = []
+    if not shutil.which("orchard-alltag"):
+        return ALLTAG_WERKZEUGE
+    code, aus = lauf(["orchard-alltag", "werkzeuge"], ALLTAG_ZEIT_S)
+    try:
+        liste = json.loads(aus.strip().splitlines()[-1]).get("werkzeuge")
+    except (ValueError, IndexError, AttributeError):
+        liste = None
+    if code != 0 or not isinstance(liste, list):
+        return ALLTAG_WERKZEUGE
+    for w in liste[:20]:
+        if not isinstance(w, dict):
+            continue
+        name, befehl = w.get("name"), w.get("befehl")
+        if not (isinstance(name, str) and ALLTAG_NAME.fullmatch(name) and isinstance(befehl, str) and ALLTAG_NAME.fullmatch(befehl)) or name in WERKZEUGE:
+            continue
+        art = w.get("art") if w.get("art") in ("privat", "frage") else "privat" if w.get("art") == "frei" else "frage"
+        eig = w.get("eigenschaften") if isinstance(w.get("eigenschaften"), dict) else {}
+        eig = {k: v for k, v in eig.items() if isinstance(k, str) and ALLTAG_FELD.fullmatch(k) and isinstance(v, dict)}
+        pflicht = [k for k in w.get("pflicht") if k in eig] if isinstance(w.get("pflicht"), list) else []
+        x = {"name": name, "befehl": befehl, "art": art, "antwort": str(w.get("antwort") or "text"), "eigenschaften": eig, "pflicht": pflicht,
+             "beschreibung": sichtbar(str(w.get("beschreibung") or ""))[:400]}
+        WERKZEUGE[name] = (alltag_vorbereiten(x), alltag_ausfuehren(x), art, "[Alltag] " + x["beschreibung"], eig, pflicht)
+        THEMEN.setdefault(name, ALLTAG_THEMEN.get(name) or "|".join(re.escape(s) for s in name.split("_") if len(s) > 3) or r"(?!)")
+        ALLTAG_WERKZEUGE.append(name)
+    return ALLTAG_WERKZEUGE
+
+
 def knapp(a, modell):
     """Knappe Auswahl? Einstellung assistent.werkzeugAuswahl: auto (lokale Modelle), knapp, alle."""
     w = einstellung("assistent.werkzeugAuswahl", "auto")
@@ -3641,6 +3729,7 @@ def letzte_frage(g):
 
 
 def werkzeug_namen(g=None, a=None, modell=""):
+    lade_alltag()
     alle = list(WERKZEUGE)
     if not knapp(a, modell):
         return alle
@@ -3822,6 +3911,8 @@ def benutze(name, roh, g, a, modell):
     eintrag = {"id": secrets.token_hex(6), "zeit": int(time.time()), "gespraech": g["id"], "anbieter": a["name"], "lokal": ist_lokal(a, modell), "werkzeug": sichtbar(str(name))[:60]}
     anzeige, e = {}, {}
     try:
+        if name not in WERKZEUGE:
+            lade_alltag()
         if name not in WERKZEUGE:
             raise Gesperrt(t("Dieses Werkzeug gibt es nicht.", "This tool does not exist."))
         try:

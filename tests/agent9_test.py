@@ -43,6 +43,7 @@ lader = importlib.machinery.SourceFileLoader("orchard_ki9", KI)
 spec = importlib.util.spec_from_loader("orchard_ki9", lader)
 ki = importlib.util.module_from_spec(spec)
 lader.exec_module(ki)
+pruefe("Alltag-Werkzeuge: beim Import nicht gefragt", ki.ALLTAG_WERKZEUGE is None, ki.ALLTAG_WERKZEUGE)
 
 # ── Stufe 1: Absicht ─────────────────────────────────────────────────────────
 for frage, soll in (("Life App", "alltag"), ("öffne mal die life app", "alltag"), ("business", "geschaeft"), ("Notion", "notizen"),
@@ -443,6 +444,95 @@ pruefe("Stimme entfernt: nur http(s)-Adressen", aus and "Adresse" in aus[-1].get
 aus = sprich("Hallo", stimme="lokal", stimmeName="../../x")
 pruefe("Stimme lokal: ohne Piper ehrliche Meldung", aus and ("Piper" in aus[-1].get("fehler", "") or "Stimme fehlt" in aus[-1].get("fehler", "")), aus)
 pruefe("Stimme: Sprech-Text wird bereinigt", ki.sprechtext("```py\nx=1\n```Fertig! # Ende") == "Fertig! Ende", ki.sprechtext("```py\nx=1\n```Fertig! # Ende"))
+
+# ── Werkzeuge von Alltag: erst bei Bedarf, still weg ohne Alltag, Rückfrage vor dem Anlegen ──────────
+import time
+ABIN = os.path.join(TMP, "alltag9")
+ALOG = os.path.join(TMP, "alltag9.log")
+def alltag_attrappe(art="echt"):
+    # „werkzeuge“ kommt vom echten orchard-alltag (statische Liste), alles andere nur protokolliert.
+    datei(ABIN + "/orchard-alltag", PY + """
+import json, subprocess, sys, time
+art, b = %r, sys.argv[1]
+d = json.loads(sys.stdin.read() or "{}") if len(sys.argv) > 2 else {}
+open(%r, "a").write(json.dumps([b, d]) + "\\n")
+if b == "werkzeuge":
+    if art == "langsam": time.sleep(5)
+    if art == "kaputt": print("kein json"); sys.exit(0)
+    if art == "fehler": sys.exit(1)
+    sys.stdout.write(subprocess.run([sys.executable, %r, "werkzeuge"], capture_output=True, text=True).stdout)
+elif b == "zusammenfassung": print(json.dumps({"text": "Trainingsplan 5 km: Woche 2 von 8.", "daten": {"plan": {"name": "5 km"}, "trainingMinutenWoche": 40}}))
+elif b == "plan_vorschlag": print(json.dumps({"text": "Plan 5 km: 8 Wochen.", "plan": {}}))
+elif b == "sport_plan_neu": print(json.dumps({"ok": True, "id": "abc123"}))
+else: print(json.dumps({}))
+""" % (art, ALOG, os.path.join(ROOT, "bin/orchard-alltag")), 0o755)
+def alltag_neu(mit=True, art="echt"):
+    for n in ki.ALLTAG_WERKZEUGE or []:
+        ki.WERKZEUGE.pop(n, None)
+    ki.ALLTAG_WERKZEUGE = None
+    if os.path.exists(ALOG):
+        os.unlink(ALOG)
+    pfad = [x for x in os.environ["PATH"].split(":") if x != ABIN]
+    os.environ["PATH"] = ":".join(([ABIN] if mit else []) + pfad)
+    if mit:
+        alltag_attrappe(art)
+def alltag_log():
+    return [json.loads(z) for z in open(ALOG)] if os.path.exists(ALOG) else []
+NAMEN_A = {"alltag_zusammenfassung", "trainingsplan_vorschlagen", "trainingsplan_anlegen"}
+
+alltag_neu(mit=False)
+vor = time.monotonic()
+n0 = ki.werkzeug_namen()
+pruefe("Alltag fehlt: still weggelassen, ohne Wartezeit", not NAMEN_A & set(n0) and "system_zustand" in n0 and time.monotonic() - vor < 1, n0)
+for art in ("langsam", "kaputt", "fehler"):
+    alltag_neu(art=art)
+    vor = time.monotonic()
+    n0 = ki.werkzeug_namen()
+    dauer = time.monotonic() - vor
+    pruefe("Alltag %s: still weggelassen, höchstens etwa 1 s" % art, not NAMEN_A & set(n0) and dauer < 1.6, (dauer, n0))
+alltag_neu()
+liste = {w["function"]["name"]: w["function"] for w in ki.werkzeug_liste()}
+pruefe("Alltag: drei Werkzeuge in der Liste", NAMEN_A <= set(liste), sorted(liste))
+pruefe("Alltag: Art aus der Beschreibung", [ki.WERKZEUGE[n][2] for n in ("alltag_zusammenfassung", "trainingsplan_vorschlagen", "trainingsplan_anlegen")] == ["privat", "privat", "frage"])
+pruefe("Alltag: Schema mit Pflichtfeld", liste.get("trainingsplan_anlegen", {}).get("parameters", {}).get("required") == ["ziel"], liste.get("trainingsplan_anlegen"))
+ki.werkzeug_liste()
+pruefe("Alltag: Liste nur einmal je Prozess geholt", [x[0] for x in alltag_log()] == ["werkzeuge"], alltag_log())
+klein = {"name": "Mac", "art": "mac", "lokal": True}
+kn = ki.werkzeug_namen({"nachrichten": [{"rolle": "nutzer", "text": "Mach mir einen Trainingsplan für 5k"}]}, klein, "klein")
+pruefe("Knapp: Trainingsplan-Frage bekommt Alltag-Werkzeuge", {"trainingsplan_vorschlagen", "trainingsplan_anlegen"} <= set(kn) and len(kn) < len(ki.WERKZEUGE), kn)
+kn = ki.werkzeug_namen({"nachrichten": [{"rolle": "nutzer", "text": "Mach die Musik leiser"}]}, klein, "klein")
+pruefe("Knapp: andere Frage ohne Alltag-Werkzeuge", not NAMEN_A & set(kn), kn)
+try:
+    ki.WERKZEUGE["trainingsplan_anlegen"][0]({"ziel": "mond"})
+    pruefe("Alltag: falsches Ziel gesperrt", False)
+except ki.Gesperrt as x:
+    pruefe("Alltag: falsches Ziel gesperrt", "eins davon" in str(x), str(x))
+try:
+    ki.WERKZEUGE["trainingsplan_anlegen"][0]({"tage": 3})
+    pruefe("Alltag: Pflichtfeld fehlt → gesperrt", False)
+except ki.Gesperrt as x:
+    pruefe("Alltag: Pflichtfeld fehlt → gesperrt", "ziel" in str(x), str(x))
+pruefe("Alltag: Zusammenfassung liefert den Text", ki.benutze("alltag_zusammenfassung", "{}", {"id": "0" * 16}, klein, "klein")[0] == "Trainingsplan 5 km: Woche 2 von 8.")
+pruefe("Lagebild: Sport aus Alltag", "5 km" in ki.lagebild_text({"sport": {"plan": {"name": "5 km"}}}))
+mcp = {w["name"] for w in oa.als_mcp(ki.werkzeug_liste())}
+pruefe("Brücke: bietet die Alltag-Werkzeuge automatisch an", NAMEN_A <= mcp, sorted(mcp))
+
+# Ende zu Ende: Modell will einen Plan anlegen → Rückfrage; Nein = nichts angelegt, Ja = genau einmal.
+ziel = sorted(json.loads(subprocess.run([sys.executable, os.path.join(ROOT, "bin/orchard-alltag"), "werkzeuge"], capture_output=True, text=True).stdout)["werkzeuge"][2]["eigenschaften"]["ziel"]["enum"])[0]
+datei(KONFIG + "/einstellungen.json", json.dumps({"assistent": {"an": True, "agent": False}}))
+UMGEBUNG["PATH"] = ABIN + ":" + UMGEBUNG["PATH"]
+for ja in (False, True):
+    alltag_neu()
+    fragen = []
+    drehbuch[:] = [[aufruf("trainingsplan_anlegen", {"ziel": ziel, "tage": 3})], [stueck(content="Fertig.")]]
+    alle = chat({"anbieter": "mac", "modell": "klein", "agent": True, "frage": "Leg mir den Trainingsplan an"}, antworten=lambda r: fragen.append(r) or ja)
+    neu = [x for x in alltag_log() if x[0] == "sport_plan_neu"]
+    pruefe("sport_plan_neu: Rückfrage gezeigt (%s)" % ("ja" if ja else "nein"), len(fragen) == 1 and fragen[0]["werkzeug"] == "trainingsplan_anlegen" and ziel in fragen[0]["text"], (fragen, alle[-3:]))
+    if ja:
+        pruefe("sport_plan_neu: nach Ja genau einmal mit den Werten", neu == [["sport_plan_neu", {"ziel": ziel, "tage": 3}]], alltag_log())
+    else:
+        pruefe("sport_plan_neu: nach Nein nichts angelegt", neu == [], alltag_log())
+drehbuch[:] = []
 
 print("agent9: %d gut, %d schlecht" % (gut, schlecht))
 sys.exit(1 if schlecht else 0)
