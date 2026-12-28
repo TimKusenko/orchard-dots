@@ -19,6 +19,8 @@ Item {
     readonly property int reihen: Math.max(0, ...balken.map(b => b.reihe + 1))
     readonly property real ganzH: tage === 1 && reihen === 0 ? 30 : Math.max(30, Math.min(4, reihen) * 22 + 8)
     property date jetzt: new Date()
+    readonly property int jetztMin: jetzt.getHours() * 60 + jetzt.getMinutes()
+    readonly property bool dimmen: Einstellungen.wert("kalender.vergangene", true) === true
     readonly property int raster: 15
 
     function zuJetzt() {
@@ -60,7 +62,8 @@ Item {
                         // Schmale Spalten: nur der Anfangsbuchstabe, sehr schmale: nur die Zahl
                         visible: wurzel.spalteB >= 56
                         text: wurzel.spalteB < 84 ? Sprache.gebiet.dayName(kt.d.getDay(), Locale.NarrowFormat) : kt.d.toLocaleDateString(Sprache.gebiet, wurzel.tage === 1 ? "dddd" : "ddd")
-                        leise: !kt.heute
+                        stufe: "klein"
+                        font.weight: kt.heute ? Font.DemiBold : Font.Normal
                         color: kt.heute ? Optik.akzent : Optik.leise
                     }
                     Rectangle {
@@ -73,8 +76,7 @@ Item {
                             id: zahl
                             anchors.centerIn: parent
                             text: kt.d.getDate()
-                            groesse: Optik.gross + 3
-                            font.weight: Font.DemiBold
+                            stufe: "ueberschrift"
                             color: kt.heute ? Optik.aufAkzent : Optik.text
                         }
                     }
@@ -101,7 +103,7 @@ Item {
             y: 4
             horizontalAlignment: Text.AlignRight
             text: Sprache.t("ganzt.", "all-day")
-            leise: true
+            stufe: "klein"
             groesse: Optik.klein - 1
         }
         MouseArea {
@@ -131,8 +133,7 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             text: "+" + wurzel.balken.filter(b => b.reihe >= 4).length
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
         Rectangle {
             anchors.bottom: parent.bottom
@@ -172,8 +173,10 @@ Item {
                         height: 16
                         horizontalAlignment: Text.AlignRight
                         text: String(index).padStart(2, "0") + ":00"
-                        leise: true
+                        stufe: "klein"
                         groesse: Optik.klein - 1
+                        // Neben der Jetzt-Marke ausblenden, sonst überlappen sich die Zahlen
+                        opacity: wurzel.gleicheWoche() && Math.abs(index * 60 - wurzel.jetztMin) < 18 ? 0 : 1
                         font.features: ({ tnum: 1 })
                     }
                     Rectangle {
@@ -183,6 +186,36 @@ Item {
                         color: Optik.linie
                         opacity: 0.7
                     }
+                }
+            }
+            // Jetzt: feine Linie über alle Tage der Woche, kräftig nur am heutigen Tag (unten je Tag)
+            Rectangle {
+                visible: wurzel.gleicheWoche() && wurzel.tage > 1
+                z: 40
+                x: wurzel.zeitB
+                y: 6 + wurzel.jetztMin / 60 * wurzel.stunde
+                width: flaeche.width - x
+                height: 1
+                color: Optik.warnung
+                opacity: 0.4
+            }
+            // Jetzt: Uhrzeit als kleine Marke in der Stundenspalte
+            Rectangle {
+                visible: wurzel.gleicheWoche()
+                z: 60
+                x: 4
+                y: 6 + wurzel.jetztMin / 60 * wurzel.stunde - height / 2
+                width: wurzel.zeitB - 8
+                height: 18
+                radius: 9
+                color: Optik.warnung
+                Schrift {
+                    anchors.centerIn: parent
+                    text: Z.zz(wurzel.jetzt.getHours()) + ":" + Z.zz(wurzel.jetzt.getMinutes())
+                    groesse: Optik.klein - 1
+                    font.weight: Font.DemiBold
+                    font.features: ({ tnum: 1 })
+                    color: "#ffffff"
                 }
             }
             Repeater {
@@ -285,6 +318,7 @@ Item {
                             tageLinks: tagSpalte.index
                             tageRechts: wurzel.tage - 1 - tagSpalte.index
                             raster: wurzel.raster
+                            vorbei: wurzel.dimmen && Z.lies(modelData.t.ende) <= wurzel.jetzt
                             x: 2 + modelData.spalte * (wurzel.spalteB - 4) / modelData.spalten
                             y: modelData.oben / 60 * wurzel.stunde
                             width: (wurzel.spalteB - 4) / modelData.spalten - (modelData.spalten > 1 ? 2 : 0)

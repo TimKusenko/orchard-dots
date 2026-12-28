@@ -385,6 +385,7 @@ FocusScope {
         anchors.leftMargin: wurzel.ansicht === "aufgaben" ? 0 : 12
         anchors.rightMargin: wurzel.ansicht === "aufgaben" ? 0 : 12
         anchors.bottomMargin: wurzel.ansicht === "aufgaben" ? 0 : 10
+        anchors.topMargin: kontoKarte.visible ? kontoKarte.height + 8 : 0
         visible: wurzel.suche.trim().length < 2
         Loader {
             anchors.fill: parent
@@ -421,71 +422,75 @@ FocusScope {
             }
         }
     }
-    // ── Noch kein Konto: große Karte „Konto verbinden“ (auch über Ablage → Konto hinzufügen und die Seitenleiste) ──
+    // ── Noch kein Konto: Leiste „Konto verbinden“ über der Ansicht (auch über Ablage → Konto hinzufügen und die
+    // Seitenleiste). Sie schiebt die Ansicht nach unten statt Termine zu verdecken.
     Rectangle {
         id: kontoKarte
         objectName: "kontoKarte"
         visible: buehne.visible && wurzel.ansicht !== "aufgaben" && wurzel.konten.length === 0 && Einstellungen.wert("kalender.kontoHinweis", true) === true
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 28
-        width: Math.min(parent.width - 48, 560)
-        height: kartenInhalt.implicitHeight + 32
-        radius: Optik.rundung
-        color: Optik.grund // deckend: liegt über dem Zeitraster
+        x: 12
+        y: 2
+        width: parent.width - 24
+        height: 52
+        radius: 14
+        color: Qt.alpha(Optik.akzent, Optik.dunkel ? 0.1 : 0.08)
         border.width: 1
-        border.color: Qt.alpha(Optik.akzent, 0.35)
+        border.color: Qt.alpha(Optik.akzent, 0.28)
+        Rectangle {
+            id: kontoZeichen
+            x: 10
+            width: 34
+            height: 34
+            radius: 17
+            anchors.verticalCenter: parent.verticalCenter
+            color: Qt.alpha(Optik.akzent, 0.16)
+            Symbol {
+                anchors.centerIn: parent
+                name: "cloud_sync"
+                groesse: 20
+                color: Optik.akzent
+            }
+        }
         Row {
-            id: kartenInhalt
-            anchors.fill: parent
-            anchors.margins: 16
-            spacing: 14
-            Rectangle {
-                width: 52
-                height: 52
-                radius: 26
+            anchors.left: kontoZeichen.right
+            anchors.leftMargin: 12
+            anchors.right: kontoKnopf.left
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
+            Schrift {
+                id: kontoTitel
                 anchors.verticalCenter: parent.verticalCenter
-                color: Qt.alpha(Optik.akzent, 0.14)
-                Symbol {
-                    anchors.centerIn: parent
-                    name: "cloud_sync"
-                    groesse: 28
-                    color: Optik.akzent
-                }
+                text: Sprache.t("Kalender verbinden", "Connect your calendars")
+                font.weight: Font.DemiBold
             }
-            Column {
-                width: parent.width - 52 - 14 - kontoKnopf.width - 14 - 34
+            Schrift {
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 2
-                Schrift {
-                    width: parent.width
-                    text: Sprache.t("Kalender verbinden", "Connect your calendars")
-                    font.weight: Font.Bold
-                }
-                Schrift {
-                    width: parent.width
-                    leise: true
-                    groesse: Optik.klein
-                    wrapMode: Text.Wrap
-                    text: Sprache.t("iCloud, Google, Nextcloud oder ein Abo (.ics) – Termine erscheinen hier und bleiben abgeglichen.", "iCloud, Google, Nextcloud or a subscription (.ics) – events show up here and stay in sync.")
-                }
+                width: parent.width - kontoTitel.width - 8
+                stufe: "klein"
+                text: Sprache.t("iCloud, Google, Nextcloud oder ein Abo (.ics) – Termine erscheinen hier und bleiben abgeglichen.", "iCloud, Google, Nextcloud or a subscription (.ics) – events show up here and stay in sync.")
             }
-            Knopf {
-                id: kontoKnopf
-                objectName: "kontoVerbinden"
-                anchors.verticalCenter: parent.verticalCenter
-                aktiv: true
-                symbol: "add"
-                text: Sprache.t("Konto verbinden", "Connect account")
-                onGedrueckt: wurzel.kontoBlatt()
-            }
-            Knopf {
-                anchors.verticalCenter: parent.verticalCenter
-                flach: true
-                symbol: "close"
-                Accessible.name: Sprache.t("Hinweis ausblenden", "Hide hint")
-                onGedrueckt: Einstellungen.setze("kalender.kontoHinweis", false)
-            }
+        }
+        Knopf {
+            id: kontoKnopf
+            objectName: "kontoVerbinden"
+            anchors.right: kontoZu.left
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            aktiv: true
+            symbol: "add"
+            text: Sprache.t("Konto verbinden", "Connect account")
+            onGedrueckt: wurzel.kontoBlatt()
+        }
+        Knopf {
+            id: kontoZu
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            flach: true
+            symbol: "close"
+            Accessible.name: Sprache.t("Hinweis ausblenden", "Hide hint")
+            onGedrueckt: Einstellungen.setze("kalender.kontoHinweis", false)
         }
     }
     // ── Suchergebnisse ──
