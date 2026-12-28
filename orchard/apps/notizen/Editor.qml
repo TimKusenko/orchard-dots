@@ -55,6 +55,11 @@ Item {
     property int trefferLaenge: 0
     property int trefferJetzt: -1
     property bool notfall: false // Rich Text hat den Text verändert: schlicht weiter, nichts geht verloren
+    // Einfache Ansicht: reiner Text ohne Formatierung (nach einem Absturz mit dieser Notiz, auf Wunsch
+    // oder bei sehr großen Notizen) – das Rich-Text-Layout von Qt bleibt dann ganz außen vor.
+    property bool schlicht: false
+    readonly property int grenzeGross: 300000 // ab so vielen Zeichen von selbst einfach
+    readonly property bool einfach: notfall && (schlicht || md.length > grenzeGross)
 
     signal geaendert
     signal folge(string ziel)
@@ -88,7 +93,7 @@ Item {
         const z = E.zeileVon(anf, Math.max(0, flaeche.positionAt(0, sichtUnten) - 1));
         return Math.ceil((z + 41) / 40) * 40;
     }
-    readonly property var _dekoSicht: _deko.filter(d => d.bisZeile >= _von && d.zeile <= _bis)
+    readonly property var _dekoSicht: notfall ? [] : _deko.filter(d => d.bisZeile >= _von && d.zeile <= _bis)
     property int _lage: 0 // zählt Layout-Änderungen, damit die Deko nachrückt
 
     readonly property var farbwerte: ({
@@ -126,11 +131,20 @@ Item {
 
     // --- Laden ---
     function setze(text) {
-        md = String(text);
+        const t = String(text);
+        notfall = schlicht || t.length > grenzeGross;
+        // Erst den alten Text weg, dann die neuen Zeilen: so zeigen Deko und Leisten nie Stellen
+        // des neuen Markdowns in einem Dokument, das noch den alten Text hat.
+        _intern = true;
+        flaeche.text = "";
+        _intern = false;
+        _deko = [];
+        _dekoText = "";
+        treffer = [];
+        md = t;
         info = E.analysiere(md);
         anf = E.anfaenge(md);
         _verlauf = E.neuerVerlauf();
-        notfall = false;
         _alt = 0;
         voll(0);
         _dekoNeu();
@@ -141,7 +155,12 @@ Item {
     function voll(c) {
         if (notfall) {
             _intern = true;
-            flaeche.textFormat = TextEdit.PlainText;
+            // Erst ganz leeren: sonst erbt der reine Text das Format des unsichtbaren Kopf-Absatzes (1 px)
+            if (flaeche.textFormat !== TextEdit.PlainText) {
+                flaeche.clear();
+                flaeche.textFormat = TextEdit.PlainText;
+            }
+            flaeche.clear();
             flaeche.text = "\n" + md;
             _intern = false;
             return;
@@ -149,6 +168,8 @@ Item {
         const s = hatAuswahl ? [auswahlVon, auswahlBis] : null;
         const k = c === undefined ? cursor : c;
         _intern = true;
+        if (flaeche.textFormat !== TextEdit.RichText) // nach einfacher Ansicht wieder mit Formatierung
+            flaeche.textFormat = TextEdit.RichText;
         flaeche.text = E.dokument(md, info, _cur() < 0 ? -1 : k, _f());
         _gesetzt = E.blockSchluessel(md, info, _f());
         _intern = false;
@@ -437,6 +458,20 @@ Item {
         _lage++;
     }
 
+    // Ein Bild ist fertig geladen und braucht Platz: die Zeile neu setzen – aber erst, wenn das Tippen
+    // nachgezogen ist (sonst gingen Zeichen verloren) und nicht mitten in einer anderen Änderung.
+    function _bildNeu(z) {
+        Qt.callLater(() => {
+            if (ed.notfall)
+                return;
+            ed.abgleichJetzt();
+            if (z >= 0 && z < ed.info.length && ed.info[z].art === "bild") {
+                ed._behutsam(() => ed._setzeZeilen(z, z, false));
+                ed._lage++;
+            }
+        });
+    }
+
     // --- Deko ---
     function _dekoNeu() {
         const d = E.deko(info);
@@ -452,7 +487,11 @@ Item {
         flaeche.contentHeight;
         if (i < 0 || i >= anf.length)
             return Qt.rect(0, 0, 0, 0);
-        return flaeche.positionToRectangle(anf[i] + 1 + (off || 0));
+        const p = anf[i] + 1 + (off || 0);
+        // Dokument und Markdown kurz nicht deckungsgleich (mitten im Setzen): nichts abfragen
+        if (p > flaeche.length)
+            return Qt.rect(0, 0, 0, 0);
+        return flaeche.positionToRectangle(p);
     }
     function bildQuelle(ziel) {
         if (/^https?:/i.test(ziel) || ziel === "")
@@ -847,12 +886,12 @@ Item {
             readonly property rect a: {
                 ed._lage;
                 ed.version;
-                return flaeche.positionToRectangle(modelData + 1);
+                return modelData + 1 <= flaeche.length ? flaeche.positionToRectangle(modelData + 1) : Qt.rect(0, 0, 0, 0);
             }
             readonly property rect b: {
                 ed._lage;
                 ed.version;
-                return flaeche.positionToRectangle(modelData + 1 + ed.trefferLaenge);
+                return modelData + 1 + ed.trefferLaenge <= flaeche.length ? flaeche.positionToRectangle(modelData + 1 + ed.trefferLaenge) : Qt.rect(0, 0, 0, 0);
             }
             x: a.x - 1
             y: a.y
@@ -1201,6 +1240,8 @@ Item {
                 id: bild
                 // natürliche Größe beim ersten Laden; große Bilder werden danach verkleinert geladen
                 property size natur: Qt.size(0, 0)
+                // Nie in voller Größe dekodieren (Fotos mit 50 Megapixeln kosten sonst Hunderte MB)
+                sourceSize.width: 1600
                 visible: dk.modelData.art === "bild"
                 y: dk.r.height + 4
                 width: natur.width > 0 ? Math.min(ed.width - dk.links, natur.width) : ed.width - dk.links
@@ -1214,19 +1255,14 @@ Item {
                 onStatusChanged: {
                     if (status !== Image.Ready && status !== Image.Error)
                         return;
-                    if (status === Image.Ready && natur.width === 0) {
+                    if (status === Image.Ready && natur.width === 0)
                         natur = Qt.size(implicitWidth, implicitHeight);
-                        if (implicitWidth > 1600)
-                            sourceSize.width = 1600;
-                    }
                     const h = status === Image.Ready && natur.width > 0 ? Math.round(Math.min(480, natur.height * Math.min(1, ed.width / natur.width))) : 44;
                     if (ed._bildH[dk.modelData.ziel] !== h) {
                         const m = Object.assign({}, ed._bildH);
                         m[dk.modelData.ziel] = h;
                         ed._bildH = m;
-                        const z = dk.modelData.zeile;
-                        ed._behutsam(() => ed._setzeZeilen(z, z, false));
-                        ed._lage++;
+                        ed._bildNeu(dk.modelData.zeile);
                     }
                 }
                 Rectangle {

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Dialogs
 import Quickshell
+import Quickshell.Io
 import qs.dienste
 import qs.bausteine
 import qs.apps.gemeinsam
@@ -179,7 +180,84 @@ FocusScope {
     readonly property string filterName: schlagwort !== "" ? "#" + schlagwort : filter !== "" ? filter.split("/").pop() : Sprache.t("Notizen", "Notes")
 
     focus: true
-    Component.onCompleted: lies()
+    Component.onCompleted: {
+        liesWache();
+        lies();
+    }
+
+    // --- Absturz-Wächter ---
+    // Welche Notiz gerade offen ist, steht in einer kleinen Datei; beim sauberen Beenden wird sie geleert.
+    // Steht beim Start noch eine Notiz drin und meldet orchard-app einen Absturz (oder fehlt sein Log),
+    // kommt diese Notiz in die einfache Ansicht – so endet das Programm nicht jedes Mal von vorn.
+    readonly property string zustandOrdner: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/orchard"
+    property var schlichtListe: [] // relative Pfade, die einfach (ohne Formatierung) gezeigt werden
+    property string absturzNotiz: ""
+    readonly property bool offenSchlicht: offen !== "" && schlichtListe.indexOf(offen) >= 0
+    function liesWache() {
+        let o = {};
+        try {
+            o = JSON.parse(wache.text() || "{}") || {};
+        } catch (e) {
+            o = {};
+        }
+        let l = Array.isArray(o.schlicht) ? o.schlicht.filter(x => typeof x === "string" && x !== "") : [];
+        const vorher = typeof o.offen === "string" ? o.offen : "";
+        if (vorher !== "") {
+            const log = vorlog.text();
+            const abgestuerzt = log === "" || log.slice(-20000).indexOf("abgestürzt (Signal") >= 0;
+            if (abgestuerzt) {
+                absturzNotiz = vorher;
+                if (l.indexOf(vorher) < 0)
+                    l = l.concat([vorher]);
+                if (argument === "")
+                    argument = vorher;
+            }
+        }
+        schlichtListe = l.slice(-100);
+        wacheSchreiben("");
+    }
+    function wacheSchreiben(rel) {
+        wache.setText(JSON.stringify({ offen: rel, schlicht: schlichtListe }) + "\n");
+    }
+    // Einfache Ansicht für die offene Notiz an oder aus
+    function setzeSchlicht(an) {
+        if (offen === "")
+            return;
+        sofort();
+        schlichtListe = an ? schlichtListe.filter(x => x !== offen).concat([offen]) : schlichtListe.filter(x => x !== offen);
+        if (!an && absturzNotiz === offen)
+            absturzNotiz = "";
+        const rel = offen;
+        wacheSchreiben(rel);
+        editor.schlicht = an;
+        editor.setze(editor.md);
+        geaendert = false;
+    }
+    // Sauberes Ende (Fenster zu, Beenden): Ausstehendes speichern, Wächter leeren
+    function beenden() {
+        sofort();
+        wacheSchreiben("");
+    }
+    FileView {
+        id: wache
+        path: wurzel.zustandOrdner + "/notizen-wache.json"
+        blockLoading: true
+        blockWrites: true
+        atomicWrites: true
+        printErrors: false
+    }
+    FileView {
+        id: vorlog // Log des vorigen Laufs (orchard-app legt es beim Start als .log.1 beiseite)
+        path: wurzel.zustandOrdner + "/notizen.log.1"
+        blockLoading: true
+        printErrors: false
+    }
+    Connections {
+        target: Qt.application
+        function onAboutToQuit() {
+            wurzel.beenden();
+        }
+    }
     onOrdnerChanged: {
         schliesse();
         lies();
@@ -188,7 +266,9 @@ FocusScope {
     function ganz(rel) {
         return wurzelPfad.replace(/\/$/, "") + "/" + rel;
     }
+    property real _gelesen: 0
     function lies() {
+        _gelesen = Date.now();
         liste.rufe(["orchard-notizen", "liste", "-"], JSON.stringify({ ordner: ordner }));
     }
     function oeffne(rel) {
@@ -200,6 +280,9 @@ FocusScope {
         geaendert = false;
         verweise = [];
         const t = datei.oeffne(ganz(rel));
+        // Erst festhalten, welche Notiz gleich gesetzt wird (synchron auf der Platte), dann setzen
+        wacheSchreiben(rel);
+        editor.schlicht = schlichtListe.indexOf(rel) >= 0;
         editor.setze(t);
         blatt.contentY = 0;
         geaendert = false;
@@ -238,6 +321,7 @@ FocusScope {
     function schliesse() {
         verlasse();
         offen = "";
+        wacheSchreiben("");
         datei.schliesse();
         editor.setze("");
         geaendert = false;
@@ -621,8 +705,12 @@ FocusScope {
     Connections {
         target: Qt.application
         function onStateChanged() {
-            if (Qt.application.state === Qt.ApplicationActive)
-                wurzel.lies(); // draußen angelegte Notizen tauchen auf, ohne ständiges Nachsehen
+            // Draußen angelegte Notizen tauchen auf, ohne ständiges Nachsehen – aber nicht bei jedem
+            // Fokuswechsel (unter Hyprland sehr häufig), höchstens alle 20 Sekunden.
+            if (Qt.application.state === Qt.ApplicationActive) {
+                if (Date.now() - wurzel._gelesen > 20000)
+                    wurzel.lies();
+            }
             else
                 wurzel.speichereJetzt();
         }
