@@ -325,7 +325,18 @@ class Prozesse(unittest.TestCase):
 
     def schein_mpv(self, *vorne):
         # Ein „mpv“, dessen Befehlszeile den mpv-Sockel enthält (daran erkennt der Dienst seins).
-        return subprocess.Popen([*vorne, sys.executable, "-c", "import time; time.sleep(60)", "--input-ipc-server=" + self.m.MPV_SOCKEL])
+        p = subprocess.Popen([*vorne, sys.executable, "-c", "import time; time.sleep(60)", "--input-ipc-server=" + self.m.MPV_SOCKEL])
+        # Unter Last steht in /proc/<pid>/cmdline kurz noch die Zeile des Elternprozesses (vor exec): warten, bis der Sockel drinsteht.
+        ende = time.monotonic() + FRIST
+        while time.monotonic() < ende:
+            try:
+                with open(f"/proc/{p.pid}/cmdline", "rb") as f:
+                    if self.m.MPV_SOCKEL.encode() in f.read():
+                        break
+            except OSError:
+                break  # kein /proc (macOS): nichts zu warten
+            time.sleep(0.05)
+        return p
 
     def weg(self, p, frist=FRIST):
         try:
