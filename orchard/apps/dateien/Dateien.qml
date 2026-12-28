@@ -17,6 +17,8 @@ FocusScope {
     readonly property bool hierRein: ordner.schreibbar && !ordner.sucht && !ordner.papierkorb && !ordner.archiv
     // Rückgängig (Strg+Z): die letzten Verschiebungen, Umbenennungen und Papierkorb-Aufträge, neueste hinten.
     property var rueck: []
+    readonly property var offenerOrdner: ordner // für Bausteine im Loader („ordner: ordner“ fände dort sich selbst)
+    readonly property bool infoAn: Einstellungen.wert("dateien.infobereich", false) && rechts.width > 640
     focus: true
 
     Component.onCompleted: {
@@ -377,6 +379,19 @@ FocusScope {
                 return rueckgaengig();
             case Qt.Key_K:
                 return verbinden.oeffne(null);
+            case Qt.Key_I:
+                return Einstellungen.setze("dateien.infobereich", !Einstellungen.wert("dateien.infobereich", false));
+            case Qt.Key_1:
+            case Qt.Key_2:
+            case Qt.Key_3:
+                return kopf.ansicht(["symbole", "liste", "spalten"][e.key - Qt.Key_1]);
+            case Qt.Key_Plus:
+            case Qt.Key_Equal:
+                return ansicht.zoom(1);
+            case Qt.Key_Minus:
+                return ansicht.zoom(-1);
+            case Qt.Key_0:
+                return ansicht.zoom(0);
             }
         } else if (alt) {
             if (e.key === Qt.Key_Left)
@@ -541,7 +556,7 @@ FocusScope {
             anchors {
                 top: kopf.bottom
                 left: parent.left
-                right: parent.right
+                right: info.visible ? info.left : parent.right
                 bottom: fuss.top
             }
             focus: true
@@ -560,15 +575,41 @@ FocusScope {
                 wurzel.abgelegt(u, z, p.x, p.y);
             }
         }
+        Loader {
+            // Infobereich (Strg+I): nur geladen, solange er offen ist – geschlossen kostet er nichts.
+            id: info
+            visible: active
+            active: wurzel.infoAn
+            anchors {
+                top: kopf.bottom
+                right: parent.right
+                bottom: fuss.top
+            }
+            width: Math.round(Math.max(240, Math.min(300, rechts.width * 0.26)))
+            sourceComponent: Info {
+                ordner: wurzel.offenerOrdner
+                onOeffne: e => wurzel.oeffne(e)
+                onVorschau: if (ordner.gewaehlt.length === 1)
+                    vorschau.zeige(ordner.gewaehlt[0], wurzel.pfade[0])
+                onMehr: eigenschaften.zeige(wurzel.pfade)
+            }
+        }
         Item {
             id: fuss
             width: parent.width
             height: 40
             anchors.bottom: parent.bottom
+            Rectangle {
+                // feine Linie über der Fußleiste
+                width: parent.width
+                height: 1
+                color: Optik.linie
+                opacity: 0.6
+            }
             Schrift {
                 anchors {
                     left: parent.left
-                    right: knoepfe.left
+                    right: zoom.visible ? zoom.left : knoepfe.left
                     leftMargin: 18
                     rightMargin: 10
                     verticalCenter: parent.verticalCenter
@@ -590,6 +631,85 @@ FocusScope {
                     else if (!ordner.schreibbar && !ordner.papierkorb && ordner.fehler === "" && !ordner.laedt)
                         teile.push(Sprache.t("nur lesen", "read-only"));
                     return teile.join("  ·  ");
+                }
+            }
+            // Größe der Symbole, gleich hier unten (Einstellung „Größenregler in der Fußleiste“)
+            Item {
+                id: zoom
+                readonly property real anteil: (ansicht.groesse - 48) / 144
+                visible: ansicht.symbole && Einstellungen.wert("dateien.zoomRegler", true) && rechts.width > 520
+                anchors {
+                    right: knoepfe.left
+                    rightMargin: knoepfe.width > 0 ? 12 : 0
+                    verticalCenter: parent.verticalCenter
+                }
+                width: 156
+                height: 28
+                Accessible.role: Accessible.Slider
+                Accessible.name: Sprache.t("Größe der Symbole", "Icon size")
+                Symbol {
+                    id: kleinZeichen
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "grid_view"
+                    groesse: 13
+                    color: Optik.leise
+                }
+                Item {
+                    id: bahn
+                    anchors {
+                        left: kleinZeichen.right
+                        right: grossZeichen.left
+                        leftMargin: 8
+                        rightMargin: 8
+                        verticalCenter: parent.verticalCenter
+                    }
+                    height: 16
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width
+                        height: 4
+                        radius: 2
+                        color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+                        Rectangle {
+                            width: zoom.anteil * parent.width
+                            height: parent.height
+                            radius: 2
+                            color: Optik.akzent
+                        }
+                    }
+                    Rectangle {
+                        x: zoom.anteil * (parent.width - width)
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 14
+                        height: 14
+                        radius: 7
+                        color: zoomMaus.pressed ? Qt.lighter(Optik.akzent, 1.15) : Optik.dunkel ? "#f2f2f4" : "#ffffff"
+                        border.width: 1
+                        border.color: Optik.dunkel ? Qt.rgba(0, 0, 0, 0.4) : Qt.rgba(0, 0, 0, 0.2)
+                    }
+                    MouseArea {
+                        id: zoomMaus
+                        anchors.fill: parent
+                        anchors.margins: -6
+                        function setze(x) {
+                            const a = Math.max(0, Math.min(1, (x - 6) / bahn.width));
+                            Einstellungen.setze("dateien.symbolGroesse", 48 + Math.round(a * 18) * 8);
+                        }
+                        onPressed: m => setze(m.x)
+                        onPositionChanged: m => {
+                            if (pressed)
+                                setze(m.x);
+                        }
+                        onWheel: r => ansicht.zoom(r.angleDelta.y > 0 ? 1 : -1)
+                    }
+                }
+                Symbol {
+                    id: grossZeichen
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "grid_view"
+                    groesse: 19
+                    color: Optik.leise
                 }
             }
             Row {
@@ -640,6 +760,7 @@ FocusScope {
             }
             onErledigt: {
                 ordner.neuLaden();
+                orte.lies(); // Papierkorb-Zahl, Markierungen
             }
         }
         Rectangle {

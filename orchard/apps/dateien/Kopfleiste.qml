@@ -147,14 +147,27 @@ Item {
                 }
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(220, name_.implicitWidth + 16)
+                    width: Math.min(220, name_.implicitWidth + 16 + (anfang.visible ? 22 : 0))
                     height: 28
                     radius: 8
                     color: ablage.containsDrag ? Qt.alpha(Optik.akzent, 0.4) : maus.containsMouse ? Optik.beruehrt : "transparent"
+                    Symbol {
+                        // vorne ein Zeichen für den Anfang des Wegs: Haus, Rechner, Papierkorb …
+                        id: anfang
+                        visible: teil.index === 0
+                        x: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        groesse: 16
+                        color: Optik.leise
+                        name: {
+                            const p = teil.modelData.pfad;
+                            return p === "papierkorb:" ? "delete" : p === "zuletzt:" ? "schedule" : p.startsWith("markiert:") ? "label" : p === "/" ? "computer" : "home";
+                        }
+                    }
                     Schrift {
                         id: name_
                         anchors.fill: parent
-                        anchors.leftMargin: 8
+                        anchors.leftMargin: anfang.visible ? 30 : 8
                         anchors.rightMargin: 8
                         text: Pfad.zeige(teil.modelData.name)
                         elide: Text.ElideMiddle
@@ -290,6 +303,42 @@ Item {
                             onClicked: wurzel.ansicht(knopf.modelData[0])
                         }
                     }
+                }
+            }
+        }
+        // Infobereich rechts ein/aus (Strg+I) – im selben Stil wie die Ansichtswahl daneben
+        Rectangle {
+            id: infoKnopf
+            readonly property bool an: Einstellungen.wert("dateien.infobereich", false)
+            anchors.verticalCenter: parent.verticalCenter
+            width: 40
+            height: 34
+            radius: 10
+            color: Optik.erhoben
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: Sprache.t("Infobereich (Strg+I)", "Info pane (Ctrl+I)")
+            Accessible.checked: an
+            Rectangle {
+                anchors.centerIn: parent
+                width: 34
+                height: 28
+                radius: 8
+                color: infoKnopf.an ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.95)) : infoMaus.containsMouse ? Optik.beruehrt : "transparent"
+                Symbol {
+                    anchors.centerIn: parent
+                    name: "info"
+                    voll: infoKnopf.an
+                    groesse: 18
+                    color: infoKnopf.an ? Optik.akzent : Optik.leise
+                }
+            }
+            MouseArea {
+                id: infoMaus
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: {
+                    Einstellungen.setze("dateien.infobereich", !infoKnopf.an);
+                    wurzel.fertig();
                 }
             }
         }
