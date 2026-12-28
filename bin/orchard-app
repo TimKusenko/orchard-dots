@@ -11,7 +11,11 @@ case "${1:-}" in
 esac
 arg="${2:-}"
 datei="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/orchard/$name.qml"
-if qs -p "$datei" ipc call fenster zeige "$arg" >/dev/null 2>&1; then
+# Läuft es schon? Erst billig nachsehen (pgrep, ~5 ms) und nur dann über IPC fragen (~35 ms):
+# so startet ein neues Fenster schneller. Ohne pgrep wie bisher immer fragen.
+laeuft=ja
+command -v pgrep >/dev/null 2>&1 && ! pgrep -u "$(id -u)" -f -- "qs -p $datei( |$)" >/dev/null 2>&1 && laeuft=nein
+if [ "$laeuft" = ja ] && qs -p "$datei" ipc call fenster zeige "$arg" >/dev/null 2>&1; then
   hyprctl dispatch "hl.dsp.focus({ window = \"class:^orchard-$name\$\" })" >/dev/null 2>&1
   exit 0
 fi
@@ -23,7 +27,16 @@ log="$zustand/$name.log"
 # Das letzte Protokoll bleibt als …vorher.log, damit ein Neustart nach einem Absturz es nicht löscht.
 [ -s "$log" ] && mv -f "$log" "$zustand/$name.vorher.log"
 # Symbol-Thema wie die Oberfläche (Einstellungen → Symbole), statt eines fest eingetragenen.
-QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null)" || QS_ICON_THEME=""
+# Schnellweg ohne Python (~30 ms): das gewählte Thema steht in symbolthema; nur wenn es fehlt oder nicht installiert ist,
+# löst orchard-symbole „Automatisch“ auf.
+QS_ICON_THEME=""
+if read -r gewaehlt 2>/dev/null <"${XDG_STATE_HOME:-$HOME/.local/state}/orchard/symbolthema" &&
+  [[ "$gewaehlt" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] && [ "$gewaehlt" != default ] && [ "$gewaehlt" != locolor ]; then
+  for d in "${XDG_DATA_HOME:-$HOME/.local/share}/icons" "$HOME/.icons" /usr/share/icons; do
+    [ -f "$d/$gewaehlt/index.theme" ] && QS_ICON_THEME="$gewaehlt" && break
+  done
+fi
+[ -n "$QS_ICON_THEME" ] || QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null)" || QS_ICON_THEME=""
 export QS_ICON_THEME="${QS_ICON_THEME:-Papirus-Dark}"
 # ORCHARD_APP: unter diesem Namen legt das Fenster seine Menüs für die Menüleiste ab.
 export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1 ORCHARD_ARGUMENT="$arg" ORCHARD_APP="$name"
@@ -34,9 +47,15 @@ kind=$!
 trap 'kill -TERM "$kind" 2>/dev/null' TERM INT HUP
 wait "$kind"
 rc=$?
-# 0 = geschlossen, 130/143 = beendet (Strg+C, abmelden); alles andere ist ein Absturz.
-case "$rc" in
-  0 | 130 | 143) ;;
+# 0 = geschlossen, 129/130/143 = beendet (Strg+C, abmelden). Ist der Compositor weg (abmelden, Neustart),
+# endet jedes Fenster mit einem Fehlercode – das ist kein Absturz.
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ ! -S "${XDG_RUNTIME_DIR:-/nonexistent}/$WAYLAND_DISPLAY" ] && [ ! -S "$WAYLAND_DISPLAY" ]; then
+  rc_art=ende
+else
+  rc_art=pruefen
+fi
+case "$rc_art:$rc" in
+  ende:* | *:0 | *:129 | *:130 | *:143) ;;
   *) printf '[orchard-app] Ende mit Code %s %s\n' "$rc" "$(date '+%F %T')" >>"$log"
      command -v orchard-bericht >/dev/null && orchard-bericht absturz "$name" "$rc" >/dev/null 2>&1 ;;
 esac

@@ -34,6 +34,10 @@ assert_eq "Vorheriges Protokoll bleibt erhalten" "ja" "$([ -s "$L/notizen.vorher
 assert_eq "Absturz geht an orchard-bericht" "absturz notizen 139" "$(cat "$A/bericht.aufrufe" 2>/dev/null)"
 assert_eq "Absturz steht im Protokoll" "ja" "$(grep -q 'Ende mit Code 139' "$L/notizen.log" && echo ja || echo nein)"
 assert_eq "orchard-app gibt den Code weiter" "139" "$(app 139 >/dev/null; echo $?)"
+# Compositor weg (abmelden): Fenster enden mit Fehlercode, das ist kein Absturz.
+: >"$A/bericht.aufrufe"
+WAYLAND_DISPLAY=weg-$$ XDG_RUNTIME_DIR="$A" app 255 >/dev/null
+assert_eq "Ende beim Abmelden ist kein Absturz" "" "$(cat "$A/bericht.aufrufe")"
 
 # Einbau: orchard-start meldet Abstürze und prüft einmal, orchard-aktualisieren prüft nach jedem Update.
 assert_eq "orchard-start meldet Absturz" "1" "$(grep -c 'orchard-bericht absturz shell' "$ROOT/bin/orchard-start")"
