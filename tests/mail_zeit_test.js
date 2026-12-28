@@ -13,4 +13,13 @@ gleich(initialen("", "bert@example.net"), "B", "Initialen Adresse");
 gleich(farbe("x@example.net"), farbe("X@example.net"), "Farbe unabhängig von Groß/klein");
 gleich(groesse(2048, true), "2 KB", "Größe KB");
 gleich(groesse(1572864, true), "1,5 MB", "Größe MB de");
+// Gruppen: 25.12.2026 ist ein Freitag
+gleich(gruppe(s(new Date(2026, 11, 25, 9, 0)), true, jetzt), "Heute", "Gruppe heute");
+gleich(gruppe(s(new Date(2026, 11, 24, 9, 0)), true, jetzt), "Gestern", "Gruppe gestern");
+gleich(gruppe(s(new Date(2026, 11, 21, 9, 0)), true, jetzt), "Diese Woche", "Gruppe Montag dieser Woche");
+gleich(gruppe(s(new Date(2026, 11, 20, 9, 0)), true, jetzt), "Letzte Woche", "Gruppe Sonntag davor");
+gleich(gruppe(s(new Date(2026, 11, 14, 9, 0)), false, jetzt), "Last Week", "Gruppe Montag davor en");
+gleich(gruppe(s(new Date(2026, 11, 13, 9, 0)), true, jetzt), "Dezember", "Gruppe Monat");
+gleich(gruppe(s(new Date(2025, 10, 3, 9, 0)), true, jetzt), "November 2025", "Gruppe älteres Jahr");
+gleich(gruppe(s(new Date(2026, 11, 26, 9, 0)), true, jetzt), "Heute", "Gruppe Zukunft zählt als heute");
 console.log(fehler.length === 0 ? "gut" : fehler.join("\n"));
