@@ -183,6 +183,6 @@ Item {
         text: Sprache.t("In den nächsten " + wurzel.kal.listeTage + " Tagen ist nichts eingetragen.", "Nothing is planned for the next " + wurzel.kal.listeTage + " days.")
         knopf: Sprache.t("Neuer Termin", "New event")
         knopfSymbol: "add"
-        onGedrueckt: wurzel.kal.neuJetzt()
+        onGedrueckt: wurzel.kal.neuSchnell()
     }
 }

@@ -197,3 +197,125 @@ function frei(termine, t, von, bis, min) {
         l.push([ab, bis]);
     return l;
 }
+// Schnelleingabe: „Morgen 15 Uhr Zahnarzt @Praxis“, „Fr 9-10:30 Team“, „24.12. ganztägig Heiligabend“,
+// „tomorrow 3pm lunch for 90 min“ → { titel, beginn, ende, ganztag, ort, erkannt }. dauer: Vorgabe in Minuten,
+// standardTag: Tag ohne Datumsangabe (sonst heute).
+// Erkennt Tage (heute, morgen, übermorgen, Wochentage, „nächsten Freitag“, 24.12.(2026), „am 24.“, „in 3 Tagen“),
+// Uhrzeiten (15 Uhr, 15:30, um 9, 3pm, 14-16 Uhr, von 14 bis 16), Dauer (für 2 Stunden, 30 min), ganztägig und @Ort.
+function deute(text, jetzt, dauer, standardTag) {
+    const G = "(?=[\\s,.!?;]|$)";
+    let r = " " + String(text || "").replace(/\s+/g, " ") + " ";
+    const heute = tag(jetzt || new Date());
+    let t = null, ab = -1, bis = -1, lang = -1, ganz = false, ort = "", tageszeit = -1;
+    function suche(muster) {
+        return new RegExp(muster, "i").exec(r);
+    }
+    function weg(m) {
+        r = r.slice(0, m.index) + " " + r.slice(m.index + m[0].length);
+    }
+    function nimm(muster) {
+        const m = suche(muster);
+        if (m)
+            weg(m);
+        return m;
+    }
+    function stunde(h, mi, zusatz) {
+        h = +h;
+        mi = +(mi || 0);
+        const z = (zusatz || "").toLowerCase();
+        if (z === "pm" && h < 12)
+            h += 12;
+        if (z === "am" && h === 12)
+            h = 0;
+        return h <= 24 && mi < 60 ? Math.min(1440, h * 60 + mi) : -1;
+    }
+    let m = nimm("\\s@\\s*([^@]+?)\\s*$");
+    if (m)
+        ort = m[1].trim();
+    if (nimm("\\s(ganztägig|ganztags|den ganzen tag|all[- ]day)" + G))
+        ganz = true;
+    // Tage
+    if (nimm("\\s(übermorgen|day after tomorrow)" + G))
+        t = plusTage(heute, 2);
+    else if (nimm("\\s(morgen|tomorrow)" + G))
+        t = plusTage(heute, 1);
+    else if (nimm("\\s(heute|today|tonight)" + G))
+        t = heute;
+    if (t === null && (m = nimm("\\s(?:in|nach)\\s+(\\d{1,3})\\s+(tagen|tag|days?|wochen|woche|weeks?)" + G)))
+        t = plusTage(heute, +m[1] * (/^w/i.test(m[2]) ? 7 : 1));
+    if (t === null) {
+        const wt = { sonntag: 0, montag: 1, dienstag: 2, mittwoch: 3, donnerstag: 4, freitag: 5, samstag: 6, sonnabend: 6, sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, "so.": 0, "mo.": 1, "di.": 2, "mi.": 3, "do.": 4, "fr.": 5, "sa.": 6, mo: 1, di: 2, mi: 3, fr: 5, sa: 6, sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+        m = nimm("\\s(?:(?:am|on)\\s+)?(?:(nächsten|nächster|nächste|kommenden|kommender|next)\\s+)?(sonntag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sunday|monday|tuesday|wednesday|thursday|friday|saturday|so\\.|mo\\.|di\\.|mi\\.|do\\.|fr\\.|sa\\.|mo|di|mi|fr|sa|mon|tue|wed|thu|fri|sat|sun)" + G);
+        if (m) {
+            let n = (wt[m[2].toLowerCase()] - heute.getDay() + 7) % 7;
+            if (m[1] && n === 0)
+                n = 7;
+            t = plusTage(heute, n);
+        }
+    }
+    if (t === null && (m = suche("\\s(?:(?:am|on)\\s+)?(\\d{1,2})\\.(\\d{1,2})\\.(\\d{2,4})?" + G))) {
+        const j = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : heute.getFullYear();
+        let d = new Date(j, +m[2] - 1, +m[1]);
+        if (d.getMonth() === +m[2] - 1 && d.getDate() === +m[1]) {
+            if (!m[3] && d < heute)
+                d = new Date(j + 1, +m[2] - 1, +m[1]);
+            t = d;
+            weg(m);
+        }
+    }
+    if (t === null && (m = suche("\\s(\\d{4})-(\\d{2})-(\\d{2})" + G))) {
+        t = new Date(+m[1], +m[2] - 1, +m[3]);
+        weg(m);
+    }
+    if (t === null && (m = suche("\\s(?:am|on)\\s+(\\d{1,2})\\.?" + G))) {
+        let d = new Date(heute.getFullYear(), heute.getMonth(), +m[1]);
+        if (d.getDate() === +m[1]) {
+            if (d < heute)
+                d = plusMonate(d, 1);
+            t = d;
+            weg(m);
+        }
+    }
+    // („so“ und „do“ nur mit Punkt – als Wörter zu häufig.) Uhrzeiten: erst Spannen, dann einzelne
+    const Z1 = "(\\d{1,2})(?:[:.](\\d{2}))?";
+    if ((m = suche("\\s(?:von|from|um|at|ab)?\\s*" + Z1 + "\\s*(am|pm|uhr|h)?\\s*(?:-|–|bis|to|until)\\s*" + Z1 + "\\s*(am|pm|uhr|h)?" + G))) {
+        const z2 = (m[6] || "").toLowerCase(), z1 = (m[3] || "").toLowerCase();
+        const a = stunde(m[1], m[2], z1 === "uhr" || z1 === "h" || z1 === "" ? (z2 === "pm" && +m[1] < 12 && +m[1] <= +m[4] ? "pm" : "") : z1);
+        const b = stunde(m[4], m[5], z2 === "uhr" || z2 === "h" ? "" : z2);
+        if (a >= 0 && b >= 0 && (m[2] || m[5] || z1 || z2 || /von|from|um|at|bis|to|until/i.test(m[0]))) {
+            ab = a;
+            bis = b > a ? b : b + 1440;
+            weg(m);
+        }
+    }
+    if (ab < 0 && (m = suche("\\s(?:um|at|ab|gegen)\\s+" + Z1 + "\\s*(am|pm|uhr|h)?" + G) || suche("\\s" + Z1 + "\\s*(am|pm|uhr)" + G) || suche("\\s(\\d{1,2})[:](\\d{2})()" + G))) {
+        const a = stunde(m[1], m[2], m[3] === "uhr" || m[3] === "h" ? "" : m[3]);
+        if (a >= 0) {
+            ab = a;
+            weg(m);
+        }
+    }
+    if ((m = nimm("\\s(?:für|for)?\\s*(\\d+(?:[,.]\\d+)?)\\s*(stunden|stunde|std\\.?|hours?|hrs?|h|minuten|min\\.?|minutes?|mins?)" + G)))
+        lang = Math.round(parseFloat(m[1].replace(",", ".")) * (/^(st|h)/i.test(m[2]) ? 60 : 1));
+    if (ab < 0) {
+        const tz = [["(früh|morgens|in the morning)", 8 * 60], ["(mittags|noon|zu mittag)", 12 * 60], ["(nachmittags|afternoon)", 15 * 60], ["(abends|am abend|heute abend|evening|tonight)", 19 * 60]];
+        for (const x of tz)
+            if (nimm("\\s" + x[0] + G)) {
+                tageszeit = x[1];
+                break;
+            }
+        if (tageszeit >= 0)
+            ab = tageszeit;
+    }
+    const titel = r.replace(/\s+/g, " ").trim().replace(/^(am|um|at|on|von|from|,|-|–)\s+/i, "").replace(/\s+(am|um|at|on|von|from|,|-|–)$/i, "").trim();
+    const erkannt = t !== null || ab >= 0 || ganz;
+    const d = t ?? (standardTag ? tag(standardTag) : heute);
+    if (ab >= 0 && !ganz) {
+        const s = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, ab);
+        const e = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, bis >= 0 ? bis : ab + (lang > 0 ? lang : (dauer || 60)));
+        return { titel: titel, beginn: zeitText(s), ende: zeitText(e), ganztag: false, ort: ort, erkannt: true };
+    }
+    if (erkannt)
+        return { titel: titel, beginn: tagText(d), ende: tagText(plusTage(d, 1)), ganztag: true, ort: ort, erkannt: true };
+    return { titel: titel, beginn: "", ende: "", ganztag: false, ort: ort, erkannt: false };
+}

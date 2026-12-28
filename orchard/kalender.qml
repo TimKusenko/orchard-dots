@@ -63,7 +63,7 @@ ShellRoot {
             Knopf {
                 symbol: "add"
                 Accessible.name: Sprache.t("Neuer Termin", "New event")
-                onGedrueckt: kalApp.ansicht === "aufgaben" ? kalApp.oeffneAufgabe({ uid: "", liste: kalApp.standardListe, titel: "", notiz: "", faellig: "", prioritaet: 0, markiert: false }) : kalApp.neuJetzt()
+                onGedrueckt: kalApp.ansicht === "aufgaben" ? kalApp.oeffneAufgabe({ uid: "", liste: kalApp.standardListe, titel: "", notiz: "", faellig: "", prioritaet: 0, markiert: false }) : kalApp.neuSchnell()
             }
         ]
         menues: [
@@ -93,7 +93,7 @@ ShellRoot {
             if (id.startsWith("a."))
                 id === "a.aufgaben" ? kalApp.zeigeAufgaben(kalApp.liste) : kalApp.ansicht = id.slice(2);
             else if (id === "neu")
-                kalApp.neuJetzt();
+                kalApp.neuSchnell();
             else if (id === "neuKalender")
                 kalApp.neuerKalender(false);
             else if (id === "neueListe")
@@ -125,7 +125,7 @@ ShellRoot {
         }
         Shortcut {
             sequences: ["Ctrl+N"]
-            onActivated: kalApp.neuJetzt()
+            onActivated: kalApp.neuSchnell()
         }
         Repeater {
             model: ["tag", "woche", "monat", "jahr", "liste", "aufgaben"]

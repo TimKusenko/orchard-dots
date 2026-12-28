@@ -215,6 +215,21 @@ FocusScope {
         }
         editor.zeige({ titel: "", beginn: beginn, ende: ende, ganztag: ganztag, kalender: standardKalender, regel: null, erinnerung: [] }, true);
     }
+    // Neuer Termin: mit Schnelleingabe (ein Satz) oder gleich das ganze Blatt (Einstellungen → Kalender)
+    function neuSchnell() {
+        if (standardKalender === "") {
+            melde(Sprache.t("Erst einen Kalender anlegen.", "Create a calendar first."));
+            return;
+        }
+        if (Einstellungen.wert("kalender.schnell", true) === true) {
+            info.zu();
+            schnell.zeige(ansicht === "tag" ? datum : new Date());
+        } else
+            neuJetzt();
+    }
+    function editorNeu(a) {
+        editor.zeige(Object.assign({ regel: null, erinnerung: [], notiz: "", url: "" }, a), true);
+    }
     function neuJetzt() {
         const d = ansicht === "tag" ? datum : new Date();
         const j = new Date();
@@ -646,6 +661,10 @@ FocusScope {
     }
 
     // ── Blätter ──
+    SchnellEingabe {
+        id: schnell
+        kal: wurzel
+    }
     TerminInfo {
         id: info
         kal: wurzel
