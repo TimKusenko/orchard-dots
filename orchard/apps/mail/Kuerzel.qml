@@ -9,6 +9,10 @@ Item {
     property bool einzeln: true
     signal zu
 
+    function taste(t) {
+        return Sprache.deutsch ? t : t.replace(/Strg/g, "Ctrl").replace(/Umschalt/g, "Shift").replace(/Entf/g, "Del");
+    }
+
     readonly property var gruppen: [
         [Sprache.t("Lesen", "Reading"), [
                 ["↑ ↓", "J K", Sprache.t("Vorige / nächste E-Mail", "Previous / next email")],
@@ -118,7 +122,7 @@ Item {
                                             Schrift {
                                                 id: kt
                                                 anchors.centerIn: parent
-                                                text: kappe.modelData
+                                                text: wurzel.taste(kappe.modelData)
                                                 stufe: "klein"
                                                 leise: false
                                                 font.weight: Font.DemiBold
