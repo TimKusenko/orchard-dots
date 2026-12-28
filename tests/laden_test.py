@@ -24,7 +24,9 @@ esac
 SUDO = '#!/bin/sh\necho "sudo $*" >> "$PROTOKOLL"\nexec "$@"\n'
 
 
-class Laden(unittest.TestCase):
+class Grund(unittest.TestCase):
+    """Temp-Ordner mit Attrappen; die Tests stehen in den Unterklassen."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.bin = os.path.join(self.tmp.name, "bin")
@@ -38,7 +40,8 @@ class Laden(unittest.TestCase):
             f.write("# Kommentar\nBrowser|firefox|Firefox|repo|firefox\nBrowser|chrome|Google Chrome|aur|google-chrome\nKaputt|x|X|repo|$(rm -rf ~)\n")
         with open(os.path.join(repo, "pacman.txt"), "w") as f:
             f.write("# Orchard\nhyprland\n")
-        self.env = dict(os.environ, ORCHARD_LANG="de", ORCHARD_REPO=os.path.dirname(repo), PROTOKOLL=self.protokoll, PATH=self.bin + ":/usr/bin:/bin", ORCHARD_APPSTREAM=os.path.join(self.tmp.name, "appstream"), XDG_CACHE_HOME=os.path.join(self.tmp.name, "puffer"))
+        self.env = dict(os.environ, ORCHARD_LANG="de", ORCHARD_REPO=os.path.dirname(repo), PROTOKOLL=self.protokoll, PATH=self.bin + ":/usr/bin:/bin", ORCHARD_APPSTREAM=os.path.join(self.tmp.name, "appstream"), XDG_CACHE_HOME=os.path.join(self.tmp.name, "puffer"),
+                        ORCHARD_NETZ="0", ORCHARD_PACMAN_SYNC=os.path.join(self.tmp.name, "sync"), ORCHARD_FLATHUB_XML=os.path.join(self.tmp.name, "flathub"))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -64,6 +67,9 @@ class Laden(unittest.TestCase):
         except OSError:
             return ""
 
+
+
+class Laden(Grund):
     def test_start(self):
         _, z = self.json("start", "-")
         o = z[0]
@@ -362,6 +368,229 @@ class Laden(unittest.TestCase):
         code, z = self.json("bilder", "-", eingabe=json.dumps({"ordner": "~/Pictures/Wallpapers"}))
         self.assertEqual(code, 0)
         self.assertEqual(z[-1]["neu"], [] if not os.path.isdir("/usr/share/backgrounds/archlinux") else z[-1]["neu"])
+
+
+# Ein i3 mit 8 GB und Intel-Grafik wie Tims Laptop
+I3 = {"arch": "x86_64", "kerne": 4, "ram": 7800, "gpu": "intel", "cpu": "Intel Core i3-6006U", "cpu_hersteller": "intel", "frei": 60000, "akku": True, "bluetooth": True}
+
+
+def lade_helfer():
+    """bin/orchard-laden als Modul (ohne .py-Endung), um einzelne Funktionen direkt zu prüfen."""
+    import importlib.machinery
+    import importlib.util
+    lader = importlib.machinery.SourceFileLoader("orchard_laden", HELFER)
+    spec = importlib.util.spec_from_loader("orchard_laden", lader)
+    m = importlib.util.module_from_spec(spec)
+    lader.exec_module(m)
+    return m
+
+
+class Katalog(Grund):
+    """orchard-laden index: ganzer Katalog aus AppStream, pacman-Datenbank, Flathub-Liste und Sternen (alles Attrappen)."""
+
+    def desc(self, name, text, isize, deps=()):
+        return ("%%NAME%%\n%s\n\n%%VERSION%%\n1-1\n\n%%DESC%%\n%s\n\n%%ISIZE%%\n%d\n\n%%ARCH%%\nx86_64\n\n" % (name, text, isize)
+                + ("%%DEPENDS%%\n%s\n\n" % "\n".join(deps) if deps else ""))
+
+    def daten(self):
+        import gzip
+        import io
+        import tarfile
+        o = os.path.join(self.tmp.name, "appstream")
+        os.makedirs(o)
+        with gzip.open(os.path.join(o, "extra.xml.gz"), "wt", encoding="utf-8") as f:
+            f.write('<components origin="arch-extra">'
+                    '<component type="desktop-application"><id>org.gimp.GIMP</id><pkgname>gimp</pkgname><name>GIMP</name><summary>Edit images</summary>'
+                    '<categories><category>Graphics</category><category>RasterGraphics</category></categories><keywords><keyword>photo</keyword></keywords></component>'
+                    '<component type="desktop-application"><id>org.blender.Blender</id><pkgname>blender</pkgname><name>Blender</name><summary>3D creation</summary>'
+                    '<categories><category>Graphics</category><category>3DGraphics</category></categories></component>'
+                    '<component type="desktop-application"><id>htop.desktop</id><pkgname>htop</pkgname><name>Htop</name><summary>Process viewer</summary>'
+                    '<categories><category>System</category><category>Monitor</category></categories></component>'
+                    '<component type="desktop-application"><id>nur.testing</id><pkgname>fehlt-in-quellen</pkgname><name>Weg</name></component>'
+                    '<component type="addon"><id>org.gimp.GIMP.Plugin.Resynthesizer</id><pkgname>gimp-plugin-resynth</pkgname><name>Resynthesizer</name>'
+                    '<summary>Fill areas</summary><extends>org.gimp.GIMP</extends></component></components>')
+        sync = os.path.join(self.tmp.name, "sync")
+        os.makedirs(sync)
+        with tarfile.open(os.path.join(sync, "extra.db"), "w:gz") as tf:
+            for name, text, gr, deps in [("gimp", "GNU Image Manipulation Program", 120_000_000, ["gtk3", "babl>=0.1"]),
+                                         ("blender", "3D suite", 400_000_000, ["python"]), ("htop", "Process viewer", 500_000, ["ncurses"]),
+                                         ("gimp-plugin-resynth", "Resynthesizer", 1_000_000, []), ("ttf-jetbrains-mono", "Typeface for developers", 9_000_000, []),
+                                         ("otf-jetbrains-mono", "Typeface for developers (OTF)", 9_000_000, []), ("noto-fonts-cjk", "Chinese, Japanese, Korean", 300_000_000, []),
+                                         ("papirus-icon-theme", "Papirus icons", 50_000_000, []), ("vulkan-intel", "Intel Vulkan", 20_000_000, []),
+                                         ("nvidia-utils", "NVIDIA", 600_000_000, []), ("libfoo-docs", "Doku", 1, [])]:
+                roh = self.desc(name, text, gr, deps).encode()
+                info = tarfile.TarInfo(name + "-1-1/desc")
+                info.size = len(roh)
+                tf.addfile(info, io.BytesIO(roh))
+        netz = os.path.join(self.tmp.name, "netz")
+        os.makedirs(os.path.join(netz, "collection"))
+        with open(os.path.join(netz, "collection", "popular"), "w") as f:
+            json.dump({"totalPages": 1, "hits": [
+                {"app_id": "org.gimp.GIMP", "name": "GIMP", "type": "desktop-application", "installs_last_month": 90000, "main_categories": "graphics"},
+                {"app_id": "com.example.Neu", "name": "Neuling", "summary": "Ganz neu", "type": "desktop-application", "installs_last_month": 50,
+                 "added_at": "1798000000", "main_categories": "office", "sub_categories": ["WordProcessor"], "arches": ["x86_64"],
+                 "runtime": "org.gnome.Platform/x86_64/50", "icon": "https://dl.flathub.example/neu.png", "verification_verified": "True"},
+                {"app_id": "org.arm.NurArm", "name": "Nur ARM", "type": "desktop-application", "arches": ["aarch64"], "main_categories": "utility"},
+                {"app_id": "kaputt;rm", "name": "X", "type": "desktop-application"},
+                {"app_id": "org.example.Konsole", "type": "console-application"}]}, f)
+        with open(os.path.join(netz, "ratings"), "w") as f:
+            json.dump({"org.gimp.GIMP.desktop": {"star1": 1, "star5": 9}, "com.example.Neu": {"star4": 2}, "kaputt id": {"star5": 3}}, f)
+        with open(os.path.join(netz, "pkgstats"), "w") as f:
+            json.dump({"packagePopularities": [{"name": "htop", "popularity": 40.5}, {"name": "gimp", "popularity": 20}]}, f)
+        self.env.update(ORCHARD_NETZ="1", ORCHARD_FLATHUB_API="file://" + netz, ORCHARD_ODRS="file://" + netz + "/ratings/",
+                        ORCHARD_PKGSTATS="file://" + netz + "/pkgstats", ORCHARD_FAKTEN=json.dumps(I3))
+        with open(os.path.join(self.tmp.name, "repo", "packages", "laden.txt"), "w") as f:
+            f.write("Grafik|gimp|GIMP|repo|gimp\n")
+        return netz
+
+    def katalog(self):
+        with open(os.path.join(self.tmp.name, "puffer", "orchard", "laden-katalog.json"), encoding="utf-8") as f:
+            f.readline()
+            return json.loads(f.readline())
+
+    def test_index_baut_katalog(self):
+        self.daten()
+        code, z = self.json("index", "-")
+        self.assertEqual(code, 0, z)
+        self.assertTrue(z[-1]["neu"])
+        k = self.katalog()
+        p = {f: i for i, f in enumerate(k["felder"])}
+        apps = {r[p["paket"]]: r for r in k["apps"]}
+        # Arch-Programme aus AppStream (nur, was die Quellen kennen), Flathub dazu; GIMP nur einmal, mit Flathub als zweitem Weg
+        self.assertEqual(sorted(apps), ["blender", "com.example.Neu", "gimp", "htop", "org.arm.NurArm"])
+        g = apps["gimp"]
+        self.assertEqual((g[p["quelle"]], g[p["kat"]], g[p["unter"]], g[p["fp"]], g[p["groesse"]]), ("repo", "grafik", "malen", "org.gimp.GIMP", 120_000_000))
+        self.assertEqual((g[p["sterne"]], g[p["stimmen"]]), (46, 10))  # 4,6 Sterne aus der Gesamtliste
+        self.assertIn("a", g[p["merk"]])  # aus der Orchard-Auswahl
+        self.assertIn("w", g[p["merk"]])  # GTK3: läuft unter Wayland
+        self.assertIn("photo", g[p["worte"]])
+        n = apps["com.example.Neu"]
+        self.assertEqual((n[p["quelle"]], n[p["kat"]], n[p["unter"]], n[p["neu"]], n[p["bild"]]), ("flatpak", "buero", "text", 1798000000, "https://dl.flathub.example/neu.png"))
+        self.assertIn("v", n[p["merk"]])
+        # Beliebtheit: pkgstats und Flathub-Installationen; sortiert, Beliebtestes zuerst
+        self.assertEqual(k["apps"][0][p["paket"]], "gimp")
+        self.assertGreater(apps["htop"][p["pop"]], apps["com.example.Neu"][p["pop"]])
+        # Läuft bei dir? Blender: 3D auf Intel → gelb; Programm nur für ARM → rot; htop → grün und „passt gut“
+        self.assertEqual(apps["blender"][p["ampel"]], 1)
+        self.assertEqual(apps["org.arm.NurArm"][p["ampel"]], 2)
+        self.assertEqual((apps["htop"][p["ampel"]], apps["htop"][p["grund"]]), (0, "Läuft gut"))
+        # „Passt gut“ nur leicht und sicher unter Wayland: Neuling (GNOME-Laufzeit) ja, htop (Wayland unklar) und Blender nicht
+        self.assertIn("p", apps["com.example.Neu"][p["merk"]])
+        self.assertNotIn("p", apps["htop"][p["merk"]])
+        self.assertNotIn("p", apps["blender"][p["merk"]])
+        # Kategorien mit Anzahl und nur belegten Unterkategorien
+        kats = {x["id"]: x for x in k["kategorien"]}
+        self.assertEqual(kats["grafik"]["anzahl"], 2)
+        self.assertEqual([u["id"] for u in kats["grafik"]["unter"]], ["malen", "3d"])
+        # Bereiche: Schriften (eine je Familie), Themes, Treiber (passend zum Gerät empfohlen), Erweiterungen
+        b = k["bereiche"]
+        self.assertEqual(sorted(r[0] for r in b["schriften"]), ["noto-fonts-cjk", "ttf-jetbrains-mono"])
+        self.assertEqual({r[0]: r[p["unter"]] for r in b["schriften"]}, {"noto-fonts-cjk": "sprachen", "ttf-jetbrains-mono": "code"})
+        self.assertEqual([(r[0], r[p["unter"]]) for r in b["themes"]], [("papirus-icon-theme", "symbole")])
+        treiber = {r[0]: r for r in b["treiber"]}
+        self.assertEqual(sorted(treiber), ["nvidia-utils", "vulkan-intel"])  # nur, was es in den Quellen gibt
+        self.assertIn("r", treiber["vulkan-intel"][p["merk"]])
+        self.assertNotIn("r", treiber["nvidia-utils"][p["merk"]])
+        self.assertEqual([(r[0], r[p["grund"]]) for r in b["erweiterungen"]], [("gimp-plugin-resynth", "Für GIMP")])
+        self.assertEqual(k["quellen"]["pakete"], 11)
+        # Zweiter Lauf: nichts geändert → sofort fertig, ohne neu zu bauen
+        code, z = self.json("index", "-")
+        self.assertFalse(z[-1]["neu"])
+        # Ohne Flathub: nur Arch
+        code, z = self.json("index", "-", eingabe='{"flathub": false}')
+        self.assertTrue(z[-1]["neu"])
+        self.assertEqual(sorted(r[p["paket"]] for r in self.katalog()["apps"]), ["blender", "gimp", "htop"])
+
+    def test_index_ohne_netz_mit_altem_stand(self):
+        netz = self.daten()
+        self.json("index", "-")
+        import shutil
+        shutil.rmtree(netz)  # Netz weg: der gemerkte Stand bleibt, der Katalog auch
+        code, z = self.json("index", "-", eingabe='{"neu": true}')
+        self.assertEqual(code, 0)
+        self.assertIn("com.example.Neu", [r[6] for r in self.katalog()["apps"]])
+        # „netz: false“ fragt nie nach, auch wenn nichts gemerkt ist
+        shutil.rmtree(os.path.join(self.tmp.name, "puffer"))
+        code, z = self.json("index", "-", eingabe='{"netz": false}')
+        self.assertEqual(z[-1]["quellen"]["flathub"], 0)
+        self.assertEqual(z[-1]["quellen"]["sterne"], 0)
+
+    def test_index_ohne_quellen(self):
+        self.env["ORCHARD_FAKTEN"] = json.dumps(I3)
+        code, z = self.json("index", "-")
+        self.assertEqual((code, z[-1]["anzahl"]), (0, 0))
+
+    def test_details_laeuft_bei_dir(self):
+        self.daten()
+        self.json("index", "-")
+        code, z = self.json("details", "-", eingabe='{"quelle": "repo", "paket": "htop"}')
+        lb = z[-1]["laeuft"]
+        self.assertEqual((lb["ampel"], lb["satz"]), (0, "Läuft gut auf deinem Laptop"))
+        self.assertTrue(any("Platz reicht" in x["text"] for x in lb["punkte"]))
+        self.assertTrue(any("Arbeitsspeicher" in x["text"] for x in lb["punkte"]))
+
+    def test_details_flatpak_ohne_flatpak(self):
+        code, z = self.json("details", "-", eingabe='{"quelle": "flatpak", "paket": "org.example.App"}')
+        d = z[-1]
+        self.assertTrue(d["flatpakFehlt"])
+        self.assertFalse(d["gibt"])  # ohne Netz und ohne Flatpak: nicht holbar
+        self.assertIn("laeuft", d)
+
+    def test_start_nennt_installierte_pakete(self):
+        _, z = self.json("start", "-")
+        self.assertEqual(z[0]["pakete"], ["firefox", "hyprland"])
+        self.assertTrue(z[0]["katalog"].endswith("orchard/laden-katalog.json"))
+
+
+class Einschaetzung(unittest.TestCase):
+    """„Läuft bei dir?“ für einen i3 mit 8 GB und Intel-Grafik."""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ["ORCHARD_LANG"] = "de"
+        cls.m = lade_helfer()
+
+    def an(self, kats, paket, deps=(), text=""):
+        return self.m.anspruch(kats, paket, paket, deps, paket, text)
+
+    def test_ampel(self):
+        m = self.m
+        leicht = m.einschaetzung(self.an(["Utility"], "gnome-calculator", ["gtk4"]), I3)
+        self.assertEqual((leicht["ampel"], leicht["kurz"]), (0, "Läuft gut"))
+        self.assertTrue(any("Wayland" in p["text"] for p in leicht["punkte"]))
+        blender = m.einschaetzung(self.an(["Graphics", "3DGraphics"], "blender"), I3)
+        self.assertEqual(blender["ampel"], 1)
+        self.assertTrue(any(p["stufe"] == 1 and "3D" in p["text"] for p in blender["punkte"]))
+        resolve = m.einschaetzung(self.an(["AudioVideo", "Video", "AudioVideoEditing"], "davinci-resolve"), I3)
+        self.assertEqual((resolve["ampel"], resolve["kurz"]), (2, "Braucht NVIDIA"))
+        self.assertEqual(m.einschaetzung(self.an(["Graphics", "3DGraphics"], "blender"), dict(I3, gpu="nvidia", kerne=16, ram=32000))["ampel"], 0)
+        studio = m.einschaetzung(self.an(["Development", "IDE"], "android-studio"), I3)
+        self.assertEqual((studio["ampel"], studio["kurz"]), (2, "Zu wenig Arbeitsspeicher"))
+        arm = m.einschaetzung(self.an(["Utility"], "x"), I3, 0, ["aarch64"])
+        self.assertEqual(arm["ampel"], 2)
+        voll = m.einschaetzung(self.an(["Utility"], "x"), dict(I3, frei=100), 500 * 1024 * 1024)
+        self.assertEqual((voll["ampel"], voll["kurz"]), (2, "Zu wenig Platz"))
+        electron = m.einschaetzung(self.an(["Network", "Chat"], "discord", ["electron37"]), I3)
+        self.assertEqual(electron["ampel"], 0)
+        self.assertTrue(any(p["stufe"] == 3 and "XWayland" in p["text"] for p in electron["punkte"]))
+        # Gründe: Probleme zuerst, Hinweise zuletzt
+        self.assertEqual([p["stufe"] for p in blender["punkte"]][0], 1)
+
+    def test_kategorie(self):
+        m = self.m
+        self.assertEqual(m.kategorie(["Game", "Graphics", "ActionGame"]), ("spiele", "action"))
+        self.assertEqual(m.kategorie(["Network", "WebBrowser"]), ("internet", "browser"))
+        self.assertEqual(m.kategorie(["Audio", "Sequencer"]), ("medien", "musik"))
+        self.assertEqual(m.kategorie(["Qt"]), ("werkzeuge", ""))
+
+    def test_treiber_empfehlung(self):
+        m = self.m
+        self.assertTrue(m.treiber_empfohlen("intel amd", I3))
+        self.assertFalse(m.treiber_empfohlen("nvidia", I3))
+        self.assertTrue(m.treiber_empfohlen("cpu-intel akku", I3))
+        self.assertFalse(m.treiber_empfohlen("cpu-intel akku", dict(I3, akku=False)))
+        self.assertFalse(m.treiber_empfohlen("", I3))
+        self.assertTrue(m.treiber_empfohlen("immer", {}))
 
 
 if __name__ == "__main__":

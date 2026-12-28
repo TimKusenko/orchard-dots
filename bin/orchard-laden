@@ -9,6 +9,8 @@ Für die App (Auftrag als JSON auf stdin, Antwort als JSON-Zeilen):
   orchard-laden bilder -       {ordner}          Bildordner installierter Hintergrund-Pakete im Bilderordner verlinken
   orchard-laden drucker -                        Druckdienst einschalten: pkexec /usr/bin/systemctl enable --now cups.socket
   orchard-laden installiert -                    selbst installierte Pakete
+  orchard-laden index -        {flathub, netz, neu}  Katalog aller Programme (AppStream Arch + Flathub, Sterne, Beliebtheit,
+                               „Läuft bei dir?“) im Hintergrund bauen → ~/.cache/orchard/laden-katalog.json
   orchard-laden hole -         {paket}           Arch-Paket installieren mit Fortschritt (JSON-Zeilen):
                                pkexec /usr/bin/pacman -S --needed mit festen Argumenten, eine Passwortfrage.
                                Nur Installieren; Entfernen und AUR laufen sichtbar im Terminal.
@@ -73,13 +75,41 @@ def groesse_text(roh):
     return f"{b:.0f} B"
 
 
+def bytes_aus(roh):
+    """„481.16 KiB“ (pacman) oder „5081088“ → Byte als Zahl (0, wenn unlesbar)."""
+    m = re.match(r"^\s*([\d.,]+)\s*([KMGT]?i?B)?\s*$", str(roh or ""))
+    if not m:
+        return 0
+    faktor = {"B": 1, "KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3, "TiB": 1024 ** 4, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}.get(m.group(2) or "B", 1)
+    return int(float(m.group(1).replace(",", ".")) * faktor)
+
+
 def puffer():
     return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "orchard")
 
 
+_APPSTREAM = None
+
+
 def appstream():
-    """Paketname → {name, text, icon} aus den AppStream-Daten (archlinux-appstream-data), falls da.
+    """Paketname → {name, text, icon, kats, worte …} aus den AppStream-Daten (archlinux-appstream-data), falls da.
     Einmal gelesen, dann aus dem Zwischenspeicher, bis sich die Daten ändern."""
+    return _appstream_alles()[0]
+
+
+def appstream_zusaetze():
+    """Paketname → {name, text, erweitert} für AppStream-Erweiterungen (type="addon"), z. B. Filter für ein Malprogramm."""
+    return _appstream_alles()[1]
+
+
+def _appstream_alles():
+    global _APPSTREAM
+    if _APPSTREAM is None:
+        _APPSTREAM = _appstream_lesen()
+    return _APPSTREAM
+
+
+def _appstream_lesen():
     dateien = []
     for o in APPSTREAM:
         try:
@@ -87,18 +117,18 @@ def appstream():
         except OSError:
             continue
     if not dateien:
-        return {}
+        return {}, {}
     stempel = [int(os.stat(d).st_mtime) for d in dateien]
     ablage = os.path.join(puffer(), "laden-appstream.json")
     try:
         with open(ablage, encoding="utf-8") as f:
             alt = json.load(f)
-        if alt.get("stempel") == stempel and alt.get("sprache") == DE and alt.get("stand") == 3:
-            return alt["pakete"]
+        if alt.get("stempel") == stempel and alt.get("sprache") == DE and alt.get("stand") == 4:
+            return alt["pakete"], alt.get("zusaetze") or {}
     except (OSError, ValueError, KeyError):
         pass
     sprache = "de" if DE else "en"
-    l = {}
+    l, zus = {}, {}
     for d in dateien:
         try:
             with (gzip.open(d) if d.endswith(".gz") else open(d, "rb")) as f:
@@ -110,7 +140,14 @@ def appstream():
                         continue
                     if el.tag != "component":
                         continue
-                    if el.get("type") in ("desktop-application", "desktop"):
+                    if el.get("type") == "addon":
+                        paket = el.findtext("pkgname")
+                        if paket and NAME.match(paket):
+                            namen = {x.get("{http://www.w3.org/XML/1998/namespace}lang"): (x.text or "").strip() for x in el.findall("name")}
+                            texte = {x.get("{http://www.w3.org/XML/1998/namespace}lang"): (x.text or "").strip() for x in el.findall("summary")}
+                            zus.setdefault(paket, {"name": (namen.get(sprache) or namen.get(None) or paket)[:80], "text": (texte.get(sprache) or texte.get(None) or "")[:200],
+                                                   "erweitert": (el.findtext("extends") or "").removesuffix(".desktop")[:160]})
+                    elif el.get("type") in ("desktop-application", "desktop"):
                         paket = el.findtext("pkgname")
                         if paket and NAME.match(paket):
                             def wahl(tag):
@@ -154,18 +191,24 @@ def appstream():
                                     if i.get("width") == "128":
                                         break
                             kennung = (el.findtext("launchable") or el.findtext("id") or "").removesuffix(".desktop")
-                            l.setdefault(paket, {"name": wahl("name")[:80], "text": wahl("summary")[:200], "icon": symbol[:120], "id": kennung[:120], "lang": lang[:900], "bild": (bilder or [""])[0], "bilder": bilder[:4], "kennung": (el.findtext("id") or "")[:160], "zwischen": zwischen[:160], "herkunft": herkunft})
+                            kats = [c.text.strip() for c in el.iter("category") if c.text][:12]
+                            worte = []
+                            for kw in el.iter("keyword"):
+                                if kw.text and kw.get("{http://www.w3.org/XML/1998/namespace}lang") in (None, sprache) and kw.text.strip() not in worte:
+                                    worte.append(kw.text.strip()[:30])
+                            l.setdefault(paket, {"name": wahl("name")[:80], "text": wahl("summary")[:200], "icon": symbol[:120], "id": kennung[:120], "lang": lang[:900], "bild": (bilder or [""])[0], "bilder": bilder[:4], "kennung": (el.findtext("id") or "")[:160], "zwischen": zwischen[:160], "herkunft": herkunft,
+                                                 "kats": kats, "worte": worte[:10]})
                     el.clear()
         except (OSError, ET.ParseError, EOFError):
             continue
     try:
         os.makedirs(puffer(), mode=0o700, exist_ok=True)
         with open(ablage + ".neu", "w", encoding="utf-8") as f:
-            json.dump({"stempel": stempel, "sprache": DE, "stand": 3, "pakete": l}, f, ensure_ascii=False)
+            json.dump({"stempel": stempel, "sprache": DE, "stand": 4, "pakete": l, "zusaetze": zus}, f, ensure_ascii=False)
         os.replace(ablage + ".neu", ablage)
     except OSError:
         pass
-    return l
+    return l, zus
 
 
 def symboldatei(a):
@@ -340,7 +383,7 @@ def start(_):
         (dienste if thema.startswith("+") else themen).setdefault(thema.lstrip("+"), []).append(e)
     sag(themen=[{"name": k, "apps": v} for k, v in themen.items()], dienste=[{"name": k, "apps": v} for k, v in dienste.items()],
         aur=aur_helfer(), flatpak=bool(shutil.which("flatpak")), schutz=zeilen("pacman.txt") or [], ohneListe=zeilen("pacman.txt") is None,
-        flatpaksDa=sorted(fl), drucker=druckdienst(), bilder=bilder_status())
+        flatpaksDa=sorted(fl), drucker=druckdienst(), bilder=bilder_status(), pakete=sorted(da), katalog=katalog_pfad())
 
 
 def aur_zeilen(aus):
@@ -496,15 +539,80 @@ def kennungen_fuer(paket, a):
     return l
 
 
+def flathub_details(i):
+    """Bilder, Beschreibung, Größe und Laufzeit eines Flathub-Programms aus der öffentlichen Schnittstelle
+    (eine Woche gemerkt) – damit die Seite auch ohne eingerichtetes Flatpak vollständig ist. Ohne Netz: {}."""
+    ablage = os.path.join(puffer(), "laden-flathub-details.json")
+    try:
+        with open(ablage, encoding="utf-8") as d:
+            alle = json.load(d)
+        if not isinstance(alle, dict):
+            alle = {}
+    except (OSError, ValueError):
+        alle = {}
+    jetzt = int(time.time())
+    alt = alle.get(i)
+    if isinstance(alt, dict) and jetzt - int(alt.get("zeit") or 0) < WOCHE:
+        return alt.get("wert") or {}
+    if os.environ.get("ORCHARD_NETZ") == "0":
+        return {}
+    try:
+        zus = netz_json(f"{FLATHUB_API}/summary/{i}", 10)
+        ap = netz_json(f"{FLATHUB_API}/appstream/{i}", 10)
+    except (OSError, ValueError):
+        return {}
+    w = {}
+    if isinstance(ap, dict):
+        bilder = []
+        for sc in ap.get("screenshots") or []:
+            groessen = [g for g in (sc.get("sizes") or []) if str(g.get("src", "")).startswith("https://")] if isinstance(sc, dict) else []
+            passend = [g for g in groessen if 500 <= int(g.get("width") or 0) <= 1200] or groessen
+            if passend:
+                bilder.append(str(passend[0]["src"])[:400])
+        roh = re.sub(r"<li>", "• ", str(ap.get("description") or ""))
+        lang = "\n".join(" ".join(z.split()) for z in re.split(r"</p>|</li>", re.sub(r"<(?!/p>|/li>)[^>]+>", "", roh)) if z.strip())
+        w.update(name=str(ap.get("name") or "")[:80], text=str(ap.get("summary") or "")[:200], lang=lang[:900], bilder=bilder[:4],
+                 url=str((ap.get("urls") or {}).get("homepage") or "")[:300], lizenz=str(ap.get("project_license") or "")[:80],
+                 entwickler=str(ap.get("developer_name") or "")[:80],
+                 version=str(((ap.get("releases") or [{}])[0] or {}).get("version") or "")[:40])
+    if isinstance(zus, dict):
+        meta = zus.get("metadata") or {}
+        w.update(groesse=int(zus.get("installed_size") or 0), download=int(zus.get("download_size") or 0), runtime=str(meta.get("runtime") or "")[:80])
+        sockets = ((meta.get("permissions") or {}).get("shared") or []) + ((meta.get("permissions") or {}).get("sockets") or []) if isinstance(meta.get("permissions"), dict) else []
+        if "wayland" in sockets:
+            w["wl"] = "w"
+        elif "x11" in sockets:
+            w["wl"] = "x"
+    alle[i] = {"zeit": jetzt, "wert": w}
+    if len(alle) > 300:
+        alle = dict(sorted(alle.items(), key=lambda x: -int(x[1].get("zeit", 0)))[:200])
+    try:
+        os.makedirs(puffer(), mode=0o700, exist_ok=True)
+        with open(ablage + ".neu", "w", encoding="utf-8") as d:
+            json.dump(alle, d, ensure_ascii=False)
+        os.replace(ablage + ".neu", ablage)
+    except OSError:
+        pass
+    return w
+
+
 def details(a):
     quelle = str(a.get("quelle") or "repo")
     paket = gueltig(quelle, a.get("paket"))
     mit_sternen = a.get("bewertung") is True
     if quelle == "flatpak":
-        code, aus = lauf(["flatpak", "remote-info", "flathub", paket], 30) if shutil.which("flatpak") else (1, "")
+        mit_flatpak = bool(shutil.which("flatpak"))
+        code, aus = lauf(["flatpak", "remote-info", "flathub", paket], 30) if mit_flatpak else (1, "")
         f = felder(aus)
-        sag(paket=paket, quelle=quelle, name=f.get("Name", paket), text=f.get("Summary", ""), version=f.get("Version", ""), groesse=groesse_text(f.get("Installed", f.get("Download", ""))), url=f.get("Homepage", ""), herkunft="Flathub", abzeichen=QUELLNAME[quelle], da=paket in flatpaks(), gibt=code == 0,
-            bewertung=bewertung(kennungen_fuer(paket, None)) if mit_sternen else None)
+        fh = flathub_details(paket)
+        groesse = bytes_aus(f.get("Installed", "")) or fh.get("groesse", 0)
+        runtime = f.get("Runtime", "") or fh.get("runtime", "")
+        sag(paket=paket, quelle=quelle, name=f.get("Name", "") or fh.get("name") or paket, text=f.get("Summary", "") or fh.get("text", ""), lang=fh.get("lang", ""),
+            bilder=fh.get("bilder", []), version=f.get("Version", "") or fh.get("version", ""), groesse=groesse_text(f"{groesse} B") if groesse else "",
+            laden=groesse_text(f"{fh['download']} B") if fh.get("download") else "", url=f.get("Homepage", "") or fh.get("url", ""), lizenz=fh.get("lizenz", ""),
+            betreuer=fh.get("entwickler", ""), herkunft="Flathub", abzeichen=QUELLNAME[quelle], da=paket in flatpaks(), gibt=code == 0 or (not mit_flatpak and bool(fh)),
+            flatpakFehlt=not mit_flatpak, bewertung=bewertung(kennungen_fuer(paket, None)) if mit_sternen else None,
+            laeuft=laeuft(paket, quelle, groesse, (), fh.get("text", ""), runtime, fh.get("wl", "")))
         return
     if quelle == "aur":
         h = aur_helfer()
@@ -522,7 +630,8 @@ def details(a):
     a2 = appstream().get(paket) or {}
     sag(paket=paket, quelle=quelle, name=a2.get("name") or f.get("Name", paket), text=a2.get("text") or f.get("Description", ""), lang=a2.get("lang", ""), bild=a2.get("bild", ""), bilder=a2.get("bilder") or ([a2["bild"]] if a2.get("bild") else []), bilddatei=symboldatei(a2),
         version=f.get("Version", ""), groesse=groesse_text(f.get("Installed Size", "")), laden=groesse_text(f.get("Download Size", "")), url=f.get("URL", ""), herkunft=f.get("Repository", "local"), abzeichen=QUELLNAME[quelle], da=da, gibt=code == 0, schutz=geschuetzt(paket), ohneListe=zeilen("pacman.txt") is None,
-        lizenz=f.get("Licenses", ""), bewertung=bewertung(kennungen_fuer(paket, a2)) if mit_sternen and a2 else None)
+        lizenz=f.get("Licenses", ""), bewertung=bewertung(kennungen_fuer(paket, a2)) if mit_sternen and a2 else None,
+        laeuft=laeuft(paket, quelle, bytes_aus(f.get("Installed Size", "")), [re.split(r"[<>=:]", x, maxsplit=1)[0] for x in f.get("Depends On", "").split() if x != "None"], f.get("Description", "")))
 
 
 # Hintergrund-Pakete und wo ihre Bilder liegen (aus den Paketlisten auf archlinux.org, 27.12.2026)
@@ -698,7 +807,743 @@ def warte(code):
     return code
 
 
-BEFEHLE = {"start": start, "suche": suche, "details": details, "installiert": installiert, "hole": hole, "bilder": bilder, "drucker": drucker}
+# ---------------------------------------------------------------------------------------------------------
+# Katalog: alle Programme aus AppStream (Arch) und Flathub, mit Kategorien, Beliebtheit, Sternen und „Läuft bei dir?“.
+# orchard-laden index - baut ihn im Hintergrund (nice) und legt ihn als eine Datei ab, die die App direkt liest.
+# Netzdaten (Flathub-Liste, alle Sterne von odrs.gnome.org, Beliebtheit von pkgstats.archlinux.org) höchstens einmal
+# pro Woche; ohne Netz bleibt der letzte Stand. Gefragt wird nur nach öffentlichen Listen, nie mit eigenen Angaben.
+
+KATALOG_STAND = 1
+WOCHE = 7 * 86400
+FLATHUB_API = os.environ.get("ORCHARD_FLATHUB_API", "https://flathub.org/api/v2")  # Umgebung nur für Tests
+PKGSTATS_URL = os.environ.get("ORCHARD_PKGSTATS", "https://pkgstats.archlinux.org/api/packages")
+SYNC = os.environ.get("ORCHARD_PACMAN_SYNC", "/var/lib/pacman/sync")
+FLATHUB_XML = tuple(os.environ["ORCHARD_FLATHUB_XML"].split(":")) if os.environ.get("ORCHARD_FLATHUB_XML") else (
+    "/var/lib/flatpak/appstream/flathub", os.path.expanduser("~/.local/share/flatpak/appstream/flathub"))
+FELDER = ["id", "name", "text", "kat", "unter", "quelle", "paket", "icon", "bild", "pop", "sterne", "stimmen", "neu",
+          "groesse", "ampel", "grund", "merk", "fp", "ram", "worte"]
+
+# Hauptkategorien in der Reihenfolge, in der sie zuschlagen (ein Spiel mit „Graphics“ bleibt ein Spiel).
+# (id, de, en, Symbol, freedesktop-Hauptkategorien, [(Unter-id, de, en, [freedesktop-Kategorien])])
+KATEGORIEN = [
+    ("spiele", "Spiele", "Games", "sports_esports", ["Game"], [
+        ("action", "Action", "Action", ["ActionGame", "Shooter"]),
+        ("abenteuer", "Abenteuer & Rollenspiel", "Adventure & role-playing", ["AdventureGame", "RolePlaying"]),
+        ("arcade", "Arcade", "Arcade", ["ArcadeGame"]),
+        ("denken", "Denkspiele", "Puzzles", ["LogicGame", "BlocksGame"]),
+        ("brett", "Brett & Karten", "Board & cards", ["BoardGame", "CardGame"]),
+        ("strategie", "Strategie", "Strategy", ["StrategyGame"]),
+        ("simulation", "Simulation & Sport", "Simulation & sports", ["Simulation", "SportsGame"]),
+        ("kinder", "Für Kinder", "For kids", ["KidsGame"]),
+        ("starter", "Spielestarter & Emulatoren", "Launchers & emulators", ["Emulator", "PackageManager"])]),
+    ("entwicklung", "Entwicklung", "Development", "code", ["Development"], [
+        ("ide", "Entwicklungsumgebungen", "IDEs", ["IDE", "GUIDesigner"]),
+        ("editor", "Editoren", "Editors", ["TextEditor"]),
+        ("versionen", "Versionsverwaltung", "Version control", ["RevisionControl"]),
+        ("debug", "Testen & Analysieren", "Debugging & profiling", ["Debugger", "Profiling"]),
+        ("web", "Web & Datenbanken", "Web & databases", ["WebDevelopment", "Database"]),
+        ("bauen", "Bauen & Übersetzen", "Build & translate", ["Building", "Translation"])]),
+    ("grafik", "Grafik & Foto", "Graphics & photo", "brush", ["Graphics"], [
+        ("malen", "Malen & Zeichnen", "Painting & drawing", ["RasterGraphics", "2DGraphics"]),
+        ("vektor", "Vektor & Gestaltung", "Vector & design", ["VectorGraphics", "Publishing"]),
+        ("foto", "Fotos", "Photos", ["Photography"]),
+        ("3d", "3D", "3D", ["3DGraphics"]),
+        ("betrachter", "Bilder ansehen", "Viewers", ["Viewer"]),
+        ("scannen", "Scannen & Texterkennung", "Scanning & OCR", ["Scanning", "OCR"])]),
+    ("buero", "Büro", "Office", "description", ["Office"], [
+        ("text", "Texte", "Documents", ["WordProcessor"]),
+        ("tabellen", "Tabellen & Präsentationen", "Spreadsheets & slides", ["Spreadsheet", "Presentation", "Chart"]),
+        ("lesen", "PDF & E-Books", "PDF & e-books", ["Viewer", "Literature"]),
+        ("mail", "Mail & Kalender", "Mail & calendar", ["Email", "Calendar", "ContactManagement"]),
+        ("notizen", "Notizen & Projekte", "Notes & projects", ["ProjectManagement", "FlowChart", "Database", "PDA"]),
+        ("finanzen", "Finanzen", "Finance", ["Finance", "Economy"]),
+        ("woerter", "Wörterbücher", "Dictionaries", ["Dictionary"])]),
+    ("lernen", "Lernen & Wissen", "Learning & science", "school", ["Education", "Science"], [
+        ("sprachen", "Sprachen", "Languages", ["Languages"]),
+        ("mathe", "Mathe", "Maths", ["Math", "NumericalAnalysis"]),
+        ("natur", "Naturwissenschaft", "Science", ["Physics", "Chemistry", "Biology", "Astronomy", "Geoscience", "Geology", "MedicalSoftware"]),
+        ("erde", "Erde & Karten", "Earth & maps", ["Geography", "Maps"]),
+        ("informatik", "Informatik & Technik", "Computing & engineering", ["ComputerScience", "ArtificialIntelligence", "Robotics", "Electronics", "Engineering", "Electricity"]),
+        ("musik", "Musik lernen", "Learn music", ["Music"])]),
+    ("medien", "Musik & Video", "Music & video", "movie", ["AudioVideo", "Audio", "Video"], [
+        ("abspielen", "Abspielen", "Players", ["Player"]),
+        ("musik", "Musik machen", "Make music", ["Sequencer", "Midi", "Mixer", "Music"]),
+        ("schnitt", "Schneiden & Bearbeiten", "Editing", ["AudioVideoEditing"]),
+        ("aufnahme", "Aufnehmen & Streamen", "Recording & streaming", ["Recorder"]),
+        ("tv", "Fernsehen & Radio", "TV & radio", ["TV", "Tuner"]),
+        ("brennen", "Brennen", "Disc burning", ["DiscBurning"])]),
+    ("internet", "Internet & Chat", "Internet & chat", "language", ["Network"], [
+        ("browser", "Browser", "Browsers", ["WebBrowser"]),
+        ("chat", "Chat & Telefon", "Chat & calls", ["InstantMessaging", "Chat", "IRCClient", "Telephony", "VideoConference"]),
+        ("mail", "Mail & Nachrichten", "Mail & news", ["Email", "News", "Feed"]),
+        ("dateien", "Dateien teilen", "File sharing", ["FileTransfer", "P2P"]),
+        ("fern", "Fernzugriff", "Remote access", ["RemoteAccess"])]),
+    ("system", "System", "System", "monitor_heart", ["System", "Settings"], [
+        ("terminal", "Terminals", "Terminals", ["TerminalEmulator"]),
+        ("dateien", "Dateiverwaltung", "File management", ["FileManager", "Filesystem"]),
+        ("ueberwachung", "Überwachung", "Monitoring", ["Monitor"]),
+        ("sicherheit", "Sicherheit", "Security", ["Security"]),
+        ("vm", "Virtualisierung", "Virtualisation", ["Emulator"]),
+        ("einstellungen", "Einstellungen & Pakete", "Settings & packages", ["Settings", "DesktopSettings", "HardwareSettings", "PackageManager"])]),
+    ("werkzeuge", "Werkzeuge", "Utilities", "handyman", ["Utility"], [
+        ("text", "Text & Notizen", "Text & notes", ["TextEditor", "TextTools"]),
+        ("dateien", "Dateien & Archive", "Files & archives", ["Archiving", "Compression", "FileTools", "FileManager"]),
+        ("rechner", "Rechner & Uhren", "Calculators & clocks", ["Calculator", "Clock"]),
+        ("barrierefrei", "Barrierefreiheit", "Accessibility", ["Accessibility"])]),
+]
+FLATHUB_HAUPT = {"audiovideo": "AudioVideo", "development": "Development", "education": "Education", "game": "Game",
+                 "graphics": "Graphics", "network": "Network", "office": "Office", "science": "Science",
+                 "system": "System", "utility": "Utility"}
+
+
+def kategorie(kats):
+    """(Hauptkategorie, Unterkategorie) aus freedesktop-Kategorien; ohne passende Angabe „werkzeuge“."""
+    k = set(kats or [])
+    for kid, _, _, _, haupt, unter in KATEGORIEN:
+        if k & set(haupt):
+            for uid, _, _, liste in unter:
+                if k & set(liste):
+                    return kid, uid
+            return kid, ""
+    return "werkzeuge", ""
+
+
+# --- Was ein Programm ungefähr braucht -------------------------------------------------------------------
+# Bekannte Schwergewichte: Wort im Paketnamen/in der Kennung → (Arbeitsspeicher in MB, Merkmale)
+# Merkmale: n = braucht NVIDIA, 3 = 3D-Grafik, s = rechnet viel (Videoschnitt, Rendern, Musikproduktion)
+SCHWER = {
+    "resolve": (16000, "n3s"), "davinci": (16000, "n3s"), "androidstudio": (8000, "s"), "android-studio": (8000, "s"),
+    "blender": (4000, "3s"), "godot": (2000, "3"), "unityhub": (8000, "3s"), "freecad": (2500, "3"), "kicad": (2000, ""),
+    "kdenlive": (3000, "s"), "shotcut": (2500, "s"), "openshot": (2500, "s"), "olive": (3000, "s"), "pitivi": (2500, "s"),
+    "flowblade": (2000, "s"), "obs": (1500, "s"), "obsproject": (1500, "s"), "handbrake": (1500, "s"),
+    "steam": (2500, "3"), "valvesoftware": (2500, "3"), "heroic": (1500, "3"), "lutris": (1200, "3"), "bottles": (1500, ""),
+    "virtualbox": (4000, ""), "boxes": (3000, ""), "virt-manager": (3000, ""), "qemu": (3000, ""),
+    "gimp": (1500, ""), "krita": (2000, ""), "darktable": (2500, "s"), "rawtherapee": (2000, "s"), "digikam": (2000, ""),
+    "libreoffice": (900, ""), "onlyoffice": (1000, ""), "intellij": (4000, ""), "pycharm": (4000, ""), "clion": (4000, ""),
+    "webstorm": (3000, ""), "rider": (4000, ""), "jetbrains": (4000, ""), "code": (1200, ""), "vscodium": (1200, ""),
+    "ardour": (1500, "s"), "lmms": (1000, ""), "bitwig": (2000, "s"), "reaper": (1000, "s"),
+    "minecraft": (3000, "3"), "prismlauncher": (3000, "3"), "0ad": (2000, "3"), "supertuxkart": (1500, "3"),
+    "xonotic": (2000, "3"), "veloren": (4000, "3"), "luanti": (1000, "3"), "minetest": (1000, "3"),
+    "zoom": (1200, ""), "teams": (1500, ""), "discord": (900, ""), "slack": (900, ""), "spotify": (700, ""),
+    "chromium": (1200, ""), "chrome": (1200, ""), "brave": (1200, ""), "firefox": (1200, ""), "vivaldi": (1200, ""),
+    "edge": (1200, ""), "librewolf": (1200, ""), "ollama": (8000, "s"), "lmstudio": (8000, "s"),
+}
+
+
+def anspruch(kats, paket, kennung="", deps=(), name="", text="", runtime=""):
+    """Schätzung, was ein Programm braucht: {ram (MB), merk (n/3/s), wl (w = Wayland, x = XWayland, "" = unklar), e (Electron)}."""
+    k = set(kats or [])
+    worte = set(re.split(r"[.\-_ ]+", (paket or "").lower())) | set(re.split(r"[.\-_ ]+", (kennung or "").lower()))
+    worte |= {(paket or "").lower(), (kennung or "").lower().split(".")[-1]}
+    ram, merk = 300, ""
+    if "Game" in k:
+        ram = 700
+        if "Shooter" in k or "3DGraphics" in k or re.search(r"\b3D\b", f"{name} {text}"):
+            ram, merk = 2000, "3"
+    if "3DGraphics" in k and "Game" not in k:
+        ram, merk = 3000, "3s"
+    if "AudioVideoEditing" in k:
+        ram, merk = (2500, "s") if "Video" in k else (1200, merk)
+    if k & {"Photography", "RasterGraphics"}:
+        ram = max(ram, 1200)
+    if "IDE" in k:
+        ram = max(ram, 1500)
+    if "WebBrowser" in k:
+        ram = max(ram, 1200)
+    if "Emulator" in k:
+        ram = max(ram, 1500)
+    for wort, (mb, m) in SCHWER.items():
+        if wort in worte:
+            ram, merk = max(ram, mb), "".join(sorted(set(merk + m)))
+            break
+    if re.search(r"\bCUDA\b", text or ""):
+        merk = "".join(sorted(set(merk + "n")))
+    deps = [d for d in deps or []]
+    electron = any(d.startswith("electron") for d in deps)
+    if electron:
+        ram = max(ram, 700)
+    wl = ""
+    if electron or any(d in ("java-runtime", "jre-openjdk", "jdk-openjdk", "tk", "wine") or d.startswith(("java-runtime", "jre", "jdk")) for d in deps):
+        wl = "x"
+    elif any(d in ("gtk3", "gtk4", "qt6-base", "qt5-wayland", "qt6-wayland", "sdl2", "sdl3", "sdl2-compat", "wxwidgets-gtk3", "libadwaita") for d in deps):
+        wl = "w"
+    elif runtime.startswith(("org.gnome.Platform", "org.kde.Platform")):
+        wl = "w"
+    return {"ram": ram, "merk": merk, "wl": wl, "e": electron}
+
+
+def gb(mb):
+    """1536 → „1,5 GB“, 600 → „600 MB“."""
+    if mb < 1000:
+        return f"{int(mb)} MB"
+    w = f"{mb / 1024:.1f}".rstrip("0").rstrip(".")
+    return (w.replace(".", ",") if DE else w) + " GB"
+
+
+def einschaetzung(an, f, groesse=0, arches=None, laufzeit_fehlt=False):
+    """„Läuft bei dir?“: {ampel (0 gut, 1 mit Einschränkungen, 2 eher nicht), kurz, satz, punkte [{stufe, text}]}.
+    stufe 0 = passt, 1 = Achtung, 2 = Problem, 3 = Hinweis (zählt nicht für die Ampel)."""
+    p = []  # (stufe, text, kurz)
+    ram, bedarf, gpu, merk = int(f.get("ram") or 0), int(an.get("ram") or 300), f.get("gpu") or "", an.get("merk") or ""
+    gname = {"intel": t("Intel-Grafik", "Intel graphics"), "amd": t("AMD-Grafik", "AMD graphics"), "nvidia": t("NVIDIA-Grafik", "NVIDIA graphics")}.get(gpu, t("deine Grafik", "your graphics"))
+    if arches and f.get("arch") and f["arch"] not in arches:
+        p.append((2, t(f"Gibt es nicht für deinen Prozessor ({f['arch']}).", f"Not available for your processor ({f['arch']})."), t("Nicht für deinen Prozessor", "Not for your processor")))
+    if "n" in merk and gpu != "nvidia":
+        p.append((2, t(f"Braucht eine NVIDIA-Grafikkarte – dein Laptop hat {gname}.", f"Needs an NVIDIA graphics card – your laptop has {gname}."), t("Braucht NVIDIA", "Needs NVIDIA")))
+    if ram:
+        if bedarf > ram * 0.9:
+            p.append((2, t(f"Braucht etwa {gb(bedarf)} Arbeitsspeicher – du hast {gb(ram)}.", f"Needs about {gb(bedarf)} of memory – you have {gb(ram)}."), t("Zu wenig Arbeitsspeicher", "Not enough memory")))
+        elif bedarf > ram * 0.45:
+            p.append((1, t(f"Braucht viel Arbeitsspeicher (etwa {gb(bedarf)} von {gb(ram)}). Schließ vorher große Programme.", f"Needs a lot of memory (about {gb(bedarf)} of {gb(ram)}). Close big programs first."), t("Braucht viel Arbeitsspeicher", "Needs a lot of memory")))
+        elif bedarf <= 600:
+            p.append((0, t(f"Leicht: braucht nur etwa {gb(bedarf)} Arbeitsspeicher.", f"Light: needs only about {gb(bedarf)} of memory."), ""))
+        else:
+            p.append((0, t(f"Arbeitsspeicher reicht (etwa {gb(bedarf)} von {gb(ram)}).", f"Enough memory (about {gb(bedarf)} of {gb(ram)})."), ""))
+    if "3" in merk:
+        if gpu in ("nvidia", "amd"):
+            p.append((0, t(f"Deine {gname} schafft 3D.", f"Your {gname} handles 3D."), ""))
+        else:
+            p.append((1, t(f"3D läuft auf der {gname}, flüssig aber nur bei einfachen Szenen.", f"3D runs on {gname}, but only simple scenes are smooth."), t("3D eher langsam", "3D rather slow")))
+    if "s" in merk and 0 < int(f.get("kerne") or 0) <= 4:
+        p.append((1, t(f"Rechnet viel: bei großen Projekten mit {f['kerne']} Kernen spürbar langsam.", f"Compute-heavy: noticeably slow on big projects with {f['kerne']} cores."), t("Rechnet langsam", "Slow to compute")))
+    frei = int(f.get("frei") or 0) * 1024 * 1024
+    if groesse and frei:
+        if groesse > frei:
+            p.append((2, t(f"Zu wenig Platz: braucht {groesse_text(f'{groesse} B')}, frei sind {groesse_text(f'{frei} B')}.", f"Not enough space: needs {groesse_text(f'{groesse} B')}, {groesse_text(f'{frei} B')} free."), t("Zu wenig Platz", "Not enough space")))
+        elif groesse > frei * 0.5:
+            p.append((1, t(f"Belegt mehr als die Hälfte des freien Platzes ({groesse_text(f'{groesse} B')} von {groesse_text(f'{frei} B')}).", f"Takes more than half the free space ({groesse_text(f'{groesse} B')} of {groesse_text(f'{frei} B')})."), t("Platz wird knapp", "Space gets tight")))
+        else:
+            p.append((0, t(f"Platz reicht: {groesse_text(f'{groesse} B')}, frei sind {groesse_text(f'{frei} B')}.", f"Enough space: {groesse_text(f'{groesse} B')}, {groesse_text(f'{frei} B')} free."), ""))
+    if laufzeit_fehlt:
+        p.append((3, t("Beim ersten Flatpak kommt die Laufzeitumgebung mit – einmalig einige hundert MB.", "The first Flatpak brings its runtime – a few hundred MB once."), ""))
+    if an.get("wl") == "w":
+        p.append((0, t("Läuft direkt unter Wayland – scharf und flüssig.", "Runs natively on Wayland – sharp and smooth."), ""))
+    elif an.get("wl") == "x":
+        p.append((3, t("Läuft über XWayland: geht, bei Skalierung manchmal etwas unscharf.", "Runs via XWayland: works, sometimes a bit blurry when scaled."), ""))
+    if an.get("e"):
+        p.append((3, t("Baut auf Electron (eingebauter Browser) – braucht mehr Speicher als nötig.", "Built on Electron (bundled browser) – uses more memory than needed."), ""))
+    ampel = max([s for s, _, _ in p if s < 3] or [0])
+    kurz = next((k for s, _, k in p if s == ampel and k), "") if ampel else t("Läuft gut", "Runs well")
+    satz = (t("Läuft gut auf deinem Laptop", "Runs well on your laptop"), t("Läuft, mit Einschränkungen", "Runs, with limits"), t("Läuft eher nicht", "Probably won't run"))[ampel]
+    return {"ampel": ampel, "kurz": kurz, "satz": satz, "punkte": [{"stufe": s, "text": x} for s, x, _ in sorted(p, key=lambda z: (-z[0] if z[0] < 3 else 1))]}
+
+
+def fakten():
+    """Was der Rechner kann: Arbeitsspeicher (MB), Kerne, Grafik, freier Platz (MB), Wayland, Prozessor-Architektur."""
+    if os.environ.get("ORCHARD_FAKTEN"):  # nur für Tests
+        return json.loads(os.environ["ORCHARD_FAKTEN"])
+    import glob
+    f = {"arch": os.uname().machine, "kerne": os.cpu_count() or 0, "ram": 0, "gpu": "", "cpu": "", "cpu_hersteller": "",
+         "frei": 0, "wayland": bool(os.environ.get("WAYLAND_DISPLAY")) or os.environ.get("XDG_SESSION_TYPE") == "wayland",
+         "akku": bool(glob.glob("/sys/class/power_supply/BAT*")), "bluetooth": False}
+    try:
+        with open("/proc/meminfo") as d:
+            m = re.search(r"^MemTotal:\s+(\d+)", d.read(), re.M)
+            f["ram"] = int(m.group(1)) // 1024 if m else 0
+    except OSError:
+        pass
+    try:
+        with open("/proc/cpuinfo", errors="replace") as d:
+            roh = d.read(200000)
+        m = re.search(r"^model name\s*:\s*(.+)$", roh, re.M)
+        f["cpu"] = " ".join(m.group(1).split())[:80] if m else ""
+        m = re.search(r"^vendor_id\s*:\s*(\S+)", roh, re.M)
+        f["cpu_hersteller"] = {"GenuineIntel": "intel", "AuthenticAMD": "amd"}.get(m.group(1), "") if m else ""
+    except OSError:
+        pass
+    hersteller = set()
+    for v in glob.glob("/sys/class/drm/card[0-9]*/device/vendor"):
+        try:
+            with open(v) as d:
+                hersteller.add({"0x8086": "intel", "0x1002": "amd", "0x10de": "nvidia"}.get(d.read().strip(), "andere"))
+        except OSError:
+            pass
+    f["gpu"] = next((g for g in ("nvidia", "amd", "intel", "andere") if g in hersteller), "")
+    try:
+        f["frei"] = shutil.disk_usage("/").free // (1024 * 1024)
+    except OSError:
+        pass
+    try:
+        f["bluetooth"] = len(os.listdir("/sys/class/bluetooth")) > 0
+    except OSError:
+        pass
+    return f
+
+
+# --- Netzdaten (eine Woche gemerkt) ---------------------------------------------------------------------
+def netz_json(url, zeit=20, grenze=40 << 20):
+    import urllib.request
+    anfrage = urllib.request.Request(url, headers={"User-Agent": "orchard-laden", "Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(anfrage, timeout=zeit) as r:
+        roh = r.read(grenze)
+        if (r.headers.get("Content-Encoding") or "") == "gzip":
+            roh = gzip.decompress(roh)
+    return json.loads(roh.decode("utf-8"))
+
+
+def vorrat(name, holen, erlaubt=True):
+    """Netzdaten aus dem Zwischenspeicher (jünger als eine Woche), sonst neu holen. Ohne Netz bleibt der alte Stand;
+    ein Fehlschlag wird sechs Stunden lang nicht wiederholt. → (daten oder None, zeit)"""
+    ablage = os.path.join(puffer(), f"laden-{name}.json")
+    alt = {}
+    try:
+        with open(ablage, encoding="utf-8") as d:
+            alt = json.load(d)
+        if not isinstance(alt, dict):
+            alt = {}
+    except (OSError, ValueError):
+        pass
+    jetzt = int(time.time())
+    if alt.get("daten") is not None and jetzt - int(alt.get("zeit") or 0) < WOCHE:
+        return alt["daten"], int(alt["zeit"])
+    if erlaubt and os.environ.get("ORCHARD_NETZ") != "0" and jetzt - int(alt.get("versucht") or 0) > 6 * 3600:
+        try:
+            neu = {"zeit": jetzt, "daten": holen()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            neu = dict(alt, versucht=jetzt)
+        try:
+            os.makedirs(puffer(), mode=0o700, exist_ok=True)
+            with open(ablage + ".neu", "w", encoding="utf-8") as d:
+                json.dump(neu, d, ensure_ascii=False, separators=(",", ":"))
+            os.replace(ablage + ".neu", ablage)
+        except OSError:
+            pass
+        alt = neu
+    return alt.get("daten"), int(alt.get("zeit") or 0)
+
+
+def flathub_holen():
+    """Alle Programme von Flathub (öffentliche Liste, nach Beliebtheit), nur die Felder, die der Laden braucht."""
+    l, seite, seiten = [], 1, 1
+    while seite <= min(seiten, 40):
+        d = netz_json(f"{FLATHUB_API}/collection/popular?page={seite}&per_page=250", 30)
+        seiten = int(d.get("totalPages") or 1)
+        for h in d.get("hits") or []:
+            i = str(h.get("app_id") or "") if isinstance(h, dict) else ""
+            if not FLATPAK.match(i) or h.get("type") not in (None, "desktop-application", "desktop"):
+                continue
+            haupt = h.get("main_categories")
+            haupt = haupt if isinstance(haupt, list) else [haupt] if haupt else []
+            symbol = str(h.get("icon") or "")
+            l.append({"id": i, "name": str(h.get("name") or i)[:80], "text": str(h.get("summary") or "")[:200],
+                      "icon": symbol[:300] if symbol.startswith("https://") else "",
+                      "kats": ([FLATHUB_HAUPT.get(str(x).lower(), str(x)) for x in haupt] + [str(x) for x in h.get("sub_categories") or []])[:12],
+                      "worte": [str(x)[:30] for x in h.get("keywords") or []][:10],
+                      "installs": int(h.get("installs_last_month") or 0), "neu": int(float(h.get("added_at") or 0)),
+                      "arches": [str(x) for x in h.get("arches") or []][:6], "runtime": str(h.get("runtime") or "")[:80],
+                      "geprueft": str(h.get("verification_verified")).lower() == "true"})
+        seite += 1
+    if not l:
+        raise ValueError("leer")
+    return l
+
+
+def odrs_holen():
+    """Alle Sterne der offenen Bewertungs-Datenbank in einem Rutsch: Kennung → [Schnitt × 10, Anzahl]."""
+    d = netz_json(BEWERTUNG_URL.rstrip("/"), 30)
+    l = {}
+    for k, v in d.items() if isinstance(d, dict) else []:
+        if not isinstance(v, dict) or not KENNUNG.match(str(k)):
+            continue
+        sterne = [int(v.get("star%d" % i) or 0) for i in range(1, 6)]
+        n = sum(sterne)
+        if n:
+            l[str(k).removesuffix(".desktop")] = [round(10 * sum((i + 1) * x for i, x in enumerate(sterne)) / n), n]
+    if not l:
+        raise ValueError("leer")
+    return l
+
+
+def pkgstats_holen():
+    """Beliebtheit der Arch-Pakete (Anteil der Rechner in Prozent) von pkgstats.archlinux.org, die beliebtesten 3000."""
+    l = {}
+    for ab in range(0, 3000, 1000):
+        d = netz_json(f"{PKGSTATS_URL}?limit=1000&offset={ab}", 20)
+        reihe = d.get("packagePopularities") if isinstance(d, dict) else None
+        if not isinstance(reihe, list):
+            break
+        for x in reihe:
+            if isinstance(x, dict) and NAME.match(str(x.get("name") or "")):
+                l[x["name"]] = round(float(x.get("popularity") or 0), 3)
+        if len(reihe) < 1000:
+            break
+    if not l:
+        raise ValueError("leer")
+    return l
+
+
+# --- Örtliche Quellen ------------------------------------------------------------------------------------
+def sync_dateien():
+    try:
+        return [os.path.join(SYNC, n) for n in sorted(os.listdir(SYNC)) if n.endswith(".db")]
+    except OSError:
+        return []
+
+
+def sync_lesen():
+    """Alle Pakete der eingerichteten Arch-Quellen aus pacmans Datenbank: Name → {repo, text, gr, arch, deps}."""
+    import tarfile
+    l = {}
+    for datei in sync_dateien():
+        repo = os.path.basename(datei)[:-3]
+        try:
+            with tarfile.open(datei, "r:*") as tf:
+                for m in tf:
+                    if not m.name.endswith("/desc"):
+                        continue
+                    roh = tf.extractfile(m).read().decode("utf-8", "replace")
+                    f, schluessel = {}, None
+                    for z in roh.splitlines():
+                        if z.startswith("%") and z.endswith("%"):
+                            schluessel = z.strip("%")
+                            f[schluessel] = []
+                        elif z and schluessel:
+                            f[schluessel].append(z)
+                    name = (f.get("NAME") or [""])[0]
+                    if NAME.match(name) and name not in l:
+                        l[name] = {"repo": repo, "text": " ".join(f.get("DESC") or [])[:200],
+                                   "gr": int((f.get("ISIZE") or ["0"])[0] or 0), "arch": (f.get("ARCH") or [""])[0],
+                                   "deps": [re.split(r"[<>=:]", d, maxsplit=1)[0] for d in f.get("DEPENDS") or []][:60]}
+        except (OSError, EOFError, ValueError, tarfile.TarError):
+            continue
+    return l
+
+
+def flathub_ortlich():
+    """Flathub-Programme aus dem örtlichen AppStream (wenn Flatpak eingerichtet ist), falls das Netz fehlt."""
+    arch = os.uname().machine
+    for basis in FLATHUB_XML:
+        for name in ("appstream.xml.gz", "appstream.xml"):
+            d = os.path.join(basis, arch, "active", name)
+            if not os.path.isfile(d):
+                continue
+            l = []
+            try:
+                with (gzip.open(d) if d.endswith(".gz") else open(d, "rb")) as datei:
+                    for _, el in ET.iterparse(datei):
+                        if el.tag != "component":
+                            continue
+                        i = (el.findtext("id") or "").removesuffix(".desktop")
+                        if el.get("type") in ("desktop-application", "desktop") and FLATPAK.match(i):
+                            namen = {x.get("{http://www.w3.org/XML/1998/namespace}lang"): (x.text or "").strip() for x in el.findall("name")}
+                            texte = {x.get("{http://www.w3.org/XML/1998/namespace}lang"): (x.text or "").strip() for x in el.findall("summary")}
+                            l.append({"id": i, "name": (namen.get("de" if DE else "en") or namen.get(None) or i)[:80],
+                                      "text": (texte.get("de" if DE else "en") or texte.get(None) or "")[:200], "icon": "",
+                                      "kats": [c.text for c in el.iter("category") if c.text][:12], "worte": [], "installs": 0,
+                                      "neu": 0, "arches": [arch], "runtime": "", "geprueft": False})
+                        el.clear()
+            except (OSError, ET.ParseError, EOFError):
+                continue
+            return l, d
+    return [], ""
+
+
+def flathub_symbol(i):
+    """Örtlich mitgeliefertes Flathub-Symbol (wenn Flatpak eingerichtet ist), sonst ""."""
+    for basis in FLATHUB_XML:
+        for g in ("128x128", "64x64"):
+            d = os.path.join(basis, os.uname().machine, "active", "icons", g, i + ".png")
+            if os.path.isfile(d):
+                return d
+    return ""
+
+
+# --- Bereiche: Schriften, Themes, Treiber, Erweiterungen ---------------------------------------------------
+SCHRIFT = re.compile(r"^(ttf|otf|woff2?)-|^noto-fonts|-fonts?$|-fonts?-(cjk|emoji|extra|variable|nerd)")
+SCHRIFT_NICHT = re.compile(r"(-docs?$|-git$|-tools?$|-utils$|-config$|^lib|^python|^perl|^fontconfig|^xorg-|^font-manager|-mkfontscale|^texlive|fontforge|-encodings$|^tex-gyre-fonts$)")
+THEME = re.compile(r"-(gtk|gtk3|gtk4|icon|icons|cursor|cursors|kvantum|sddm|plymouth|grub|qt|kde|plasma|xfwm4|openbox|metacity)-themes?$|-themes?$|^kvantum-theme-|^papirus-|^adw-gtk|-icon-theme$|^breeze(-icons|-gtk)?$|^materia-gtk")
+THEME_NICHT = re.compile(r"(-docs?$|^python|^perl|^ruby|^lua|-git$|^texlive|^lib|sound-theme|^keycloak|^smplayer|^e16-|^pekwm|^emerald|^labwc|^hicolor)")
+ERWEITERT_NICHT = re.compile(r"(settings|wingpanel|switchboard|plasmashell|cockpit|kcm|control-center|^cli$)", re.I)
+# (Gruppe, Paket, Beschreibung de, en, empfohlen wenn …) – Bedingungen: intel/amd/nvidia (Grafik), cpu-intel/cpu-amd,
+# akku, bluetooth, immer, sonst nie (nur zur Wahl)
+TREIBER = [
+    ("grafik", "mesa", "Grafiktreiber für Intel und AMD (OpenGL)", "Graphics driver for Intel and AMD (OpenGL)", "intel amd"),
+    ("grafik", "vulkan-intel", "Vulkan für Intel-Grafik – für Spiele und moderne Programme", "Vulkan for Intel graphics – for games and modern apps", "intel"),
+    ("grafik", "intel-media-driver", "Videos mit der Intel-Grafik abspielen (spart Akku, ab 2014)", "Play videos with Intel graphics (saves battery, 2014 and newer)", "intel"),
+    ("grafik", "libva-intel-driver", "Videobeschleunigung für ältere Intel-Grafik (bis 2014)", "Video acceleration for older Intel graphics (up to 2014)", ""),
+    ("grafik", "intel-compute-runtime", "Rechnen auf der Intel-Grafik (OpenCL)", "Compute on Intel graphics (OpenCL)", ""),
+    ("grafik", "vulkan-radeon", "Vulkan für AMD-Grafik", "Vulkan for AMD graphics", "amd"),
+    ("grafik", "nvidia-open", "NVIDIA-Treiber (offene Kernel-Module, ab GTX 16xx)", "NVIDIA driver (open kernel modules, GTX 16xx and newer)", "nvidia"),
+    ("grafik", "nvidia-utils", "NVIDIA-Werkzeuge und OpenGL/Vulkan", "NVIDIA tools and OpenGL/Vulkan", "nvidia"),
+    ("grafik", "nvidia-settings", "NVIDIA-Einstellungen", "NVIDIA settings", ""),
+    ("grafik", "lib32-mesa", "32-Bit-Grafik für ältere Spiele (Steam, Wine)", "32-bit graphics for older games (Steam, Wine)", ""),
+    ("grafik", "lib32-vulkan-intel", "32-Bit-Vulkan für Intel (Steam, Wine)", "32-bit Vulkan for Intel (Steam, Wine)", ""),
+    ("grafik", "mesa-utils", "Grafik prüfen (glxinfo, glxgears)", "Check graphics (glxinfo, glxgears)", ""),
+    ("grafik", "vulkan-tools", "Vulkan prüfen (vulkaninfo)", "Check Vulkan (vulkaninfo)", ""),
+    ("prozessor", "intel-ucode", "Sicherheits- und Fehlerkorrekturen für Intel-Prozessoren", "Security and bug fixes for Intel processors", "cpu-intel"),
+    ("prozessor", "amd-ucode", "Sicherheits- und Fehlerkorrekturen für AMD-Prozessoren", "Security and bug fixes for AMD processors", "cpu-amd"),
+    ("prozessor", "thermald", "Hält Intel-Laptops kühl und leise", "Keeps Intel laptops cool and quiet", "cpu-intel akku"),
+    ("ton", "sof-firmware", "Ton für neuere Laptops (Intel Sound Open Firmware)", "Sound for newer laptops (Intel Sound Open Firmware)", "cpu-intel akku"),
+    ("ton", "alsa-firmware", "Firmware für einige Soundkarten", "Firmware for some sound cards", ""),
+    ("ton", "alsa-ucm-conf", "Lautsprecher und Mikrofon richtig zuordnen", "Map speakers and microphone correctly", "immer"),
+    ("netz", "linux-firmware", "Firmware für WLAN, Bluetooth und Grafik", "Firmware for Wi-Fi, Bluetooth and graphics", "immer"),
+    ("netz", "bluez", "Bluetooth-Dienst", "Bluetooth service", "bluetooth"),
+    ("netz", "bluez-utils", "Bluetooth-Werkzeuge (bluetoothctl)", "Bluetooth tools (bluetoothctl)", "bluetooth"),
+    ("energie", "power-profiles-daemon", "Energiesparen, Ausgewogen, Leistung – umschaltbar", "Power saver, balanced, performance – switchable", "akku"),
+    ("energie", "tlp", "Akku sparen mit vielen Stellschrauben (statt Energieprofilen)", "Save battery with many knobs (instead of power profiles)", ""),
+    ("energie", "fwupd", "Firmware-Updates für Laptop, Laufwerke und Zubehör", "Firmware updates for laptop, drives and accessories", "immer"),
+    ("eingabe", "libwacom", "Grafiktabletts von Wacom erkennen", "Recognise Wacom drawing tablets", ""),
+    ("eingabe", "xf86-input-wacom", "Wacom-Tabletts unter X11", "Wacom tablets under X11", ""),
+    ("eingabe", "iio-sensor-proxy", "Lage- und Lichtsensor (Bildschirm drehen, Helligkeit)", "Orientation and light sensor (rotate screen, brightness)", ""),
+    ("eingabe", "fprintd", "Fingerabdruck-Leser", "Fingerprint reader", ""),
+    ("drucken", "cups", "Druckdienst", "Printing service", ""),
+    ("drucken", "gutenprint", "Treiber für viele Drucker", "Drivers for many printers", ""),
+    ("drucken", "hplip", "Treiber für HP-Drucker und -Scanner", "Drivers for HP printers and scanners", ""),
+    ("drucken", "sane", "Scanner-Grundlage", "Scanner base", ""),
+    ("drucken", "sane-airscan", "Scanner im Netzwerk ohne Treiber", "Network scanners without drivers", ""),
+    ("drucken", "ipp-usb", "USB-Drucker ohne Treiber", "USB printers without drivers", ""),
+]
+TREIBER_GRUPPEN = [("grafik", "Grafik", "Graphics", "videocam"), ("prozessor", "Prozessor", "Processor", "memory"),
+                   ("ton", "Ton", "Sound", "volume_up"), ("netz", "WLAN & Bluetooth", "Wi-Fi & Bluetooth", "wifi"),
+                   ("energie", "Akku & Firmware", "Battery & firmware", "battery_charging_full"),
+                   ("eingabe", "Eingabe & Sensoren", "Input & sensors", "draw"), ("drucken", "Drucken & Scannen", "Printing & scanning", "print")]
+SCHRIFT_GRUPPEN = [("text", "Für Texte", "For text"), ("code", "Zum Programmieren", "For coding"),
+                   ("sprachen", "Weitere Schriftsysteme", "Other scripts"), ("symbole", "Symbole & Emoji", "Symbols & emoji")]
+THEME_GRUPPEN = [("fenster", "Fenster & Farben", "Windows & colours"), ("symbole", "Symbole", "Icons"),
+                 ("zeiger", "Mauszeiger", "Cursors"), ("start", "Start & Anmeldung", "Boot & login"), ("weitere", "Weitere", "More")]
+
+
+def treiber_empfohlen(bedingung, f):
+    teile = bedingung.split()
+    if "immer" in teile:
+        return True
+    hat = {f.get("gpu") or "", "cpu-" + (f.get("cpu_hersteller") or "")}
+    if f.get("akku"):
+        hat.add("akku")
+    if f.get("bluetooth"):
+        hat.add("bluetooth")
+    # Alle Bedingungen müssen stimmen, außer bei Grafik-Alternativen („intel amd“ = eine von beiden)
+    grafik = [x for x in teile if x in ("intel", "amd", "nvidia")]
+    rest = [x for x in teile if x not in grafik]
+    return bool(teile) and (not grafik or any(g in hat for g in grafik)) and all(x in hat for x in rest)
+
+
+def huebsch(paket):
+    """„ttf-jetbrains-mono“ → „JetBrains Mono“-artig: Vorsilben weg, Wörter groß."""
+    n = re.sub(r"^(ttf|otf|woff2?)-|-(fonts?|font)$|-(gtk|icon|cursor)?-?themes?$", "", paket)
+    return " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in n.replace("_", "-").split("-") if w) or paket
+
+
+def schrift_gruppe(paket, text):
+    s = f"{paket} {text}".lower()
+    if re.search(r"mono|code|nerd|hack\b|terminus|iosevka|jetbrains|cascadia|consol", s):
+        return "code"
+    if re.search(r"emoji|symbol|awesome|material|icon|dingbat|math", s):
+        return "symbole"
+    if re.search(r"cjk|arab|hebrew|indic|thai|devanagari|chinese|japanese|korean|ethiop|khmer|tibet|bengal|tamil|lao|myanmar|sinhala|armenian|georgian|han\b|kana", s):
+        return "sprachen"
+    return "text"
+
+
+def theme_gruppe(paket):
+    if re.search(r"cursor", paket):
+        return "zeiger"
+    if re.search(r"icon|papirus", paket):
+        return "symbole"
+    if re.search(r"sddm|plymouth|grub|lightdm|gdm", paket):
+        return "start"
+    if re.search(r"gtk|qt|kvantum|adw|materia|arc-|breeze|plasma|kde|xfwm|metacity|openbox", paket):
+        return "fenster"
+    return "weitere"
+
+
+def pop_wert(pkg=0.0, installs=0, stimmen=0):
+    """Beliebtheit 0–100 aus Anteil der Arch-Rechner (%), Flathub-Installationen im Monat oder Zahl der Bewertungen."""
+    import math
+    return int(min(100, max(25 * math.log10(1 + pkg * 10) if pkg else 0, 14 * math.log10(1 + installs) if installs else 0,
+                            12 * math.log10(1 + stimmen) if stimmen else 0)))
+
+
+def katalog_bauen(f, flathub, odrs, pkgstats, mit_flathub=True):
+    apps, zusaetze = _appstream_alles()
+    sync, eigene = sync_lesen(), vorschlaege()
+    odrs, pkgstats = odrs or {}, pkgstats or {}
+    eintraege, nach_kennung = [], {}
+
+    def sterne(*kennungen):
+        for k in kennungen:
+            k = (k or "").removesuffix(".desktop")
+            if k and k in odrs:
+                return odrs[k]
+        return [0, 0]
+
+    def merk_aus(an, extra=""):
+        return "".join(sorted(set(an["merk"] + (an["wl"] or "") + ("e" if an["e"] else "") + extra)))
+
+    for paket, a in apps.items():
+        s = sync.get(paket) or {}
+        if sync and not s:
+            continue  # AppStream kennt es, die eingerichteten Quellen nicht (z. B. testing)
+        kats = a.get("kats") or []
+        kat, unter = kategorie(kats)
+        an = anspruch(kats, paket, a.get("kennung", ""), s.get("deps"), a.get("name", ""), a.get("text", ""))
+        st = sterne(a.get("kennung"), a.get("id"), paket)
+        e = {"id": (a.get("kennung") or a.get("id") or paket).removesuffix(".desktop"), "name": a.get("name") or paket,
+             "text": a.get("text") or s.get("text", ""), "kat": kat, "unter": unter, "quelle": "repo", "paket": paket,
+             "icon": a.get("icon", ""), "bild": symboldatei(a), "pkg": pkgstats.get(paket, 0), "installs": 0, "sterne": st[0],
+             "stimmen": st[1], "neu": 0, "groesse": s.get("gr", 0), "an": an, "worte": a.get("worte") or [], "fp": "",
+             "arches": None, "extra": "a" if paket in eigene else ""}
+        eintraege.append(e)
+        nach_kennung.setdefault(e["id"].lower(), e)
+    for h in flathub or [] if mit_flathub else []:
+        e = nach_kennung.get(h["id"].lower())
+        if e:  # gibt es schon aus Arch: dort installieren, Flathub als zweiter Weg
+            e["fp"], e["installs"] = h["id"], h.get("installs", 0)
+            if not e["stimmen"]:
+                e["sterne"], e["stimmen"] = sterne(h["id"])
+            continue
+        kats = h.get("kats") or []
+        kat, unter = kategorie(kats)
+        an = anspruch(kats, h["id"], h["id"], (), h.get("name", ""), h.get("text", ""), h.get("runtime", ""))
+        st = sterne(h["id"])
+        e = {"id": h["id"], "name": h.get("name") or h["id"], "text": h.get("text", ""), "kat": kat, "unter": unter,
+             "quelle": "flatpak", "paket": h["id"], "icon": "", "bild": flathub_symbol(h["id"]) or h.get("icon", ""),
+             "pkg": 0, "installs": h.get("installs", 0), "sterne": st[0], "stimmen": st[1], "neu": h.get("neu", 0),
+             "groesse": 0, "an": an, "worte": h.get("worte") or [], "fp": "", "arches": h.get("arches") or None,
+             "extra": ("v" if h.get("geprueft") else "") + ("a" if h["id"] in eigene else "")}
+        eintraege.append(e)
+        nach_kennung[h["id"].lower()] = e
+    zeilen = []
+    for e in eintraege:
+        ein = einschaetzung(e["an"], f, 0, e["arches"])
+        pop = pop_wert(e["pkg"], e["installs"], e["stimmen"]) + (8 if "a" in e["extra"] else 0)
+        # „Passt gut“: grün, leicht (≤ 600 MB), sicher unter Wayland zu Hause, kein Electron
+        passt = ein["ampel"] == 0 and e["an"]["ram"] <= 600 and e["an"]["wl"] == "w" and not e["an"]["e"]
+        zeilen.append([e["id"], e["name"], e["text"], e["kat"], e["unter"], e["quelle"], e["paket"], e["icon"], e["bild"],
+                       min(100, pop), e["sterne"], e["stimmen"], e["neu"], e["groesse"], ein["ampel"], ein["kurz"],
+                       merk_aus(e["an"], e["extra"] + ("p" if passt else "")), e["fp"], e["an"]["ram"],
+                       " ".join(e["worte"]).lower()[:160]])
+    zeilen.sort(key=lambda z: (-z[9], z[1].lower()))
+
+    def paketzeile(paket, name, text, kat, unter, grund="", extra=""):
+        s = sync.get(paket) or {}
+        return [paket, name, text or s.get("text", ""), kat, unter, "repo", paket, "", "", pop_wert(pkgstats.get(paket, 0)),
+                0, 0, 0, s.get("gr", 0), 0, grund, extra, "", 0, ""]
+
+    schriften, themes, treiber, erweiterungen = [], [], [], []
+    for paket, s in sync.items():
+        if SCHRIFT.search(paket) and not SCHRIFT_NICHT.search(paket):
+            schriften.append(paketzeile(paket, huebsch(paket), s["text"], "schriften", schrift_gruppe(paket, s["text"])))
+        elif THEME.search(paket) and not THEME_NICHT.search(paket):
+            themes.append(paketzeile(paket, huebsch(paket), s["text"], "themes", theme_gruppe(paket)))
+    for gruppe, paket, de, en, bed in TREIBER:
+        if sync and paket not in sync:
+            continue
+        empf = treiber_empfohlen(bed, f)
+        treiber.append(paketzeile(paket, paket, t(de, en), "treiber", gruppe, t("Empfohlen für dein Gerät", "Recommended for your device") if empf else "", "r" if empf else ""))
+    namen = {(a.get("kennung") or "").removesuffix(".desktop"): a.get("name") for a in apps.values()}
+    for paket, z in zusaetze.items():
+        if sync and paket not in sync:
+            continue
+        ziel = namen.get(z.get("erweitert", ""))
+        if not ziel or ERWEITERT_NICHT.search(z.get("erweitert", "")):
+            continue  # nur Zusätze für Programme, die es hier auch gibt
+        erweiterungen.append(paketzeile(paket, z.get("name") or paket, z.get("text", ""), "erweiterungen", z.get("erweitert", ""),
+                                        t(f"Für {ziel}", f"For {ziel}") if ziel else ""))
+    # Dieselbe Schrift gibt es oft als ttf, otf und woff: nur einmal zeigen, ttf zuerst
+    rang = {"ttf": 0, "otf": 1, "woff2": 2, "woff": 3}
+    beste = {}
+    for z in schriften:
+        k = z[1].lower()
+        if k not in beste or rang.get(z[0].split("-")[0], 0) < rang.get(beste[k][0].split("-")[0], 0):
+            beste[k] = z
+    schriften = list(beste.values())
+    for l in (schriften, themes, erweiterungen):
+        l.sort(key=lambda z: (-z[9], z[1].lower()))
+    zaehler = {}
+    for z in zeilen:
+        zaehler[z[3]] = zaehler.get(z[3], 0) + 1
+        zaehler[z[3] + "/" + z[4]] = zaehler.get(z[3] + "/" + z[4], 0) + 1
+    kategorien = [{"id": kid, "de": de, "en": en, "symbol": sym, "anzahl": zaehler.get(kid, 0),
+                   "unter": [{"id": uid, "de": ude, "en": uen, "anzahl": zaehler.get(kid + "/" + uid, 0)} for uid, ude, uen, _ in unter if zaehler.get(kid + "/" + uid)]}
+                  for kid, de, en, sym, _, unter in KATEGORIEN]
+    return {"stand": KATALOG_STAND, "zeit": int(time.time()), "sprache": "de" if DE else "en", "fakten": f, "felder": FELDER,
+            "kategorien": kategorien, "apps": zeilen,
+            "bereiche": {"schriften": schriften, "themes": themes, "treiber": treiber, "erweiterungen": erweiterungen},
+            "gruppen": {"schriften": [{"id": a, "de": b, "en": c} for a, b, c in SCHRIFT_GRUPPEN],
+                        "themes": [{"id": a, "de": b, "en": c} for a, b, c in THEME_GRUPPEN],
+                        "treiber": [{"id": a, "de": b, "en": c, "symbol": d} for a, b, c, d in TREIBER_GRUPPEN]},
+            "quellen": {"arch": sum(1 for z in zeilen if z[5] == "repo"), "flathub": sum(1 for z in zeilen if z[5] == "flatpak"),
+                        "pakete": len(sync), "sterne": len(odrs), "beliebtheit": len(pkgstats)}}
+
+
+def katalog_pfad():
+    return os.path.join(puffer(), "laden-katalog.json")
+
+
+def index(a):
+    """Katalog bauen, wenn sich Quellen, Sprache oder Rechner geändert haben (sonst sofort fertig).
+    Läuft mit niedriger Priorität; die App liest danach die Datei neu."""
+    try:
+        os.nice(10)
+    except OSError:
+        pass
+    anfang = time.time()
+    mit_flathub, netz = a.get("flathub") is not False, a.get("netz") is not False
+    f = fakten()
+    flathub, fl_zeit = vorrat("flathub", flathub_holen, netz) if mit_flathub else (None, 0)
+    fl_datei = ""
+    if mit_flathub and not flathub:
+        flathub, fl_datei = flathub_ortlich()
+    odrs, od_zeit = vorrat("odrs", odrs_holen, netz)
+    pkgstats, pk_zeit = vorrat("pkgstats", pkgstats_holen, netz)
+    dateien = sync_dateien() + [d for o in APPSTREAM for d in (sorted(os.path.join(o, n) for n in os.listdir(o)) if os.path.isdir(o) else [])] + ([fl_datei] if fl_datei else [])
+    stempel = [KATALOG_STAND, DE, mit_flathub, f.get("ram"), f.get("gpu"), f.get("arch"), f.get("kerne"), f.get("frei", 0) // 4096,
+               fl_zeit, od_zeit, pk_zeit] + [int(os.stat(d).st_mtime) for d in dateien if os.path.exists(d)]
+    pfad = katalog_pfad()
+    if not a.get("neu"):
+        try:
+            with open(pfad, encoding="utf-8") as d:
+                kopf = json.loads(d.readline())
+            if kopf.get("stempel") == stempel:
+                sag(fertig=True, neu=False, pfad=pfad, anzahl=kopf.get("anzahl", 0))
+                return
+        except (OSError, ValueError, AttributeError):
+            pass
+    k = katalog_bauen(f, flathub, odrs, pkgstats, mit_flathub)
+    k["dauer"] = round(time.time() - anfang, 2)
+    os.makedirs(puffer(), mode=0o700, exist_ok=True)
+    with open(pfad + ".neu", "w", encoding="utf-8") as d:
+        # Erste Zeile: Kopf zum schnellen Vergleichen, zweite: der Katalog für die App
+        d.write(json.dumps({"stempel": stempel, "anzahl": len(k["apps"])}) + "\n")
+        json.dump(k, d, ensure_ascii=False, separators=(",", ":"))
+    os.replace(pfad + ".neu", pfad)
+    sag(fertig=True, neu=True, pfad=pfad, anzahl=len(k["apps"]), dauer=k["dauer"], quellen=k["quellen"])
+
+
+def katalog_zeile(paket, quelle):
+    """Die Zeile eines Programms aus dem abgelegten Katalog (für „Läuft bei dir?“ in den Details), sonst None."""
+    try:
+        with open(katalog_pfad(), encoding="utf-8") as d:
+            d.readline()
+            k = json.loads(d.readline())
+    except (OSError, ValueError):
+        return None, None
+    for z in k.get("apps", []) + [x for l in (k.get("bereiche") or {}).values() for x in l]:
+        if z[6] == paket and z[5] == quelle or quelle == "flatpak" and z[17] == paket:
+            return z, k.get("fakten")
+    return None, k.get("fakten")
+
+
+def laeuft(paket, quelle, groesse=0, deps=(), text="", runtime="", wl=""):
+    """„Läuft bei dir?“ für die Detailseite: aus der Katalogzeile (sonst frisch geschätzt) plus echter Größe und freiem Platz."""
+    z, f = katalog_zeile(paket, quelle)
+    f = fakten() if os.environ.get("ORCHARD_FAKTEN") or not f else dict(f, frei=fakten().get("frei", f.get("frei", 0)))
+    if z:
+        merk = z[16]
+        an = {"ram": z[18] or 300, "merk": "".join(c for c in merk if c in "n3s"), "wl": "w" if "w" in merk else "x" if "x" in merk else "", "e": "e" in merk}
+    else:
+        an = anspruch((), paket, paket, deps, paket, text, runtime)
+    if wl:
+        an["wl"] = wl
+    fehlt = False
+    if quelle == "flatpak" and runtime and shutil.which("flatpak"):
+        _, aus = lauf(["flatpak", "list", "--runtime", "--columns=ref"], 15)
+        fehlt = runtime.split("/")[0] not in aus
+    return einschaetzung(an, f, groesse, None, fehlt)
+
+
+BEFEHLE = {"start": start, "suche": suche, "details": details, "installiert": installiert, "hole": hole, "bilder": bilder, "drucker": drucker, "index": index}
 
 
 def main():
