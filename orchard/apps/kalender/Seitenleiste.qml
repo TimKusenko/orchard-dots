@@ -344,8 +344,8 @@ Item {
     Row {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 6
-        x: 8
-        spacing: 2
+        x: 4
+        spacing: 0
         Knopf {
             flach: true
             symbol: "add"
