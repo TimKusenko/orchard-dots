@@ -10,7 +10,55 @@ Item {
     required property var kal
     property date monat: new Date(kal.datum.getFullYear(), kal.datum.getMonth(), 1)
     readonly property date start: Z.wochenStart(monat, kal.wochenBeginn)
-    readonly property real zelle: (width - 24) / 7
+    readonly property date ende: Z.plusTage(start, 42)
+    readonly property bool mitKw: Einstellungen.wert("kalender.kw", true) === true
+    readonly property real kwB: mitKw ? 22 : 0
+    readonly property real zelle: (width - 24 - kwB) / 7
+    // Punkte unter Tagen mit Terminen (bis drei Farben). Liegt der kleine Monat im schon geladenen Bereich,
+    // reichen die Termine der App; sonst einmal eigens fragen.
+    readonly property bool mitPunkten: Einstellungen.wert("kalender.punkte", true) === true
+    readonly property bool gedeckt: start >= kal._geladenVon && ende <= kal._geladenBis
+    property var eigene: []
+    readonly property var punkte: {
+        if (!mitPunkten)
+            return {};
+        const sicht = kal.sichtbar;
+        const l = gedeckt ? kal.sichtbare : eigene.filter(t => sicht.indexOf(t.kalender) >= 0);
+        const m = {};
+        for (const t of l) {
+            let d = Z.tag(Z.lies(t.beginn));
+            const e = t.ganztag ? Z.lies(t.ende) : new Date(+Z.lies(t.ende) - 60000);
+            for (let i = 0; i < 42 && (d <= e || i === 0) && d < ende; i++) {
+                if (t.ganztag && i > 0 && d >= e)
+                    break;
+                const k = Z.tagText(d), f = m[k] ?? (m[k] = []);
+                if (f.length < 3 && f.indexOf(t.farbe) < 0)
+                    f.push(t.farbe);
+                d = Z.plusTage(d, 1);
+            }
+        }
+        return m;
+    }
+    function frageEigene() {
+        if (mitPunkten && !gedeckt)
+            miniRuf.rufe(["orchard-kalender", "termine", "-"], JSON.stringify({ von: Z.tagText(start), bis: Z.tagText(ende) }));
+    }
+    onStartChanged: Qt.callLater(frageEigene)
+    onGedecktChanged: Qt.callLater(frageEigene)
+    Connections {
+        target: wurzel.kal
+        function onTermineChanged() {
+            if (!wurzel.gedeckt)
+                Qt.callLater(wurzel.frageEigene);
+        }
+    }
+    Ruf {
+        id: miniRuf
+        onZeile: o => {
+            if (o.termine)
+                wurzel.eigene = o.termine;
+        }
+    }
     Connections {
         target: wurzel.kal
         function onDatumChanged() {
@@ -38,6 +86,11 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: wurzel.monat.toLocaleDateString(Sprache.gebiet, "MMMM yyyy")
                     font.weight: Font.DemiBold
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: wurzel.kal.zeigeMonat(wurzel.monat)
+                    }
                 }
                 Row {
                     anchors.right: parent.right
@@ -60,7 +113,31 @@ Item {
                     }
                 }
             }
+            Item {
+                width: parent.width
+                height: miniGitter.height
+                // Kalenderwochen links
+                Column {
+                    visible: wurzel.mitKw
+                    y: 18
+                    Repeater {
+                        model: wurzel.mitKw ? 6 : 0
+                        Schrift {
+                            required property int index
+                            width: wurzel.kwB
+                            height: 26
+                            horizontalAlignment: Text.AlignHCenter
+                            text: Z.kw(Z.plusTage(wurzel.start, index * 7 + (wurzel.kal.wochenBeginn === 1 ? 3 : 4)))
+                            stufe: "klein"
+                            groesse: Optik.klein - 3
+                            opacity: 0.7
+                            font.features: ({ tnum: 1 })
+                        }
+                    }
+                }
             Grid {
+                id: miniGitter
+                x: wurzel.kwB
                 columns: 7
                 Repeater {
                     model: 7
@@ -70,7 +147,7 @@ Item {
                         height: 18
                         horizontalAlignment: Text.AlignHCenter
                         text: Sprache.gebiet.dayName((index + wurzel.kal.wochenBeginn) % 7, Locale.NarrowFormat)
-                        leise: true
+                        stufe: "klein"
                         groesse: Optik.klein - 2
                     }
                 }
@@ -83,8 +160,9 @@ Item {
                         readonly property bool heute: Z.gleicherTag(d, new Date())
                         readonly property bool gewaehlt: Z.gleicherTag(d, wurzel.kal.datum)
                         readonly property bool imBereich: d >= wurzel.kal.von && d < wurzel.kal.bis && wurzel.kal.ansicht === "woche"
+                        readonly property var farben: wurzel.punkte[Z.tagText(d)] ?? []
                         width: wurzel.zelle
-                        height: 24
+                        height: 26
                         Rectangle {
                             anchors.fill: parent
                             anchors.topMargin: 1
@@ -93,19 +171,39 @@ Item {
                             radius: t.imBereich ? 0 : 0
                         }
                         Rectangle {
-                            anchors.centerIn: parent
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: 1
                             width: 22
                             height: 22
                             radius: 11
                             color: t.heute ? Optik.akzent : t.gewaehlt ? Optik.beruehrt : tm.containsMouse ? Optik.beruehrt : "transparent"
                         }
                         Schrift {
-                            anchors.centerIn: parent
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: 1
+                            height: 22
                             text: t.d.getDate()
                             groesse: Optik.klein
                             color: t.heute ? Optik.aufAkzent : Optik.text
                             opacity: t.d.getMonth() === wurzel.monat.getMonth() ? 1 : 0.35
                             font.weight: t.heute || t.gewaehlt ? Font.Bold : Font.Normal
+                            font.features: ({ tnum: 1 })
+                        }
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: 22
+                            spacing: 2
+                            opacity: t.d.getMonth() === wurzel.monat.getMonth() ? 1 : 0.4
+                            Repeater {
+                                model: t.farben
+                                Rectangle {
+                                    required property string modelData
+                                    width: 4
+                                    height: 4
+                                    radius: 2
+                                    color: modelData
+                                }
+                            }
                         }
                         MouseArea {
                             id: tm
@@ -119,6 +217,7 @@ Item {
                         }
                     }
                 }
+            }
             }
             Item {
                 width: 1
@@ -136,9 +235,7 @@ Item {
                         x: 6
                         height: 26
                         text: gruppe.modelData.name
-                        leise: true
-                        groesse: Optik.klein
-                        font.weight: Font.DemiBold
+                        stufe: "abschnitt"
                     }
                     // Abgleich ging zuletzt schief (z. B. Anmeldung abgelaufen): sagen, was zu tun ist.
                     Schrift {
@@ -148,7 +245,7 @@ Item {
                         bottomPadding: 4
                         text: gruppe.modelData.fehler ?? ""
                         wrapMode: Text.Wrap
-                        groesse: Optik.klein
+                        stufe: "klein"
                         color: Optik.warnung
                     }
                     Repeater {
@@ -231,9 +328,7 @@ Item {
                 x: 6
                 height: 26
                 text: Sprache.t("Erinnerungen", "Reminders")
-                leise: true
-                groesse: Optik.klein
-                font.weight: Font.DemiBold
+                stufe: "abschnitt"
             }
             Grid {
                 columns: 2
@@ -265,8 +360,9 @@ Item {
                             anchors.rightMargin: 10
                             y: 6
                             text: kachel.n
-                            groesse: Optik.gross + 3
+                            stufe: "ueberschrift"
                             font.weight: Font.Bold
+                            font.features: ({ tnum: 1 })
                             color: kachel.an ? Optik.aufAkzent : Optik.text
                         }
                         Schrift {
@@ -274,7 +370,7 @@ Item {
                             y: 30
                             width: parent.width - 20
                             text: Sprache.t(kachel.modelData[1], kachel.modelData[2])
-                            groesse: Optik.klein
+                            stufe: "klein"
                             font.weight: Font.DemiBold
                             color: kachel.an ? Optik.aufAkzent : Optik.leise
                         }
@@ -328,6 +424,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: wurzel.kal.aufgaben.filter(a => a.liste === l.modelData.id && !a.erledigt).length
                         leise: true
+                        font.features: ({ tnum: 1 })
                     }
                     MouseArea {
                         id: lm
