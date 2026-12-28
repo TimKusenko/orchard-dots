@@ -195,6 +195,8 @@ Singleton {
             { w: "schnellzugriff.seite", art: "wahl", de: "Seite", en: "Side", werte: [["links", "Links", "Left"], ["mitte", "Mitte", "Centre"], ["rechts", "Rechts", "Right"]] },
             { w: "schnellzugriff.haftet", art: "schalter", de: "An der Leiste hängen", en: "Hang from the bar", hde: "Fällt immer von oben heraus. An: hängt direkt an der Leiste. Aus: schwebt frei darunter.", hen: "Always drops down from the top. On: hangs right from the bar. Off: floats freely below it." },
             { w: "schnellzugriff.breite", mehr: true, art: "regler", de: "Breite", en: "Width", von: 320, bis: 560, schritt: 4, einheit: "px" },
+            { w: "schnellzugriff.deckkraft", art: "regler", de: "Hintergrund", en: "Background", hde: "Wie stark die Fläche hinter den Kacheln deckt. Wenig: nur die Symbole stehen klar da.", hen: "How opaque the panel behind the tiles is. Low: only the symbols stand out.", von: 0, bis: 100, schritt: 5, einheit: "%" },
+            { w: "schnellzugriff.kaesten", art: "schalter", de: "Kästen um die Kacheln", en: "Boxes around tiles", hde: "Aus: Symbole und Regler stehen frei, ohne Rahmen.", hen: "Off: symbols and sliders stand free, without a frame." },
             { w: "schnellzugriff.beschriftung", mehr: true, art: "schalter", de: "Namen in kleinen Kacheln", en: "Names in small tiles", hde: "Aus: nur das Symbol.", hen: "Off: only the symbol." },
             { art: "gruppe", de: "Einblendung", en: "Pop-up" },
             { w: "anzeige.an", art: "schalter", de: "Anzeige bei Lautstärke und Helligkeit", en: "Volume and brightness display" },

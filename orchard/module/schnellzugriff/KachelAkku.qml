@@ -17,9 +17,10 @@ Item {
     Keys.onReturnPressed: gedrueckt()
     Keys.onSpacePressed: gedrueckt()
 
-    Karte {
+    KachelGrund {
         anchors.fill: parent
         beruehrt: maus.containsMouse
+        fokus: wurzel.activeFocus
     }
     MouseArea {
         id: maus

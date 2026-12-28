@@ -23,6 +23,7 @@ PanelWindow {
     property bool haelt: false // z. B. während jemand tippt: nicht von allein schließen
     property bool beschaeftigt: false // solange wahr, wird die geschlossene Fläche nicht freigegeben (shell.qml)
     property real einfahrt: 0 // > 0: schwebende Fläche fährt so viele Pixel seitlich herein statt von oben
+    property real deckung: -1 // 0–1: eigene Deckkraft des Hintergrunds (z. B. Kontrollzentrum); -1 = wie die Optik
     default property alias inhalt: halter.data
     readonly property bool offen: Flaechen.offen === name
     readonly property bool perMaus: offen && Flaechen.perMaus
@@ -148,6 +149,8 @@ PanelWindow {
             Flaeche {
                 anchors.fill: parent
                 haftet: !fenster.haengt ? "" : fenster.faellt ? "oben" : fenster.lage
+                deckung: fenster.deckung >= 0 ? fenster.deckung : Optik.deckung
+                festeDeckung: fenster.deckung >= 0
                 ortX: flaeche.x + sichtbar.x
                 ortY: flaeche.y + sichtbar.y
                 schirmB: fenster.width

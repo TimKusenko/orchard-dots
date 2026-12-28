@@ -53,11 +53,11 @@ Item {
         }
     }
 
-    Karte {
+    KachelGrund {
+        id: grund
         anchors.fill: parent
         beruehrt: flaecheMaus.containsMouse && !kreisMaus.containsMouse
-        border.width: wurzel.activeFocus ? 2 : 1
-        border.color: wurzel.activeFocus ? Optik.akzent : Optik.kartenLinie
+        fokus: wurzel.activeFocus
     }
     MouseArea {
         id: flaecheMaus
@@ -106,7 +106,8 @@ Item {
         x: wurzel.klein ? gruppe.x + kleinPlatz.x : rand
         y: wurzel.klein ? gruppe.y + kleinPlatz.y : (wurzel.height - height) / 2
         radius: width / 2
-        color: wurzel.an ? Optik.akzent : kreisMaus.containsMouse ? Optik.beruehrt : Optik.erhoben
+        // Ohne Kasten trägt der Kreis allein: etwas kräftiger, damit das Symbol auf wenig Hintergrund klar steht.
+        color: wurzel.an ? Optik.akzent : kreisMaus.containsMouse || !grund.kasten && flaecheMaus.containsMouse ? Optik.beruehrt : grund.kasten ? Optik.erhoben : Optik.dunkel ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(1, 1, 1, 0.72)
         border.width: wurzel.an ? 0 : 1
         border.color: Optik.kartenLinie
         Behavior on color {
