@@ -171,7 +171,7 @@ Scope {
         const neu = [];
         for (const m of nachrichten)
             if (m.rolle !== "assistent" || (m.text ?? "") !== "")
-                neu.push({ rolle: m.rolle, text: m.text ?? "", bilder: (m.bilder ?? []).length > 0 ? JSON.stringify(m.bilder) : "", name: m.name ?? "", was: m.was ?? "", stand: m.stand ?? "", anbieter: m.anbieter ?? "", modell: m.modell ?? "", lokal: m.lokal === true, abgebrochen: m.abgebrochen === true, ohneWerkzeug: m.ohneWerkzeug === true, live: false, wid: m.rolle === "werkzeug" ? m.id ?? "" : "", rueck: m.rueck !== undefined && m.rueck !== null, rueckgaengig: m.rueckgaengig === true });
+                neu.push({ rolle: m.rolle, text: m.text ?? "", bilder: (m.bilder ?? []).length > 0 ? JSON.stringify(m.bilder) : "", name: m.name ?? "", was: m.was ?? "", stand: m.stand ?? "", anbieter: m.anbieter ?? "", modell: m.modell ?? "", lokal: m.lokal === true, abgebrochen: m.abgebrochen === true, ohneWerkzeug: m.ohneWerkzeug === true, live: false, wid: m.rolle === "werkzeug" ? m.id ?? "" : "", rueck: m.rueck !== undefined && m.rueck !== null, rueckgaengig: m.rueckgaengig === true, optionen: (m.optionen ?? []).length > 0 ? JSON.stringify(m.optionen) : "" });
         if (dazu) {
             for (const n of neu)
                 zeilen.append(n);
@@ -199,7 +199,7 @@ Scope {
             _live();
     }
     function _live() {
-        zeilen.append({ rolle: "assistent", text: _strom, bilder: "", name: "", was: "", stand: "", anbieter: wahl?.name ?? "", modell: modell, lokal: lokal, abgebrochen: false, ohneWerkzeug: false, live: true, wid: "", rueck: false, rueckgaengig: false });
+        zeilen.append({ rolle: "assistent", text: _strom, bilder: "", name: "", was: "", stand: "", anbieter: wahl?.name ?? "", modell: modell, lokal: lokal, abgebrochen: false, ohneWerkzeug: false, live: true, wid: "", rueck: false, rueckgaengig: false, optionen: "" });
     }
 
     function _nimm(o) {

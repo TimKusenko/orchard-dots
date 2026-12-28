@@ -7,6 +7,8 @@
   orchard-agent stopp                einen laufenden Dienst sofort beenden
   orchard-agent dienst               der Dienst selbst; startet von allein bei der ersten Aufgabe
   orchard-agent bruecke              Werkzeug-Brücke, die der Motor startet (MCP über stdin/stdout)
+  orchard-agent motoren              alle Motoren zur Wahl mit Ressourcen-Schätzung und Zustand (JSON)
+  orchard-agent installiere|entferne <motor>   kompakt, hermes, pi, openclaw (feste Fassung, Prüfsumme, ohne root)
 
 Der Motor ist ein Open-Source-Agent (siehe CREDITS.md). Er bekommt keine eigenen Werkzeuge:
 jede Aktion geht über die Brücke zurück an orchard-ki und dort durch dieselben Prüfungen und
@@ -134,7 +136,7 @@ def sha256(pfad):
     return h.hexdigest()
 
 
-def lade(url, ziel, groesse):
+def lade(url, ziel, groesse, grenze=GROESSE_MAX):
     import urllib.request
     u = urlsplit(url)
     if u.scheme not in ("https", "file"):
@@ -148,7 +150,7 @@ def lade(url, ziel, groesse):
                 if not stueck:
                     break
                 geladen += len(stueck)
-                if geladen > GROESSE_MAX:
+                if geladen > grenze:
                     raise Fehler("Die Datei ist größer als erwartet.", "The file is larger than expected.")
                 f.write(stueck)
                 prozent = min(99, geladen * 100 // max(1, groesse))
@@ -272,11 +274,12 @@ def stoppe_dienst():
 class Motor:
     """Der Agent als Kindprozess, angesprochen über das Agent Client Protocol (JSON-RPC je Zeile)."""
 
-    def __init__(self, kennung, umgebung):
+    def __init__(self, kennung, umgebung, argv=None, ordner=None, mid="kompakt"):
         self.kennung = kennung
+        self.mid = mid
         # Kein pdeathsig: das hinge am startenden Faden, nicht am Dienst. Der Motor endet, wenn sein stdin zugeht.
-        self.p = subprocess.Popen([motor_pfad()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=umgebung,
-                                  cwd=os.path.join(ORDNER, "arbeit"), start_new_session=True, umask=UMASK)
+        self.p = subprocess.Popen(argv or [motor_pfad()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=umgebung,
+                                  cwd=ordner or os.path.join(ORDNER, "arbeit"), start_new_session=True, umask=UMASK)
         self.nr = 0
         self.warte = {}
         self.schloss = threading.Lock()
@@ -339,8 +342,11 @@ class Motor:
         if o["method"] == "session/request_permission":
             aufruf = ((o.get("params") or {}).get("toolCall") or {}).get("toolCallId")
             name = self.werkzeug_namen.get(aufruf, "")
-            # Nur unsere Brücke. Sie fragt selbst den Nutzer, bevor etwas geändert wird.
-            wahl = "allow_once" if name.startswith(WERKZEUG_VORSILBE) else "reject_once"
+            # Nur unsere Brücke. Sie fragt selbst den Nutzer, bevor etwas geändert wird. Andere Motoren nennen das
+            # Werkzeug anders (Titel, Rohdaten): erlaubt ist nur, was eindeutig über die Brücke geht.
+            roh = json.dumps((o.get("params") or {}).get("toolCall") or {})
+            unseres = name.startswith(WERKZEUG_VORSILBE) or (self.mid != "kompakt" and WERKZEUG_VORSILBE in roh and not any(w in roh for w in ('"execute"', '"edit"', '"delete"')))
+            wahl = "allow_once" if unseres else "reject_once"
             self._schicke({"jsonrpc": "2.0", "id": o["id"], "result": {"outcome": {"outcome": "selected", "optionId": wahl}}})
         else:
             self._schicke({"jsonrpc": "2.0", "id": o["id"], "error": {"code": -32601, "message": "not supported"}})
@@ -360,6 +366,34 @@ class Motor:
                 h({"text": inhalt["text"]})
         elif art == "agent_thought_chunk":
             h({"denkt": True})
+
+    def neue_sitzung(self, gespraech):
+        if gespraech in self.sitzungen:
+            return self.sitzungen[gespraech], False
+        # Eine Sitzung zur Zeit: ältere schließen, damit ihre Brücke endet. Kommt ein altes Gespräch zurück, bekommt es den Verlauf als Text.
+        for alt, sid in list(self.sitzungen.items()):
+            try:
+                self.rufe("session/close", {"sessionId": sid}, 10)
+            except Fehler:
+                pass
+            del self.sitzungen[alt]
+        bruecke = {"name": "orchard", "command": sys.executable, "args": ["-I", os.path.abspath(__file__), "bruecke"], "env": []}
+        if self.mid == "kompakt":
+            werte = {"cwd": os.path.join(ORDNER, "arbeit"), "mcpServers": [], "_meta": {"enabledExtensions": [{"type": "mcp", "server": bruecke, "timeout": 900}]}}
+        else:
+            werte = {"cwd": os.path.join(MOTOREN_ORDNER, self.mid, "daten"), "mcpServers": [bruecke]}
+        r = self.rufe("session/new", werte, 120)
+        sid = r.get("sessionId")
+        if not isinstance(sid, str):
+            raise Fehler("Der Agent hat keine Sitzung angelegt.", "The agent did not create a session.")
+        self.sitzungen[gespraech] = sid
+        return sid, True
+
+    def frage(self, sid, text):
+        return self.rufe("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]}, None)
+
+    def abbrechen(self, sid):
+        self.melde("session/cancel", {"sessionId": sid})
 
     def beende(self):
         try:
@@ -400,6 +434,331 @@ def schreibe_systemtext(text):
     for name in ("system.md", "tiny_model_system.md", "subagent_system.md"):
         with open(os.path.join(ordner, name), "w", encoding="utf-8") as f:
             f.write(text + "\n")
+
+
+# ── Motoren zur Wahl ─────────────────────────────────────────────────────────
+# Jeder Motor denkt nur; gehandelt wird immer über die Brücke und damit über orchard-ki mit allen Prüfungen.
+# Ressourcen sind Schätzungen für ein 8-GB-Gerät (gemessen wird im Betrieb: speicherKb im Zustand).
+MOTOREN_ORDNER = os.path.join(DATEN, "motoren")
+MOTOREN = {
+    "orchard": {"name": "Orchard", "von": "Orchard", "lizenz": "AGPL-3.0", "fassung": "", "protokoll": "eingebaut", "verfuegbar": True,
+                "de": "Eingebaut und am sparsamsten. Plant, fragt nach und nutzt alle Werkzeuge; ideal für kleine lokale Modelle.",
+                "en": "Built in and the most frugal. Plans, asks back and uses every tool; ideal for small local models.",
+                "ram": [20, 40], "platte": 0, "start_s": 0},
+    "kompakt": {"name": "Kompakt", "von": "Agentic AI Foundation", "lizenz": "Apache-2.0", "fassung": FASSUNG, "protokoll": "acp", "verfuegbar": True,
+                "de": "Schneller Agent in Rust (eine Datei, ~10 MB). Gute Planung mehrerer Schritte.",
+                "en": "Fast agent in Rust (one file, ~10 MB). Good at multi-step plans.",
+                "ram": [60, 150], "platte": 35, "start_s": 1},
+    "hermes": {"name": "Hermes Agent", "von": "Nous Research", "lizenz": "MIT", "fassung": "0.19.0", "protokoll": "acp", "verfuegbar": True,
+               "quelle": "https://files.pythonhosted.org/packages/py3/h/hermes-agent/hermes_agent-0.19.0-py3-none-any.whl",
+               "sha256": "bd0bac012aee38a60894781f4597dc29ee7bedb3448540249921f10d3bef327f", "groesse": 10144439, "braucht": ["uv", "bwrap"],
+               "de": "Lernender Agent mit eigenem Gedächtnis und Skills (Python). Läuft abgeschirmt; handelt nur über Orchards Werkzeuge.",
+               "en": "Learning agent with its own memory and skills (Python). Runs sandboxed; acts only through Orchard's tools.",
+               "ram": [250, 450], "platte": 700, "start_s": 5},
+    "pi": {"name": "Pi", "von": "Earendil", "lizenz": "MIT", "fassung": "1.12.0", "protokoll": "rpc", "verfuegbar": True,
+           "quelle": "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.12.0.tgz",
+           "sha512": "DI7YaoRnLoudJD1Foj+eN1aqTuXowMkM8Biix+IAstlSNPOMSdcESqQO8/YGLenf/JZOBzt5Cgc4FZs+ZANtXQ==", "groesse": 4000000, "braucht": ["node>=22.19", "npm", "bwrap"],
+           "de": "Kleiner, schneller Agent (Node.js). Ohne eigene Werkzeuge, nur mit Orchards.",
+           "en": "Small, fast agent (Node.js). Without tools of its own, only Orchard's.",
+           "ram": [120, 220], "platte": 150, "start_s": 1},
+    "openclaw": {"name": "OpenClaw", "von": "OpenClaw", "lizenz": "MIT", "fassung": "2026.12.22", "protokoll": "acp", "verfuegbar": True, "experimentell": True,
+                 "quelle": "https://registry.npmjs.org/openclaw/-/openclaw-2026.12.22.tgz",
+                 "sha512": "0+pVs8TrJSu71pg67jUviOOdWxeH0xTDGMsbyHKlQU0jDCX06H72HBbStnDwg3S32qEqd5UWjB/bbuHIV0oc1g==", "groesse": 60000000, "braucht": ["node>=24.16", "npm", "bwrap"],
+                 "de": "Großer Agent mit Gateway (Node.js). Braucht am meisten Speicher; auf 8 GB nur mit kleinem Modell anderswo.",
+                 "en": "Large agent with a gateway (Node.js). Needs the most memory; on 8 GB only with a small model elsewhere.",
+                 "ram": [350, 600], "platte": 900, "start_s": 8},
+    "deepseek": {"name": "DeepSeek Harness", "von": "DeepSeek", "lizenz": "MIT", "fassung": "0.4.0-rc.1", "protokoll": "keins", "verfuegbar": False,
+                 "de": "Entwicklervorschau mit eigener Weboberfläche. Hat noch keine Schnittstelle, über die Orchard ihn lenken kann – kommt, sobald es eine gibt.",
+                 "en": "Developer preview with its own web interface. It has no interface yet through which Orchard can drive it – coming once it does.",
+                 "ram": [300, 500], "platte": 400, "start_s": 5},
+}
+
+
+def motor_wahl():
+    """assistent.motor: auto (Kompakt, wenn installiert, sonst Orchard) oder eine Kennung aus MOTOREN."""
+    w = einstellung("assistent.motor", "auto")
+    if w == "auto":
+        return "kompakt" if installiert() else "orchard"
+    return w if w in MOTOREN else "orchard"
+
+
+def motor_ordner(mid):
+    return os.path.join(MOTOREN_ORDNER, mid, MOTOREN[mid]["fassung"])
+
+
+def motor_programm(mid):
+    """Pfad des Startprogramms, wenn der Motor in der festen Fassung da ist, sonst ""."""
+    if mid == "kompakt":
+        return motor_pfad() if installiert() else ""
+    o = motor_ordner(mid) if mid in MOTOREN and MOTOREN[mid].get("fassung") else ""
+    p = {"hermes": os.path.join(o, "venv", "bin", "hermes-acp"), "pi": os.path.join(o, "node_modules", ".bin", "pi"),
+         "openclaw": os.path.join(o, "node_modules", ".bin", "openclaw")}.get(mid, "")
+    return p if p and os.access(p, os.X_OK) else ""
+
+
+def node_fassung():
+    try:
+        r = subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=10)
+        return tuple(int(x) for x in r.stdout.strip().lstrip("v").split(".")[:2])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def fehlt_fuer(mid):
+    """Was auf dem Rechner noch fehlt, als Liste von Arch-Paketen."""
+    aus = []
+    for b in MOTOREN[mid].get("braucht", []):
+        if b.startswith("node>="):
+            soll = tuple(int(x) for x in b[6:].split("."))
+            ist = node_fassung()
+            if ist is None or ist < soll:
+                aus.append("nodejs")
+        elif b == "bwrap" and not shutil.which("bwrap"):
+            aus.append("bubblewrap")
+        elif b in ("uv", "npm") and not shutil.which(b):
+            aus.append(b)
+    return aus
+
+
+def speicher_mb():
+    werte = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for z in f:
+                k, v = z.split(":", 1)
+                werte[k] = int(v.split()[0]) // 1024
+    except (OSError, ValueError):
+        pass
+    return werte.get("MemTotal", 0), werte.get("MemAvailable", 0)
+
+
+def cmd_motoren():
+    gesamt, frei = speicher_mb()
+    wahl = motor_wahl()
+    aus = []
+    for mid, m in MOTOREN.items():
+        da = mid == "orchard" or bool(motor_programm(mid))
+        o = {k: m[k] for k in ("name", "von", "lizenz", "fassung", "protokoll", "verfuegbar", "ram", "platte", "start_s")}
+        o.update(id=mid, text=m["de"] if DEUTSCH else m["en"], installiert=da, gewaehlt=mid == wahl, experimentell=bool(m.get("experimentell")),
+                 fehlt=fehlt_fuer(mid) if m["verfuegbar"] and not da else [],
+                 # Passt er? Großzügig gerechnet: obere Schätzung muss in den freien Speicher passen und 1,5 GB für das System lassen.
+                 passt=(frei == 0) or m["ram"][1] + 1500 < frei)
+        aus.append(o)
+    gib({"motoren": aus, "speicher": {"gesamtMb": gesamt, "freiMb": frei}})
+
+
+def pruefe_sha512(pfad, soll):
+    import base64
+    import hashlib
+    h = hashlib.sha512()
+    with open(pfad, "rb") as f:
+        for stueck in iter(lambda: f.read(1 << 20), b""):
+            h.update(stueck)
+    return base64.b64encode(h.digest()).decode() == soll
+
+
+def lauf_schritt(argv, umgebung=None, zeit=900):
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=zeit, env=umgebung, umask=UMASK)
+    except (OSError, subprocess.TimeoutExpired) as x:
+        raise Fehler("%s lief nicht (%s)." % (argv[0], type(x).__name__), "%s did not run (%s)." % (argv[0], type(x).__name__)) from None
+    if r.returncode != 0:
+        rest = (r.stderr or r.stdout).strip().splitlines()[-3:]
+        raise Fehler("%s ist fehlgeschlagen: %s" % (argv[0], " ".join(rest)[:300]), "%s failed: %s" % (argv[0], " ".join(rest)[:300]))
+
+
+def installiere_motor(mid):
+    """Feste Fassung laden, Prüfsumme prüfen, ohne Root und ohne fremden Code im Repo installieren."""
+    import tempfile
+    if os.getuid() == 0:
+        raise Fehler("Bitte nicht als root ausführen.", "Please do not run this as root.")
+    m = MOTOREN.get(mid)
+    if not m or not m.get("verfuegbar") or not m.get("quelle"):
+        raise Fehler("Diesen Motor kann man nicht installieren.", "This engine cannot be installed.")
+    fehlt = fehlt_fuer(mid)
+    if fehlt:
+        raise Fehler("Erst diese Pakete installieren: " + " ".join(fehlt), "Install these packages first: " + " ".join(fehlt))
+    test = os.environ.get("ORCHARD_MOTOR_QUELLE_" + mid.upper())  # nur für Tests: file://…
+    url = test or m["quelle"]
+    os.makedirs(CACHE, mode=0o700, exist_ok=True)
+    arbeit = tempfile.mkdtemp(prefix="motor.", dir=CACHE)
+    ziel = motor_ordner(mid)
+    neu = ziel + ".neu"
+    try:
+        datei = os.path.join(arbeit, os.path.basename(urlsplit(url).path))
+        gib({"schritt": "laden", "anteil": 0})
+        lade(url, datei, m["groesse"], 512 * 1024 * 1024)
+        gib({"schritt": "pruefen"})
+        ok = sha256(datei) == m["sha256"] if "sha256" in m else pruefe_sha512(datei, m["sha512"])
+        if not ok:
+            raise Fehler("Die Prüfsumme stimmt nicht. Nichts installiert.", "The checksum does not match. Nothing installed.")
+        shutil.rmtree(neu, ignore_errors=True)
+        os.makedirs(neu, mode=0o700)
+        gib({"schritt": "einrichten"})
+        if mid == "hermes":
+            # Hermes braucht Python 3.11–3.13; uv holt eine passende Fassung in den Motor-Ordner, nicht ins System.
+            u = dict(os.environ, UV_PYTHON_INSTALL_DIR=os.path.join(neu, "python"), UV_CACHE_DIR=os.path.join(arbeit, "uv"))
+            lauf_schritt(["uv", "venv", "--python", "3.13", os.path.join(neu, "venv")], u)
+            lauf_schritt(["uv", "pip", "install", "--python", os.path.join(neu, "venv", "bin", "python"), datei + "[acp,mcp]"], u)
+        else:
+            u = dict(os.environ, npm_config_cache=os.path.join(arbeit, "npm"), npm_config_update_notifier="false")
+            lauf_schritt(["npm", "install", "--prefix", neu, "--no-audit", "--no-fund", "--omit=dev", "--ignore-scripts", datei], u)
+        if os.path.isdir(ziel):
+            shutil.rmtree(ziel)
+        os.replace(neu, ziel)
+        for alt in os.listdir(os.path.dirname(ziel)):
+            if alt not in (m["fassung"], "daten") and not alt.endswith(".neu"):
+                shutil.rmtree(os.path.join(os.path.dirname(ziel), alt), ignore_errors=True)
+    finally:
+        shutil.rmtree(arbeit, ignore_errors=True)
+        shutil.rmtree(neu, ignore_errors=True)
+    stoppe_dienst()
+    gib({"fertig": {"motor": mid, "fassung": m["fassung"]}})
+
+
+def pakete_im_terminal(mid):
+    """Fehlende Arch-Pakete sichtbar im Terminal installieren (Passwort und Rückfragen stehen dort)."""
+    fehlt = fehlt_fuer(mid) if mid in MOTOREN else []
+    if not fehlt:
+        gib({"fertig": {"pakete": []}})
+        return
+    if not shutil.which("kitty"):
+        raise Fehler("Das Terminal fehlt: sudo pacman -S kitty", "The terminal is missing: sudo pacman -S kitty")
+    befehl = "sudo pacman -S --needed " + " ".join(sorted(set(fehlt)))
+    ablauf = 'printf "\\n  %s\\n\\n" "$1"; if eval "$1"; then printf "\\n  %s" "$2"; else printf "\\n  %s" "$3"; fi; read -r _'
+    subprocess.Popen(["kitty", "--title", "Orchard", "bash", "-c", ablauf, "orchard", befehl, t("Fertig. Weiter geht es im Assistenten. Enter schließt das Fenster.", "Done. Continue in the assistant. Enter closes this window."),
+                      t("Das hat nicht geklappt, der Grund steht darüber. Enter schließt das Fenster.", "That did not work, see the reason above. Enter closes this window.")],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    gib({"fertig": {"pakete": fehlt}})
+
+
+def entferne_motor(mid):
+    stoppe_dienst()
+    if mid in MOTOREN and mid not in ("orchard", "kompakt"):
+        shutil.rmtree(os.path.join(MOTOREN_ORDNER, mid), ignore_errors=True)
+    gib({"fertig": {"entfernt": mid}})
+
+
+def kaefig(mid, daten):
+    """bubblewrap: Der fremde Motor sieht vom Home nur seinen eigenen Ordner und die Brücke, sonst nichts."""
+    heim = os.path.realpath(HEIM)
+    b = ["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    for p in ["/tmp", "/var/tmp", "/mnt", "/media", "/run/media", "/srv", "/home", "/root", heim, os.environ.get("XDG_RUNTIME_DIR") or ""]:
+        if p and os.path.isdir(p) and not os.path.islink(p):
+            b += ["--tmpfs", p]
+    b += ["--bind", os.path.join(MOTOREN_ORDNER, mid), os.path.join(MOTOREN_ORDNER, mid)]
+    b += ["--ro-bind", os.path.realpath(os.path.abspath(__file__)), os.path.abspath(__file__)]
+    b += ["--bind", LAUFZEIT, LAUFZEIT] if os.path.isdir(LAUFZEIT) else []
+    prompts = os.path.join(ORDNER, "daten", "config", "prompts")
+    b += ["--ro-bind", prompts, prompts] if os.path.isdir(prompts) else []
+    return b + ["--setenv", "HOME", daten, "--chdir", daten, "--"]
+
+
+def befehl_fuer(mid, auftrag):
+    """(argv, Umgebung, Arbeitsordner) für den gewählten Motor."""
+    if mid == "kompakt":
+        os.makedirs(os.path.join(ORDNER, "arbeit"), mode=0o700, exist_ok=True)
+        return [motor_pfad()], motor_umgebung(auftrag), os.path.join(ORDNER, "arbeit")
+    daten = os.path.join(MOTOREN_ORDNER, mid, "daten")
+    os.makedirs(daten, mode=0o700, exist_ok=True)
+    adresse = auftrag["adresse"].rstrip("/")
+    u = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR") if k in os.environ}
+    u.update(HOME=daten, ORCHARD_KI_SCHLUESSEL=auftrag.get("schluessel") or "keiner", OPENAI_API_KEY=auftrag.get("schluessel") or "keiner", OPENAI_BASE_URL=adresse,
+             NO_COLOR="1", DO_NOT_TRACK="1")
+    prog = motor_programm(mid)
+    if mid == "hermes":
+        u["HERMES_HOME"] = daten
+        with open(os.path.join(daten, "config.yaml"), "w", encoding="utf-8") as f:
+            f.write("model:\n  default: %s\n  provider: custom\n  base_url: %s\n  api_key: ${ORCHARD_KI_SCHLUESSEL}\nupdates:\n  check: false\n"
+                    % (json.dumps(auftrag["modell"]), json.dumps(adresse)))
+        argv = [prog]
+    elif mid == "pi":
+        with open(os.path.join(daten, "models.json"), "w", encoding="utf-8") as f:
+            json.dump({"providers": {"orchard": {"baseUrl": adresse, "api": "openai-completions", "apiKey": "$ORCHARD_KI_SCHLUESSEL", "models": [{"id": auftrag["modell"]}]}}}, f)
+        with open(os.path.join(daten, "mcp.json"), "w", encoding="utf-8") as f:
+            json.dump({"mcpServers": {"orchard": {"command": sys.executable, "args": ["-I", os.path.abspath(__file__), "bruecke"]}}}, f)
+        argv = [prog, "--agent-dir", daten, "--mode", "rpc", "--no-session", "--provider", "orchard", "--model", auftrag["modell"], "--no-builtin-tools",
+                "--system-prompt", os.path.join(ORDNER, "daten", "config", "prompts", "system.md")]
+    elif mid == "openclaw":
+        argv = [prog, "acp", "--no-prefix-cwd"]
+    else:
+        raise Fehler("Dieser Motor lässt sich nicht starten.", "This engine cannot be started.")
+    if os.environ.get("ORCHARD_MOTOR_OHNE_KAEFIG") != "1":  # nur Tests auf Rechnern ohne bubblewrap
+        if not shutil.which("bwrap"):
+            raise Fehler("Für fremde Motoren fehlt der Sandkasten: sudo pacman -S --needed bubblewrap", "Foreign engines need the sandbox: sudo pacman -S --needed bubblewrap")
+        argv = kaefig(mid, daten) + argv
+    return argv, u, daten
+
+
+class PiMotor:
+    """Pi im RPC-Modus (JSON-Zeilen). Gleiche Schnittstelle wie Motor für den Dienst."""
+
+    def __init__(self, kennung, argv, umgebung, ordner):
+        self.kennung = kennung
+        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=umgebung, cwd=ordner, start_new_session=True, umask=UMASK)
+        self.hoerer = None
+        self.sitzungen = {}
+        self.fertig = threading.Event()
+        self.fehler = None
+        self.schloss = threading.Lock()
+        threading.Thread(target=self._lies, daemon=True).start()
+
+    def lebt(self):
+        return self.p.poll() is None
+
+    def _schicke(self, o):
+        with self.schloss:
+            self.p.stdin.write((json.dumps(o) + "\n").encode())
+            self.p.stdin.flush()
+
+    def _lies(self):
+        for z in self.p.stdout:
+            try:
+                o = json.loads(z)
+            except ValueError:
+                continue
+            art = o.get("type") if isinstance(o, dict) else None
+            h = self.hoerer
+            if art == "message_update" and h:
+                e = o.get("assistantMessageEvent") or {}
+                if e.get("type") == "text_delta" and isinstance(e.get("delta"), str):
+                    h({"text": e["delta"]})
+                elif e.get("type") in ("thinking_delta", "thinking_start"):
+                    h({"denkt": True})
+            elif art == "agent_settled":
+                self.fertig.set()
+            elif art == "response" and o.get("success") is False:
+                self.fehler = str(o.get("error") or "")[:200]
+                self.fertig.set()
+        self.fertig.set()
+
+    def neue_sitzung(self, gespraech):
+        if self.sitzungen and gespraech not in self.sitzungen:
+            self._schicke({"type": "new_session"})
+            self.sitzungen.clear()
+        neu = gespraech not in self.sitzungen
+        self.sitzungen[gespraech] = gespraech
+        return gespraech, neu
+
+    def frage(self, sid, text):
+        self.fertig.clear()
+        self.fehler = None
+        self._schicke({"type": "prompt", "message": text})
+        while not self.fertig.wait(0.5):
+            if not self.lebt():
+                break
+        if self.fehler is not None or not self.lebt():
+            raise Fehler("Der Agent hat abgebrochen.", "The agent stopped.")
+        return {"stopReason": "end_turn"}
+
+    def abbrechen(self, sid):
+        try:
+            self._schicke({"type": "abort"})
+        except OSError:
+            pass
+
+    def beende(self):
+        Motor.beende(self)
 
 
 class Dienst:
@@ -523,35 +882,22 @@ class Dienst:
 
     def motor_fuer(self, auftrag):
         import hashlib
-        kennung = hashlib.sha256(json.dumps([auftrag["adresse"], auftrag["modell"], auftrag.get("schluessel") or ""]).encode()).hexdigest()
+        mid = motor_wahl()
+        if mid == "orchard":
+            raise Fehler("Gewählt ist der eingebaute Motor.", "The built-in engine is selected.")
+        kennung = hashlib.sha256(json.dumps([mid, auftrag["adresse"], auftrag["modell"], auftrag.get("schluessel") or ""]).encode()).hexdigest()
         if self.motor and (self.motor.kennung != kennung or not self.motor.lebt()):
             self.motor.beende()
             self.motor = None
         if self.motor is None:
-            if not installiert():
-                raise Fehler("Der Agent ist nicht installiert.", "The agent is not installed.")
-            os.makedirs(os.path.join(ORDNER, "arbeit"), mode=0o700, exist_ok=True)
-            self.motor = Motor(kennung, motor_umgebung(auftrag))
+            if not motor_programm(mid):
+                raise Fehler("Der gewählte Motor ist nicht installiert.", "The selected engine is not installed.")
+            argv, umgebung, ordner = befehl_fuer(mid, auftrag)
+            if MOTOREN[mid]["protokoll"] == "rpc":
+                self.motor = PiMotor(kennung, argv, umgebung, ordner)
+            else:
+                self.motor = Motor(kennung, umgebung, argv, ordner, mid)
         return self.motor
-
-    def sitzung(self, motor, gespraech):
-        if gespraech in motor.sitzungen:
-            return motor.sitzungen[gespraech], False
-        # Eine Sitzung zur Zeit: ältere schließen, damit ihre Brücke endet. Kommt ein altes Gespräch zurück, bekommt es den Verlauf als Text.
-        for alt, sid in list(motor.sitzungen.items()):
-            try:
-                motor.rufe("session/close", {"sessionId": sid}, 10)
-            except Fehler:
-                pass
-            del motor.sitzungen[alt]
-        bruecke = {"name": "orchard", "command": sys.executable, "args": ["-I", os.path.abspath(__file__), "bruecke"], "env": []}
-        r = motor.rufe("session/new", {"cwd": os.path.join(ORDNER, "arbeit"), "mcpServers": [],
-                                       "_meta": {"enabledExtensions": [{"type": "mcp", "server": bruecke, "timeout": 900}]}}, 60)
-        sid = r.get("sessionId")
-        if not isinstance(sid, str):
-            raise Fehler("Der Agent hat keine Sitzung angelegt.", "The agent did not create a session.")
-        motor.sitzungen[gespraech] = sid
-        return sid, True
 
     def erledige(self, v, datei, auftrag):
         with self.schloss:
@@ -568,17 +914,20 @@ class Dienst:
             self.werkzeuge = auftrag.get("werkzeuge") if isinstance(auftrag.get("werkzeuge"), list) else []
             schreibe_systemtext(auftrag.get("systemtext") or "")
             motor = self.motor_fuer(auftrag)
-            sid, neu = self.sitzung(motor, str(auftrag.get("gespraech") or "ohne"))
+            sid, neu = motor.neue_sitzung(str(auftrag.get("gespraech") or "ohne"))
             text = auftrag["frage"]
             if neu and auftrag.get("verlauf"):
                 text = str(auftrag["verlauf"]) + "\n\n" + text
+            if neu and getattr(motor, "mid", "") not in ("kompakt", "") and auftrag.get("systemtext"):
+                # Fremde ACP-Motoren lesen unseren Systemtext nicht aus einer Datei: er kommt einmal vorweg mit.
+                text = str(auftrag["systemtext"]) + "\n\n---\n\n" + text
             motor.hoerer = lambda o: self.sende(v, o)
             ergebnis = {}
             fertig = threading.Event()
 
             def frage():
                 try:
-                    ergebnis["r"] = motor.rufe("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]}, None)
+                    ergebnis["r"] = motor.frage(sid, text)
                 except Fehler as x:
                     ergebnis["x"] = x
                 fertig.set()
@@ -605,7 +954,7 @@ class Dienst:
             threading.Thread(target=lausche, daemon=True).start()
             fertig.wait()
             if stopp.is_set() and "r" not in ergebnis:
-                motor.melde("session/cancel", {"sessionId": sid})
+                motor.abbrechen(sid)
                 for w in list(self.rufe.values()):
                     w[0].set()
                 fertig.clear()
@@ -622,7 +971,7 @@ class Dienst:
                 pass
         except OSError:
             if motor and sid:
-                motor.melde("session/cancel", {"sessionId": sid})
+                motor.abbrechen(sid)
         finally:
             if motor:
                 motor.hoerer = None
@@ -721,11 +1070,17 @@ def cmd_bruecke():
 
 
 BEFEHLE = {"zustand": cmd_zustand, "installiere": cmd_installiere, "entferne": cmd_entferne, "stopp": lambda: (stoppe_dienst(), gib({"ok": True})),
-           "dienst": cmd_dienst, "bruecke": cmd_bruecke}
+           "dienst": cmd_dienst, "bruecke": cmd_bruecke, "motoren": cmd_motoren}
 
 
 def main():
-    f = BEFEHLE.get(sys.argv[1] if len(sys.argv) == 2 else "")
+    f = BEFEHLE.get(sys.argv[1] if len(sys.argv) in (2, 3) else "")
+    if len(sys.argv) == 3:
+        # installiere/entferne <motor>: Kompakt wie bisher, andere über ihren eigenen Weg.
+        mid = sys.argv[2]
+        f = {"installiere": lambda: cmd_installiere() if mid == "kompakt" else installiere_motor(mid),
+             "entferne": lambda: cmd_entferne() if mid == "kompakt" else entferne_motor(mid),
+             "pakete": lambda: pakete_im_terminal(mid)}.get(sys.argv[1]) if mid in MOTOREN else None
     if not f:
         print((__doc__ or "").strip(), file=sys.stderr)
         return 64

@@ -38,7 +38,24 @@ Singleton {
             datei_oeffnen: Sprache.t("Datei öffnen", "Open file"),
             wetter: Sprache.t("Wetter ansehen", "Check weather"),
             wecker: Sprache.t("Wecker stellen", "Set alarm"),
-            merken: Sprache.t("Merken", "Remember")
+            merken: Sprache.t("Merken", "Remember"),
+            app_finden: Sprache.t("App gesucht", "Looked for an app"),
+            nachfragen: Sprache.t("Nachgefragt", "Asked back"),
+            mails_lesen: Sprache.t("Mails gelesen", "Read mails"),
+            mails_ordnen: Sprache.t("Mails sortiert", "Sorted mails"),
+            mail_entwurf: Sprache.t("Mail-Entwurf", "Mail draft"),
+            mail_senden: Sprache.t("Mail senden", "Send mail"),
+            kalender_luecken: Sprache.t("Freie Zeit gesucht", "Found free time"),
+            dateien_ordnen: Sprache.t("Dateien ordnen", "Organise files"),
+            datei_ersetzen: Sprache.t("Datei bearbeiten", "Edit file"),
+            systemcheck: Sprache.t("Laptop geprüft", "Checked laptop"),
+            zusammenfassung: Sprache.t("Zusammenfassung", "Summary"),
+            aufgabe_planen: Sprache.t("Aufgabe geplant", "Scheduled task"),
+            meine_daten_suchen: Sprache.t("In deinen Daten gesucht", "Searched your data"),
+            orchard_wissen: Sprache.t("Orchard nachgeschlagen", "Looked up Orchard"),
+            skill_lesen: Sprache.t("Skill gelesen", "Read skill"),
+            skill_erstellen: Sprache.t("Skill gebaut", "Built skill"),
+            plugin_erstellen: Sprache.t("Plugin gebaut", "Built plugin")
         })
     function name(n) {
         return namen[n] ?? n;

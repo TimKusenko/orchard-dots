@@ -204,6 +204,7 @@ Klappe {
             required property string wid
             required property bool rueck
             required property bool rueckgaengig
+            required property string optionen
             readonly property bool antwort: rolle === "assistent"
             width: ListView.view.width
             Auskuenfte {
@@ -237,6 +238,9 @@ Klappe {
                     wid: eintrag.wid
                     rueck: eintrag.rueck
                     rueckgaengig: eintrag.rueckgaengig
+                    optionen: eintrag.optionen
+                    ende: eintrag.index === eintrag.ListView.view.count - 1
+                    onWaehle: t => leitung.sende(t)
                     onVerweis: z => {
                         const ziel = Markdown.lesbar(z);
                         if (ziel !== "")

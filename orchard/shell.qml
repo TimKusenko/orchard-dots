@@ -22,6 +22,7 @@ import qs.module.terminal
 import qs.module.raender
 import qs.module.assistent
 import qs.module.eingabe
+import qs.module.kreis
 import qs.module.musik
 import qs.module.uhr
 
@@ -71,7 +72,7 @@ ShellRoot {
     Connections {
         target: Flaechen
         function onOffenChanged() {
-            for (const t of [suche, schnell, bilder, aus, uebersicht, programme, links, rechts, assistent, eingabe, zentrale])
+            for (const t of [suche, schnell, bilder, aus, uebersicht, programme, links, rechts, assistent, eingabe, kreis, zentrale])
                 if (t.name === Flaechen.offen)
                     t.gebraucht = true;
         }
@@ -135,6 +136,12 @@ ShellRoot {
         name: "eingabe"
         an: Einstellungen.wert("assistent.an", true) && Einstellungen.wert("eingabe.an", true)
         Eingabe {}
+    }
+    Teil {
+        id: kreis
+        name: "kreis"
+        an: Einstellungen.wert("assistent.an", true) && Einstellungen.wert("kreis.an", true)
+        Kreis {}
     }
     Teil {
         id: zentrale
