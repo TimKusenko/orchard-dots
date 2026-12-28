@@ -12,13 +12,13 @@ Item {
 
     Messung {
         id: messung_
-        sichtbar: wurzel.sichtbar && wurzel.seite !== "autostart"
+        sichtbar: wurzel.sichtbar && wurzel.seite !== "autostart" && wurzel.seite !== "fehler"
         leistungZeigen: wurzel.seite === "leistung"
     }
     Loader {
         anchors.fill: parent
         focus: true
-        sourceComponent: wurzel.seite === "programme" ? laufend : wurzel.seite === "autostart" ? autostart : leistung
+        sourceComponent: wurzel.seite === "programme" ? laufend : wurzel.seite === "autostart" ? autostart : wurzel.seite === "fehler" ? fehler : leistung
     }
     Component {
         id: leistung
@@ -36,5 +36,9 @@ Item {
     Component {
         id: autostart
         Autostart {}
+    }
+    Component {
+        id: fehler
+        Fehler {}
     }
 }

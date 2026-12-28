@@ -344,8 +344,8 @@ Item {
     Row {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 6
-        x: 8
-        spacing: 2
+        x: 4
+        spacing: 0
         Knopf {
             flach: true
             symbol: "add"
@@ -361,6 +361,7 @@ Item {
         Knopf {
             flach: true
             symbol: "cloud_sync"
+            text: Sprache.t("Konto", "Account")
             Accessible.name: Sprache.t("Konto hinzufügen", "Add account")
             onGedrueckt: wurzel.kal.kontoBlatt()
         }

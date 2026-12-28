@@ -4,7 +4,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.bausteine
-import qs.apps.assistent
 
 // Der Assistent in der Oberfläche: Verlauf, offene Frage und Auskünfte, die ohne KI auskommen.
 // Gesendet wird nur, was jemand selbst abschickt, und nur an den Anbieter, den er vorher gewählt hat.
@@ -21,21 +20,34 @@ Singleton {
         else if (!Einstellungen.wert("assistent.verlauf", true))
             _vergiss();
     }
+    // Über die Adresse statt als eingebetteter Typ: sonst kompiliert jedes Programm, das qs.dienste nutzt,
+    // beim Start das ganze Assistent-Modul mit (Qt lädt alle Singletons eines Moduls samt deren Importen).
     LazyLoader {
         id: lader
         active: wurzel._gebraucht && wurzel.an
-        Leitung {
-            onNichtGesendet: text => wurzel.offeneFrage = text
-            onBegonnen: id => wurzel._eigene.push(id)
-            // Hier wird nur geredet. Werkzeuge brauchen die Rückfrage der App.
-            onAgentChanged: if (agent)
-                agent = false
-            onGeladenChanged: wurzel._versuche()
-            onLaeuftChanged: {
-                if (!laeuft && !Einstellungen.wert("assistent.verlauf", true))
-                    wurzel._vergiss();
-                wurzel._versuche();
-            }
+        source: Quickshell.shellPath("apps/assistent/Leitung.qml")
+    }
+    Connections {
+        target: lader.item
+        ignoreUnknownSignals: true
+        function onNichtGesendet(text) {
+            wurzel.offeneFrage = text;
+        }
+        function onBegonnen(id) {
+            wurzel._eigene.push(id);
+        }
+        // Hier wird nur geredet. Werkzeuge brauchen die Rückfrage der App.
+        function onAgentChanged() {
+            if (lader.item.agent)
+                lader.item.agent = false;
+        }
+        function onGeladenChanged() {
+            wurzel._versuche();
+        }
+        function onLaeuftChanged() {
+            if (!lader.item.laeuft && !Einstellungen.wert("assistent.verlauf", true))
+                wurzel._vergiss();
+            wurzel._versuche();
         }
     }
     // Der Wächter braucht kein Modell: ein kleiner Timer des Nutzers, abschaltbar in den Einstellungen.

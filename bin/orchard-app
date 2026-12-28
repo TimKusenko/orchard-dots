@@ -11,25 +11,42 @@ case "${1:-}" in
 esac
 arg="${2:-}"
 datei="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/orchard/$name.qml"
-if qs -p "$datei" ipc call fenster zeige "$arg" >/dev/null 2>&1; then
+# Läuft es schon? Erst billig nachsehen (pgrep, ~5 ms) und nur dann über IPC fragen (~35 ms):
+# so startet ein neues Fenster schneller. Ohne pgrep wie bisher immer fragen.
+laeuft=ja
+command -v pgrep >/dev/null 2>&1 && ! pgrep -u "$(id -u)" -f -- "qs -p $datei( |$)" >/dev/null 2>&1 && laeuft=nein
+if [ "$laeuft" = ja ] && qs -p "$datei" ipc call fenster zeige "$arg" >/dev/null 2>&1; then
   hyprctl dispatch "hl.dsp.focus({ window = \"class:^orchard-$name\$\" })" >/dev/null 2>&1
   exit 0
 fi
 zustand="${XDG_STATE_HOME:-$HOME/.local/state}/orchard"
-mkdir -p "$zustand"
+# Protokoll: immer an derselben Stelle; ist der Ordner nicht beschreibbar, im Laufzeitordner.
+mkdir -p "$zustand" 2>/dev/null
+[ -w "$zustand" ] || zustand="${XDG_RUNTIME_DIR:-/tmp}/orchard" && mkdir -p "$zustand"
+log="$zustand/$name.log"
+# Das letzte Protokoll bleibt als …vorher.log, damit ein Neustart nach einem Absturz es nicht löscht.
+[ -s "$log" ] && mv -f "$log" "$zustand/$name.vorher.log"
 # Symbol-Thema wie die Oberfläche (Einstellungen → Symbole), statt eines fest eingetragenen.
-QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null)" || QS_ICON_THEME=""
+# Schnellweg ohne Python (~30 ms): das gewählte Thema steht in symbolthema; nur wenn es fehlt oder nicht installiert ist,
+# löst orchard-symbole „Automatisch“ auf.
+QS_ICON_THEME=""
+if read -r gewaehlt 2>/dev/null <"${XDG_STATE_HOME:-$HOME/.local/state}/orchard/symbolthema" &&
+  [[ "$gewaehlt" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] && [ "$gewaehlt" != default ] && [ "$gewaehlt" != locolor ]; then
+  for d in "${XDG_DATA_HOME:-$HOME/.local/share}/icons" "$HOME/.icons" /usr/share/icons; do
+    [ -f "$d/$gewaehlt/index.theme" ] && QS_ICON_THEME="$gewaehlt" && break
+  done
+fi
+[ -n "$QS_ICON_THEME" ] || QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null)" || QS_ICON_THEME=""
 export QS_ICON_THEME="${QS_ICON_THEME:-Papirus-Dark}"
 # ORCHARD_APP: unter diesem Namen legt das Fenster seine Menüs für die Menüleiste ab.
 export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1 ORCHARD_ARGUMENT="$arg" ORCHARD_APP="$name"
-log="$zustand/$name.log"
-# Das Log des vorigen Laufs bleibt als .log.1 liegen: nach einem Absturz startet man das Programm
-# meist gleich wieder, die Spur des Absturzes soll dabei nicht verloren gehen.
-[ -s "$log" ] && mv -f "$log" "$log.1"
-qs -p "$datei" >"$log" 2>&1 &
+printf '[orchard-app] Start %s\n' "$(date '+%F %T')" >"$log"
+# Nicht exec: diese kleine Hülle wartet auf das Ende, vermerkt Absturz oder Beenden im Log und meldet
+# einen Absturz an den Fehler-Sammler.
+qs -p "$datei" >>"$log" 2>&1 &
 pid=$!
-# Signale an orchard-app gehen an das Programm weiter (Abmelden, kill).
-# Das Log vermerkt es, damit ein Beenden von außen nicht wie ein rätselhafter Absturz aussieht.
+# Signale an orchard-app gehen an das Programm weiter (Abmelden, kill). Das Log vermerkt es, damit ein
+# Beenden von außen nicht wie ein rätselhafter Absturz aussieht.
 von_aussen() {
   printf '\n=== orchard-app: %s von außen beendet (%s) am %s ===\n' "$name" "$1" "$(date '+%F %T')" >>"$log"
   kill -TERM "$pid" 2>/dev/null
@@ -43,9 +60,11 @@ while kill -0 "$pid" 2>/dev/null; do
   wait "$pid"
   code=$?
 done
-# Beendet durch ein Signal (Absturz): Signal und, falls vorhanden, die Rückverfolgung aus coredumpctl ins Log.
-# Nur echte Signale (129–192) zählen; HUP/INT/TERM sind gewolltes Beenden, 255 ist ein normaler
-# Fehler-Ausgang (etwa wenn die Wayland-Sitzung endet) und kein Absturz
+# Ist der Compositor weg (abmelden, Neustart), endet jedes Fenster mit einem Fehlercode – kein Absturz.
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ ! -S "${XDG_RUNTIME_DIR:-/nonexistent}/$WAYLAND_DISPLAY" ] && [ ! -S "$WAYLAND_DISPLAY" ]; then
+  exit "$code"
+fi
+# Nur echte Signale (129–192) sind Abstürze; HUP/INT/TERM sind gewolltes Beenden, 255 ist ein normaler Fehler-Ausgang.
 if [ "$code" -gt 128 ] && [ "$code" -le 192 ] && [ "$code" -ne 129 ] && [ "$code" -ne 130 ] && [ "$code" -ne 143 ]; then
   {
     printf '\n=== orchard-app: %s abgestürzt (Signal %s) am %s ===\n' "$name" "$((code - 128))" "$(date '+%F %T')"
@@ -56,4 +75,9 @@ if [ "$code" -gt 128 ] && [ "$code" -le 192 ] && [ "$code" -ne 129 ] && [ "$code
     fi
   } >>"$log" 2>&1
 fi
+case "$code" in
+  0 | 129 | 130 | 143) ;;
+  *) printf '[orchard-app] Ende mit Code %s %s\n' "$code" "$(date '+%F %T')" >>"$log"
+     command -v orchard-bericht >/dev/null && orchard-bericht absturz "$name" "$code" >/dev/null 2>&1 ;;
+esac
 exit "$code"

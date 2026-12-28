@@ -429,7 +429,7 @@ class KonfliktBeimWechsel(unittest.TestCase):
         with open(os.path.join(HIER, "..", "bin", "orchard-app"), encoding="utf-8") as f:
             app = f.read()
         self.assertIn("abgestürzt (Signal", app)
-        self.assertIn('mv -f "$log" "$log.1"', app)
+        self.assertIn('mv -f "$log" "$zustand/$name.vorher.log"', app)
         self.assertIn("coredumpctl info", app)
         self.assertNotIn("exec qs", app)
         self.assertIn("von außen beendet", app)  # TERM von außen ist kein Absturz, steht aber im Log

@@ -131,14 +131,50 @@ if a[:2] == ["config", "create"]:
     time.sleep(0.3)
     k = lies(); k[name] = {"type": typ, "token": '{"access_token":"x"}', **dict(zip(a[4::2], a[5::2]))}; schreibe(k); sys.exit(0)
 if a[:2] == ["config", "reconnect"]:
+    # Nachgebaut nach rclone 1.76 (backend/iclouddrive/icloud.go, fs/config/ui.go): über eine Leitung (kein Terminal)
+    # schreibt rclone KEINE Aufforderung „config_2fa> “, nur „Option …“, die Hilfe und „Enter a value.“ – dann liest es.
+    # FAKE_RCLONE=alt: ältere rclone-Fassung mit Aufforderung. FAKE_2FA=telefone: zwei Nummern zur Wahl.
     name = a[2].rstrip(":")
     k = lies()
+    zaehler = os.path.join(os.path.dirname(log), "anmeldungen")
+    n = int(open(zaehler).read()) + 1 if os.path.exists(zaehler) else 1
+    open(zaehler, "w").write(str(n))
     if k.get(name, "password", fallback="") != "VERSTECKT7":
         print("Error: invalid credentials", file=sys.stderr); sys.exit(1)
-    sys.stdout.write("Option config_2fa.\nTwo-factor authentication: enter your 2FA code\nEnter a value.\nconfig_2fa> "); sys.stdout.flush()
-    code = sys.stdin.readline().strip()
-    if code != "123456":
-        print("Error: bad 2fa code", file=sys.stderr); sys.exit(1)
+    if modus == "stumm":
+        time.sleep(30); sys.exit(1)
+    def frage(option, hilfe, auswahl=None):
+        sys.stdout.write(f"Option {option}.\n{hilfe}\n")
+        if auswahl:
+            sys.stdout.write("Choose a number from below, or type in an existing value.\n")
+            for i, (wert, nummer) in enumerate(auswahl, 1):
+                sys.stdout.write(f"{i:2d} / {nummer}\n   \\ ({wert})\n")  # wie rclone Choose() bei zwei Zeilen
+        else:
+            sys.stdout.write("Enter a value.\n")
+        if modus == "alt":
+            sys.stdout.write(f"{option}> ")
+        sys.stdout.flush()
+        z = sys.stdin.readline()
+        if not z:
+            print("Failed to read line: EOF", file=sys.stderr); sys.exit(1)
+        with open(log, "a") as f:
+            f.write(json.dumps({"frage": option, "antwort_laenge": len(z.strip())}) + "\n")
+        return z.strip()
+    art = os.environ.get("FAKE_2FA", "geraete")
+    code = ""
+    if art == "geraete":
+        code = frage("config_2fa", "Two-factor authentication: enter your 2FA code or type 'sms' for a text message")
+        if code == "sms":
+            art = "sms"
+    if art == "telefone":
+        wahl = frage("config_2fa_phone", "Select phone number for SMS verification", [("11_sms", "+49 ••••• ••12"), ("12_voice", "+49 ••••• ••34")])
+        if wahl not in ("11_sms", "12_voice"):
+            print("Error: invalid phone selection", file=sys.stderr); sys.exit(1)
+        art = "sms"
+    if art == "sms":
+        code = frage("config_2fa_sms", "Enter the verification code sent to +49 ••••• ••12")
+    if code != os.environ.get("FAKE_CODE", "123456"):
+        print("Error: validate2FACode failed: HTTP error 400 (400 Bad Request)", file=sys.stderr); sys.exit(1)
     k[name]["trust_token"] = "T"; schreibe(k); sys.exit(0)
 sys.exit(3)
 '''
@@ -170,7 +206,7 @@ class Basis(unittest.TestCase):
             "PATH": self.attrappen + ":" + self.nurpython + ":/usr/bin:/bin", "HOME": os.path.join(self.t, "heim"),
             "XDG_CONFIG_HOME": os.path.join(self.t, "konf"), "XDG_RUNTIME_DIR": os.path.join(self.t, "lauf"),
             "XDG_CACHE_HOME": os.path.join(self.t, "heim", ".cache"), "FAKE_LOG": self.log, "FAKE_GEHEIM": os.path.join(self.t, "geheim"),
-            "ORCHARD_MOUNTINFO": os.path.join(self.t, "mountinfo"), "PYTHONDONTWRITEBYTECODE": "1",
+            "ORCHARD_MOUNTINFO": os.path.join(self.t, "mountinfo"), "PYTHONDONTWRITEBYTECODE": "1", "ORCHARD_WARTE_EINBINDEN": "0.5",
         }
 
     def ruf(self, befehl, auftrag=None, **env):
@@ -351,31 +387,40 @@ class Wolken(Basis):
         self.assertIn("OneDrive", z[-1]["fehler"])
         self.assertEqual(self.abschnitt(self.ruf("liste")[1], "wolken"), [])
 
-    def icloud(self, code_):
-        ergebnis = {}
+    def icloud(self, antworten, **env):
+        """Meldet iCloud an; antworten: Liste, je Frage (schritt code/telefon) der nächste Eintrag an „wolke-code“."""
+        ergebnis = {"codes": [], "zeilen": []}
+        antworten = list(antworten)
 
         def anmelden():
-            r = subprocess.Popen([HELFER, "wolke-verbinde", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=self.env)
+            r = subprocess.Popen([HELFER, "wolke-verbinde", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**self.env, **env})
             r.stdin.write(json.dumps({"anbieter": "icloud", "appleid": "anna@example.org", "passwort": "geheim1"}).encode())
             r.stdin.close()
-            ergebnis["zeilen"] = []
             for z in r.stdout:
                 o = json.loads(z)
                 ergebnis["zeilen"].append(o)
-                if o.get("schritt") == "code":
-                    ergebnis["code"] = self.ruf("wolke-code", {"anbieter": "icloud", "code": code_})
+                if o.get("schritt") in ("code", "telefon") and antworten:
+                    ergebnis["codes"].append(self.ruf("wolke-code", {"anbieter": "icloud", "code": antworten.pop(0)}))
             r.stdout.close()
             ergebnis["exit"] = r.wait(timeout=20)
 
         f = threading.Thread(target=anmelden)
         f.start()
-        f.join(30)
+        f.join(40)
         return ergebnis
 
+    def schritte(self, e):
+        return [z["schritt"] for z in e["zeilen"] if "schritt" in z]
+
     def test_icloud_mit_code(self):
-        e = self.icloud("123456")
+        # rclone 1.76 über eine Leitung: keine Aufforderung „config_2fa> “ – das Code-Feld muss trotzdem kommen.
+        e = self.icloud(["123456"])
         self.assertEqual(e["exit"], 0, e)
-        self.assertEqual(e["code"][0], 0)
+        self.assertEqual(e["codes"][0][0], 0)
+        code = next(z for z in e["zeilen"] if z.get("schritt") == "code")
+        self.assertEqual((code["art"], code["falsch"]), ("geraete", False))
+        self.assertGreater(code["frist"], 0)
+        self.assertIn("pruefe", self.schritte(e))
         self.assertEqual(e["zeilen"][-1]["ergebnis"]["id"], "icloud")
         with open(self.konf()) as f:
             inhalt = f.read()
@@ -386,11 +431,61 @@ class Wolken(Basis):
         self.assertNotIn("123456", self.protokoll())
         self.assertFalse(os.path.exists(os.path.join(self.t, "lauf", "orchard-wolke-icloud.code")))
 
-    def test_icloud_falscher_code_raeumt_auf(self):
-        e = self.icloud("654321")
+    def test_icloud_alte_rclone_mit_aufforderung(self):
+        e = self.icloud(["123456"], FAKE_RCLONE="alt")
+        self.assertEqual(e["exit"], 0, e)
+
+    def test_icloud_falscher_code_neuer_versuch(self):
+        # Falscher Code: neue Anmeldung, neuer Code an die Geräte, Hinweis „falsch“ – kein Neustart von vorn nötig.
+        e = self.icloud(["654321", "123456"])
+        self.assertEqual(e["exit"], 0, e)
+        codes = [z for z in e["zeilen"] if z.get("schritt") == "code"]
+        self.assertEqual([c["falsch"] for c in codes], [False, True])
+
+    def test_icloud_dreimal_falsch_raeumt_auf(self):
+        e = self.icloud(["654321", "654321", "654321"])
         self.assertEqual(e["exit"], 1, e)
-        self.assertIn("iCloud", e["zeilen"][-1]["fehler"])
+        self.assertIn("nicht angenommen", e["zeilen"][-1]["fehler"])
         self.assertEqual(self.abschnitt(self.ruf("liste")[1], "wolken"), [])
+
+    def test_icloud_neuer_code(self):
+        e = self.icloud(["neu", "123456"])
+        self.assertEqual(e["exit"], 0, e)
+        with open(os.path.join(self.t, "anmeldungen")) as f:
+            self.assertEqual(f.read(), "2")  # zweite Anmeldung = neuer Code an die Geräte
+
+    def test_icloud_per_sms(self):
+        e = self.icloud(["sms", "123456"])
+        self.assertEqual(e["exit"], 0, e)
+        codes = [z for z in e["zeilen"] if z.get("schritt") == "code"]
+        self.assertEqual([c["art"] for c in codes], ["geraete", "sms"])
+        self.assertEqual(codes[1]["ziel"], "+49 ••••• ••12")
+
+    def test_icloud_telefon_waehlen(self):
+        e = self.icloud(["12_voice", "123456"], FAKE_2FA="telefone")
+        self.assertEqual(e["exit"], 0, e)
+        tel = next(z for z in e["zeilen"] if z.get("schritt") == "telefon")
+        self.assertEqual(tel["nummern"], [{"wert": "11_sms", "name": "+49 ••••• ••12"}, {"wert": "12_voice", "name": "+49 ••••• ••34"}])
+
+    def test_icloud_antwortet_nicht(self):
+        code, z = self.ruf("wolke-verbinde", {"anbieter": "icloud", "appleid": "anna@example.org", "passwort": "geheim1"}, FAKE_RCLONE="stumm", ORCHARD_WARTE_ANMELDUNG="2")
+        self.assertEqual(code, 1)
+        self.assertIn("antwortet nicht", z[-1]["fehler"])
+        self.assertLess(self.dauer, 10)
+        self.assertEqual(self.abschnitt(self.ruf("liste")[1], "wolken"), [])
+
+    def test_icloud_abbrechen_raeumt_auf(self):
+        r = subprocess.Popen([HELFER, "wolke-verbinde", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=self.env)
+        r.stdin.write(json.dumps({"anbieter": "icloud", "appleid": "anna@example.org", "passwort": "geheim1"}).encode())
+        r.stdin.close()
+        self.assertEqual(json.loads(r.stdout.readline())["schritt"], "code")
+        # Sobald das Code-Feld erscheint, nimmt die Leitung den Code an (kein verlorener Code bei schnellem Tippen).
+        self.assertTrue(os.path.exists(os.path.join(self.t, "lauf", "orchard-wolke-icloud.code")))
+        r.terminate()  # „Abbrechen“ in der Oberfläche
+        r.wait(timeout=10)
+        r.stdout.close()
+        self.assertEqual(self.abschnitt(self.ruf("liste")[1], "wolken"), [])
+        self.assertFalse(os.path.exists(os.path.join(self.t, "lauf", "orchard-wolke-icloud.code")))
 
     def test_code_ohne_wartende_anmeldung(self):
         z = self.ruf("wolke-code", {"anbieter": "icloud", "code": "123456"})[1]

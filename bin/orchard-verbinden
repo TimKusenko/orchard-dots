@@ -13,7 +13,8 @@ rclone-Konfiguration (Rechte 0600), nie in Argumenten oder Protokollen.
   trenne -                  {pfad | id}
   vergiss -                 {id}
   wolke-verbinde -          {anbieter: icloud|google|onedrive, appleid?, passwort?}
-  wolke-code -              {anbieter, code}   2FA-Code an eine laufende Anmeldung
+  wolke-code -              {anbieter, code}   an eine laufende Anmeldung: 6 Ziffern, „sms“, „neu“ (neuer Code)
+                            oder eine Telefon-Auswahl „<id>_<art>“
   wolke-starte -            {anbieter}   angemeldet, aber nicht eingebunden: wieder einbinden
   wolke-trenne -            {anbieter, vergessen?}
   wolke-laufen <anbieter>   für orchard-wolke@.service: rclone mount im Vordergrund
@@ -46,6 +47,10 @@ WOLKENORDNER = os.path.join(HEIM, "Cloud")
 MOUNTINFO = os.environ.get("ORCHARD_MOUNTINFO", "/proc/self/mountinfo")
 WARTE_CODE = float(os.environ.get("ORCHARD_WARTE_CODE", "300"))  # so lange wartet die Anmeldung auf den 2FA-Code
 WARTE_BROWSER = float(os.environ.get("ORCHARD_WARTE_BROWSER", "600"))
+WARTE_ANMELDUNG = float(os.environ.get("ORCHARD_WARTE_ANMELDUNG", "90"))  # bis iCloud nach dem Code fragt (oder ablehnt)
+WARTE_PRUEFEN = float(os.environ.get("ORCHARD_WARTE_PRUEFEN", "60"))  # bis ein eingegebener Code geprüft ist
+RUHE = float(os.environ.get("ORCHARD_RUHE", "0.6"))  # so lange still nach „Option …“ = rclone wartet auf Eingabe
+VERSUCHE = 3  # Anmeldungen hintereinander (neuer Code, falscher Code)
 
 # Adressen, die gvfs kennt; links das, was man tippt.
 ARTEN = {"smb": "smb", "cifs": "smb", "sftp": "sftp", "ssh": "sftp", "ftp": "ftp", "dav": "dav", "webdav": "dav", "http": "dav", "davs": "davs", "webdavs": "davs", "https": "davs"}
@@ -507,19 +512,21 @@ def codeleitung(k):
     return os.path.join(LAUFZEIT, f"orchard-wolke-{k}.code")
 
 
-def warte_auf_code(k, p):
-    """Wartet auf den 2FA-Code aus „wolke-code“ (über eine Leitung nur für diesen Nutzer)."""
+def warte_auf_code(k, **meldung):
+    """Wartet auf den 2FA-Code aus „wolke-code“ (über eine Leitung nur für diesen Nutzer).
+    Die Meldung an die Oberfläche geht erst raus, wenn die Leitung offen ist – sonst ginge ein schnell
+    getippter Code verloren, und ein Abbrechen genau dazwischen ließe die Leitung liegen."""
     leitung = codeleitung(k)
-    still(os.unlink, leitung)
-    os.mkfifo(leitung, 0o600)
     try:
+        still(os.unlink, leitung)
+        os.mkfifo(leitung, 0o600)
         fd = os.open(leitung, os.O_RDONLY | os.O_NONBLOCK)
         try:
+            if meldung:
+                sag(**meldung)
             ende = time.monotonic() + WARTE_CODE
             daten = b""
             while time.monotonic() < ende:
-                if p.poll() is not None:
-                    raise Fehler("Die Anmeldung wurde unterbrochen. Bitte noch einmal.", "Signing in was interrupted. Please try again.")
                 bereit, _, _ = select.select([fd], [], [], 1)
                 if bereit:
                     stueck = os.read(fd, 64)
@@ -562,6 +569,11 @@ def wolke_verbinde(a):
         still(entferne_wolke, k)
         raise
     starte_wolke(k)
+    # rclone braucht einen Moment zum Einbinden; sonst öffnet Dateien einen noch leeren, nicht lesbaren Ordner.
+    sag(schritt="einbinden")
+    ende = time.monotonic() + float(os.environ.get("ORCHARD_WARTE_EINBINDEN", "15"))
+    while not eingehaengt(ordner_von(k)) and time.monotonic() < ende:
+        time.sleep(0.3)
     sag(ergebnis={"id": k, "pfad": ordner_von(k)})
 
 
@@ -585,19 +597,7 @@ def anmelden(k, a, konf, umwelt):
         konf.set(k, "apple_id", kennung_)
         konf.set(k, "password", versteckt.strip())
         schreibe_wolken(konf)
-        p_ = {}
-
-        def antwort(frage, _alles):
-            if "config_2fa" in frage or "2fa" in frage.lower():
-                sag(schritt="code")
-                return warte_auf_code(k, p_["p"])
-            if frage.strip().endswith(("y/n>", "y/e/d>")):
-                return ""  # Vorgabe annehmen
-            return ""
-
-        code, aus, fehl = zwiegespraech(["rclone", "config", "reconnect", f"{k}:"], antwort, WARTE_CODE + 120, umwelt, p_)
-        if code != 0:
-            raise rclone_fehler(fehl + aus, k)
+        icloud_anmelden(k, umwelt)
     else:
         konf.remove_section(k)  # „config create“ legt den Abschnitt selbst an
         schreibe_wolken(konf)
@@ -609,6 +609,144 @@ def anmelden(k, a, konf, umwelt):
     fertig = konf.get(k, "trust_token", fallback="") or konf.get(k, "cookies", fallback="") if k == "icloud" else konf.get(k, "token", fallback="")
     if not konf.has_section(k) or not fertig:
         raise Fehler("Die Anmeldung ist nicht fertig geworden. Bitte noch einmal.", "Signing in did not finish. Please try again.")
+
+
+class NeuerVersuch(Exception):
+    """Die laufende rclone-Anmeldung verwerfen und neu beginnen (neuer Code an die Geräte)."""
+
+
+def rclone_dialog(befehl, umwelt, antwort):
+    """Führt „rclone config …“ und beantwortet seine Fragen. Gibt (code, stdout+stderr) zurück.
+
+    rclone (ab 1.72) schreibt die Eingabeaufforderung „config_2fa> “ nur in ein Terminal. Über eine Leitung kommt
+    nur „Option config_2fa.“, die Hilfe und „Enter a value.“ – danach liest rclone still von stdin. Darum gilt eine
+    Frage als gestellt, sobald nach „Option <name>.“ entweder eine Aufforderung („> “) kommt, eine Zeile
+    „Enter a …“ oder die Ausgabe RUHE Sekunden lang schweigt (Auswahllisten wie config_2fa_phone).
+    antwort(name, block) liefert den Text; bis zur ersten Frage gilt WARTE_ANMELDUNG, nach einer Antwort WARTE_PRUEFEN."""
+    try:
+        p = subprocess.Popen(befehl, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=umwelt, start_new_session=True)
+    except FileNotFoundError:
+        raise fehlt("rclone") from None
+    teile = {p.stdout.fileno(): b"", p.stderr.fileno(): b""}
+    offen = set(teile)
+    name, block, zuletzt = None, [], time.monotonic()
+    ende = time.monotonic() + WARTE_ANMELDUNG
+    rest_zeile = ""
+    try:
+        while offen:
+            jetzt = time.monotonic()
+            if jetzt > ende:
+                raise Fehler("iCloud antwortet nicht. Besteht eine Internetverbindung? Bitte gleich noch einmal versuchen.", "iCloud does not respond. Is there an internet connection? Please try again shortly.")
+            bereit, _, _ = select.select(list(offen), [], [], 0.2)
+            for fd in bereit:
+                stueck = os.read(fd, 65536)
+                if not stueck:
+                    offen.discard(fd)
+                    continue
+                teile[fd] += stueck
+                if fd != p.stdout.fileno():
+                    continue
+                zuletzt = time.monotonic()
+                text = rest_zeile + stueck.decode("utf-8", "replace")
+                zeilen = text.split("\n")
+                rest_zeile = zeilen.pop()
+                for z in zeilen:
+                    m = re.match(r"^Option (\S+)\.\s*$", z.strip())
+                    if m:
+                        name, block = m[1], []
+                    elif name:
+                        block.append(z)
+            if name is None:
+                continue
+            gestellt = rest_zeile.endswith(("> ", ": ")) or any(z.startswith("Enter a ") for z in block) \
+                or (p.stdout.fileno() in offen and time.monotonic() - zuletzt >= RUHE and block)
+            if not gestellt:
+                continue
+            text = antwort(name, block)
+            name, block, rest_zeile = None, [], ""
+            try:
+                p.stdin.write((text + "\n").encode())
+                p.stdin.flush()
+            except BrokenPipeError:
+                pass
+            ende = time.monotonic() + WARTE_PRUEFEN
+        code = p.wait(timeout=max(1, ende - time.monotonic()))
+        return code, (teile[p.stderr.fileno()] + b"\n" + teile[p.stdout.fileno()]).decode("utf-8", "replace")
+    except BaseException:
+        beende(p)
+        raise
+
+
+def telefone(block):
+    """Auswahlliste von rclone („ 1 / +49 ••• 12“ … „   \\ (123_sms)“) → [{wert, name}]."""
+    o, name = [], ""
+    for z in block:
+        m = re.match(r"^\s*\d*\s*[/|]\s*(.*?)\s*$", z)
+        if m:
+            name = name or m[1]
+            continue
+        m = re.match(r"^\s*\\\s*\(([0-9]{1,12}_[a-z]{2,10})\)\s*$", z)
+        if m:
+            o.append({"wert": m[1], "name": sauber(name, 40)})
+            name = ""
+    return o
+
+
+def code_fehler(text):
+    t = text.lower()
+    return any(x in t for x in ("validate2facode", "validatesmscode", "2fa codes", "sms code", "verification code"))
+
+
+def icloud_anmelden(k, umwelt):
+    """„rclone config reconnect icloud:“ mit 2FA. Wünscht die Oberfläche einen neuen Code oder war der Code falsch,
+    beginnt die Anmeldung neu (rclone schickt dann einen neuen Code an die Geräte), höchstens VERSUCHE Mal."""
+    falsch = False
+    for versuch in range(VERSUCHE):
+        gefragt = {"code": False}
+
+        def antwort(name, block):
+            if name in ("config_2fa", "config_2fa_sms"):
+                art = "sms" if name == "config_2fa_sms" else "geraete"
+                ziel = next((m[1] for z in block for m in [re.search(r"sent to (.+?)\s*$", z)] if m), "")
+                antw = warte_auf_code(k, schritt="code", art=art, ziel=sauber(ziel, 40), falsch=falsch, frist=int(WARTE_CODE))
+                if antw == "neu":
+                    raise NeuerVersuch()
+                if antw == "sms" and art == "sms":
+                    raise NeuerVersuch()  # SMS-Weg läuft schon: neu anmelden schickt einen neuen Code
+                if not re.fullmatch(r"[0-9]{6}|sms", antw):
+                    raise Fehler("Bitte den sechsstelligen Code eingeben.", "Please enter the six-digit code.")
+                gefragt["code"] = antw != "sms"
+                sag(schritt="pruefe" if antw != "sms" else "warten")
+                return antw
+            if name == "config_2fa_phone":
+                liste_ = telefone(block)
+                if not liste_:
+                    return "1"
+                if len(liste_) == 1:
+                    return liste_[0]["wert"]
+                antw = warte_auf_code(k, schritt="telefon", nummern=liste_, frist=int(WARTE_CODE))
+                if antw not in [t["wert"] for t in liste_]:
+                    raise NeuerVersuch() if antw == "neu" else Fehler("Bitte eine Nummer wählen.", "Please choose a number.")
+                sag(schritt="warten")
+                return antw
+            return ""  # Ja/Nein und alles andere: Vorgabe annehmen
+
+        try:
+            code, text = rclone_dialog(["rclone", "config", "reconnect", f"{k}:"], umwelt, antwort)
+        except NeuerVersuch:
+            falsch = False
+            sag(schritt="warten")
+            continue
+        if code == 0:
+            return
+        if gefragt["code"] and code_fehler(text) and versuch + 1 < VERSUCHE:
+            falsch = True  # falscher oder abgelaufener Code: neu anmelden, neuer Code kommt
+            sag(schritt="warten")
+            continue
+        if gefragt["code"] and code_fehler(text):
+            raise Fehler("Der Code wurde nicht angenommen. Bitte noch einmal anmelden.", "The code was not accepted. Please sign in again.")
+        raise rclone_fehler(text, k)
+    raise Fehler("Zu viele Versuche. Bitte in ein paar Minuten noch einmal anmelden.", "Too many attempts. Please sign in again in a few minutes.")
 
 
 def rclone_mit_browser(befehl, umwelt, k):
@@ -650,7 +788,7 @@ def starte_wolke(k):
 def wolke_code(a):
     k = anbieter(a)
     code = str(a.get("code") or "").strip().lower()
-    if not re.fullmatch(r"[0-9]{6}|sms", code):
+    if not re.fullmatch(r"[0-9]{6}|sms|neu|[0-9]{1,12}_[a-z]{2,10}", code):
         raise Fehler("Der Code hat sechs Ziffern.", "The code has six digits.")
     try:
         fd = os.open(codeleitung(k), os.O_WRONLY | os.O_NONBLOCK)
@@ -716,7 +854,14 @@ BEFEHLE = {
 }
 
 
+def abgebrochen(_nr, _rahmen):
+    # „Abbrechen“ in der Oberfläche schickt SIGTERM: wie eine Ausnahme behandeln, damit rclone beendet wird und
+    # keine halbe Anmeldung (verschleiertes Passwort) und keine Code-Leitung liegen bleibt.
+    raise SystemExit(143)
+
+
 def main():
+    signal.signal(signal.SIGTERM, abgebrochen)
     if len(sys.argv) == 3 and sys.argv[1] == "wolke-laufen":
         try:
             return wolke_laufen(sys.argv[2])

@@ -16,7 +16,7 @@ for p in gvfs gvfs-smb gvfs-dnssd avahi rclone fuse3; do
 done
 # Zugangsdaten nur über stdin: der Helfer nimmt sie nie als Argument.
 assert_eq "Dateien ruft orchard-verbinden nur mit Auftrag über stdin" "" "$(grep -h '"orchard-verbinden"' "$ROOT"/orchard/apps/dateien/*.qml | grep -v '"orchard-verbinden", "[a-z-]*", "-"\]' || true)"
-if aus="$(env -u XDG_DATA_HOME HOME="$TMP" ORCHARD_TEST_ORDNER="$TMP" ORCHARD_WARTE_CODE=15 ORCHARD_WARTE_BROWSER=15 \
+if aus="$(env -u XDG_DATA_HOME HOME="$TMP" ORCHARD_TEST_ORDNER="$TMP" ORCHARD_WARTE_CODE=15 ORCHARD_WARTE_BROWSER=15 ORCHARD_WARTE_EINBINDEN=1 \
   PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tests/verbinden_test.py" 2>&1)"; then
   PASSES=$((PASSES + $(printf '%s\n' "$aus" | sed -n 's/^Ran \([0-9]*\) test.*/\1/p')))
   printf '%s\n' "$aus" | tail -n 3

@@ -79,4 +79,20 @@ else
   echo "Hinweis: kein /proc mit smaps_rollup – Momentaufnahme übersprungen"
 fi
 
+# --- App-Start schnell halten (Messung 28.12.: ~80 ms je App gespart) ---
+# Der gemeinsame Dienst Ki darf den Assistenten nicht importieren: sonst übersetzt jede App beim Start
+# das ganze Assistenten-Modul mit (qs.dienste lädt alle Singletons). Geladen wird erst bei Bedarf.
+assert_eq "Ki lädt den Assistenten erst bei Bedarf" "nein" "$(ja grep -q '^import qs.apps.assistent' "$O/dienste/Ki.qml")"
+assert_eq "Ki: Leitung über LazyLoader-Pfad" "ja" "$(ja grep -q 'Quickshell.shellPath("apps/assistent/Leitung.qml")' "$O/dienste/Ki.qml")"
+# orchard-app fragt nur per IPC, wenn pgrep die App findet, und liest das Symbolthema ohne Python.
+assert_eq "orchard-app: pgrep vor IPC" "ja" "$(ja grep -q 'pgrep -u' "$ROOT/bin/orchard-app")"
+mkdir -p "$TMP/st/orchard" "$TMP/icons/Testthema" "$TMP/bin"
+printf 'Testthema\n' >"$TMP/st/orchard/symbolthema"; : >"$TMP/icons/Testthema/index.theme"
+printf '#!/bin/sh\necho "$QS_ICON_THEME" >"%s/thema"\n' "$TMP" >"$TMP/bin/qs"
+printf '#!/bin/sh\necho python >"%s/thema"\n' "$TMP" >"$TMP/bin/orchard-symbole"
+chmod +x "$TMP/bin/qs" "$TMP/bin/orchard-symbole"
+env -u WAYLAND_DISPLAY HOME="$TMP" XDG_STATE_HOME="$TMP/st" XDG_DATA_HOME="$TMP" PATH="$TMP/bin:/usr/bin:/bin" \
+  bash "$ROOT/bin/orchard-app" rechner >/dev/null 2>&1
+assert_eq "orchard-app: Symbolthema ohne Python" "Testthema" "$(cat "$TMP/thema" 2>/dev/null)"
+
 finish

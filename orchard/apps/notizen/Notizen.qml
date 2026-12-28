@@ -325,8 +325,8 @@ FocusScope {
         printErrors: false
     }
     FileView {
-        id: vorlog // Log des vorigen Laufs (orchard-app legt es beim Start als .log.1 beiseite)
-        path: wurzel.zustandOrdner + "/notizen.log.1"
+        id: vorlog // Log des vorigen Laufs (orchard-app legt es beim Start als .vorher.log beiseite)
+        path: wurzel.zustandOrdner + "/notizen.vorher.log"
         blockLoading: true
         printErrors: false
     }
