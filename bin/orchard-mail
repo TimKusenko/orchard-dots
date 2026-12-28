@@ -1366,7 +1366,8 @@ def zeile_aus(r, farben):
 
 
 def b_liste(d, aus):
-    """Zeilen einer Ansicht: {ansicht: eingang|markiert|ordner|gesendet, konto?, ordner?, text?, nurUngelesen?, grenze?}"""
+    """Zeilen einer Ansicht: {ansicht: eingang|markiert|ordner|gesendet, konto?, ordner?, text?, nurUngelesen?, nurMarkiert?,
+    nurAnhang?, flach?, grenze?}"""
     c = db()
     farben = {k["id"]: k.get("farbe", "#2f8fef") for k in konten()}
     kids = list(farben)
@@ -1387,6 +1388,10 @@ def b_liste(d, aus):
         bed.append(("o.rolle=?", [ansicht]))
     if d.get("nurUngelesen"):
         bed.append(("n.gelesen=0", []))
+    if d.get("nurMarkiert"):
+        bed.append(("n.markiert=1", []))
+    if d.get("nurAnhang"):
+        bed.append(("n.anhang=1", []))
     for wort in text.split()[:6]:
         muster = "%" + wort.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         bed.append(("(" + " OR ".join("%s LIKE ? ESCAPE '\\'" % f for f in ("n.betreff", "n.von_name", "n.von_adresse", "n.an", "n.text")) + ")", [muster] * 5))
