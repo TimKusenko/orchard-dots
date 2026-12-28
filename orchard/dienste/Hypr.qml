@@ -89,6 +89,8 @@ Singleton {
     // Die Bildschirme fragt Orchard selbst ab (hyprctl -j monitors): Quickshell 0.3 liefert unter Hyprland 0.57
     // mit Lua-Konfiguration leere Monitore (Breite 0, keine aktive Arbeitsfläche) – damit blendete sich nie etwas aus.
     property int fensterStand: 0
+    property bool _modulGefragt: false
+    property bool _neuGeladen: false
     property var monitore: ({}) // Name → Eintrag aus hyprctl -j monitors
     readonly property bool mitHyprland: (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") ?? "") !== ""
     // Hat Hyprland schon geantwortet? Ohne Antwort (etwa unter sway) weiß Orchard nichts über die Fenster.
@@ -105,6 +107,16 @@ Singleton {
             activeWorkspace: { id: m.activeWorkspace?.id ?? 0 }
         }) : null);
         return b !== null && Belegt.belegt(Hyprland.toplevels.values.map(t => t.lastIpcObject), b, rand, reserve);
+    }
+    // Ist das Zusatzmodul hyprbars geladen? Dann zeichnet Hyprland die Knöpfe fremder Fenster selbst, und die
+    // Leiste lässt ihre eigenen weg (keine doppelten). Gefragt wird beim Start und nach jedem Neuladen.
+    property bool leistenDa: false
+    Process {
+        id: modulAbfrage
+        command: ["hyprctl", "plugin", "list"]
+        stdout: StdioCollector {
+            onStreamFinished: wurzel.leistenDa = /hyprbars/i.test(text)
+        }
     }
     Process {
         id: monitorAbfrage
@@ -123,10 +135,12 @@ Singleton {
             }
         }
     }
-    readonly property var _ereignisse: ["openwindow", "closewindow", "movewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspace", "workspacev2", "activespecial", "activespecialv2", "focusedmon", "focusedmonv2", "monitoradded", "monitoraddedv2", "monitorremoved", "activewindowv2"]
+    readonly property var _ereignisse: ["configreloaded", "openwindow", "closewindow", "movewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspace", "workspacev2", "activespecial", "activespecialv2", "focusedmon", "focusedmonv2", "monitoradded", "monitoraddedv2", "monitorremoved", "activewindowv2"]
     Connections {
         target: Hyprland
         function onRawEvent(e) {
+            if (e.name === "configreloaded")
+                wurzel._neuGeladen = true;
             if (wurzel._ereignisse.indexOf(e.name) >= 0)
                 nachfragen.restart();
         }
@@ -143,6 +157,12 @@ Singleton {
             Hyprland.refreshMonitors();
             if (!monitorAbfrage.running)
                 monitorAbfrage.running = true;
+            if (!wurzel._modulGefragt || wurzel._neuGeladen) {
+                wurzel._modulGefragt = true;
+                wurzel._neuGeladen = false;
+                if (!modulAbfrage.running)
+                    modulAbfrage.running = true;
+            }
             gemeldet.restart();
         }
     }

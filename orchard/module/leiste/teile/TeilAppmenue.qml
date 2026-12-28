@@ -6,12 +6,17 @@ import qs.dienste
 import qs.bausteine
 import qs.module.leiste
 import QtQml
+import Quickshell.Hyprland
+import qs.apps.gemeinsam as Gemeinsam
 import "../../../apps/gemeinsam/menues.js" as Menues
 
 // Menüleiste des Programms im Vordergrund: Name fett, daneben Ablage, Bearbeiten, Darstellung, Fenster, Hilfe.
 // Orchard-Programme legen ihre Menüs als JSON ab (AppFenster), fremde bekommen Fenster und Hilfe.
 // Ein Klick öffnet ein Menü; ist eines offen, wechselt schon das Überfahren eines anderen Titels.
 // Wird es eng, fallen erst die hinteren Menüs weg, der Name bleibt bis zuletzt.
+// Fremde Programme (Browser, Electron-Programme wie Claude oder ChatGPT …) zeichnen unter Hyprland keine eigenen
+// Fensterknöpfe. Ist das Zusatzmodul hyprbars nicht geladen, stehen die drei Punkte hier vor dem Namen – über einem
+// Fenster holt die Maus am oberen Rand die Leiste samt Punkten hervor. Mit hyprbars gibt es sie nur am Fenster.
 Baustein {
     id: wurzel
 
@@ -21,6 +26,15 @@ Baustein {
     readonly property string orchard: {
         const m = /^orchard-([a-z]+)$/.exec(appId);
         return m && ["dateien", "assistent", "infrastruktur", "geschaeft", "notizen", "rechner", "monitor", "fotos", "laden", "musik", "vorschau", "aufnahme", "passwoerter", "mail", "video", "kamera", "kalender", "uhr", "alltag"].indexOf(m[1]) >= 0 ? m[1] : "";
+    }
+    readonly property bool fremd: fenster !== null && orchard === "" && appId !== "" && !/^(orchard-.*|org\.quickshell)$/.test(appId)
+    readonly property bool punkte: fremd && Einstellungen.wert("fenster.knoepfeFremd", true) === true && !Hypr.leistenDa
+    // So weit rücken die Menütitel nach rechts, wenn die Punkte davor stehen.
+    readonly property int punkteBreite: punkte ? 3 * 12 + 2 * 8 + 12 : 0
+    // Hyprlands Adresse des aktiven Fensters, damit die Punkte sicher dieses treffen (sonst: das aktive).
+    readonly property string adresse: {
+        const a = String(Hyprland.activeToplevel?.lastIpcObject?.address ?? "");
+        return /^0x[0-9a-fA-F]{1,16}$/.test(a) ? "address:" + a : "";
     }
     readonly property var eintrag: fenster ? Programme.eintrag(appId) : null
     readonly property string appName: fenster ? eintrag?.name || fenster.title || appId : ""
@@ -72,7 +86,7 @@ Baustein {
     // Rechtes Ende jedes Titels, von links gezählt: daraus Wunsch, Mindestbreite (der Name) und was noch passt.
     readonly property int schriftGroesse: Optik.klein + (leiste.hoehe >= 46 ? 2 : 1)
     readonly property var enden: {
-        let summe = 0;
+        let summe = punkteBreite;
         const l = [];
         for (let i = 0; i < masse.count; i++) {
             summe += Math.ceil(masse.objectAt(i)?.advanceWidth ?? 0) + 1 + 20;
@@ -101,6 +115,17 @@ Baustein {
         id: reihe
         x: wurzel.luft
         height: parent.height
+        Item {
+            visible: wurzel.punkte
+            width: wurzel.punkteBreite
+            height: parent.height
+            Gemeinsam.Fensterknoepfe {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 4
+                immerVorn: true
+                adresse: wurzel.adresse
+            }
+        }
         Repeater {
             model: wurzel.menues
             Item {

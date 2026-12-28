@@ -153,6 +153,30 @@ assert_eq "ohne Hyprland keine Abfrage" "1" "$(grep -c 'if (!wurzel.mitHyprland)
 assert_eq "Platz nur bei nie/Fernzugriff/ohne Fensterangaben" "ja ja" "$(grep -q 'exclusiveZone: reserviert ? hoehe + abstand : 0' "$L" && echo ja) $(grep -q 'ausblenden === "automatisch" && !Hypr.fensterBekannt' "$L" && echo ja)"
 assert_eq "Leiste meldet, wann sie oben weg ist" "ja" "$(grep -q 'onObenWegChanged: Flaechen.setzeLeisteWeg(modelData.name, obenWeg)' "$L" && echo ja)"
 assert_eq "Übersichts-Fühler weicht der weggeglittenen Leiste" "1" "$(grep -c 'Flaechen.leisteWeg\[modelData.name\] !== true' "$REPO/orchard/module/raender/Raender.qml")"
+# Fremde Programme (Welle 9): ohne hyprbars stehen die drei Punkte in der Leiste vor dem Programmnamen.
+T="$REPO/orchard/module/leiste/teile/TeilAppmenue.qml"
+K="$REPO/orchard/apps/gemeinsam/Fensterknoepfe.qml"
+assert_eq "Leiste zeigt Punkte für fremde Fenster" "1" "$(grep -c 'Gemeinsam.Fensterknoepfe {' "$T")"
+assert_eq "nur fremde, nur mit Einstellung, nicht doppelt mit hyprbars" "ja" "$(grep -q 'fremd && Einstellungen.wert("fenster.knoepfeFremd", true) === true && !Hypr.leistenDa' "$T" && echo ja)"
+assert_eq "Orchard-Fenster sind nicht fremd" "ja" "$(grep -q 'orchard === "" && appId !== "" && !/\^(orchard-.\*|org\\.quickshell)\$/.test(appId)' "$T" && echo ja)"
+assert_eq "Menütitel rücken um die Punkte" "1" "$(grep -c 'let summe = punkteBreite;' "$T")"
+assert_eq "Hypr erkennt geladenes hyprbars" "ja ja" "$(grep -q 'command: \["hyprctl", "plugin", "list"\]' "$H" && echo ja) $(grep -q '/hyprbars/i.test(text)' "$H" && echo ja)"
+assert_eq "nach Neuladen wird neu gefragt" "ja" "$(grep -q '"configreloaded", ' "$H" && echo ja)"
+assert_eq "Knöpfe: Adresse nur geprüft weiter" "1" "$(grep -c '/\^address:0x\[0-9a-fA-F\]{1,16}\$/.test(adresse)' "$K")"
+assert_eq "Knöpfe: Schließen ohne ziel geht an orchard-fenster" "ja" "$(grep -q 'if (was === "schliessen" && (eigenesSchliessen || ziel))' "$K" && echo ja)"
+if command -v node >/dev/null 2>&1; then
+  # Der Befehl, den die Punkte bauen: Schließen eines fremden Fensters, Alt+Vollbild = maximieren, Unsinn fällt weg.
+  { sed -n '/^    function tu(was, alt) {/,/^    }/p' "$K" | sed 's/^    function/function/'; cat <<'JS'; } >"$TMP/k.js"
+let aufrufe = [], adresse = "", eigenesSchliessen = false, ziel = null;
+const Quickshell = { execDetached: b => aufrufe.push(b.join(" ")) };
+const schliessen = () => aufrufe.push("eigen");
+adresse = "address:0xaaab1f9ae3f0"; tu("schliessen", false);
+adresse = "address:0x1\"); os.exit()"; tu("vollbild", true);
+adresse = ""; ziel = { visible: true }; tu("schliessen", false);
+console.log(aufrufe.join("|") + "|" + ziel.visible);
+JS
+  assert_eq "Knöpfe bauen die richtigen Befehle" "orchard-fenster schliessen address:0xaaab1f9ae3f0|orchard-fenster maximieren|false" "$(node "$TMP/k.js" 2>&1)"
+fi
 
 # --- Einbau ------------------------------------------------------------------------------------
 O="$REPO/orchard"
