@@ -4825,6 +4825,85 @@ def cmd_chat():
     gib({"fertig": {"abgebrochen": False}})
 
 
+# ── Stimme: Antworten vorlesen (vorbereitet) ───────────────────────────────────
+# assistent.stimme: aus | lokal (Piper, wenn installiert) | entfernt (OpenAI-kompatibler Server mit
+# /v1/audio/speech, z. B. auf einem anderen Rechner im Heimnetz). Abgespielt wird mit PipeWire/Pulse/ALSA.
+STIMME_MAX = 4000
+STIMMEN_ORDNER = os.path.join(DATEN, "stimmen")
+
+
+def sprechtext(text):
+    """Markdown und Code raus, damit nichts Seltsames vorgelesen wird."""
+    t = re.sub(r"```.*?```", " ", text, flags=re.S)
+    t = re.sub(r"`([^`]*)`", r"\1", t)
+    t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"[*_#>|~]+", " ", t)
+    return re.sub(r"\s+", " ", t).strip()[:STIMME_MAX]
+
+
+def stimme_entfernt(text, ziel):
+    adresse = str(einstellung("assistent.stimmeAdresse", "") or "").rstrip("/")
+    u = urlsplit(adresse)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise Fehler("Bitte die Adresse des Sprach-Servers eintragen (http://…/v1).", "Please enter the speech server address (http://…/v1).")
+    koerper = json.dumps({"model": str(einstellung("assistent.stimmeModell", "") or "tts-1"), "input": text,
+                          "voice": str(einstellung("assistent.stimmeName", "") or "alloy"), "response_format": "wav"}).encode()
+    port = u.port or (443 if u.scheme == "https" else 80)
+    c = (http.client.HTTPSConnection(u.hostname, port, timeout=30, context=ssl.create_default_context()) if u.scheme == "https"
+         else http.client.HTTPConnection(u.hostname, port, timeout=30))
+    kopf = {"Content-Type": "application/json"}
+    schluessel = ""
+    if geheim("da", "stimme")[0]:  # optional, liegt als „ki-stimme“ im Schlüsselspeicher
+        ok, roh = geheim("lies", "stimme")
+        schluessel = roh.decode("ascii", "replace").strip() if ok else ""
+    if schluessel and SCHLUESSEL_FORM.fullmatch(schluessel):
+        kopf["Authorization"] = "Bearer " + schluessel
+    try:
+        c.request("POST", (u.path or "") + "/audio/speech", koerper, kopf)
+        r = c.getresponse()
+        daten = r.read(30 * 1024 * 1024 + 1)
+    except (OSError, http.client.HTTPException) as x:
+        raise Fehler("Der Sprach-Server antwortet nicht (%s)." % type(x).__name__, "The speech server does not answer (%s)." % type(x).__name__) from None
+    finally:
+        c.close()
+    if r.status != 200 or len(daten) > 30 * 1024 * 1024 or len(daten) < 44:
+        raise Fehler("Der Sprach-Server hat keinen Ton geliefert (HTTP %d)." % r.status, "The speech server returned no audio (HTTP %d)." % r.status)
+    with open(ziel, "wb") as f:
+        f.write(daten)
+
+
+def stimme_lokal(text, ziel):
+    prog = shutil.which("piper") or shutil.which("piper-tts")
+    name = re.sub(r"[^\w.-]", "", str(einstellung("assistent.stimmeName", "") or ""))
+    modell = os.path.join(STIMMEN_ORDNER, name + ".onnx") if name else ""
+    if not prog:
+        raise Fehler("Für die lokale Stimme fehlt Piper (AUR: piper-tts-bin).", "The local voice needs Piper (AUR: piper-tts-bin).")
+    if not modell or not os.path.isfile(modell):
+        raise Fehler("Stimme fehlt: Lege eine Piper-Stimme (.onnx mit .onnx.json) in ~/.local/share/orchard/stimmen/ und trage ihren Namen ein.",
+                     "Voice missing: put a Piper voice (.onnx with .onnx.json) into ~/.local/share/orchard/stimmen/ and enter its name.")
+    r = subprocess.run([prog, "--model", modell, "--output_file", ziel], input=text, capture_output=True, text=True, timeout=120)
+    if r.returncode != 0 or not os.path.isfile(ziel):
+        raise Fehler("Piper konnte nicht sprechen.", "Piper could not speak.")
+
+
+def cmd_sprich():
+    """Text auf stdin → vorlesen. Gibt {"gesprochen": true} oder einen Fehler."""
+    art = einstellung("assistent.stimme", "aus")
+    if art not in ("lokal", "entfernt"):
+        raise Fehler("Die Stimme ist aus (Einstellungen → Assistent → Stimme).", "The voice is off (Settings → Assistant → Voice).")
+    text = sprechtext(sys.stdin.read(STIMME_MAX * 4))
+    if not text:
+        raise Fehler("Nichts zum Vorlesen.", "Nothing to read aloud.")
+    spieler = next((p for p in ("pw-play", "paplay", "aplay") if shutil.which(p)), None)
+    if not spieler:
+        raise Fehler("Kein Abspielprogramm gefunden (pipewire).", "No audio player found (pipewire).")
+    with tempfile.TemporaryDirectory(prefix="orchard-stimme.") as d:
+        ziel = os.path.join(d, "antwort.wav")
+        (stimme_entfernt if art == "entfernt" else stimme_lokal)(text, ziel)
+        subprocess.run([spieler, ziel], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+    gib({"gesprochen": True, "zeichen": len(text)})
+
+
 BEFEHLE = {
     "anbieter": (cmd_anbieter, 0, 0), "anbieter-setze": (cmd_anbieter_setze, 0, 0), "anbieter-loesche": (cmd_anbieter_loesche, 1, 1),
     "schluessel": (cmd_schluessel, 1, 1), "schluessel-loesche": (cmd_schluessel_loesche, 1, 1), "modelle": (cmd_modelle, 1, 1),
@@ -4836,6 +4915,7 @@ BEFEHLE = {
     "rueckgaengig": (cmd_rueckgaengig, 2, 2), "gedaechtnis": (cmd_gedaechtnis, 0, 2), "gedaechtnis-setze": (cmd_gedaechtnis_setze, 1, 1),
     "lagebild": (lambda: gib({"lagebild": lagebild(True)}), 0, 0), "briefing-plan": (cmd_briefing_plan, 0, 2), "hintergrund": (cmd_hintergrund, 1, 1),
     "erweiterungen": (cmd_erweiterungen, 0, 0), "erweiterung": (cmd_erweiterung, 3, 3), "erweiterung-hole": (cmd_erweiterung_hole, 0, 0), "rueckblick": (lambda: gib({"rueckblick": rueckblick()}), 0, 0),
+    "sprich": (cmd_sprich, 0, 0),
 }
 
 

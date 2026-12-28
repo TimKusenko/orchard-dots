@@ -7,7 +7,7 @@ import qs.dienste
 // Bewusst geöffnet: deckt den Bildschirm ab, ein Klick daneben schließt.
 // Am Bildschirmrand aufgegangen (Flaechen.perMaus): alles daneben bleibt bedienbar, die Fläche
 // schließt, sobald die Maus weg ist.
-// lage: "oben", "unten", "rechts", "mitte", "links", "obenrechts", "obenlinks"; haftet: wächst aus dem Rand statt zu schweben.
+// lage: "oben", "unten", "rechts", "mitte", "links", "obenrechts", "obenlinks", "untenrechts"; haftet: wächst aus dem Rand statt zu schweben.
 // obenrechts/obenlinks fallen wie ein Blatt unter der Leiste nach unten heraus (Kontrollzentrum).
 PanelWindow {
     id: fenster
@@ -33,7 +33,8 @@ PanelWindow {
     // Fallende Flächen hängen nur an einer durchgehenden Leiste; bei Inseln schweben sie darunter.
     readonly property bool haengt: haftet && lage !== "mitte" && !(faellt && !Flaechen.leisteVoll)
     readonly property bool faellt: lage === "obenrechts" || lage === "obenlinks"
-    readonly property bool rechtsBuendig: lage === "rechts" || lage === "obenrechts"
+    readonly property bool rechtsBuendig: lage === "rechts" || lage === "obenrechts" || lage === "untenrechts"
+    readonly property bool unten: lage === "unten" || lage === "untenrechts" // wächst vom unteren Rand nach oben
     readonly property bool linksBuendig: lage === "links" || lage === "obenlinks"
     readonly property real kanteUnten: haengt ? 0 : Flaechen.untenBelegt + abstand
     // Oben hängt die Fläche an der durchgehenden Leiste, sonst am Bildschirmrand selbst.
@@ -62,7 +63,7 @@ PanelWindow {
         x: fenster.perMaus ? (fenster.linksBuendig ? 0 : flaeche.x - 12) : 0
         y: fenster.perMaus ? (fenster.lage === "oben" || fenster.faellt ? 0 : flaeche.y - 12) : 0
         width: !fenster.offen ? 0 : fenster.perMaus ? flaeche.x + flaeche.width + (fenster.rechtsBuendig ? fenster.width : 12) - x : fenster.width
-        height: !fenster.offen ? 0 : fenster.perMaus ? (fenster.lage === "unten" ? fenster.height : flaeche.y + flaeche.height + 12) - y : fenster.height
+        height: !fenster.offen ? 0 : fenster.perMaus ? (fenster.unten ? fenster.height : flaeche.y + flaeche.height + 12) - y : fenster.height
     }
 
     QtObject {
@@ -106,15 +107,15 @@ PanelWindow {
         id: flaeche
         focus: true
         width: Math.min(fenster.breite, fenster.width - 2 * fenster.abstand)
-        height: Math.min(fenster.hoehe, fenster.height - (fenster.faellt ? (fenster.haengt ? fenster.kanteOben : fenster.obenFrei) + Flaechen.untenBelegt + 24 : fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben + 24 : fenster.lage === "unten" ? Flaechen.obenBelegt + 24 + fenster.kanteUnten : fenster.haengt ? Flaechen.obenBelegt + Flaechen.untenBelegt + 2 * Optik.rundung : fenster.obenFrei + Flaechen.untenBelegt + fenster.abstand))
+        height: Math.min(fenster.hoehe, fenster.height - (fenster.faellt ? (fenster.haengt ? fenster.kanteOben : fenster.obenFrei) + Flaechen.untenBelegt + 24 : fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben + 24 : fenster.unten ? Flaechen.obenBelegt + 24 + fenster.kanteUnten : fenster.haengt ? Flaechen.obenBelegt + Flaechen.untenBelegt + 2 * Optik.rundung : fenster.obenFrei + Flaechen.untenBelegt + fenster.abstand))
         x: fenster.rechtsBuendig ? fenster.width - width - fenster.abstand : fenster.linksBuendig ? fenster.abstand : Math.round((fenster.width - width) / 2)
-        y: fenster.faellt ? (fenster.haengt ? fenster.kanteOben : fenster.obenFrei) : fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben : fenster.lage === "unten" ? fenster.height - height - fenster.kanteUnten : fenster.lage === "mitte" ? Math.round((fenster.height - height) / 2) : fenster.haengt ? Math.round((fenster.height + Flaechen.obenBelegt - Flaechen.untenBelegt - height) / 2) : fenster.obenFrei
+        y: fenster.faellt ? (fenster.haengt ? fenster.kanteOben : fenster.obenFrei) : fenster.haengt && fenster.lage === "oben" ? fenster.kanteOben : fenster.unten ? fenster.height - height - fenster.kanteUnten : fenster.lage === "mitte" ? Math.round((fenster.height - height) / 2) : fenster.haengt ? Math.round((fenster.height + Flaechen.obenBelegt - Flaechen.untenBelegt - height) / 2) : fenster.obenFrei
         opacity: fenster.haengt || fenster.faellt ? 1 : Math.min(1, fenster.auf * 1.4)
         scale: fenster.haengt || fenster.faellt ? 1 : 0.94 + 0.06 * fenster.auf
-        transformOrigin: fenster.rechtsBuendig ? Item.TopRight : fenster.linksBuendig ? Item.TopLeft : fenster.lage === "oben" ? Item.Top : fenster.lage === "unten" ? Item.Bottom : Item.Center
+        transformOrigin: fenster.lage === "untenrechts" ? Item.BottomRight : fenster.rechtsBuendig ? Item.TopRight : fenster.linksBuendig ? Item.TopLeft : fenster.lage === "oben" ? Item.Top : fenster.unten ? Item.Bottom : Item.Center
         transform: Translate {
             x: fenster.haengt || fenster.faellt ? 0 : (fenster.lage === "links" ? -1 : 1) * fenster.einfahrt * (1 - fenster.auf)
-            y: fenster.lage === "mitte" || fenster.haengt || fenster.faellt || fenster.einfahrt > 0 ? 0 : (fenster.lage === "unten" ? 14 : -14) * (1 - fenster.auf)
+            y: fenster.lage === "mitte" || fenster.haengt || fenster.faellt || fenster.einfahrt > 0 ? 0 : (fenster.unten ? 14 : -14) * (1 - fenster.auf)
         }
         Keys.onEscapePressed: Flaechen.schliesse()
 
@@ -143,7 +144,7 @@ PanelWindow {
             width: fenster.haengt && quer ? parent.width * fenster.auf : parent.width
             height: (fenster.haengt && !quer) || fenster.faellt ? parent.height * fenster.auf : parent.height
             x: fenster.haengt && fenster.lage === "rechts" ? parent.width - width : 0
-            y: fenster.haengt && fenster.lage === "unten" ? parent.height - height : 0
+            y: fenster.haengt && fenster.unten ? parent.height - height : 0
 
             Flaeche {
                 anchors.fill: parent

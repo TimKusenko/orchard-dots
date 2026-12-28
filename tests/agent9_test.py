@@ -117,7 +117,7 @@ class Server(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "audio/wav")
             self.end_headers()
-            self.wfile.write(b"RIFF\x24\x00\x00\x00WAVEfmt ")
+            self.wfile.write(b"RIFF\x24\x00\x00\x00WAVEfmt " + bytes(64))
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -422,6 +422,27 @@ pruefe("Pi-Motor: ohne eigene Werkzeuge, mit unserem Systemtext", "--no-builtin-
 mod = next((x["models"] for x in pilog if "models" in x), {})
 pruefe("Pi-Motor: Modell über unseren Anbieter, Schlüssel nur als Variable", mod.get("providers", {}).get("orchard", {}).get("apiKey") == "$ORCHARD_KI_SCHLUESSEL" and mod["providers"]["orchard"]["models"] == [{"id": "klein"}], mod)
 subprocess.run([AGENT, "stopp"], capture_output=True, timeout=20, env=AUMG)
+
+# ── Stufe 4: Stimme (vorbereitet) ────────────────────────────────────────────
+datei(BIN + "/pw-play", PY + "import json, os, sys\nopen(os.environ['HOME'] + '/spiel.log', 'a').write(json.dumps([sys.argv[1], os.path.getsize(sys.argv[1])]) + '\\n')\n", 0o755)
+def sprich(text, **st):
+    datei(KONFIG + "/einstellungen.json", json.dumps({"assistent": dict({"an": True}, **st)}))
+    r = subprocess.run([KI, "sprich"], input=text, capture_output=True, text=True, timeout=30, env=UMGEBUNG)
+    return [json.loads(z) for z in r.stdout.splitlines() if z.strip()]
+aus = sprich("Hallo")
+pruefe("Stimme aus: nichts gesprochen, klare Meldung", aus and "aus" in aus[-1].get("fehler", "") and not os.path.exists(HEIM + "/spiel.log"), aus)
+anfragen.clear()
+aus = sprich("**Hallo** `Welt` [mehr](https://example.org)", stimme="entfernt", stimmeAdresse="http://127.0.0.1:%d/v1" % PORT, stimmeName="nova")
+sp = [a for a in anfragen if a[0].endswith("/audio/speech")]
+k = json.loads(sp[0][2]) if sp else {}
+pruefe("Stimme entfernt: Server gefragt, Ton abgespielt", aus and aus[-1].get("gesprochen") is True and os.path.exists(HEIM + "/spiel.log"), aus)
+pruefe("Stimme entfernt: Markdown entfernt, Stimme und Format gesetzt", k.get("input") == "Hallo Welt mehr" and k.get("voice") == "nova" and k.get("response_format") == "wav", k)
+pruefe("Stimme entfernt: ohne Schlüssel kein Authorization-Kopf", sp and "Authorization" not in sp[0][1], sp[:1])
+aus = sprich("Hallo", stimme="entfernt", stimmeAdresse="file:///etc/passwd")
+pruefe("Stimme entfernt: nur http(s)-Adressen", aus and "Adresse" in aus[-1].get("fehler", ""), aus)
+aus = sprich("Hallo", stimme="lokal", stimmeName="../../x")
+pruefe("Stimme lokal: ohne Piper ehrliche Meldung", aus and ("Piper" in aus[-1].get("fehler", "") or "Stimme fehlt" in aus[-1].get("fehler", "")), aus)
+pruefe("Stimme: Sprech-Text wird bereinigt", ki.sprechtext("```py\nx=1\n```Fertig! # Ende") == "Fertig! Ende", ki.sprechtext("```py\nx=1\n```Fertig! # Ende"))
 
 print("agent9: %d gut, %d schlecht" % (gut, schlecht))
 sys.exit(1 if schlecht else 0)

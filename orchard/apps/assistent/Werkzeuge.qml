@@ -50,7 +50,12 @@ Singleton {
             datei_ersetzen: Sprache.t("Datei bearbeiten", "Edit file"),
             systemcheck: Sprache.t("Laptop geprüft", "Checked laptop"),
             zusammenfassung: Sprache.t("Zusammenfassung", "Summary"),
-            aufgabe_planen: Sprache.t("Aufgabe geplant", "Scheduled task")
+            aufgabe_planen: Sprache.t("Aufgabe geplant", "Scheduled task"),
+            meine_daten_suchen: Sprache.t("In deinen Daten gesucht", "Searched your data"),
+            orchard_wissen: Sprache.t("Orchard nachgeschlagen", "Looked up Orchard"),
+            skill_lesen: Sprache.t("Skill gelesen", "Read skill"),
+            skill_erstellen: Sprache.t("Skill gebaut", "Built skill"),
+            plugin_erstellen: Sprache.t("Plugin gebaut", "Built plugin")
         })
     function name(n) {
         return namen[n] ?? n;
