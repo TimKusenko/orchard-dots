@@ -1,0 +1,662 @@
+#!/usr/bin/env python3
+"""orchard-bericht <befehl>
+
+Fehler-Sammler: findet Fehler und Abstürze aller Orchard-Programme, der Oberfläche, der Hilfsdienste und beliebiger
+Programme, erkennt Versions- und Bibliotheksbrüche (Quickshell ↔ Qt, gegen alte Bibliotheken gebaute Pakete, Python
+nach einem Update, fehlende Abhängigkeiten) und schreibt einen Bericht ohne persönliche Daten.
+Läuft nur auf Abruf (Fehler-Seite im Monitor, nach Aktualisierungen, nach einem Absturz) – kein Dauerprozess.
+
+  sammeln [--gruendlich]   JSON: Brüche, Fehlergruppen, Abstürze, Orte der Protokolle (--gruendlich: auch checkrebuild)
+  pruefen [--melden] [--gruendlich]   nur Brüche; --melden: neue Brüche einmal als Mitteilung
+  text [--kurz]            Bericht als Text (geschwärzt)
+  datei                    Bericht in eine Datei schreiben → {"datei": …}
+  kopieren                 Bericht in die Zwischenablage
+  absturz <app> <code>     vermerkt einen Absturz (orchard-app, orchard-start), meldet ihn, falls erlaubt
+  gesehen                  alle bisherigen Fehler als gesehen markieren
+  reparieren <id>          Reparatur für einen gefundenen Bruch sichtbar im Terminal starten
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HEIM = os.path.expanduser("~")
+ZUSTAND = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HEIM, ".local", "state"), "orchard")
+KONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HEIM, ".config"), "orchard")
+LAUFZEIT = os.environ.get("XDG_RUNTIME_DIR") or ""
+PACMAN_DB = os.environ.get("ORCHARD_PACMAN_DB", "/var/lib/pacman/local")
+ABSTUERZE = os.path.join(ZUSTAND, "abstuerze.jsonl")
+GEMELDET = os.path.join(ZUSTAND, "fehler-gemeldet.json")
+GESEHEN = os.path.join(ZUSTAND, "fehler-gesehen")
+DE = (os.environ.get("ORCHARD_LANG") or os.environ.get("LANG", "de"))[:2] != "en"
+PAKET = re.compile(r"^[a-z0-9@._+-]{1,100}$")
+APP = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+# Was in einer Protokollzeile nach Fehler aussieht (Quickshell/QML, Python, C/C++, Qt, systemd).
+FEHLER = re.compile(r"\b(TypeError|ReferenceError|SyntaxError|RangeError|URIError|Traceback|Exception|Segmentation fault|"
+                    r"core dumped|Aborted|Cannot assign|Cannot read propert|is not a function|is not defined|Unable to assign|"
+                    r"Binding loop|Cannot \w+|Could not|No such file|Permission denied|Failed to|failed|Fehler|ERROR|FATAL|CRIT)\b|"
+                    r"^\s*(ERROR|FATAL|CRIT)\b|built against Qt")
+STUFE_UNWICHTIG = re.compile(r"^\s*(INFO|DEBUG)\b")
+
+
+def t(de, en):
+    return de if DE else en
+
+
+def sag(o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def lauf(befehl, frist=8, nur_aus=False):
+    """(code, stdout [+ stderr]) – fehlt das Programm oder dauert es zu lange: (127/124, "")."""
+    umwelt = {**os.environ, "LC_ALL": "C"}
+    try:
+        r = subprocess.run(befehl, capture_output=True, timeout=frist, env=umwelt, stdin=subprocess.DEVNULL)
+        return r.returncode, (r.stdout if nur_aus else r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
+    except FileNotFoundError:
+        return 127, ""
+    except subprocess.TimeoutExpired:
+        return 124, ""
+
+
+# --- Schwärzen -----------------------------------------------------------------------------------
+
+def _nutzer():
+    try:
+        import pwd
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError):
+        return os.environ.get("USER", "")
+
+
+NUTZER = _nutzer()
+RECHNER = socket.gethostname().split(".")[0]
+SCHWAERZEN = [
+    (re.compile(r"(?i)\b(bearer|token|access_token|refresh_token|api[_-]?key|apikey|secret|client_secret|passwor[dt]|password|pass|pw|cookie|authorization|auth|trust_token|session)(\"?\s*[:=]\s*\"?)[^\s\"',;&]+"), r"\1\2***"),
+    (re.compile(r"(?i)([?&](?:key|token|sig|signature|auth|code|state|access_token)=)[^&\s\"']+"), r"\1***"),
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "<mail>"),
+    (re.compile(r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b"), "<mac>"),
+    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"),
+    (re.compile(r"(?i)\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b|\b[0-9a-f]{1,4}::[0-9a-f:]*[0-9a-f]\b"), "<ip>"),
+    (re.compile(r"\+?\b\d{2,4}[ /-]?\d{3,4}[ /-]?\d{3,8}\b(?=\D|$)"), "<nummer>"),
+    (re.compile(r"\b[A-Za-z0-9+/_-]{32,}={0,2}\b"), "<geheim>"),
+]
+
+
+def schwaerze(text):
+    if not text:
+        return ""
+    for alt in {HEIM, os.path.realpath(HEIM)}:
+        if alt and alt != "/":
+            text = text.replace(alt, "~")
+    text = re.sub(r"/home/[^/\s]+", "~", text)
+    for muster, ersatz in SCHWAERZEN:
+        text = muster.sub(ersatz, text)
+    if NUTZER and len(NUTZER) >= 3:
+        text = re.sub(r"\b" + re.escape(NUTZER) + r"\b", "<nutzer>", text)
+    if RECHNER and len(RECHNER) >= 3 and RECHNER not in ("localhost", "archlinux"):
+        text = re.sub(r"\b" + re.escape(RECHNER) + r"\b", "<rechner>", text)
+    return text
+
+
+# --- Einstellungen, Ablage ---------------------------------------------------------------------
+
+def einstellung(schluessel, vorgabe):
+    try:
+        with open(os.path.join(KONF, "einstellungen.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        for teil in schluessel.split("."):
+            d = d[teil]
+        return d
+    except (OSError, ValueError, KeyError, TypeError):
+        return vorgabe
+
+
+def lies_json(pfad, vorgabe):
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return vorgabe
+
+
+def schreibe(pfad, text):
+    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(pfad), prefix=".bericht-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, pfad)
+
+
+def melde(titel, text, ziel="fehler"):
+    """Mitteilung mit „Ansehen“ → Monitor, Seite Fehler. Wartet nicht: läuft losgelöst weiter."""
+    if not einstellung("fehler.mitteilung", True) or not shutil.which("notify-send"):
+        return False
+    skript = 'a=$(notify-send -w -a Orchard -i dialog-warning -A ansehen="$1" -- "$2" "$3"); [ "$a" = ansehen ] && exec orchard-app monitor "$4"'
+    subprocess.Popen(["sh", "-c", skript, "orchard-bericht", t("Ansehen", "Show"), titel, text, ziel],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return True
+
+
+# --- Versionen ---------------------------------------------------------------------------------
+
+def paket_info(name):
+    """Aus der pacman-Datenbank (ohne pacman zu starten): {version, gebaut} oder None."""
+    for d in glob.glob(os.path.join(PACMAN_DB, name + "-*")):
+        desc = os.path.join(d, "desc")
+        try:
+            with open(desc, encoding="utf-8", errors="replace") as f:
+                felder = f.read().split("\n\n")
+        except OSError:
+            continue
+        w = {}
+        for feld in felder:
+            z = feld.strip().splitlines()
+            if len(z) >= 2 and z[0].startswith("%"):
+                w[z[0].strip("%")] = z[1]
+        if w.get("NAME") == name:
+            try:
+                gebaut = int(w.get("BUILDDATE", "0"))
+            except ValueError:
+                gebaut = 0
+            return {"version": w.get("VERSION", ""), "gebaut": gebaut}
+    return None
+
+
+def versionen():
+    o = {}
+    for p in ("quickshell", "qt6-base", "qt6-declarative", "hyprland", "rclone", "python", "linux", "linux-lts", "mesa"):
+        i = paket_info(p)
+        if i:
+            o[p] = i["version"]
+    c, aus = lauf(["qs", "--version"], 5, nur_aus=True)
+    if c == 0 and aus.strip():
+        o["qs"] = aus.strip().splitlines()[0][:120]
+    o["kernel"] = os.uname().release
+    try:
+        with open(os.path.join(ZUSTAND, "stand"), encoding="utf-8") as f:
+            o["orchard"] = f.read().strip()[:12]
+    except OSError:
+        pass
+    return o
+
+
+# --- Protokolle ---------------------------------------------------------------------------------
+
+def protokolle():
+    """Alle Orte, an denen Orchard und Quickshell protokollieren: [(app, pfad)]."""
+    o = []
+    for p in sorted(glob.glob(os.path.join(ZUSTAND, "*.log"))):
+        n = os.path.basename(p)[:-4]
+        app = re.sub(r"[-.](vorher|absturz)$", "", n)
+        o.append((app, p))
+    if LAUFZEIT:
+        o.append(("anmeldung", os.path.join(LAUFZEIT, "orchard-login.log")))
+    return [(a, p) for a, p in o if os.path.isfile(p)]
+
+
+def qs_protokolle(hoechstens=8):
+    """Quickshells eigene Protokolle (…/quickshell/by-id/*/log.qslog, binär) über „qs log“ lesen."""
+    if not LAUFZEIT or not shutil.which("qs"):
+        return []
+    dateien = sorted(glob.glob(os.path.join(LAUFZEIT, "quickshell", "by-id", "*", "log.qslog")), key=lambda p: -os.path.getmtime(p))
+    o = []
+    for p in dateien[:hoechstens]:
+        c, aus = lauf(["qs", "log", p], 6)
+        if c != 0 or not aus.strip():
+            continue
+        m = re.search(r"orchard/([a-z]+)\.qml", aus)
+        app = m[1] if m else "shell" if re.search(r"quickshell/orchard\b", aus) else "quickshell"
+        o.append((app, p, aus))
+    return o
+
+
+def normalisiere(zeile):
+    z = schwaerze(zeile.strip())
+    z = re.sub(r"^\s*(WARN|ERROR|FATAL|CRIT|INFO|DEBUG)\s+", "", z)
+    z = re.sub(r"^\[?\d{4}-\d\d-\d\d[T ][\d:.,+-]+\]?\s*", "", z)
+    z = re.sub(r"\b0x[0-9a-fA-F]+\b", "0x…", z)
+    z = re.sub(r"\(\d{3,}\)|\bpid \d+", "(…)", z)
+    return z[:300]
+
+
+def zeilen_gruppieren(app, text, quelle, zeit, gruppen):
+    for zeile in text.splitlines():
+        if not zeile.strip() or STUFE_UNWICHTIG.match(zeile) or not FEHLER.search(zeile):
+            continue
+        if zeile.lstrip().startswith(("[orchard-app] Start", "[orchard-start] Start")):
+            continue
+        schl = normalisiere(zeile)
+        g = gruppen.setdefault((app, schl), {"app": app, "meldung": schl, "anzahl": 0, "zuletzt": 0, "quelle": quelle, "art": art_von(schl)})
+        g["anzahl"] += 1
+        g["zuletzt"] = max(g["zuletzt"], zeit)
+
+
+def art_von(meldung):
+    m = meldung.lower()
+    if "built against qt" in m:
+        return "bruch"
+    if any(x in m for x in ("segmentation fault", "core dumped", "aborted", "fatal")):
+        return "absturz"
+    if any(x in m for x in ("typeerror", "referenceerror", "cannot assign", "is not a function", "is not defined", "cannot read propert", "unable to assign", "binding loop")):
+        return "qml"
+    if "traceback" in m or "exception" in m:
+        return "python"
+    return "fehler"
+
+
+def journal(gruppen):
+    if not shutil.which("journalctl"):
+        return
+    c, aus = lauf(["journalctl", "--user", "-p", "err", "--since=-24h", "-o", "json", "--no-pager", "-n", "400"], 8, nur_aus=True)
+    if c not in (0, 1):
+        return
+    for z in aus.splitlines():
+        try:
+            e = json.loads(z)
+        except ValueError:
+            continue
+        msg = e.get("MESSAGE")
+        if not isinstance(msg, str):
+            continue
+        app = e.get("_SYSTEMD_USER_UNIT") or e.get("SYSLOG_IDENTIFIER") or e.get("_COMM") or "system"
+        app = re.sub(r"\.service$", "", str(app))[:40]
+        schl = normalisiere(msg)
+        zeit = int(e.get("__REALTIME_TIMESTAMP", "0") or 0) // 1_000_000
+        g = gruppen.setdefault((app, schl), {"app": app, "meldung": schl, "anzahl": 0, "zuletzt": 0, "quelle": "journal", "art": art_von(schl)})
+        g["anzahl"] += 1
+        g["zuletzt"] = max(g["zuletzt"], zeit)
+
+
+def fehlgeschlagene_dienste():
+    if not shutil.which("systemctl"):
+        return []
+    c, aus = lauf(["systemctl", "--user", "--failed", "--plain", "--no-legend", "--no-pager"], 6)
+    o = []
+    for z in aus.splitlines():
+        teile = z.split()
+        if teile and teile[0].endswith((".service", ".timer", ".socket")):
+            o.append(teile[0])
+    return o
+
+
+def kernabbilder():
+    """Abstürze beliebiger Programme der letzten 7 Tage (systemd-coredump)."""
+    if not shutil.which("coredumpctl"):
+        return []
+    c, aus = lauf(["coredumpctl", "list", "--json=short", "--since=-7d", "--no-pager"], 8, nur_aus=True)
+    if c != 0:
+        return []
+    try:
+        liste = json.loads(aus)
+    except ValueError:
+        return []
+    o = []
+    for e in liste if isinstance(liste, list) else []:
+        exe = os.path.basename(str(e.get("exe") or e.get("comm") or "?"))
+        o.append({"app": exe[:40], "zeit": int(e.get("time", 0) or 0) // 1_000_000, "signal": e.get("sig"), "quelle": "coredump"})
+    return o
+
+
+def eigene_abstuerze():
+    o = []
+    try:
+        with open(ABSTUERZE, encoding="utf-8") as f:
+            for z in f:
+                try:
+                    e = json.loads(z)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and APP.match(str(e.get("app", ""))):
+                    o.append({"app": e["app"], "zeit": int(e.get("zeit", 0)), "code": e.get("code"), "quelle": "orchard"})
+    except OSError:
+        pass
+    return o
+
+
+# --- Brüche ------------------------------------------------------------------------------------
+
+def bruch_quickshell(texte):
+    """Quickshell gegen eine andere Qt-Fassung gebaut als die installierte → Abstürze."""
+    for app, text in texte:
+        m = re.search(r"built against Qt ([\d.]+) but the system has updated to Qt ([\d.]+)", text)
+        if m:
+            return {"id": "quickshell-qt", "schwere": "hoch", "paket": "quickshell", "alt": m[1], "neu": m[2],
+                    "titel": t("Quickshell passt nicht zu Qt", "Quickshell does not match Qt"),
+                    "text": t(f"Quickshell wurde für Qt {m[1]} gebaut, installiert ist Qt {m[2]}. Das führt zu Abstürzen "
+                              "(Oberfläche, Notizen, Musik …). Quickshell muss neu gebaut werden.",
+                              f"Quickshell was built for Qt {m[1]}, but Qt {m[2]} is installed. This causes crashes "
+                              "(desktop, Notes, Music …). Quickshell has to be rebuilt."),
+                    "knopf": t("Reparieren", "Repair")}
+    qs, qt = paket_info("quickshell"), paket_info("qt6-base")
+    if qs and qt and qs["gebaut"] and qt["gebaut"] and qt["gebaut"] > qs["gebaut"] + 3600:
+        alt_qt = re.match(r"[\d.]+", qt["version"])
+        return {"id": "quickshell-qt", "schwere": "mittel", "paket": "quickshell", "alt": "", "neu": alt_qt[0] if alt_qt else qt["version"],
+                "titel": t("Quickshell ist älter als Qt", "Quickshell is older than Qt"),
+                "text": t(f"Qt ({qt['version']}) wurde nach Quickshell ({qs['version']}) gebaut. Meist passt das nicht zusammen und "
+                          "führt zu Abstürzen. Erst vollständig aktualisieren, sonst Quickshell neu bauen.",
+                          f"Qt ({qt['version']}) was built after Quickshell ({qs['version']}). Usually they do not match, which "
+                          "causes crashes. Update fully first, otherwise rebuild Quickshell."),
+                "knopf": t("Reparieren", "Repair")}
+    return None
+
+
+def python_version():
+    return "%d.%d" % sys.version_info[:2]
+
+
+def bruch_python():
+    o = []
+    jetzt = python_version()
+    for d in sorted(glob.glob(os.path.join(HEIM, ".local", "lib", "python3.*"))):
+        v = os.path.basename(d)[6:]
+        if v != jetzt and glob.glob(os.path.join(d, "site-packages", "*")):
+            o.append({"id": "python-nutzer-" + v, "schwere": "niedrig", "ordner": schwaerze(d),
+                      "titel": t(f"Eigene Python-Pakete für {v}", f"Own Python packages for {v}"),
+                      "text": t(f"In {schwaerze(d)} liegen Pakete für Python {v}, aktuell ist {jetzt}. Sie werden nicht mehr geladen; "
+                                "bei Bedarf neu installieren (pip install --user …) und den alten Ordner löschen.",
+                                f"{schwaerze(d)} holds packages for Python {v}, the current one is {jetzt}. They are no longer loaded; "
+                                "reinstall them if needed (pip install --user …) and delete the old folder."),
+                      "knopf": t("Ordner zeigen", "Show folder")})
+    alt = [d for d in glob.glob("/usr/lib/python3.*") if os.path.basename(d)[6:] != jetzt and os.path.isdir(os.path.join(d, "site-packages"))]
+    for d in alt:
+        c, aus = lauf(["pacman", "-Qoq", os.path.join(d, "site-packages")], 10, nur_aus=True)
+        pakete = sorted({p for p in aus.split() if PAKET.match(p)}) if c == 0 else []
+        for p in pakete[:30]:
+            o.append(neubau_bruch(p, t(f"gehört noch zu Python {os.path.basename(d)[6:]}", f"still belongs to Python {os.path.basename(d)[6:]}")))
+    return o
+
+
+def neubau_bruch(paket, grund):
+    fremd = lauf(["pacman", "-Qmq", paket], 5)[0] == 0
+    return {"id": "neubau:" + paket, "schwere": "mittel", "paket": paket, "fremd": fremd,
+            "titel": t(f"{paket} neu bauen", f"Rebuild {paket}"),
+            "text": t(f"{paket} {grund}. Ohne Neubau kann es abstürzen oder nicht starten.",
+                      f"{paket} {grund}. Without a rebuild it may crash or not start."),
+            "knopf": t("Neu bauen", "Rebuild")}
+
+
+def bruch_checkrebuild():
+    """rebuild-detector: Pakete, die gegen nicht mehr vorhandene Bibliotheken gebaut sind."""
+    if not shutil.which("checkrebuild"):
+        return []
+    c, aus = lauf(["checkrebuild"], 90, nur_aus=True)
+    o = []
+    for z in aus.splitlines():
+        teile = z.split()
+        if len(teile) == 2 and PAKET.match(teile[1]):
+            o.append(neubau_bruch(teile[1], t("ist gegen eine alte Bibliothek gebaut", "was built against an old library")))
+    return o[:40]
+
+
+def bruch_abhaengigkeiten():
+    o = []
+    if shutil.which("pacman"):
+        c, aus = lauf(["pacman", "-Dk"], 20)
+        fehlend = sorted({m[1] for m in re.finditer(r"requires (\S+)", aus)})
+        if c != 0 and fehlend:
+            o.append({"id": "abhaengigkeiten", "schwere": "mittel", "pakete": fehlend[:30],
+                      "titel": t("Fehlende Abhängigkeiten", "Missing dependencies"),
+                      "text": t("Installierte Pakete brauchen etwas, das fehlt: " + ", ".join(fehlend[:12]) + ". Eine vollständige Aktualisierung behebt das meist.",
+                                "Installed packages need something that is missing: " + ", ".join(fehlend[:12]) + ". A full update usually fixes this."),
+                      "knopf": t("Aktualisieren", "Update")})
+    try:
+        with open(os.path.join(KONF, "repo"), encoding="utf-8") as f:
+            repo = f.read().strip()
+        with open(os.path.join(repo, "packages", "pacman.txt"), encoding="utf-8") as f:
+            noetig = [z.split()[0] for z in f if z.strip() and not z.startswith("#") and PAKET.match(z.split()[0])]
+    except (OSError, IndexError):
+        noetig = []
+    if noetig and shutil.which("pacman"):
+        c, aus = lauf(["pacman", "-T", *noetig], 10, nur_aus=True)
+        fehlt = [p for p in aus.split() if p in noetig] if c != 0 else []
+        if fehlt:
+            o.append({"id": "orchard-pakete", "schwere": "mittel", "pakete": fehlt[:30],
+                      "titel": t("Pakete für Orchard fehlen", "Packages for Orchard are missing"),
+                      "text": t("Nicht installiert: " + ", ".join(fehlt[:12]) + ". Die Aktualisierung installiert sie nach.",
+                                "Not installed: " + ", ".join(fehlt[:12]) + ". The update installs them."),
+                      "knopf": t("Aktualisieren", "Update")})
+    return o
+
+
+def brueche(texte, gruendlich=False):
+    o = []
+    q = bruch_quickshell(texte)
+    if q:
+        o.append(q)
+    o += bruch_python()
+    o += bruch_abhaengigkeiten()
+    if gruendlich:
+        schon = {b.get("paket") for b in o}
+        o += [b for b in bruch_checkrebuild() if b["paket"] not in schon]
+    rang = {"hoch": 0, "mittel": 1, "niedrig": 2}
+    return sorted(o, key=lambda b: rang.get(b["schwere"], 3))
+
+
+# --- Sammeln -----------------------------------------------------------------------------------
+
+def lies(p, rest=400_000):
+    try:
+        with open(p, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - rest))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def sammeln(gruendlich=False):
+    gruppen, texte, orte = {}, [], []
+    for app, p in protokolle():
+        text = lies(p)
+        zeit = int(os.path.getmtime(p))
+        texte.append((app, text))
+        orte.append({"app": app, "pfad": schwaerze(p), "geaendert": zeit})
+        zeilen_gruppieren(app, text, "log", zeit, gruppen)
+    for app, p, text in qs_protokolle():
+        texte.append((app, text))
+        zeilen_gruppieren(app, text, "qs", int(os.path.getmtime(p)), gruppen)
+    journal(gruppen)
+    abstuerze = sorted(eigene_abstuerze() + kernabbilder(), key=lambda a: -a["zeit"])[:60]
+    dienste = fehlgeschlagene_dienste()
+    for d in dienste:
+        gruppen[("systemd", d)] = {"app": re.sub(r"\.service$", "", d), "meldung": t("Dienst ist fehlgeschlagen: ", "Service failed: ") + d,
+                                   "anzahl": 1, "zuletzt": int(time.time()), "quelle": "systemd", "art": "fehler"}
+    try:
+        gesehen = int(open(GESEHEN).read().strip() or 0)
+    except (OSError, ValueError):
+        gesehen = 0
+    liste = sorted(gruppen.values(), key=lambda g: (-g["zuletzt"], -g["anzahl"]))[:150]
+    for g in liste:
+        g["neu"] = g["zuletzt"] > gesehen
+    b = brueche(texte, gruendlich)
+    return {"erstellt": int(time.time()), "gesehen": gesehen, "brueche": b, "gruppen": liste, "abstuerze": abstuerze,
+            "orte": orte, "neu": sum(1 for g in liste if g["neu"]) + sum(1 for a in abstuerze if a["zeit"] > gesehen),
+            "versionen": versionen()}
+
+
+def bericht_text(d, kurz=False):
+    z = ["# Orchard-Fehlerbericht", time.strftime("Erstellt: %Y-%m-%d %H:%M", time.localtime(d["erstellt"])), ""]
+    z += ["## Versionen"] + [f"- {k}: {v}" for k, v in sorted(d["versionen"].items())] + [""]
+    if d["brueche"]:
+        z += ["## Brüche (Versionen, Bibliotheken)"] + [f"- [{b['schwere']}] {b['titel']}: {b['text']}" for b in d["brueche"]] + [""]
+    if d["abstuerze"]:
+        z += ["## Abstürze (neueste zuerst)"]
+        for a in d["abstuerze"][: 10 if kurz else 40]:
+            was = f"Code {a.get('code')}" if a.get("code") is not None else f"Signal {a.get('signal')}"
+            z.append(f"- {time.strftime('%d.%m. %H:%M', time.localtime(a['zeit']))} {a['app']} ({was}, {a['quelle']})")
+        z.append("")
+    if d["gruppen"]:
+        z += ["## Fehlermeldungen (gruppiert)"]
+        for g in d["gruppen"][: 25 if kurz else 150]:
+            z.append(f"- {g['app']} ×{g['anzahl']} ({g['quelle']}, zuletzt {time.strftime('%d.%m. %H:%M', time.localtime(g['zuletzt']))}): {g['meldung']}")
+        z.append("")
+    if not kurz:
+        for app, p in protokolle():
+            rest = [x for x in lies(p, 20_000).splitlines() if x.strip()][-40:]
+            if rest:
+                z += [f"## Protokoll {app} (letzte Zeilen)", "```"] + [schwaerze(x)[:300] for x in rest] + ["```", ""]
+    if len(z) <= 6:
+        z.append(t("Keine Fehler gefunden.", "No errors found."))
+    return schwaerze("\n".join(z)) + "\n"
+
+
+# --- Befehle -----------------------------------------------------------------------------------
+
+def pruefen(melden=False, gruendlich=False):
+    texte = [(app, lies(p)) for app, p in protokolle()]
+    b = brueche(texte, gruendlich)
+    if melden and b:
+        alt = lies_json(GEMELDET, {})
+        neu = [x for x in b if alt.get(x["id"]) != x.get("neu", x.get("paket", "")) and x["schwere"] != "niedrig"]
+        if neu:
+            erster = neu[0]
+            titel = erster["titel"] if len(neu) == 1 else t(f"{len(neu)} Probleme mit Paketen gefunden", f"{len(neu)} package problems found")
+            if melde(titel, erster["text"] if len(neu) == 1 else ", ".join(x["titel"] for x in neu[:4])):
+                for x in neu:
+                    alt[x["id"]] = x.get("neu", x.get("paket", ""))
+                schreibe(GEMELDET, json.dumps(alt))
+    return b
+
+
+def absturz(app, code):
+    if not APP.match(app):
+        raise SystemExit(64)
+    try:
+        code = int(code)
+    except ValueError:
+        code = -1
+    os.makedirs(ZUSTAND, exist_ok=True)
+    zeilen = []
+    try:
+        with open(ABSTUERZE, encoding="utf-8") as f:
+            zeilen = f.read().splitlines()[-199:]
+    except OSError:
+        pass
+    zeilen.append(json.dumps({"app": app, "zeit": int(time.time()), "code": code}))
+    schreibe(ABSTUERZE, "\n".join(zeilen) + "\n")
+    log = os.path.join(ZUSTAND, app + ".log")
+    if os.path.isfile(log):
+        shutil.copyfile(log, os.path.join(ZUSTAND, app + "-absturz.log"))
+    namen = {"shell": t("Die Oberfläche", "The desktop")}
+    wer = namen.get(app, app[:1].upper() + app[1:])
+    melde(t(f"{wer} ist abgestürzt", f"{wer} crashed"),
+          t("Der Fehler-Sammler im Monitor zeigt, was passiert ist, und kann es dem Assistenten geben.",
+            "The error collector in Monitor shows what happened and can hand it to the assistant."))
+
+
+def terminal(titel, skript, *argumente):
+    for term in ("kitty", "foot", "alacritty"):
+        if shutil.which(term):
+            befehl = {"kitty": ["kitty", "--title", titel], "foot": ["foot", "--title", titel], "alacritty": ["alacritty", "--title", titel, "-e"]}[term]
+            subprocess.Popen(befehl + ["bash", "-c", skript, "orchard-bericht", *argumente],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return True
+    return False
+
+
+# Reparaturen: alles sichtbar im Terminal; root nur über pacman (fragt selbst), makepkg/yay/paru nie mit sudo.
+SKRIPT_QUICKSHELL = r'''
+set -u
+echo "$1"; echo
+echo "$2"; sudo pacman -Syu || true
+if orchard-bericht pruefen 2>/dev/null | grep -q '"quickshell-qt"'; then
+  echo; echo "$3"
+  read -r -p "$4 [j/N] " a
+  case "$a" in j|J|y|Y)
+    sudo pacman -S --needed base-devel git || exit 1
+    w="$(mktemp -d)" && cd "$w" && git clone --depth 1 https://gitlab.archlinux.org/archlinux/packaging/packages/quickshell.git && cd quickshell && makepkg -si ;;
+  esac
+fi
+echo; echo "$5"; read -r -p "Enter " _
+'''
+SKRIPT_NEUBAU = r'''
+set -u
+echo "$1"; echo
+if [ "$3" = fremd ] && command -v yay >/dev/null; then yay -S --rebuild "$2"
+elif [ "$3" = fremd ] && command -v paru >/dev/null; then paru -S --rebuild "$2"
+elif [ "$3" = fremd ]; then echo "yay/paru fehlt – bitte das Paket aus dem AUR neu bauen."
+else
+  sudo pacman -Syu || true
+  sudo pacman -S --needed base-devel git || exit 1
+  w="$(mktemp -d)" && cd "$w" && git clone --depth 1 "https://gitlab.archlinux.org/archlinux/packaging/packages/$2.git" && cd "$2" && makepkg -si
+fi
+echo; echo "$4"; read -r -p "Enter " _
+'''
+
+
+def reparieren(kennung):
+    texte = [(app, lies(p)) for app, p in protokolle()]
+    gefunden = {b["id"]: b for b in brueche(texte, gruendlich=kennung.startswith("neubau:"))}
+    b = gefunden.get(kennung)
+    if not b:
+        sag({"fehler": "Dieses Problem ist nicht (mehr) da.", "error": "This problem is not (or no longer) there."})
+        return 1
+    fertig = t("Fertig. Danach Orchard neu starten (abmelden und wieder anmelden).", "Done. Then restart Orchard (log out and back in).")
+    if kennung == "quickshell-qt":
+        ok = terminal(t("Quickshell reparieren", "Repair Quickshell"), SKRIPT_QUICKSHELL,
+                      b["text"], t("Schritt 1: vollständig aktualisieren (vielleicht gibt es schon ein neu gebautes Quickshell).",
+                                   "Step 1: full update (a rebuilt Quickshell may already be available)."),
+                      t("Quickshell passt noch nicht. Schritt 2: aus dem Arch-Paketquelltext neu bauen (dauert einige Minuten).",
+                        "Quickshell still does not match. Step 2: rebuild from the Arch packaging (takes a few minutes)."),
+                      t("Jetzt neu bauen?", "Rebuild now?"), fertig)
+    elif kennung.startswith("neubau:"):
+        ok = terminal(b["titel"], SKRIPT_NEUBAU, b["text"], b["paket"], "fremd" if b.get("fremd") else "repo", fertig)
+    elif kennung in ("abhaengigkeiten", "orchard-pakete"):
+        ok = terminal(t("Aktualisieren", "Update"), 'orchard-aktualisieren alles; read -r -p "Enter " _')
+    elif kennung.startswith("python-nutzer-"):
+        ok = subprocess.Popen(["orchard-app", "dateien", os.path.expanduser(b["ordner"])], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) is not None
+    else:
+        ok = False
+    sag({"ergebnis": {"gestartet": bool(ok)}} if ok else {"fehler": "Kein Terminal gefunden.", "error": "No terminal found."})
+    return 0 if ok else 1
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        print(__doc__.strip(), file=sys.stderr)
+        return 64
+    befehl, rest = a[0], a[1:]
+    if befehl == "sammeln":
+        sag(sammeln("--gruendlich" in rest))
+    elif befehl == "pruefen":
+        b = pruefen("--melden" in rest, "--gruendlich" in rest)
+        sag({"brueche": b})
+    elif befehl == "text":
+        sys.stdout.write(bericht_text(sammeln(), "--kurz" in rest))
+    elif befehl == "datei":
+        ziel = os.path.join(ZUSTAND, "fehlerbericht.txt")
+        schreibe(ziel, bericht_text(sammeln()))
+        sag({"ergebnis": {"datei": ziel}})
+    elif befehl == "kopieren":
+        text = bericht_text(sammeln())
+        try:
+            subprocess.run(["wl-copy"], input=text.encode(), timeout=5, check=True)
+        except (OSError, subprocess.SubprocessError):
+            sag({"fehler": "Kopieren ging nicht (wl-copy fehlt?).", "error": "Copying failed (wl-copy missing?)."})
+            return 1
+        sag({"ergebnis": {"kopiert": len(text)}})
+    elif befehl == "absturz" and len(rest) == 2:
+        absturz(rest[0], rest[1])
+    elif befehl == "gesehen":
+        schreibe(GESEHEN, str(int(time.time())))
+        sag({"ergebnis": {"gesehen": True}})
+    elif befehl == "reparieren" and len(rest) == 1:
+        return reparieren(rest[0])
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        return 64
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

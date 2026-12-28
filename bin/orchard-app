@@ -16,10 +16,28 @@ if qs -p "$datei" ipc call fenster zeige "$arg" >/dev/null 2>&1; then
   exit 0
 fi
 zustand="${XDG_STATE_HOME:-$HOME/.local/state}/orchard"
-mkdir -p "$zustand"
+# Protokoll: immer an derselben Stelle; ist der Ordner nicht beschreibbar, im Laufzeitordner.
+mkdir -p "$zustand" 2>/dev/null
+[ -w "$zustand" ] || zustand="${XDG_RUNTIME_DIR:-/tmp}/orchard" && mkdir -p "$zustand"
+log="$zustand/$name.log"
+# Das letzte Protokoll bleibt als …vorher.log, damit ein Neustart nach einem Absturz es nicht löscht.
+[ -s "$log" ] && mv -f "$log" "$zustand/$name.vorher.log"
 # Symbol-Thema wie die Oberfläche (Einstellungen → Symbole), statt eines fest eingetragenen.
 QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null)" || QS_ICON_THEME=""
 export QS_ICON_THEME="${QS_ICON_THEME:-Papirus-Dark}"
 # ORCHARD_APP: unter diesem Namen legt das Fenster seine Menüs für die Menüleiste ab.
 export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1 ORCHARD_ARGUMENT="$arg" ORCHARD_APP="$name"
-exec qs -p "$datei" >"$zustand/$name.log" 2>&1
+printf '[orchard-app] Start %s\n' "$(date '+%F %T')" >"$log"
+# Nicht exec: diese kleine Hülle wartet auf das Ende und meldet einen Absturz an den Fehler-Sammler.
+qs -p "$datei" >>"$log" 2>&1 &
+kind=$!
+trap 'kill -TERM "$kind" 2>/dev/null' TERM INT HUP
+wait "$kind"
+rc=$?
+# 0 = geschlossen, 130/143 = beendet (Strg+C, abmelden); alles andere ist ein Absturz.
+case "$rc" in
+  0 | 130 | 143) ;;
+  *) printf '[orchard-app] Ende mit Code %s %s\n' "$rc" "$(date '+%F %T')" >>"$log"
+     command -v orchard-bericht >/dev/null && orchard-bericht absturz "$name" "$rc" >/dev/null 2>&1 ;;
+esac
+exit "$rc"

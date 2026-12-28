@@ -556,6 +556,9 @@ Singleton {
             { w: "leistung.xwayland", art: "schalter", de: "Ältere X11-Programme (Xwayland)", en: "Older X11 apps (Xwayland)", hde: "Manche Programme und Spiele laufen nur damit. Aus spart einen dauernd laufenden Prozess; gilt spätestens nach dem nächsten Anmelden.", hen: "Some apps and games only run with it. Off saves a process that runs all the time; applies after the next login at the latest." }] },
         { id: "ueber", symbol: "info", de: "Über diesen Rechner", en: "About this computer", gruppe: "", punkte: [
             { art: "bau", datei: "UeberRechner", de: "Rechner, Ausstattung und System", en: "Computer, hardware and system" },
+            { art: "gruppe", de: "Fehler", en: "Errors" },
+            { art: "befehl", befehl: ["orchard-app", "monitor", "fehler"], knopf: ["Ansehen", "Show"], de: "Fehlerbericht", en: "Error report", hde: "Sammelt Fehler und Abstürze aller Programme, erkennt Versionsbrüche (z. B. Quickshell ↔ Qt) mit Reparatur-Knopf und gibt den Bericht ohne persönliche Daten an den Assistenten.", hen: "Collects errors and crashes of all apps, detects version breakages (e.g. Quickshell ↔ Qt) with a repair button and hands the report to the assistant without personal data." },
+            { w: "fehler.mitteilung", art: "schalter", de: "Bei Absturz oder Versionsbruch melden", en: "Notify on crash or version breakage", hde: "Eine Mitteilung mit „Ansehen“, wenn ein Programm abstürzt oder nach einer Aktualisierung etwas nicht mehr zusammenpasst.", hen: "A notification with “Show” when an app crashes or something no longer fits together after an update." },
             { art: "gruppe", de: "Über Orchard", en: "About Orchard" },
             { art: "info", de: "Über Orchard", en: "About Orchard" }] }
     ]

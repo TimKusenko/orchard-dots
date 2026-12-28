@@ -18,6 +18,10 @@ systemctl --user start xdg-desktop-autostart.target 9>&- 2>/dev/null || true
 # Oberflächen. Und beim Aktualisieren soll sie nicht mitten im Kopieren neu laden.
 export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1
 
+# Einmal nach dem Start (die Oberfläche hat dann ihre erste Protokollzeile geschrieben): Versions- und
+# Bibliotheksbrüche prüfen und neue einmal melden. Kurzer Hintergrundaufruf, kein Dauerprozess.
+(sleep 25 && orchard-bericht pruefen --melden >/dev/null 2>&1) 9>&- &
+
 kurz=0
 while :; do
   anfang=$SECONDS
@@ -35,6 +39,7 @@ while :; do
   [ "$rc" -eq 0 ] && break # gewollt beendet
   [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && ! hyprctl version >/dev/null 2>&1 && break
   cp "$zustand/shell.log" "$zustand/shell-absturz.log"
+  orchard-bericht absturz shell "$rc" >/dev/null 2>&1 9>&- || true
   if [ $((SECONDS - anfang)) -lt 15 ]; then kurz=$((kurz + 1)); else kurz=0; fi
   [ "$kurz" -ge 5 ] && exit 1
   sleep "$kurz"

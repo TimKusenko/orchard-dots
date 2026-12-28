@@ -83,6 +83,7 @@ wayvnc
 iputils
 iproute2
 bubblewrap
+rebuild-detector           # Fehler-Sammler (orchard-bericht): Pakete, die gegen alte Bibliotheken gebaut sind (checkrebuild)
 # Schriften und Symbole
 inter-font
 ttf-material-symbols-variable
