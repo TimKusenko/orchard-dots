@@ -31,15 +31,18 @@ Rectangle {
                 width: inhalt.implicitWidth + (wurzel.knapp ? 22 : 28)
                 height: wurzel.height - 8
                 radius: height / 2
-                color: an ? Optik.akzent : maus.containsMouse ? Optik.beruehrt : "transparent"
+                color: an ? Optik.akzent : maus.pressed ? Optik.beruehrt : maus.containsMouse ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent"
                 activeFocusOnTab: true
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: beschriftung.text
                 Accessible.checked: an
                 Keys.onSpacePressed: wurzel.gewaehlt(modelData[0])
                 Keys.onReturnPressed: wurzel.gewaehlt(modelData[0])
-                border.width: activeFocus ? 2 : 0
-                border.color: Optik.text
+                Fokusring {
+                    an: pille.activeFocus
+                    rundung: pille.radius
+                    abstand: 2
+                }
                 Behavior on color {
                     ColorAnimation {
                         duration: Bewegung.effekt

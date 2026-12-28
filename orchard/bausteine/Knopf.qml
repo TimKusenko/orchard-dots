@@ -39,16 +39,27 @@ Item {
     Keys.onReturnPressed: wurzel.gedrueckt()
     Keys.onEnterPressed: wurzel.gedrueckt()
 
+    // Zustände wie bei guten Desktop-Programmen: ruhend, Maus darüber (heller), gedrückt (dunkler).
+    // Der Hauptknopf (aktiv) bleibt dabei in der Akzentfarbe, er reagiert nur mit der Helligkeit.
+    readonly property color _ruhig: gefaerbt ? farbe : aktiv ? Optik.akzent : flach ? "transparent" : grund
     Rectangle {
         anchors.fill: parent
         radius: wurzel.radius
-        color: wurzel.gefaerbt ? (maus.containsMouse ? Qt.lighter(wurzel.farbe, 1.12) : wurzel.farbe) : wurzel.aktiv ? Optik.akzent : maus.containsMouse ? (Optik.dunkel ? Optik.beruehrt : Qt.rgba(0, 0, 0, 0.11)) : wurzel.flach ? "transparent" : wurzel.grund
-        border.width: wurzel.activeFocus ? 2 : 0
-        border.color: wurzel.aktiv ? Optik.text : Optik.akzent
+        color: {
+            if (wurzel.gefaerbt || wurzel.aktiv)
+                return maus.pressed ? Qt.darker(wurzel._ruhig, 1.1) : maus.containsMouse ? Qt.lighter(wurzel._ruhig, 1.08) : wurzel._ruhig;
+            if (maus.pressed)
+                return Optik.dunkel ? Qt.rgba(1, 1, 1, 0.2) : Qt.rgba(0, 0, 0, 0.15);
+            return maus.containsMouse ? (Optik.dunkel ? Optik.beruehrt : Qt.rgba(0, 0, 0, 0.1)) : wurzel._ruhig;
+        }
         Behavior on color {
             ColorAnimation {
-                duration: Bewegung.effekt
+                duration: Bewegung.effekt * 0.6
             }
+        }
+        Fokusring {
+            an: wurzel.activeFocus
+            rundung: wurzel.radius
         }
     }
     Row {
@@ -67,6 +78,7 @@ Item {
             visible: wurzel.text !== ""
             anchors.verticalCenter: parent.verticalCenter
             text: wurzel.text
+            font.weight: wurzel.aktiv || wurzel.gefaerbt ? Font.DemiBold : Font.Medium
             color: wurzel.gefaerbt ? (Optik.dunkel ? "#101114" : "#ffffff") : wurzel.aktiv ? Optik.aufAkzent : Optik.text
         }
     }

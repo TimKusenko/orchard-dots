@@ -27,15 +27,28 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: wurzel.an ? Optik.akzent : Optik.beruehrt
-        border.width: wurzel.activeFocus ? 2 : 0
-        border.color: Optik.text
+        // Aus: eine deutlich sichtbare, aber ruhige Spur – im Hellen etwas kräftiger, sonst verschwindet sie auf Weiß.
+        color: wurzel.an ? (maus.containsMouse ? Qt.lighter(Optik.akzent, 1.06) : Optik.akzent) : Optik.dunkel ? Qt.rgba(1, 1, 1, maus.containsMouse ? 0.2 : 0.15) : Qt.rgba(0, 0, 0, maus.containsMouse ? 0.17 : 0.13)
         Behavior on color {
             ColorAnimation {
                 duration: Bewegung.effekt
             }
         }
+        Fokusring {
+            an: wurzel.activeFocus
+            rundung: parent.radius
+        }
+        // Weicher Schatten unter dem Knopf: ein Rechteck, kein Effekt – kostet nichts.
         Rectangle {
+            x: knauf.x
+            y: knauf.y + 1
+            width: knauf.width
+            height: knauf.height
+            radius: knauf.radius
+            color: Qt.rgba(0, 0, 0, Optik.dunkel ? 0.3 : 0.16)
+        }
+        Rectangle {
+            id: knauf
             y: 3
             x: wurzel.an ? parent.width - width - 3 : 3
             width: maus.pressed && Bewegung.federn ? 23 : 19
@@ -60,6 +73,7 @@ Item {
     MouseArea {
         id: maus
         anchors.fill: parent
+        hoverEnabled: true
         onClicked: wurzel._um()
     }
 }

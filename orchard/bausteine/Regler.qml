@@ -37,8 +37,10 @@ Item {
         anchors.fill: parent
         radius: height / 2
         color: Optik.erhoben
-        border.width: wurzel.activeFocus ? 2 : 0
-        border.color: Optik.akzent
+        Fokusring {
+            an: wurzel.activeFocus
+            rundung: parent.radius
+        }
         Rectangle {
             height: parent.height
             width: parent.height + (parent.width - parent.height) * wurzel.sichtbar

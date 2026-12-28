@@ -23,9 +23,17 @@ Item {
         anchors.fill: parent
         anchors.margins: 2
         radius: Math.min(height / 2, Optik.rundung * 0.6)
-        color: wurzel.an ? Optik.akzent : maus.containsMouse ? Optik.beruehrt : "transparent"
-        border.width: wurzel.activeFocus ? 2 : 0
-        border.color: Optik.text
+        color: wurzel.an ? Optik.akzent : maus.containsMouse ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent"
+        Behavior on color {
+            ColorAnimation {
+                duration: Bewegung.effekt * 0.6
+            }
+        }
+        Fokusring {
+            an: wurzel.activeFocus
+            rundung: parent.radius
+            abstand: 0
+        }
     }
     Symbol {
         id: bild
