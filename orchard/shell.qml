@@ -72,7 +72,7 @@ ShellRoot {
     Connections {
         target: Flaechen
         function onOffenChanged() {
-            for (const t of [suche, schnell, bilder, aus, uebersicht, programme, links, rechts, assistent, eingabe, zentrale])
+            for (const t of [suche, schnell, bilder, aus, uebersicht, programme, links, rechts, assistent, eingabe, kreis, zentrale])
                 if (t.name === Flaechen.offen)
                     t.gebraucht = true;
         }

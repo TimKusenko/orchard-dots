@@ -99,7 +99,6 @@ ColumnLayout {
                         color: karte.gewaehlt ? Optik.akzent : Optik.leise
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
                         spacing: 1
                         Schrift {
                             text: karte.m.name + (karte.m.fassung ? "  " + karte.m.fassung : "") + (karte.m.experimentell ? Sprache.t("  · experimentell", "  · experimental") : "") + (karte.m.id === "hermes" ? Sprache.t("  · Favorit", "  · favourite") : "")
@@ -110,6 +109,9 @@ ColumnLayout {
                             leise: true
                             groesse: Optik.klein
                         }
+                    }
+                    Item {
+                        Layout.fillWidth: true
                     }
                     Knopf {
                         visible: karte.m.verfuegbar && !karte.m.installiert && !karte.laedt
