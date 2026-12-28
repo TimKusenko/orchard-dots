@@ -170,8 +170,7 @@ FocusScope {
                                 rightMargin: 10
                                 verticalCenter: parent.verticalCenter
                             }
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                             text: zeile.modelData?.taste ?? ""
                         }
                         MouseArea {

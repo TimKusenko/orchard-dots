@@ -127,8 +127,7 @@ FocusScope {
             width: parent.width - 140
             text: Pfad.zeige(wurzel.e?.name ?? "")
             elide: Text.ElideMiddle
-            groesse: Optik.gross + 2
-            font.weight: Font.DemiBold
+            stufe: "ueberschrift"
         }
         Row {
             anchors {

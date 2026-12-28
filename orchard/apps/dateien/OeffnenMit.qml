@@ -93,8 +93,7 @@ Blatt {
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 height: parent.height
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: zeile.modelData.standard ? Sprache.t("Standard", "Default") : zeile.modelData.passt ? Sprache.t("passt", "fits") : ""
             }
             MouseArea {
@@ -135,8 +134,7 @@ Blatt {
     Schrift {
         width: parent.width
         visible: wurzel.immer
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         wrapMode: Text.Wrap
         text: Sprache.t("Alle Dateien der Art „%1“ öffnen sich dann mit dem gewählten Programm.", "All files of type “%1” then open with the chosen app.").arg(wurzel.typ)
     }

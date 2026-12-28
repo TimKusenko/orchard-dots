@@ -199,8 +199,7 @@ Item {
         y: 16 + wurzel.tiefe
         height: 28
         text: Sprache.t("Dateien", "Files")
-        groesse: Optik.gross + 7
-        font.weight: Font.Bold
+        stufe: "titel"
     }
     ListView {
         anchors {
@@ -227,8 +226,7 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 4
                 text: zeile.modelData.kopf ?? ""
-                leise: true
-                groesse: Optik.klein
+                stufe: "abschnitt"
             }
             LeistenZeile {
                 visible: !zeile.istKopf

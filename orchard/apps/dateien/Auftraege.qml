@@ -155,8 +155,7 @@ Rectangle {
             topMargin: 1
         }
         visible: (wurzel.stand?.gesamt ?? 0) > 0
-        leise: true
-        groesse: Optik.klein - 1
+        stufe: "klein"
         text: (wurzel.restText !== "" ? wurzel.restText + "  ·  " : "") + Pfad.groesse(wurzel.stand?.bytes ?? 0, Sprache.gebiet) + " / " + Pfad.groesse(wurzel.stand?.gesamt ?? 0, Sprache.gebiet)
     }
     Knopf {

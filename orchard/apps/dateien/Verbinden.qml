@@ -92,8 +92,7 @@ Blatt {
     Schrift {
         width: parent.width
         visible: wurzel.kennung === ""
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         wrapMode: Text.Wrap
         text: Sprache.t("Zum Beispiel smb://nas/fotos, sftp://rechner, davs://cloud.beispiel.de oder ftp://server", "For example smb://nas/photos, sftp://computer, davs://cloud.example.com or ftp://server")
     }
@@ -134,7 +133,8 @@ Blatt {
         Schrift {
             anchors.verticalCenter: parent.verticalCenter
             text: Sprache.t("In der Seitenleiste merken, Passwort sicher ablegen", "Remember in the sidebar, store the password safely")
-            groesse: Optik.klein
+            stufe: "klein"
+            leise: false
         }
     }
     Schrift {

@@ -54,8 +54,7 @@ Blatt {
     }
     Schrift {
         text: Sprache.t("Farbe", "Colour")
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
     }
     Flow {
         width: parent.width
@@ -85,8 +84,7 @@ Blatt {
     }
     Schrift {
         text: Sprache.t("Symbol", "Symbol")
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
     }
     Grid {
         width: parent.width

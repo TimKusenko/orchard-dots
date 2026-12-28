@@ -40,7 +40,8 @@ Blatt {
     Schrift {
         visible: feld.text !== "" && !wurzel.geht
         color: Optik.warnung
-        groesse: Optik.klein
+        stufe: "klein"
+        leise: false
         text: Sprache.t("Dieser Name geht nicht. „/“ ist nicht erlaubt.", "This name is not possible. “/” is not allowed.")
     }
     Row {

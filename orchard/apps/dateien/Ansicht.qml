@@ -305,7 +305,7 @@ FocusScope {
                 verticalAlignment: Text.AlignTop
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                 maximumLineCount: 2
-                groesse: Optik.gross - 1
+                stufe: "text"
                 lineHeight: 0.95
                 text: Pfad.zeige(kachel.e.name)
             }
@@ -346,7 +346,7 @@ FocusScope {
             spacing: 3
             Schrift {
                 text: kopf.text
-                groesse: Optik.klein
+                stufe: "klein"
                 leise: !kopf.an
             }
             Symbol {
@@ -493,8 +493,7 @@ FocusScope {
                         anchors.right: parent.right
                         anchors.leftMargin: 10
                         height: parent.height
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         elide: Text.ElideMiddle
                         // Im Papierkorb und bei Treffern aus Unterordnern: wo es lag oder liegt.
                         text: zeile.e.ursprung ? Pfad.zeige(Pfad.eltern(zeile.e.ursprung)) : wurzel.ordner.sucht && zeile.e.pfad ? Pfad.zeige(Pfad.eltern(zeile.e.pfad).slice(wurzel.ordner.pfad.length).replace(/^\//, "")) : wurzel.ordner.sammlung && zeile.e.pfad ? ((d, h) => h !== "" && (d === h || d.startsWith(h + "/")) ? "~" + d.slice(h.length) : d)(Pfad.zeige(Pfad.eltern(zeile.e.pfad)), Quickshell.env("HOME") || "") : ""
@@ -754,8 +753,7 @@ FocusScope {
                     Schrift {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         text: vorschauSpalte.e ? [wurzel.arten[vorschauSpalte.e.art] ?? "", Pfad.groesse(vorschauSpalte.e.groesse, Sprache.gebiet), vorschauSpalte.e.zeit ? new Date(vorschauSpalte.e.zeit * 1000).toLocaleString(Sprache.gebiet, Locale.ShortFormat) : ""].filter(t => t !== "").join("  ·  ") : ""
                     }
                     Knopf {

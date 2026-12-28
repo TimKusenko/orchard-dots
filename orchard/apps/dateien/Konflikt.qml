@@ -61,16 +61,14 @@ Blatt {
             spacing: 3
             Schrift {
                 text: parent.parent.kopf
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
             Schrift {
                 text: parent.parent.d?.ordner ? Sprache.t("Ordner", "Folder") : Pfad.groesse(parent.parent.d?.groesse ?? 0, Sprache.gebiet)
             }
             Schrift {
                 text: new Date((parent.parent.d?.zeit ?? 0) * 1000).toLocaleString(Sprache.gebiet, Locale.ShortFormat)
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
         }
     }

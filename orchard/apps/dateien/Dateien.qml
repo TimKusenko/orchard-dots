@@ -573,8 +573,7 @@ FocusScope {
                     rightMargin: 10
                     verticalCenter: parent.verticalCenter
                 }
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: {
                     const g = ordner.gewaehlt, teile = [];
                     if (g.length > 0) {

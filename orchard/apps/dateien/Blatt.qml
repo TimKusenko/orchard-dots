@@ -67,7 +67,7 @@ FocusScope {
             Schrift {
                 width: parent.width
                 text: wurzel.titel
-                groesse: Optik.gross + 4
+                stufe: "ueberschrift"
                 font.weight: Font.Bold
                 wrapMode: Text.Wrap
                 maximumLineCount: 3
