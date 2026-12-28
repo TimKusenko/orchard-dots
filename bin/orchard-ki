@@ -4284,7 +4284,21 @@ AGENT_VORSILBE = "orchard__"
 def agent_moeglich(a, g):
     """Nur für Aufgaben (Werkzeuge), nur mit OpenAI-artigen Anbietern ohne eigenen Tunnel, nur wenn installiert und erlaubt."""
     return (g.get("agent") is True and a["art"] in ("openai", "ollama", "eigen", "mac") and not a.get("tunnel")
-            and einstellung("assistent.agent", True) and os.access(AGENT_MOTOR, os.X_OK) and shutil.which("orchard-agent") is not None)
+            and einstellung("assistent.agent", True) and motor_da() and shutil.which("orchard-agent") is not None)
+
+
+MOTOR_PROGRAMME = {"hermes": ("0.19.0", "venv/bin/hermes-acp"), "pi": ("1.12.0", "node_modules/.bin/pi"), "openclaw": ("2026.12.22", "node_modules/.bin/openclaw")}
+
+
+def motor_da():
+    """Ist ein fremder Motor gewählt und installiert? „orchard“ = die eingebaute Schleife (auch Rückfall)."""
+    w = einstellung("assistent.motor", "auto")
+    if w in ("auto", "kompakt"):
+        return os.access(AGENT_MOTOR, os.X_OK)
+    if w in MOTOR_PROGRAMME:
+        fassung, prog = MOTOR_PROGRAMME[w]
+        return os.access(os.path.join(DATEN, "motoren", w, fassung, prog), os.X_OK)
+    return False
 
 
 def agent_verbinde():

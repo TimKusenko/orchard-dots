@@ -20,4 +20,10 @@ assert_eq "Agent-Seite in der Seitenleiste" "1" "$(grep -c '"agent", "smart_toy"
 assert_eq "Agent-Seite im Fenster" "1" "$(grep -c 'AgentSeite {}' "$ROOT/orchard/assistent.qml")"
 assert_eq "Einschalten erst nach Ansehen" "1" "$(grep -c 'enabled: erw.modelData.aktiv || wurzel.gezeigt === erw.schluessel' "$A/AgentSeite.qml")"
 assert_eq "Kein Zeitgeber auf der Agent-Seite" "0" "$(grep -c 'Timer {' "$A/AgentSeite.qml")"
+# Motoren: Auswahl mit Ressourcen, Einrichtung per Oberfläche, nichts Fremdes im Repo.
+assert_eq "Motor-Karten zeigen Ressourcen" "1" "$(grep -c '"memory", Sprache.t("RAM' "$A/Motoren.qml")"
+assert_eq "Motor-Einstellung hat Vorgabe" "1" "$(grep -c '"motor": "auto"' "$ROOT/orchard/standard.json")"
+assert_eq "Motor-Einstellung in Seiten" "1" "$(grep -c 'w: "assistent.motor"' "$ROOT/orchard/module/einstellungen/Seiten.qml")"
+assert_eq "Motoren in CREDITS" "1" "$(grep -c 'Hermes Agent.*Pi.*OpenClaw' "$ROOT/CREDITS.md")"
+assert_eq "Kein fremdes Motorpaket im Repo" "0" "$(git -C "$ROOT" ls-files | grep -c -E '(hermes_agent|pi-coding-agent|openclaw).*\.(whl|tgz)$')"
 finish

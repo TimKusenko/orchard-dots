@@ -95,7 +95,7 @@ if [ -f "$W/etc/orchard-start/aktiv" ]; then
   bash "$HOME/.local/bin/orchard-startmenue" zurueck --ja ||
     msg "Hinweis: Die Start-Auswahl ließ sich nicht zurückstellen. Siehe docs/startmenue.md." "Note: the boot menu could not be restored. See docs/startmenue.md."
 fi
-rm -rf "$HOME/.cache/orchard/geschaeft" "$HOME/.cache/orchard/terminal" "$HOME/.local/share/orchard/agent" "$HOME/.local/share/orchard/weckwort"
+rm -rf "$HOME/.cache/orchard/geschaeft" "$HOME/.cache/orchard/terminal" "$HOME/.local/share/orchard/agent" "$HOME/.local/share/orchard/motoren" "$HOME/.local/share/orchard/weckwort"
 if [ -d "$HOME/.local/share/orchard/gespraeche" ]; then
   msg "Gespräche mit dem Assistenten bleiben in ~/.local/share/orchard/gespraeche." "Conversations with the assistant stay in ~/.local/share/orchard/gespraeche."
 fi

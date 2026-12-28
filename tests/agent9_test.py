@@ -369,5 +369,59 @@ try:
 except ki.Gesperrt:
     pruefe("Plugin bauen: kaputter Code abgelehnt", True)
 
+# ── Stufe 3: Motoren zur Wahl ────────────────────────────────────────────────
+AGENT = os.path.join(ROOT, "bin/orchard-agent")
+AUMG = dict(UMGEBUNG, PATH=BIN + ":" + os.path.join(ROOT, "bin") + ":" + os.environ["PATH"], ORCHARD_AGENT_LEERLAUF_S="2", ORCHARD_MOTOR_OHNE_KAEFIG="1")
+r = subprocess.run([AGENT, "motoren"], capture_output=True, text=True, timeout=20, env=AUMG)
+mo = json.loads(r.stdout.splitlines()[-1])
+ids = {m["id"]: m for m in mo["motoren"]}
+pruefe("Motoren: alle sechs mit Ressourcen", set(ids) == {"orchard", "kompakt", "hermes", "pi", "openclaw", "deepseek"} and all(len(m["ram"]) == 2 and m["platte"] >= 0 for m in ids.values()), mo)
+pruefe("Motoren: eingebaut ist immer da", ids["orchard"]["installiert"] and ids["orchard"]["gewaehlt"], ids["orchard"])
+pruefe("Motoren: DeepSeek ehrlich als nicht anschließbar", ids["deepseek"]["verfuegbar"] is False)
+pruefe("Motoren: Hermes braucht mehr Speicher als Pi", ids["hermes"]["ram"][1] > ids["pi"]["ram"][1])
+lader = importlib.machinery.SourceFileLoader("orchard_agent9", AGENT)
+spec = importlib.util.spec_from_loader("orchard_agent9", lader)
+oa = importlib.util.module_from_spec(spec)
+lader.exec_module(oa)
+oa.fehlt_fuer = lambda mid: []
+datei(TMP + "/falsch.tgz", "kein echtes Paket")
+os.environ["ORCHARD_MOTOR_QUELLE_PI"] = "file://" + TMP + "/falsch.tgz"
+try:
+    oa.installiere_motor("pi")
+    pruefe("Motor installieren: falsche Prüfsumme → nichts installiert", False)
+except oa.Fehler as x:
+    pruefe("Motor installieren: falsche Prüfsumme → nichts installiert", "Prüfsumme" in x.de and not os.path.exists(oa.motor_ordner("pi")), x.de)
+os.environ.pop("ORCHARD_MOTOR_QUELLE_PI")
+try:
+    oa.installiere_motor("deepseek")
+    pruefe("Motor installieren: Vorschau lässt sich nicht installieren", False)
+except oa.Fehler:
+    pruefe("Motor installieren: Vorschau lässt sich nicht installieren", True)
+pruefe("Motor: fremde Motoren laufen im Sandkasten", oa.kaefig("pi", "/x")[:2] == ["bwrap", "--die-with-parent"] and "--tmpfs" in oa.kaefig("pi", "/x"))
+
+# Pi als Motor: chat → Dienst → Pi (RPC) → Brücke → orchard-ki prüft und führt aus.
+PI = HEIM + "/.local/share/orchard/motoren/pi/1.12.0/node_modules/.bin/pi"
+datei(PI, open(os.path.join(ROOT, "tests/agent9_attrappe_pi.py")).read().replace("#!/usr/bin/env python3", "#!" + sys.executable, 1), 0o755)
+datei(KONFIG + "/einstellungen.json", json.dumps({"assistent": {"an": True, "agent": True, "motor": "pi", "ordner": [FREI]}}))
+p = subprocess.Popen([KI, "chat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=AUMG)
+p.stdin.write(json.dumps({"anbieter": "mac", "modell": "klein", "agent": True, "frage": "Welche App für Sport?"}) + "\n")
+p.stdin.flush()
+alle = []
+for zeile in p.stdout:
+    alle.append(json.loads(zeile))
+    if "fertig" in alle[-1] or "fehler" in alle[-1]:
+        break
+p.stdin.close()
+p.wait(30)
+text = "".join(o.get("text", "") for o in alle)
+PILOG = HEIM + "/.local/share/orchard/motoren/pi/pi.log"  # die Attrappe schreibt neben ihr HOME (= Motor-Daten)
+pilog = [json.loads(z) for z in open(PILOG)] if os.path.exists(PILOG) else []
+pruefe("Pi-Motor: Antwort mit Ergebnis des Orchard-Werkzeugs", "Pi sagt:" in text and "Alltag" in text, (alle[-4:], pilog[-3:]))
+argv = next((x["argv"] for x in pilog if "argv" in x), [])
+pruefe("Pi-Motor: ohne eigene Werkzeuge, mit unserem Systemtext", "--no-builtin-tools" in argv and "--system-prompt" in argv and "rpc" in argv, argv)
+mod = next((x["models"] for x in pilog if "models" in x), {})
+pruefe("Pi-Motor: Modell über unseren Anbieter, Schlüssel nur als Variable", mod.get("providers", {}).get("orchard", {}).get("apiKey") == "$ORCHARD_KI_SCHLUESSEL" and mod["providers"]["orchard"]["models"] == [{"id": "klein"}], mod)
+subprocess.run([AGENT, "stopp"], capture_output=True, timeout=20, env=AUMG)
+
 print("agent9: %d gut, %d schlecht" % (gut, schlecht))
 sys.exit(1 if schlecht else 0)
