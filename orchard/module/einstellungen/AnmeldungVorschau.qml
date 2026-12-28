@@ -56,6 +56,14 @@ ColumnLayout {
             aktiv: !wurzel.sperre
             onGedrueckt: wurzel.sperre = false
         }
+        // Öffnet die echte Sperransicht bildschirmfüllend zum Bearbeiten (nur entsperrt, Sperre.qml).
+        Knopf {
+            height: 30
+            aktiv: true
+            symbol: "edit"
+            text: Sprache.t("Anpassen", "Customise")
+            onGedrueckt: Quickshell.execDetached(["qs", "-c", "orchard", "ipc", "call", "sperre", "anpassen"])
+        }
         Knopf {
             height: 30
             flach: true

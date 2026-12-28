@@ -25,6 +25,8 @@ Item {
     readonly property string stil: Einstellungen.wert("sperre.uhrStil", "gross")
     readonly property real mass: Math.min(height / 768, width / 1100)
     readonly property bool sperre: !login // Elemente nur für die Sperre
+    // Für den Bearbeiten-Modus (SperreAnpassen.qml): wo Uhr, Widgets und Passwortfeld gerade liegen.
+    readonly property var teile: ({ uhr: kopf, mitteilungen: mitteilungen, woche: woche, anmeldung: anmeldung, infos: infos, energie: energie, musik: musik })
     signal getippt(string t)
     signal fertig
 

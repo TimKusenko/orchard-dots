@@ -27,7 +27,25 @@ Scope {
         blockLoading: true
     }
 
+    // Anpassen (SperreAnpassen.qml): nur aus der entsperrten Sitzung. Es ist keine Sperre, nur eine Fläche darüber;
+    // beim Sperren geht es sofort zu, und die echte Sperre unten bleibt, wie sie ist.
+    property bool anpassen: false
+    function oeffneAnpassen() {
+        if (sperre.locked || Flaechen.gesperrt)
+            return false;
+        Flaechen.schliesse();
+        anpassen = true;
+        return true;
+    }
+    LazyLoader {
+        active: wurzel.anpassen && !sperre.locked && !Flaechen.gesperrt
+        SperreAnpassen {
+            onFertig: wurzel.anpassen = false
+        }
+    }
+
     function sperren() {
+        anpassen = false;
         if (sperre.locked || !Einstellungen.wert("sperre.an", true))
             return;
         eingabe = "";
@@ -99,6 +117,13 @@ Scope {
         }
         function gesperrt(): bool {
             return sperre.locked;
+        }
+        // Bearbeiten-Modus öffnen; gesperrt geht das nicht („gesperrt“).
+        function anpassen(): string {
+            return wurzel.oeffneAnpassen() ? "ok" : "gesperrt";
+        }
+        function fertig(): void {
+            wurzel.anpassen = false;
         }
     }
 
