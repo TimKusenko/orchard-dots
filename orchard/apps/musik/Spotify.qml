@@ -282,6 +282,33 @@ Item {
                     wurzel.schritt = 5;
                     wurzel.lade();
                 }
+                // spotifyd öffnet den Browser selbst; geht keiner auf: Link öffnen oder kopieren.
+                Column {
+                    width: parent.width
+                    spacing: 8
+                    visible: wurzel.wartet && (wurzel.s.adresse ?? "") !== ""
+                    Schrift {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: Sprache.t("Kein Browser aufgegangen? Öffne den Link selbst und bestätige dort:", "No browser opened? Open the link yourself and confirm there:")
+                    }
+                    Row {
+                        spacing: 8
+                        Knopf {
+                            height: 36
+                            symbol: "open_in_new"
+                            text: Sprache.t("Link öffnen", "Open link")
+                            onGedrueckt: Qt.openUrlExternally(wurzel.s.adresse)
+                        }
+                        Knopf {
+                            height: 36
+                            flach: true
+                            symbol: "content_copy"
+                            text: Sprache.t("Link kopieren", "Copy link")
+                            onGedrueckt: Quickshell.clipboardText = wurzel.s.adresse
+                        }
+                    }
+                }
             }
         }
     }

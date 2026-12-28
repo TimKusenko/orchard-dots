@@ -766,8 +766,9 @@ class Dienst:
             except (OSError, RuntimeError):
                 self.kunden.discard(k)
 
-    def melde(self, de, en, gut=False):
-        self.sende({"e": "meldung", "de": de, "en": en, "gut": gut})
+    def melde(self, de, en, gut=False, **mehr):
+        """Rückmeldung in der App. mehr: schritt=True (läuft gerade, mit Kreisel), aktion="nochmal"|"freischalten" (Knopf)."""
+        self.sende({"e": "meldung", "de": de, "en": en, "gut": gut, **mehr})
 
     def aus_thread(self, f, *a):
         # Nach dem Beenden ist die Schleife zu – Meldungen aus Threads verfallen dann still.
@@ -3015,7 +3016,24 @@ class Dienst:
     def spotify(self):
         if self._sp is None:
             self._sp = spotify_modul().Steuerung()
+            self._sp.schritt = lambda de, en: self.melde(de, en, schritt=True)
         return self._sp
+
+    # Spotify-Fehler, bei denen „Erneut“ hilft, und solche, bei denen der Ton neu freigeschaltet werden muss.
+    SP_NOCHMAL = {"spotify_geraet", "spotify_geraet_fehlt", "spotify_geraet_still", "spotify_zeit", "spotify_netz", "spotify_takt"}
+
+    def sp_fehler_melden(self, f, befehl, a):
+        """Fehler beim Abspielen über Spotify: Grund zeigen, dazu den passenden Knopf."""
+        aktion = "freischalten" if f.art == "spotify_geraet_anmeldung" else "nochmal" if f.art in self.SP_NOCHMAL else ""
+        self._sp_letzt = (befehl, dict(a)) if aktion == "nochmal" else None
+        self.melde(f.de, f.en, aktion=aktion)
+
+    async def b_sp_nochmal(self, a):
+        letzt, self._sp_letzt = getattr(self, "_sp_letzt", None), None
+        if not letzt:
+            return {"ok": False}
+        befehl, args = letzt
+        return await self.befehl(dict(args, b=befehl))
 
     def sp_aktiv(self):
         return self._sp is not None and self._sp.aktiv
@@ -3069,9 +3087,10 @@ class Dienst:
         try:
             await self.sp_async(lambda s: s.spiele(ids=a.get("titel"), kennung=str(a.get("id") or ""), ab=zahl(a.get("ab")), zufall=bool(a.get("zufall"))))
         except Fehler as f:
-            self.melde(f.de, f.en)
+            self.sp_fehler_melden(f, "spiele", a)
             self.sp_melden()
             return {"ok": False, "art": f.art}
+        self.melde("", "", True)  # Fortschritt („Gerät startet …“) ist erledigt
         self.sp_wache_starten()
         self.stand()
         return {"ok": True}
@@ -3127,7 +3146,10 @@ class Dienst:
                 self.melde("Spotify antwortet nicht – der Ton auf diesem Computer ist aus.", "Spotify is not answering – audio on this computer is off.")
                 self.stand()
                 return {"ok": True}
-            self.melde(f.de, f.en)
+            if b == "taste":
+                self.sp_fehler_melden(f, b, a)
+            else:
+                self.melde(f.de, f.en)
             return f.als()
         if b == "schlange":
             return o
@@ -3205,9 +3227,16 @@ class Dienst:
             raise Fehler("Die Anmeldung läuft schon – schau in den Browser.", "Sign-in is already running – check your browser.", "spotify_anmeldung")
         s.anmeldung = "geraet"
         self.aus_thread(self.sp_melden)
+
+        def oeffnen(adresse):
+            # Link merken und zeigen: geht der Browser nicht auf, öffnet oder kopiert ihn Tim in der App.
+            s.adresse = adresse
+            self.aus_thread(self.sp_melden)
+
         try:
-            self.sp_ruf(lambda x: x.geraet.anmelden())
+            self.sp_ruf(lambda x: x.geraet.anmelden(oeffnen=oeffnen))
         finally:
+            s.adresse = ""
             s.anmeldung = ""
             self.aus_thread(self.sp_melden)
         self.melde("Ton auf diesem Computer ist freigeschaltet.", "Audio on this computer is unlocked.", True)
@@ -3523,7 +3552,8 @@ class Dienst:
         "sp_status": "b_sp_status", "sp_anmelden": "b_sp_anmelden", "sp_geraet_anmelden": "b_sp_geraet_anmelden", "sp_abmelden": "b_sp_abmelden",
         "sp_suche": "b_sp_suche", "sp_bibliothek": "b_sp_bibliothek", "sp_geraete": "b_sp_geraete", "sp_geraet": "b_sp_geraet",
     }
-    ASYNC = {"hallo": "b_hallo", "spiele": "b_spiele", "einreihen": "b_einreihen", "taste": "b_taste", "springe": "b_springe"}
+    ASYNC = {"hallo": "b_hallo", "spiele": "b_spiele", "einreihen": "b_einreihen", "taste": "b_taste", "springe": "b_springe",
+             "sp_nochmal": "b_sp_nochmal"}
     # Diese dürfen im Hintergrund laufen (Netz), alle anderen sind kurz.
     LANGSAM = {"pruefe", "quelle_speichere", "liste_neu", "liste_aus_text", "liste_aendere", "liste_loesche", "liedtext", "netzsuche", "angaben",
                "laden", "offline_loesche", "laden_auswahl"}

@@ -26,6 +26,13 @@ nicht geht, meldet sich mpv über mpv-mpris).
 Pause und Stopp greifen immer – auch wenn gerade Spotify gewählt war (es gilt, was man hört). `orchard-musik stopp`
 beendet Dienst und Ton; hängt der Dienst, beendet es ihn hart. mpv endet mit dem Dienst, nie läuft Musik ohne ihn.
 
+## Spotify
+Suche, Bibliothek und Steuerung über die Web API (eigene App im Entwicklerportal), Ton über spotifyd als Lautsprecher
+„Orchard“. Beim Abspielen zeigt die App jeden Schritt (Lautsprecher startet, Spotify sieht ihn, Wechsel auf diesen
+Computer) und bei Fehlern den Grund mit Knopf „Erneut“ bzw. „Freischalten“. Gründe kommen aus dem Protokoll von
+spotifyd (`$XDG_RUNTIME_DIR/orchard-spotify/spotifyd.log`, nur im Arbeitsspeicher): Freischaltung ungültig, keine
+Tonausgabe, kein Netz. Eine zu lange Antwort von Spotify gilt nicht als „kein Netz“: der Dienst sieht nach, ob es doch spielt.
+
 ## Dateien
 `~/.config/orchard/musik.json` (Quellen), Gruppe `musik` in `einstellungen.json`,
 `~/.local/share/orchard/musik/mediathek.db`, `~/.cache/orchard/musik/cover/`, `~/.local/state/orchard/musik.log`.
