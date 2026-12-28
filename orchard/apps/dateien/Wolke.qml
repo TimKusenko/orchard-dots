@@ -6,11 +6,19 @@ import "Pfad.js" as Pfad
 
 // „Cloud verbinden“: iCloud Drive, Google Drive oder OneDrive über rclone. Danach liegt der Speicher als
 // Ordner unter ~/Cloud (Nutzerdienst orchard-wolke@…). Jeder Schritt und jeder Fehler steht sichtbar da.
-// iCloud-Passwort und 2FA-Code gehen nur über stdin an orchard-verbinden.
+// iCloud-Passwort und 2FA-Code gehen nur über stdin an orchard-verbinden. Der Code-Schritt hat ein sichtbares
+// Zeitlimit, „Neuen Code senden“, „Code per SMS“ und – bei mehreren Nummern – die Wahl der Telefonnummer.
 Blatt {
     id: wurzel
 
-    property string schritt: "wahl" // wahl | icloud | warten | code | browser
+    property string schritt: "wahl" // wahl | icloud | warten | pruefe | code | telefon | browser
+    property string codeArt: "geraete" // geraete | sms
+    property string codeZiel: ""
+    property bool codeFalsch: false
+    property var nummern: []
+    property real fristEnde: 0 // Zeitpunkt (ms), bis zu dem die Anmeldung auf den Code wartet
+    property int restSek: 0
+    property bool langsam: false // „Melde an …“ dauert ungewöhnlich lange
     property string anbieter: ""
     property string link: ""
     property string meldung: ""
@@ -32,6 +40,7 @@ Blatt {
         appleid.text = "";
         passwort.text = "";
         code.text = "";
+        nummern = [];
         auf();
     }
     function waehle(a) {
@@ -58,18 +67,53 @@ Blatt {
     function schicke() {
         if (!/^[0-9]{6}$/.test(code.text.trim()))
             return;
-        senden.rufe(["orchard-verbinden", "wolke-code", "-"], Pfad.json({ anbieter: "icloud", code: code.text.trim() }));
+        antworte(code.text.trim());
+    }
+    // An die wartende Anmeldung: sechs Ziffern, „sms“, „neu“ (neuer Code an die Geräte) oder eine Telefonnummer-Wahl.
+    function antworte(wert) {
+        meldung = "";
+        senden.rufe(["orchard-verbinden", "wolke-code", "-"], Pfad.json({ anbieter: "icloud", code: wert }));
         code.text = "";
-        schritt = "warten";
+        schritt = /^[0-9]{6}$/.test(wert) ? "pruefe" : "warten";
+    }
+    function rechneRest() {
+        restSek = Math.max(0, Math.round((fristEnde - Date.now()) / 1000));
+    }
+
+    onSchrittChanged: langsam = false
+    Timer {
+        // Nur während „Melde an …“ sichtbar ist: einmaliger Hinweis, wenn es auffällig lange dauert.
+        running: wurzel.visible && (wurzel.schritt === "warten" || wurzel.schritt === "pruefe")
+        interval: 30000
+        onTriggered: wurzel.langsam = true
+    }
+    Timer {
+        // Rest-Zeit für den Code; läuft nur, solange das Code-Feld offen ist.
+        running: wurzel.visible && (wurzel.schritt === "code" || wurzel.schritt === "telefon")
+        interval: 1000
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: wurzel.rechneRest()
     }
 
     Ruf {
         id: anmeldung
         onZeile: o => {
             if (o.schritt === "code") {
+                wurzel.codeArt = o.art ?? "geraete";
+                wurzel.codeZiel = o.ziel ?? "";
+                wurzel.codeFalsch = o.falsch === true;
+                wurzel.fristEnde = Date.now() + (o.frist ?? 300) * 1000;
+                wurzel.rechneRest();
                 wurzel.schritt = "code";
                 code.feld.forceActiveFocus();
-            } else if (o.schritt === "browser")
+            } else if (o.schritt === "telefon") {
+                wurzel.nummern = o.nummern ?? [];
+                wurzel.fristEnde = Date.now() + (o.frist ?? 300) * 1000;
+                wurzel.schritt = "telefon";
+            } else if (o.schritt === "warten" || o.schritt === "pruefe")
+                wurzel.schritt = o.schritt;
+            else if (o.schritt === "browser")
                 wurzel.link = o.link;
             else if (o.ergebnis?.pfad) {
                 wurzel.zu();
@@ -154,8 +198,15 @@ Blatt {
         spacing: 10
         Schrift {
             width: parent.width
+            visible: wurzel.codeFalsch
+            color: Optik.warnung
             wrapMode: Text.Wrap
-            text: Sprache.t("iCloud hat einen sechsstelligen Code an deine Geräte geschickt. Bitte hier eintragen.", "iCloud has sent a six-digit code to your devices. Please enter it here.")
+            text: Sprache.t("Der Code wurde nicht angenommen. Ein neuer Code ist unterwegs.", "The code was not accepted. A new code is on its way.")
+        }
+        Schrift {
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: wurzel.codeArt === "sms" ? Sprache.t("Ein sechsstelliger Code wurde per SMS geschickt", "A six-digit code was sent by text message") + (wurzel.codeZiel !== "" ? Sprache.t(" an ", " to ") + wurzel.codeZiel : "") + Sprache.t(". Bitte hier eintragen.", ". Please enter it here.") : Sprache.t("iCloud hat einen sechsstelligen Code an deine Geräte geschickt (iPhone, iPad, Mac: „Erlauben“ tippen). Bitte hier eintragen.", "iCloud has sent a six-digit code to your devices (iPhone, iPad, Mac: tap “Allow”). Please enter it here.")
         }
         Suchfeld {
             id: code
@@ -166,11 +217,57 @@ Blatt {
             feld.maximumLength: 6
             onAngenommen: wurzel.schicke()
         }
+        Row {
+            spacing: 8
+            Knopf {
+                flach: true
+                symbol: "refresh"
+                text: Sprache.t("Neuen Code senden", "Send new code")
+                onGedrueckt: wurzel.antworte("neu")
+            }
+            Knopf {
+                flach: true
+                visible: wurzel.codeArt !== "sms"
+                symbol: "sms"
+                text: Sprache.t("Code per SMS", "Code by text message")
+                onGedrueckt: wurzel.antworte("sms")
+            }
+        }
+        Schrift {
+            width: parent.width
+            leise: true
+            groesse: Optik.klein
+            text: Sprache.t("Wartet noch ", "Waiting for ") + Math.floor(wurzel.restSek / 60) + ":" + String(wurzel.restSek % 60).padStart(2, "0") + Sprache.t(" Min. auf den Code.", " min for the code.")
+        }
+    }
+
+    // iCloud: mehrere Telefonnummern – wohin soll die SMS?
+    Column {
+        visible: wurzel.schritt === "telefon"
+        width: parent.width
+        spacing: 8
+        Schrift {
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: Sprache.t("An welche Nummer soll der Code gehen?", "Which number should the code go to?")
+        }
+        Repeater {
+            model: wurzel.nummern
+            LeistenZeile {
+                required property var modelData
+                width: parent.width
+                height: 40
+                symbol: modelData.wert.endsWith("_voice") ? "call" : "sms"
+                text: modelData.name
+                zusatz: modelData.wert.endsWith("_voice") ? Sprache.t("Anruf", "Call") : Sprache.t("SMS", "Text message")
+                onGewaehlt: wurzel.antworte(modelData.wert)
+            }
+        }
     }
 
     // Warten (iCloud) und Browser (Google, OneDrive)
     Row {
-        visible: wurzel.schritt === "warten" || wurzel.schritt === "browser"
+        visible: wurzel.schritt === "warten" || wurzel.schritt === "pruefe" || wurzel.schritt === "browser"
         width: parent.width
         spacing: 12
         Symbol {
@@ -191,7 +288,7 @@ Blatt {
             width: parent.width - 40
             anchors.verticalCenter: parent.verticalCenter
             wrapMode: Text.Wrap
-            text: wurzel.schritt === "warten" ? Sprache.t("Melde an …", "Signing in …") : Sprache.t("Im Browser anmelden und den Zugriff erlauben. Danach geht es hier von selbst weiter.", "Sign in in the browser and allow access. It then continues here by itself.")
+            text: wurzel.schritt === "pruefe" ? Sprache.t("Prüfe den Code …", "Checking the code …") : wurzel.schritt === "warten" ? Sprache.t("Melde an …", "Signing in …") + (wurzel.langsam ? Sprache.t(" Das dauert länger als üblich. Nach spätestens 90 Sekunden kommt eine Meldung – oder „Abbrechen“.", " This is taking longer than usual. A message appears within 90 seconds at most – or press “Cancel”.") : "") : Sprache.t("Im Browser anmelden und den Zugriff erlauben. Danach geht es hier von selbst weiter.", "Sign in in the browser and allow access. It then continues here by itself.")
         }
     }
     Column {
