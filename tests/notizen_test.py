@@ -358,7 +358,31 @@ class KonfliktBeimWechsel(unittest.TestCase):
         for f in ["oeffne", "schliesse", "neu", "umbenenneDatei", "dupliziere", "verschiebe", "kopiereText"]:
             self.assertTrue("sofort()" in rumpf(f) or "verlasse()" in rumpf(f), f)
         with open(os.path.join(HIER, "..", "orchard", "notizen.qml"), encoding="utf-8") as f:
-            self.assertIn("notizen.sofort()", f.read())
+            self.assertIn("notizen.beenden()", f.read())
+        self.assertIn("sofort()", rumpf("beenden"))
+
+    def test_absturz_waechter(self):
+        q = self.quelle("Notizen.qml")
+        # Die offene Notiz steht synchron auf der Platte, bevor der Editor sie setzt
+        o = q[q.index("function oeffne("):]
+        o = o[: o.index("\n    }\n")]
+        self.assertLess(o.index("wacheSchreiben(rel)"), o.index("editor.setze(t)"))
+        self.assertIn("blockWrites: true", q[q.index("id: wache"):q.index("id: vorlog")])
+        # Sauberes Ende leert den Wächter; ein Absturz (orchard-app schreibt das Signal) schaltet die Notiz einfach
+        b = q[q.index("function beenden("):]
+        self.assertIn('wacheSchreiben("")', b[: b.index("\n    }\n")])
+        self.assertIn("onAboutToQuit", q)
+        self.assertIn("abgestürzt (Signal", q)
+        with open(os.path.join(HIER, "..", "bin", "orchard-app"), encoding="utf-8") as f:
+            app = f.read()
+        self.assertIn("abgestürzt (Signal", app)
+        self.assertIn('mv -f "$log" "$log.1"', app)
+        self.assertIn("coredumpctl info", app)
+        self.assertNotIn("exec qs", app)
+        # Einfache Ansicht leert erst ganz (sonst erbt der Text das 1-px-Format des Kopf-Absatzes)
+        e = self.quelle("Editor.qml")
+        v = e[e.index("function voll("):]
+        self.assertLess(v.index("flaeche.clear()"), v.index('flaeche.text = "\\n" + md'))
 
     def test_editor_nutzt_vorhandene_schnittstellen(self):
         # Sprache kennt „deutsch“ (kein „de“); Eigenschaften mit Unterstrich bekommen keinen on…Changed-Handler
