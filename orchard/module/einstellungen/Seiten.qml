@@ -284,6 +284,7 @@ Singleton {
             { w: "suche.an", art: "schalter", de: "Suche benutzen", en: "Use search" },
             { art: "gruppe", de: "Aussehen", en: "Look" },
             { w: "suche.lage", art: "wahl", de: "Lage", en: "Position", werte: [["oben", "Oben", "Top"], ["mitte", "Mitte", "Middle"], ["unten", "Unten", "Bottom"]] },
+            { w: "suche.leer", art: "wahl", de: "Beim Öffnen", en: "When opened", werte: [["schlank", "Nur die Suchleiste", "Just the search bar"], ["vorschlaege", "Mit Vorschlägen", "With suggestions"]], hde: "Nur die Suchleiste: Vorschläge erscheinen erst beim Tippen, rechts führt „Alle Apps“ (oder ⇥) zum großen Raster. Mit Vorschlägen: schon leer oft benutzte Apps und schnelle Schalter.", hen: "Just the search bar: suggestions appear as you type, “All apps” on the right (or ⇥) opens the large grid. With suggestions: frequently used apps and quick toggles right away." },
             { w: "suche.haftet", art: "schalter", de: "Aus dem Rand wachsen", en: "Grow out of the edge", wenn: ["suche.lage", "oben", "unten"] },
             { w: "suche.breite", mehr: true, art: "regler", de: "Breite", en: "Width", von: 480, bis: 1100, schritt: 20, einheit: "px" },
             { w: "suche.symbolGroesse", mehr: true, art: "regler", de: "Größe der Symbole", en: "Icon size", von: 28, bis: 72, schritt: 4, einheit: "px" },

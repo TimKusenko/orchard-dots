@@ -48,7 +48,7 @@ Scope {
             return;
         }
         Flaechen.schliesse();
-        fensterSchirm = schirm || Hyprland.focusedMonitor?.name || (Quickshell.screens[0]?.name ?? "");
+        fensterSchirm = schirm || Hypr.fokusSchirm || (Quickshell.screens[0]?.name ?? "");
     }
     LazyLoader {
         id: wahl
@@ -68,7 +68,7 @@ Scope {
     function hole(f) {
         const h = hyprVon(f), ws = h?.workspace?.name ?? "";
         if (h && ws.startsWith("special:")) {
-            Hyprland.dispatch(DockJs.zurueckHolen(Hyprland.usingLua, h.address, Hyprland.focusedWorkspace?.id ?? ""));
+            Hyprland.dispatch(DockJs.zurueckHolen(Hyprland.usingLua, h.address, Hypr.fokusFlaeche || ""));
             Hyprland.dispatch(DockJs.fokus(Hyprland.usingLua, h.address));
         } else
             f.activate();
@@ -83,15 +83,14 @@ Scope {
                 Hyprland.dispatch(DockJs.zurueckHolen(lua, b.adresse, b.arbeitsflaeche));
             beiseite = [];
         } else {
-            const ws = Hyprland.focusedWorkspace;
-            if (!ws)
+            const ws = Hypr.fokusFlaeche;
+            if (ws <= 0)
                 return;
             const l = [];
-            for (const t of Hyprland.toplevels?.values ?? [])
-                if (t.workspace === ws) {
-                    l.push({ adresse: t.address, arbeitsflaeche: ws.id });
-                    Hyprland.dispatch(lua ? 'hl.dsp.window.move({ window = "address:' + DockJs.adresse(t.address) + '", workspace = "special:schreibtisch", follow = false })' : "movetoworkspacesilent special:schreibtisch,address:" + DockJs.adresse(t.address));
-                }
+            for (const t of Hypr.fensterAuf(ws)) {
+                l.push({ adresse: t.address, arbeitsflaeche: ws });
+                Hyprland.dispatch(lua ? 'hl.dsp.window.move({ window = "address:' + DockJs.adresse(t.address) + '", workspace = "special:schreibtisch", follow = false })' : "movetoworkspacesilent special:schreibtisch,address:" + DockJs.adresse(t.address));
+            }
             beiseite = l;
         }
         Qt.callLater(Hyprland.refreshToplevels);

@@ -11,9 +11,9 @@ Baustein {
 
     readonly property string stil: Teile.wert("arbeitsflaechenStil")
     readonly property bool breit: stil === "zahlen" || stil === "symbole"
-    readonly property int aktiveNr: leiste.monitor?.activeWorkspace?.id ?? 1
+    readonly property int aktiveNr: Hypr.arbeitsflaeche(leiste.modelData.name) || 1
     readonly property int anzahl: {
-        const hoechste = Hyprland.workspaces.values.reduce((m, w) => Math.max(m, w.id), 0);
+        const hoechste = Hypr.flaechenMitFenstern.reduce((m, id) => Math.max(m, id), Hyprland.workspaces.values.reduce((m, w) => Math.max(m, w.id), 0));
         return Math.max(1, Math.min(10, Math.max(hoechste, Teile.wert("arbeitsflaechen"))));
     }
     readonly property real feld: hoehe - 6
@@ -63,9 +63,10 @@ Baustein {
                 required property int index
                 readonly property int nr: index + 1
                 readonly property bool aktiv: wurzel.aktiveNr === nr
-                readonly property var flaeche: Hyprland.workspaces.values.find(w => w.id === nr) ?? null
+                // Hat die Fläche Fenster? (Quickshells Arbeitsflächen-Liste ist unter Hyprland 0.57 leer, siehe Hypr.)
+                readonly property bool flaeche: Hypr.flaechenMitFenstern.indexOf(nr) >= 0
                 // Jedes Programm einmal, höchstens drei.
-                readonly property var programme: wurzel.stil !== "symbole" || !flaeche ? [] : [...new Set(flaeche.toplevels.values.map(t => wurzel.klasse(t)).filter(k => k !== ""))].slice(0, 3)
+                readonly property var programme: wurzel.stil !== "symbole" || !flaeche ? [] : [...new Set(Hypr.fensterAuf(nr).map(t => wurzel.klasse(t)).filter(k => k !== ""))].slice(0, 3)
                 width: wurzel.breit ? Math.max(wurzel.feld, symbole.width + 12) : marke.width + (wurzel.stil === "striche" ? 6 : 7)
                 height: wurzel.hoehe
                 anchors.verticalCenter: parent?.verticalCenter

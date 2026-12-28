@@ -43,7 +43,7 @@ PanelWindow {
     }
 
     visible: auf > 0.001
-    screen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]
+    screen: Quickshell.screens.find(s => s.name === Hypr.fokusSchirm) ?? Quickshell.screens[0]
     anchors {
         right: fenster.lage === "rechts"
         left: fenster.lage === "links"

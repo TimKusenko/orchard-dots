@@ -44,7 +44,7 @@ assert_eq "Ecken legen keine Fenster an" "0" "$(grep -c 'PanelWindow\|Ecke {' "$
 assert_eq "Maske lässt nur die Fühler durch" "ja" "$(ja grep -q 'regions: bereiche.instances' "$O/module/raender/Raender.qml")"
 # Höchstens so viele Fenster sind beim Start sichtbar: Hintergrund, Leiste, Dock, Fühler, Widgets (je Bildschirm).
 fenster="$(grep -l '^PanelWindow\|^FloatingWindow' "$O"/module/*/*.qml | wc -l | tr -d ' ')"
-assert_eq "Zahl der Fenster-Dateien bleibt im Blick (bei neuen: in docs/leistung.md begründen)" "10" "$fenster"
+assert_eq "Zahl der Fenster-Dateien bleibt im Blick (bei neuen: in docs/leistung.md begründen)" "11" "$fenster"
 
 # --- Einstellungen ---
 assert_eq "Vorgaben leistung" '{"freigeben": 30, "xwayland": true}' "$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["leistung"]))' "$O/standard.json")"

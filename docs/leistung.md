@@ -51,6 +51,10 @@ die Zahl der Fenster am meisten.
 | Xwayland abschaltbar (`leistung.xwayland`, System → Leistung). Hyprland 0.57 startet Xwayland immer gleich mit, nicht erst beim ersten X11-Programm (`CXWaylandServer::create` startet es im ersten Leerlauf der Ereignisschleife) | −17 MB PSS (VM), auf x86 mit glamor eher 40–60 MB |
 | journald begrenzt: `/etc/systemd/journald.conf.d/orchard.conf` (`SystemMaxUse=100M`, `SystemMaxFileSize=16M`, `RuntimeMaxUse=32M`), sichtbar über sudo im Installer, beim Entfernen wieder weg | journald hält seine Dateien eingeblendet (VM: 44 MB Seitencache bei 120 MB Journal); kleinere Dateien = weniger |
 
+Neues Fenster seit Welle 9: `module/sperre/SperreAnpassen.qml` (Sperrbildschirm anpassen) liegt in einem
+`LazyLoader`, der nur aktiv ist, solange man die Sperre bearbeitet – beim Start und im Leerlauf kostet es nichts.
+/ New window since wave 9: the lock-screen editor is loaded lazily, only while editing.
+
 Geprüft und **nicht** übernommen, weil ohne messbaren Gewinn: Mitteilungs-Banner und Pegel-Anzeige erst bei Bedarf
 laden (danach blieben genauso ~23 MB), `MALLOC_ARENA_MAX=2` und feste `MALLOC_*`-Schwellen (±1 MB).
 Bilder werden schon überall mit `sourceSize` geladen, das Glas teilt sich eine kleine Textur je Fenster, Dienste

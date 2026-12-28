@@ -189,7 +189,7 @@ PanelWindow {
     function hole(f) {
         const h = hyprVon(f);
         if (h && istMinimiert(f)) {
-            befehl(DockJs.zurueckHolen(Hyprland.usingLua, h.address, Hyprland.focusedWorkspace?.id ?? ""));
+            befehl(DockJs.zurueckHolen(Hyprland.usingLua, h.address, Hypr.fokusFlaeche || ""));
             befehl(DockJs.fokus(Hyprland.usingLua, h.address));
         } else
             f.activate();

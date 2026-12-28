@@ -3,7 +3,9 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 
-// Suche: ein großes Feld, darunter erst Nützliches, beim Tippen die Treffer mit Vorschau.
+// Suche: zuerst nur eine schlanke Leiste mit dem Feld und rechts dem Knopf „Alle Apps“ (großes Raster, Fläche
+// „programme“). Beim Tippen klappen darunter die Vorschläge auf – Apps zuerst, dann Fenster, Dateien, Einstellungen,
+// Rechnen … (Reihenfolge: suche.gruppen). suche.leer = "vorschlaege" zeigt wie früher schon leer Nützliches.
 // Woher die Treffer kommen, steht in Quellen.qml.
 Klappe {
     id: fenster
@@ -17,6 +19,13 @@ Klappe {
 
     readonly property alias text: feld.text
     readonly property string modus: feld.text.trim() === "" ? "leer" : quellen.zeichen === ":" && quellen.emojisAn ? "emoji" : "liste"
+    // Schlank: leer ist nur die Leiste zu sehen, nichts darunter.
+    readonly property bool schlank: Einstellungen.wert("suche.leer", "schlank") !== "vorschlaege"
+    readonly property bool nurLeiste: schlank && modus === "leer"
+    readonly property bool alleAppsDa: Einstellungen.wert("programme.an", true) !== false
+    function alleApps() {
+        Flaechen.oeffne("programme");
+    }
     readonly property var treffer: quellen.liste
     property string gewaehlt: "" // Kennung; so bleibt die Wahl stehen, wenn Dateien nachkommen
     readonly property int stelle: Math.max(0, treffer.findIndex(e => e.k === gewaehlt))
@@ -32,7 +41,7 @@ Klappe {
     haftet: wo !== "mitte" && Einstellungen.wert("suche.haftet", false)
     obenFrei: wo === "mitte" ? Math.max(Flaechen.obenBelegt + 12, Math.round((height - 560) * 0.45)) : Flaechen.obenBelegt + 12
     breite: Math.max(480, Math.min(1100, Einstellungen.wert("suche.breite", 780)))
-    hoehe: feldHoehe + fussHoehe + (modus === "leer" ? leerfeld.implicitHeight + 14 : modus === "emoji" ? Math.min(hoechstens, 330, Math.max(100, (raster.contentHeight ?? 0) + 14)) : streifen && treffer.length === 1 ? liste.contentHeight + 8 : mitVorschau ? Math.min(hoechstens, Math.max(250, vorschauHoehe, liste.contentHeight + 12)) : treffer.length === 0 ? 90 : Math.min(hoechstens, liste.contentHeight + 12))
+    hoehe: nurLeiste ? feldHoehe : feldHoehe + fussHoehe + (modus === "leer" ? leerfeld.implicitHeight + 14 : modus === "emoji" ? Math.min(hoechstens, 330, Math.max(100, (raster.contentHeight ?? 0) + 14)) : streifen && treffer.length === 1 ? liste.contentHeight + 8 : mitVorschau ? Math.min(hoechstens, Math.max(250, vorschauHoehe, liste.contentHeight + 12)) : treffer.length === 0 ? 90 : Math.min(hoechstens, liste.contentHeight + 12))
 
     Quellen {
         id: quellen
@@ -175,6 +184,14 @@ Klappe {
         const ab = e.key === Qt.Key_Down || strg && e.key === Qt.Key_J, auf = e.key === Qt.Key_Up || strg && e.key === Qt.Key_K;
         const tab = e.key === Qt.Key_Tab, zurueck = e.key === Qt.Key_Backtab;
         const links = e.key === Qt.Key_Left, rechts = e.key === Qt.Key_Right;
+        // Schlanke Leiste: ⇥ oder ↓ führt zu allen Apps.
+        if (nurLeiste) {
+            if ((ab || tab) && alleAppsDa) {
+                alleApps();
+                return true;
+            }
+            return false;
+        }
         if (modus === "leer") {
             if (ab || tab || auf || zurueck)
                 leerfeld.bewege(0, ab || tab ? 1 : -1);
@@ -230,7 +247,7 @@ Klappe {
             anchors {
                 left: lupe.right
                 leftMargin: 14
-                right: weg.left
+                right: weg.visible ? weg.left : alle.visible ? alle.left : parent.right
                 rightMargin: 10
             }
             height: parent.height
@@ -271,8 +288,8 @@ Klappe {
         Knopf {
             id: weg
             anchors {
-                right: parent.right
-                rightMargin: 14
+                right: alle.visible ? alle.left : parent.right
+                rightMargin: alle.visible ? 6 : 14
                 verticalCenter: parent.verticalCenter
             }
             width: 34
@@ -282,7 +299,25 @@ Klappe {
             Accessible.name: Sprache.t("Leeren", "Clear")
             onGedrueckt: fenster.schreibe("")
         }
+        // „Alle Apps“: leer mit Beschriftung, beim Tippen nur noch das Symbol (mehr Platz für den Text).
+        Knopf {
+            id: alle
+            anchors {
+                right: parent.right
+                rightMargin: 12
+                verticalCenter: parent.verticalCenter
+            }
+            height: 38
+            visible: fenster.alleAppsDa
+            activeFocusOnTab: false
+            symbol: "apps"
+            symbolGroesse: 20
+            text: feld.text === "" ? Sprache.t("Alle Apps", "All apps") : ""
+            Accessible.name: Sprache.t("Alle Apps", "All apps")
+            onGedrueckt: fenster.alleApps()
+        }
         Rectangle {
+            visible: !fenster.nurLeiste
             y: fenster.unten ? 0 : parent.height - 1
             x: 16
             width: parent.width - 32
@@ -293,6 +328,7 @@ Klappe {
 
     Item {
         id: mitte
+        visible: !fenster.nurLeiste
         y: fenster.unten ? fenster.fussHoehe : fenster.feldHoehe
         width: parent.width
         height: Math.max(0, parent.height - fenster.feldHoehe - fenster.fussHoehe)
@@ -415,6 +451,7 @@ Klappe {
 
     // ── Leise Zeile unten: was die Tasten gerade tun ──
     Item {
+        visible: !fenster.nurLeiste
         y: fenster.unten ? 0 : parent.height - height
         width: parent.width
         height: fenster.fussHoehe

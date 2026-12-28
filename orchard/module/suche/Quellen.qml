@@ -33,7 +33,7 @@ Scope {
         }
     }
 
-    readonly property var ordnung: ["rechnen", "programme", "fenster", "aktionen", "einstellungen", "dateien", "assistent", "web"]
+    readonly property var ordnung: ["programme", "fenster", "dateien", "einstellungen", "rechnen", "aktionen", "assistent", "web"]
     readonly property var an: Einstellungen.wert("suche.gruppen", ordnung)
     readonly property var namen: ({
             rechnen: Sprache.t("Rechnen", "Calculator"),
