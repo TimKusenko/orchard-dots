@@ -242,7 +242,7 @@ FocusScope {
         menue.zeige(x, y, [
             { symbol: "open_in_new", text: Sprache.t("Öffnen", "Open"), taste: "↵", aus: !einer, tun: () => oeffne(e) },
             { symbol: "tab", text: Sprache.t("In neuem Reiter öffnen", "Open in new tab"), aus: !einer || !istOrdner, tun: () => oeffneOrt(p[0]) },
-            { symbol: "apps", text: Sprache.t("Öffnen mit …", "Open with …"), aus: istOrdner, tun: () => oeffnenMit.frage(p[0], id => starten(["orchard-dateien", "oeffne", "-"], { pfade: p, mit: id })) },
+            { symbol: "apps", text: Sprache.t("Öffnen mit …", "Open with …"), aus: istOrdner, tun: () => spaeter(oeffnenMitL).frage(p[0], id => starten(["orchard-dateien", "oeffne", "-"], { pfade: p, mit: id })) },
             { symbol: "visibility", text: Sprache.t("Vorschau", "Preview"), taste: Sprache.t("Leer", "Space"), aus: !einer || istOrdner, tun: () => vorschau.zeige(e, p[0]) },
             { symbol: "folder_open", text: Sprache.t("Im Ordner zeigen", "Show in folder"), aus: !einer || !(ordner.sucht || ordner.sammlung), tun: () => ordner.gehe(Pfad.eltern(p[0]), Pfad.name(p[0])) },
             { symbol: "terminal", text: Sprache.t("Terminal hier", "Terminal here"), aus: !einer || !istOrdner, tun: () => starten(["orchard-dateien", "terminal", "-"], { pfad: p[0] }) },
@@ -251,7 +251,7 @@ FocusScope {
             { symbol: "content_copy", text: Sprache.t("Kopieren", "Copy"), taste: Sprache.t("Strg+C", "Ctrl+C"), tun: () => kopieren(false) },
             { symbol: "edit", text: Sprache.t("Umbenennen", "Rename"), taste: "F2", aus: !einer, tun: () => umbenennen() },
             { symbol: "bookmark_add", text: Sprache.t("Zu Favoriten", "Add to favourites"), aus: !einer || !istOrdner, tun: () => orte.lesezeichen({ dazu: p[0] }) },
-            { symbol: "palette", text: Sprache.t("Ordner anpassen …", "Customize folder …"), aus: !einer || !istOrdner || ordner.sucht || ordner.sammlung, tun: () => anpassen.zeige(p[0], e) },
+            { symbol: "palette", text: Sprache.t("Ordner anpassen …", "Customize folder …"), aus: !einer || !istOrdner || ordner.sucht || ordner.sammlung, tun: () => spaeter(anpassenL).zeige(p[0], e) },
             null,
             farbzeile(g, p),
             { symbol: "label_off", text: Sprache.t("Markierungen entfernen", "Remove tags"), aus: !g.some(x => (x.tags ?? []).length > 0), tun: () => markiere(p, "", false) },
@@ -259,7 +259,7 @@ FocusScope {
             { symbol: "folder_zip", text: Sprache.t("Packen …", "Compress …"), aus: !selberOrdner, tun: () => packen() },
             { symbol: "folder_zip", text: Sprache.t("Inhalt ansehen", "Browse contents"), aus: !einer || e.art !== "archiv" || !lesbar.test(e.name), tun: () => ordner.gehe("archiv:" + p[0] + "!") },
             { symbol: "unarchive", text: Sprache.t("Hier entpacken", "Extract here"), aus: !einer || e.art !== "archiv", tun: () => anlegen("entpacke", { pfad: p[0] }) },
-            { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => eigenschaften.zeige(p) },
+            { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => spaeter(eigenschaftenL).zeige(p) },
             null,
             { symbol: "delete", text: Sprache.t("In den Papierkorb", "Move to trash"), taste: Sprache.t("Entf", "Del"), gefahr: true, tun: () => wegwerfen(false) }
         ]);
@@ -322,8 +322,8 @@ FocusScope {
             { symbol: ordner.zeigeVersteckte ? "visibility_off" : "visibility", text: ordner.zeigeVersteckte ? Sprache.t("Versteckte ausblenden", "Hide hidden files") : Sprache.t("Versteckte zeigen", "Show hidden files"), taste: Sprache.t("Strg+H", "Ctrl+H"), tun: () => Einstellungen.setze("dateien.versteckt", !ordner.zeigeVersteckte) },
             { symbol: "tab", text: Sprache.t("Neuer Reiter", "New tab"), taste: Sprache.t("Strg+T", "Ctrl+T"), tun: () => oeffneOrt(ordner.pfad) },
             { symbol: "bookmark_add", text: Sprache.t("Zu Favoriten", "Add to favourites"), tun: () => orte.lesezeichen({ dazu: ordner.pfad }) },
-            { symbol: "palette", text: Sprache.t("Diesen Ordner anpassen …", "Customize this folder …"), aus: ordner.sucht, tun: () => anpassen.zeige(ordner.pfad, {}) },
-            { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => eigenschaften.zeige([ordner.pfad]) }
+            { symbol: "palette", text: Sprache.t("Diesen Ordner anpassen …", "Customize this folder …"), aus: ordner.sucht, tun: () => spaeter(anpassenL).zeige(ordner.pfad, {}) },
+            { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => spaeter(eigenschaftenL).zeige([ordner.pfad]) }
         ]);
     }
     function menueOrt(o, x, y) {
@@ -332,7 +332,7 @@ FocusScope {
             { symbol: "bookmark_remove", text: Sprache.t("Aus Favoriten entfernen", "Remove from favourites"), aus: o.art !== "lesezeichen", tun: () => orte.lesezeichen({ weg: o.pfad }) },
             { symbol: "hard_drive", text: Sprache.t("Einhängen", "Mount"), aus: o.art !== "geraet" || o.pfad !== "", tun: () => orte.geraet(o, true) },
             { symbol: "eject", text: Sprache.t("Aushängen", "Unmount"), aus: o.art !== "geraet" || o.pfad === "", tun: () => orte.geraet(o, false) },
-            { symbol: "add_link", text: Sprache.t("Verbinden …", "Connect …"), aus: !(o.art === "gefunden" || o.art === "server" && !o.verbunden), tun: () => o.art === "server" ? verbinden.versuche(o) : verbinden.oeffne({ url: o.url, name: o.name }) },
+            { symbol: "add_link", text: Sprache.t("Verbinden …", "Connect …"), aus: !(o.art === "gefunden" || o.art === "server" && !o.verbunden), tun: () => o.art === "server" ? spaeter(verbindenL).versuche(o) : spaeter(verbindenL).oeffne({ url: o.url, name: o.name }) },
             { symbol: "eject", text: Sprache.t("Trennen", "Disconnect"), aus: !((o.art === "server" || o.art === "wolke") && o.verbunden), tun: () => orte.trenne(o) },
             { symbol: "bookmark_remove", text: Sprache.t("Server vergessen", "Forget server"), aus: !(o.art === "server" && o.gemerkt), tun: () => orte.vergiss(o) },
             { symbol: "logout", text: Sprache.t("Abmelden und entfernen …", "Sign out and remove …"), gefahr: true, aus: o.art !== "wolke", tun: () => rueckfrage.frage(Sprache.t("%1 entfernen?", "Remove %1?").arg(o.name), Sprache.t("Die Anmeldung wird gelöscht. Dateien in der Cloud bleiben, wie sie sind.", "The sign-in is deleted. Files in the cloud stay as they are."), Sprache.t("Entfernen", "Remove"), true, () => orte.vergiss(o)) },
@@ -378,7 +378,7 @@ FocusScope {
             case Qt.Key_Z:
                 return rueckgaengig();
             case Qt.Key_K:
-                return verbinden.oeffne(null);
+                return spaeter(verbindenL).oeffne(null);
             case Qt.Key_I:
                 return Einstellungen.setze("dateien.infobereich", !Einstellungen.wert("dateien.infobereich", false));
             case Qt.Key_1:
@@ -457,8 +457,8 @@ FocusScope {
         onMenue: (o, x, y) => wurzel.menueOrt(o, x + orte.x, y + orte.y)
         onAbgelegt: (u, z, x, y) => wurzel.abgelegt(u, z, x + orte.x, y + orte.y)
         onMeldung: (t, s) => wurzel.melde(t, s)
-        onVerbinde: o => o && o.id ? verbinden.versuche(o) : verbinden.oeffne(o)
-        onWolke: wolke.oeffne()
+        onVerbinde: o => o && o.id ? spaeter(verbindenL).versuche(o) : spaeter(verbindenL).oeffne(o)
+        onWolke: spaeter(wolkeL).oeffne()
     }
     Item {
         id: rechts
@@ -593,7 +593,7 @@ FocusScope {
                 onOeffne: e => wurzel.oeffne(e)
                 onZeigeVorschau: if (ordner.gewaehlt.length === 1)
                     vorschau.zeige(ordner.gewaehlt[0], wurzel.pfade[0])
-                onZeigeEigenschaften: eigenschaften.zeige(wurzel.pfade)
+                onZeigeEigenschaften: spaeter(eigenschaftenL).zeige(wurzel.pfade)
             }
         }
         Item {
@@ -757,8 +757,9 @@ FocusScope {
             z: 10
             onMeldung: (t, s) => wurzel.melde(t, s)
             onKonflikte: (a, l) => {
-                konflikt.auftrag = a;
-                konflikt.frage(l);
+                const k = spaeter(konfliktL);
+                k.auftrag = a;
+                k.frage(l);
             }
             onErledigt: {
                 ordner.neuLaden();
@@ -838,9 +839,21 @@ FocusScope {
                 wurzel.melde(meldung, true);
         }
     }
-    Anpassen {
-        id: anpassen
-        onGeaendert: ordner.neuLaden()
+    // Selten gebrauchte Blätter entstehen erst beim ersten Aufruf (spart beim Start Speicher) und bleiben dann.
+    function spaeter(l) {
+        l.active = true;
+        return l.item;
+    }
+    component Spaeter: Loader {
+        anchors.fill: parent
+        z: 90
+        active: false
+    }
+    Spaeter {
+        id: anpassenL
+        sourceComponent: Anpassen {
+            onGeaendert: ordner.neuLaden()
+        }
     }
     Ruf {
         id: ablage
@@ -878,38 +891,46 @@ FocusScope {
     Eingabe {
         id: eingabe
     }
-    Eigenschaften {
-        id: eigenschaften
+    Spaeter {
+        id: eigenschaftenL
+        sourceComponent: Eigenschaften {}
     }
-    OeffnenMit {
-        id: oeffnenMit
+    Spaeter {
+        id: oeffnenMitL
+        sourceComponent: OeffnenMit {}
     }
-    Konflikt {
-        id: konflikt
-        property var auftrag: null
-        onFertig: w => {
-            for (const bei of ["ersetzen", "beide"])
-                if (w[bei].length > 0)
-                    wurzel.uebertrage(auftrag.befehl, { pfade: w[bei], ziel: auftrag.auftrag.ziel, bei: bei });
+    Spaeter {
+        id: konfliktL
+        sourceComponent: Konflikt {
+            property var auftrag: null
+            onFertig: w => {
+                for (const bei of ["ersetzen", "beide"])
+                    if (w[bei].length > 0)
+                        wurzel.uebertrage(auftrag.befehl, { pfade: w[bei], ziel: auftrag.auftrag.ziel, bei: bei });
+            }
         }
     }
     Rueckfrage {
         id: rueckfrage
     }
-    Wolke {
-        id: wolke
-        onVerbunden: p => {
-            orte.lies();
-            ordner.gehe(p);
-            ansicht.forceActiveFocus();
+    Spaeter {
+        id: wolkeL
+        sourceComponent: Wolke {
+            onVerbunden: p => {
+                orte.lies();
+                ordner.gehe(p);
+                ansicht.forceActiveFocus();
+            }
         }
     }
-    Verbinden {
-        id: verbinden
-        onVerbunden: p => {
-            orte.lies();
-            ordner.gehe(p);
-            ansicht.forceActiveFocus();
+    Spaeter {
+        id: verbindenL
+        sourceComponent: Verbinden {
+            onVerbunden: p => {
+                orte.lies();
+                ordner.gehe(p);
+                ansicht.forceActiveFocus();
+            }
         }
     }
 }
