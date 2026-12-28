@@ -56,6 +56,7 @@ end)
 """
 OFFLINE_NAME = "Orchard Offline"
 FREI_LASSEN = 2 * 1024**3
+START_FRIST = 20  # Sekunden, die „start“/„befehl“ höchstens auf einen lebenden Dienst warten
 API = "1.16.1"
 ENDUNGEN = {".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wav", ".wma", ".aiff", ".aif", ".alac", ".ape", ".wv", ".mka", ".oga"}
 BILDER = {b"\xff\xd8\xff": "jpg", b"\x89PNG": "png", b"RIFF": "webp", b"GIF8": "gif"}
@@ -3734,13 +3735,24 @@ def start():
     os.makedirs(ZUSTAND, mode=0o700, exist_ok=True)
     # Eigener Name: musik.log schreibt das Fenster (orchard-app) und leert es bei jedem Öffnen.
     with open(ZUSTAND + "/musik-dienst.log", "a") as log:
-        subprocess.Popen([sys.executable, os.path.abspath(__file__), "dienst"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-    for _ in range(100):
+        kind = subprocess.Popen([sys.executable, os.path.abspath(__file__), "dienst"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                start_new_session=True)
+    # Warten, solange der Dienst lebt: auf langsamen Rechnern (kalter Plattenpuffer, große Mediathek) braucht er
+    # mehr als die früher festen 5 s. Stirbt er, sofort melden statt umsonst zu warten.
+    ende = time.monotonic() + START_FRIST
+    while time.monotonic() < ende:
         with contextlib.suppress(OSError):
             verbinden().close()
             return 0
+        if kind.poll() is not None:
+            # Ein zweiter Start kann knapp gewonnen haben (beide wollten den Sockel): dann läuft er doch.
+            with contextlib.suppress(OSError):
+                verbinden().close()
+                return 0
+            print(f"orchard-musik: Dienst beendet sich gleich wieder (Code {kind.returncode}), siehe {ZUSTAND}/musik-dienst.log", file=sys.stderr)
+            return 1
         time.sleep(0.05)
-    print("orchard-musik: Dienst startet nicht", file=sys.stderr)
+    print(f"orchard-musik: Dienst antwortet nach {START_FRIST} s nicht, siehe {ZUSTAND}/musik-dienst.log", file=sys.stderr)
     return 1
 
 
@@ -3774,10 +3786,25 @@ def stopp(frist=4):
 
 
 def befehl(text):
+    # Erst prüfen, dann starten: ein Tippfehler soll nicht den ganzen Dienst samt mpv hochfahren.
+    try:
+        a = json.loads(text)
+    except ValueError as e:
+        print(f"orchard-musik: kein gültiges JSON ({e})", file=sys.stderr)
+        return 64
+    if not isinstance(a, dict) or not isinstance(a.get("b"), str):
+        print('orchard-musik: erwartet ein Objekt mit "b", z. B. \'{"b":"umschalten"}\'', file=sys.stderr)
+        return 64
+    if a["b"] in ("beenden", "stand"):
+        # Beenden oder nachfragen heißt nicht starten: läuft er nicht, ist das schon die Antwort.
+        try:
+            verbinden().close()
+        except OSError:
+            print(json.dumps({"n": 1, "ok": True, "laeuft": False}))
+            return 0
     if start():
         return 1
     s = verbinden(120)
-    a = json.loads(text)
     a["n"] = 1
     s.sendall((json.dumps(a) + "\n").encode())
     f = s.makefile("r", encoding="utf-8")
