@@ -12,8 +12,11 @@ Karte {
     required property var laden // Laden.qml: Zustand und Aufträge
     // Katalogangaben (Sterne, Ampel) – auch für Einträge aus der Vorschlagsliste, wenn der Katalog sie kennt
     readonly property var k: e && e.ampel !== undefined ? e : laden.ausKatalog(e)
+    readonly property bool bereich: K.istBereich(k)
     readonly property bool mitSternen: (k?.stimmen ?? 0) >= 3
-    readonly property bool mitAmpel: laden.ampelAn && k !== null
+    readonly property bool mitAmpel: laden.ampelAn && k !== null && !bereich
+    // Bereiche: Grund (z. B. „Empfohlen für dein Gerät“, „Für GIMP“) und Größe statt Ampel
+    readonly property string bereichZeile: !bereich ? "" : [k.grund, K.groesseText(k.groesse, Sprache.deutsch)].filter(x => x).join("  ·  ")
 
     height: 96
     radius: Optik.kartenRundung + 2
@@ -54,9 +57,31 @@ Karte {
             font.family: Optik.schrift
             font.pixelSize: Optik.klein
             wrapMode: Text.Wrap
-            maximumLineCount: wurzel.mitSternen || wurzel.mitAmpel ? 1 : 2
+            maximumLineCount: wurzel.mitSternen || wurzel.mitAmpel || wurzel.bereichZeile !== "" ? 1 : 2
             elide: Text.ElideRight
             lineHeight: 1.05
+        }
+        Row {
+            visible: wurzel.bereichZeile !== ""
+            width: parent.width
+            height: 17
+            spacing: 5
+            Symbol {
+                visible: String(wurzel.k?.merk ?? "").indexOf("r") >= 0
+                anchors.verticalCenter: parent.verticalCenter
+                name: "verified"
+                voll: true
+                groesse: 14
+                color: Optik.gut
+            }
+            Schrift {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - 20
+                text: wurzel.bereichZeile
+                groesse: Optik.klein - 1
+                leise: String(wurzel.k?.merk ?? "").indexOf("r") < 0
+                color: String(wurzel.k?.merk ?? "").indexOf("r") >= 0 ? Optik.gut : Optik.leise
+            }
         }
         // Sterne · Ampel mit kurzer Begründung
         Row {

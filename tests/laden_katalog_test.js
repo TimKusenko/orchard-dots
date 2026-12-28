@@ -55,6 +55,12 @@ function los() {
     gemischt[1][p.ampel] = 1;
     if (nurGruen(gemischt, p, true).length !== 1 || nurGruen(gemischt, p, false).length !== 2)
         return "nurGruen";
+    if (groesseText(9000000, true) !== "9,0 MB" || groesseText(1234567890, false) !== "1.2 GB" || groesseText(0, true) !== "" || groesseText(45000000, true) !== "45 MB")
+        return "groesseText";
+    if (!istBereich({ kat: "treiber" }) || istBereich({ kat: "spiele" }) || istBereich(null))
+        return "istBereich";
+    if (bereichSymbol("treiber", "ton", [{ id: "ton", symbol: "volume_up" }]) !== "volume_up" || bereichSymbol("themes", "zeiger") !== "arrow_selector_tool" || bereichSymbol("schriften", "code") !== "font_download")
+        return "bereichSymbol";
     if (ampelFarbe(0) !== "gut" || ampelFarbe(1) !== "vorsicht" || ampelFarbe(2) !== "warnung")
         return "ampelFarbe";
     if (sterneText(43, true) !== "4,3" || sterneText(43, false) !== "4.3" || sterneText(50, true) !== "5,0")

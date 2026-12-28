@@ -121,6 +121,37 @@ function sterneText(sterne10, deutsch) {
     return deutsch ? t.replace(".", ",") : t;
 }
 
+// Bytes → „9 MB“ / „1,2 GB“ (dezimal, wie auf der Packung)
+function groesseText(b, deutsch) {
+    if (!b || b < 1000)
+        return "";
+    const stufen = [[1e9, "GB"], [1e6, "MB"], [1e3, "kB"]];
+    for (const [g, n] of stufen)
+        if (b >= g) {
+            const w = b / g;
+            const t = w < 10 ? w.toFixed(1) : w.toFixed(0);
+            return (deutsch ? t.replace(".", ",") : t) + " " + n;
+        }
+    return "";
+}
+
+// Bereiche (Treiber, Schriften, Themes, Erweiterungen) haben statt der Ampel eine eigene Zeile
+const BEREICHE = ["treiber", "schriften", "themes", "erweiterungen"];
+function istBereich(e) {
+    return !!e && BEREICHE.indexOf(e.kat) >= 0;
+}
+
+// Symbol je Bereich und Gruppe, wenn das Paket kein eigenes Programmsymbol hat
+function bereichSymbol(kat, unter, gruppen) {
+    if (kat === "treiber") {
+        const g = (gruppen || []).find(x => x.id === unter);
+        return g && g.symbol ? g.symbol : "memory";
+    }
+    if (kat === "themes")
+        return ({ symbole: "interests", zeiger: "arrow_selector_tool", start: "login" })[unter] || "palette";
+    return ({ schriften: "font_download", erweiterungen: "extension" })[kat] || "";
+}
+
 // Menge aus einer Liste: { name: true }
 function menge(liste) {
     const m = {};

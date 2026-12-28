@@ -156,7 +156,18 @@ Item {
                 themes: ["palette", "Themes", "Themes", "Symbole, Mauszeiger und Fensterfarben für Programme aus GTK und Qt.", "Icons, cursors and window colours for GTK and Qt programs."],
                 erweiterungen: ["extension", "Erweiterungen", "Extensions", "Zusätze für Programme, die du schon kennst. Bausteine der Oberfläche schaltest du unter Dienste & Extras.", "Add-ons for programs you know. Switch parts of the interface under Services & add-ons."]
             })[b] ?? ["apps", b, b, "", ""];
-        return { symbol: kopf[0], titel: Sprache.t(kopf[1], kopf[2]), zeile: Sprache.t(kopf[3], kopf[4]), sortierbar: false, pillen: pillen, zeilen: zeilen, pille: b === "treiber" && pille === "" && !_pilleGesetzt && pillen[0][0] === "r" ? "r" : pille };
+        const f = kat.fakten ?? {};
+        const erkannt = [f.cpu_hersteller === "intel" ? Sprache.t("Intel-Prozessor", "Intel processor") : f.cpu_hersteller === "amd" ? Sprache.t("AMD-Prozessor", "AMD processor") : "", ({
+                    intel: Sprache.t("Intel-Grafik", "Intel graphics"),
+                    amd: Sprache.t("AMD-Grafik", "AMD graphics"),
+                    nvidia: Sprache.t("NVIDIA-Grafik", "NVIDIA graphics")
+                })[f.gpu ?? ""] ?? "", f.akku ? Sprache.t("Akku", "battery") : "", f.bluetooth ? "Bluetooth" : ""].filter(x => x !== "");
+        const hinweis = ({
+                treiber: erkannt.length > 0 ? [Sprache.t("Erkannt: ", "Detected: ") + erkannt.join(" · ") + Sprache.t(". „Für dein Gerät“ zeigt, was dazu passt – installiert wird mit einer Passwortfrage.", ". “For your device” shows what fits – it installs with one password prompt."), "developer_board"] : null,
+                themes: [Sprache.t("Noch mehr Themes gibt es im AUR – such oben einfach nach „theme“.", "Even more themes are in the AUR – just search for “theme” above."), "search"],
+                schriften: [Sprache.t("Wähle danach unter Einstellungen → Schrift, welche Schrift Orchard nimmt.", "Then choose under Settings → Fonts which font Orchard uses."), "text_fields"]
+            })[b] ?? null;
+        return { symbol: kopf[0], titel: Sprache.t(kopf[1], kopf[2]), zeile: Sprache.t(kopf[3], kopf[4]), sortierbar: false, pillen: pillen, zeilen: zeilen, pille: b === "treiber" && pille === "" && !_pilleGesetzt && pillen[0][0] === "r" ? "r" : pille, hinweis: hinweis };
     }
     property bool _pilleGesetzt: false
     // Suchtreffer: erst der Katalog (sofort), dann was der Helfer zusätzlich findet (AUR, weitere Arch-Pakete)
@@ -189,7 +200,10 @@ Item {
 
     // --- Katalog lesen und rechnen ---
     function eintrag(z) {
-        return K.eintrag(z, p, paketeDa, flatpakMenge);
+        const e = K.eintrag(z, p, paketeDa, flatpakMenge);
+        if (K.istBereich(e))
+            e.symbol = K.bereichSymbol(e.kat, e.unter, kat?.gruppen?.treiber);
+        return e;
     }
     function liste(art) {
         return katalogDa ? K.sortiere(kat.apps, p, art) : [];
@@ -523,6 +537,8 @@ Item {
         pillen: wurzel.raster?.pillen ?? []
         pille: wurzel.raster?.pille ?? wurzel.pille
         sortierbar: wurzel.raster?.sortierbar ?? false
+        hinweis: wurzel.raster?.hinweis?.[0] ?? ""
+        hinweisSymbol: wurzel.raster?.hinweis?.[1] ?? "info"
         sortierung: wurzel.sortierung
         filterbar: wurzel.ampelAn && !wurzel.seite.startsWith("b:") && wurzel.seite !== "liste:passt"
         nurGut: wurzel.nurGut

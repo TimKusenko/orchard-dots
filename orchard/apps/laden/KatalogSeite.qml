@@ -17,6 +17,8 @@ GridView {
     property string pille: ""
     property bool sortierbar: true
     property string sortierung: "beliebt"
+    property string hinweis: "" // Karte unter dem Kopf, z. B. erkanntes Gerät bei den Treibern
+    property string hinweisSymbol: "info"
     property bool filterbar: false // Schalter „Läuft gut bei dir“
     property bool nurGut: false
     signal pilleGewaehlt(string id)
@@ -94,6 +96,32 @@ GridView {
                 werte: [["beliebt", "Beliebt", "Popular", "local_fire_department"], ["top", "Top bewertet", "Top rated", "star"], ["neu", "Neu", "New", "new_releases"], ["name", "A–Z", "A–Z", "sort_by_alpha"]]
                 wert: wurzel.sortierung
                 onGewaehlt: id => wurzel.sortiert(id)
+            }
+        }
+        Rectangle {
+            visible: wurzel.hinweis !== ""
+            x: 6
+            width: parent.width - 12
+            height: hinweisText.implicitHeight + 24
+            radius: Optik.kartenRundung + 2
+            color: Qt.alpha(Optik.akzent, Optik.dunkel ? 0.12 : 0.08)
+            border.width: 1
+            border.color: Qt.alpha(Optik.akzent, 0.3)
+            Symbol {
+                x: 14
+                y: 12
+                name: wurzel.hinweisSymbol
+                groesse: 20
+                color: Optik.akzent
+            }
+            Schrift {
+                id: hinweisText
+                x: 46
+                y: 12
+                width: parent.width - 60
+                text: wurzel.hinweis
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
             }
         }
         Flow {

@@ -1333,6 +1333,12 @@ def huebsch(paket):
     return " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in n.replace("_", "-").split("-") if w) or paket
 
 
+SCHRIFT_BEKANNT = ["noto-fonts", "ttf-dejavu", "ttf-liberation", "inter-font", "ttf-jetbrains-mono", "ttf-fira-code", "ttf-roboto",
+                   "ttf-ubuntu-font-family", "ttf-opensans", "cantarell-fonts", "adobe-source-sans-fonts", "ttf-hack", "noto-fonts-emoji",
+                   "noto-fonts-cjk", "ttf-ibm-plex", "ttf-cascadia-code", "ttf-font-awesome", "ttf-nerd-fonts-symbols", "otf-libertinus",
+                   "ttf-croscore", "gnu-free-fonts", "ttf-fira-sans", "ttf-jetbrains-mono-nerd", "ttf-sourcecodepro-nerd"]
+
+
 def schrift_gruppe(paket, text):
     s = f"{paket} {text}".lower()
     if re.search(r"mono|code|nerd|hack\b|terminus|iosevka|jetbrains|cascadia|consol", s):
@@ -1457,6 +1463,10 @@ def katalog_bauen(f, flathub, odrs, pkgstats, mit_flathub=True):
         if k not in beste or rang.get(z[0].split("-")[0], 0) < rang.get(beste[k][0].split("-")[0], 0):
             beste[k] = z
     schriften = list(beste.values())
+    # Bekannte Schriften zuerst (zählt auch ohne Beliebtheitsliste aus dem Netz)
+    for z in schriften:
+        if z[0] in SCHRIFT_BEKANNT:
+            z[9] = max(z[9], 60 - SCHRIFT_BEKANNT.index(z[0]))
     for l in (schriften, themes, erweiterungen):
         l.sort(key=lambda z: (-z[9], z[1].lower()))
     zaehler = {}
