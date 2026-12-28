@@ -287,7 +287,12 @@ class Motor:
         self.sitzungen = {}  # Gespräch → Sitzung
         self.werkzeug_namen = {}  # Aufruf → Werkzeugname
         threading.Thread(target=self._lies, daemon=True).start()
-        self.rufe("initialize", {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}, 30)
+        # Großzügige Frist: Python-/Node-Motoren brauchen auf einem langsamen Laptop (i3) zum Start deutlich länger.
+        try:
+            self.rufe("initialize", {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}, 60 if mid == "kompakt" else 180)
+        except Fehler:
+            self.beende()  # kein halb gestarteter Motor bleibt zurück
+            raise
 
     def lebt(self):
         return self.p.poll() is None

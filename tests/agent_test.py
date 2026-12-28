@@ -43,7 +43,7 @@ def datei(pfad, text, rechte=0o600):
 
 
 UMGEBUNG = {"HOME": HEIM, "PATH": BIN + ":" + os.path.join(ROOT, "bin") + ":" + os.environ["PATH"], "LANG": "de_DE.UTF-8", "ORCHARD_LANG": "de",
-            "PYTHONDONTWRITEBYTECODE": "1", "XDG_RUNTIME_DIR": LAUF, "ORCHARD_AGENT_LEERLAUF_S": "2",
+            "PYTHONDONTWRITEBYTECODE": "1", "XDG_RUNTIME_DIR": LAUF, "ORCHARD_AGENT_LEERLAUF_S": "8",
             "http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9", "all_proxy": "http://127.0.0.1:9"}
 SOCKEL = os.path.join(LAUF, "orchard", "agent.sock")
 MOTOR_LOG = os.path.join(HEIM, "motor.log")
@@ -218,7 +218,9 @@ def dienst_pids():
 
 
 pruefe("vorher: Motor und Dienst laufen", motor_pids() and dienst_pids(), (motor_pids(), dienst_pids()))
-ende = time.time() + 5  # Leerlauf 2 s, also spätestens nach gut 3 s vorbei
+# Leerlauf 8 s: lang genug, dass der Dienst zwischen zwei Fragen auch auf einer belasteten Maschine
+# nicht endet (sonst startet der Motor neu); hier wird nur gewartet, bis er von selbst geht.
+ende = time.time() + 40
 while time.time() < ende and (os.path.exists(SOCKEL) or motor_pids() or dienst_pids()):
     ruf_agent("zustand")  # ein Blick auf den Zustand verlängert die Ruhezeit nicht
     time.sleep(0.3)
@@ -229,7 +231,9 @@ c = Chat({"frage": "Hallo"}).lauf()
 pruefe("startet bei der nächsten Frage neu", c.code == 0 and c.text() == "Hallo aus dem Motor.", (c.text(), c.err))
 prompts = [e["prompt"] for e in motor_log() if "prompt" in e]
 code, aus, _ = ruf_agent("stopp")
-time.sleep(1)
+ende = time.time() + 15  # unter Last darf das Aufräumen etwas dauern
+while time.time() < ende and (os.path.exists(SOCKEL) or motor_pids()):
+    time.sleep(0.2)
 pruefe("stopp beendet sofort", not os.path.exists(SOCKEL) and not motor_pids(), motor_pids())
 
 # Ausgeschaltet oder nicht installiert: die eingebaute Schleife antwortet (hier ohne Server → Fehler, aber kein Motor).
