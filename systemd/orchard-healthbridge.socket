@@ -1,0 +1,10 @@
+[Unit]
+Description=Orchard Alltag: Empfänger für Health Bridge (nur Heimnetz, startet erst bei der ersten Verbindung)
+
+[Socket]
+# Port aus alltag.hbPort: orchard-alltag hb_schalte schreibt ihn nach orchard-healthbridge.socket.d/port.conf
+ListenStream=8743
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

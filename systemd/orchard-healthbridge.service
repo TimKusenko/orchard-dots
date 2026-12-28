@@ -1,0 +1,11 @@
+[Unit]
+Description=Orchard Alltag: Health-Bridge-Empfänger (beendet sich nach 2 Minuten Ruhe)
+Requires=orchard-healthbridge.socket
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/orchard-alltag hb_dienst
+NoNewPrivileges=yes
+UMask=0077
+MemoryMax=200M
+Nice=5

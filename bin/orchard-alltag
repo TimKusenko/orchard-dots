@@ -36,6 +36,10 @@ am selben Tag), Ziele, Einheiten als Zeitblöcke im Tagesplan; Training im Detai
   sport_erledigt {schluessel, an: true|false|null} | sport_einplanen {plan, woche?, uhrzeit?} | sport_ziel {id?, art, wert … | weg}
   training {id}                  ein Training samt Strecke (x/y 0…1) und Höhenprofil
 
+Health Bridge (iPhone-App „A Health Bridge“ schickt Health-Daten per HTTPS an diesen Rechner; standardmäßig aus):
+  hb_status | hb_schalte {an} | hb_token_neu | hb_qr {adresse?, mitToken?, weg?} (QR-Bilder im Laufzeitordner)
+  hb_dienst                      der Empfänger (systemd-Socket orchard-healthbridge.socket, nur Heimnetz, Token, TLS)
+
 Strava (eigene App; Client-ID/-Secret und Tokens nur in orchard-geheim):
   strava_status | strava_verbinde {clientId, clientSecret, port?} (Browser-Freigabe, Empfänger auf 127.0.0.1)
   strava_abgleich {alles?, wennFaellig?} | strava_trenne {app?}
@@ -50,6 +54,7 @@ import hashlib
 import http.client
 import http.server
 import io
+import ipaddress
 import json
 import math
 import os
@@ -57,6 +62,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sqlite3
 import ssl
 import subprocess
@@ -507,6 +513,10 @@ def db():
         CREATE INDEX IF NOT EXISTS training_beginn ON training (beginn);
         CREATE TABLE IF NOT EXISTS importe (quelle TEXT PRIMARY KEY, zeit INTEGER, datei TEXT, tage INTEGER, trainings INTEGER,
             von TEXT, bis TEXT);
+        CREATE TABLE IF NOT EXISTS hb_proben (id TEXT PRIMARY KEY, art TEXT NOT NULL, beginn INTEGER NOT NULL, ende INTEGER NOT NULL,
+            wert REAL NOT NULL, geraet TEXT) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS hb_proben_beginn ON hb_proben (beginn);
+        CREATE TABLE IF NOT EXISTS hb_lieferungen (batch TEXT PRIMARY KEY, geraet TEXT, zeit INTEGER, proben INTEGER) WITHOUT ROWID;
     """)
     spalten = {r[1] for r in con.execute("PRAGMA table_info(training)")}
     for sp in ("strecke", "profil"):  # später dazugekommen: Strecke als Polyline, Höhen als JSON-Liste
@@ -1696,7 +1706,7 @@ def trainings_liste(con, von=None, bis=None, anzahl=500):
         except ValueError:
             continue
         doppelt = next((x for x in gesehen if abs(x[0] - zeit) < 180 and x[1] == art), None)
-        eintrag = {"quelle": q, "quelleName": QUELLEN[q]["name"] if q in QUELLEN else q.capitalize(), "id": q + ":" + k, "beginn": b, "dauer": round(dauer or 0), "art": art, "titel": titel or "",
+        eintrag = {"quelle": q, "quelleName": QUELLEN[q]["name"] if q in QUELLEN else ANDERE_QUELLEN.get(q, q.capitalize()), "id": q + ":" + k, "beginn": b, "dauer": round(dauer or 0), "art": art, "titel": titel or "",
                    "distanz": round(dist, 1) if dist else 0, "energie": round(energie) if energie else 0, "puls": round(puls) if puls else 0,
                    "hoehe": round(hoehe) if hoehe else 0, "strecke": bool(strecke)}
         if doppelt:
@@ -1756,6 +1766,9 @@ def b_trainings(a):
         con.close()
 
 
+ANDERE_QUELLEN = {"strava": "Strava", "healthbridge": "Health Bridge"}  # kommen nicht als Datei
+
+
 def b_quellen(a):
     importe = {}
     if os.path.exists(db_pfad()):
@@ -1765,12 +1778,12 @@ def b_quellen(a):
                 importe[q] = {"zeit": z, "datei": datei, "tage": tage, "trainings": trainings, "von": von, "bis": bis}
         finally:
             con.close()
-    sag(quellen=[{"id": qid, "name": q["name"], "import": importe.get(qid)} for qid, q in list(QUELLEN.items()) + [("strava", {"name": "Strava"})]])
+    sag(quellen=[{"id": qid, "name": q["name"], "import": importe.get(qid)} for qid, q in list(QUELLEN.items()) + [(k, {"name": v}) for k, v in ANDERE_QUELLEN.items()]])
 
 
 def b_quelle_loesche(a):
     q = str(a.get("quelle") or "")
-    if q not in QUELLEN and q != "strava":
+    if q not in QUELLEN and q not in ANDERE_QUELLEN:
         raise Fehler("Diese Quelle gibt es nicht.", "This source does not exist.")
     if os.path.exists(db_pfad()):
         con = db()
@@ -1778,6 +1791,9 @@ def b_quelle_loesche(a):
             with con:
                 for tabelle in ("tage", "training", "importe"):
                     con.execute(f"DELETE FROM {tabelle} WHERE quelle = ?", (q,))
+                if q == "healthbridge":  # auch die einzelnen Messwerte
+                    con.execute("DELETE FROM hb_proben")
+                    con.execute("DELETE FROM hb_lieferungen")
             con.execute("VACUUM")
         finally:
             con.close()
@@ -2482,6 +2498,477 @@ def b_training(a):
         hoehe=round(r[7] or 0), strecke=zeichnung, profil=hoehen if isinstance(hoehen, list) else [])
 
 
+# ───────────────────────── Health Bridge: Empfänger im Heimnetz ─────────────────────────
+# Die iPhone-App „A Health Bridge“ (App Store id6761038156, Quelle des Protokolls: github.com/ajde0606/apple-health-skills,
+# mac/collector) schickt Health-Daten per HTTPS-POST an einen eigenen Sammler: POST /ingest mit Kopf X-Ingest-Token und JSON
+# {batch_id, device_id, user_id, sent_at, samples: [{sample_id, kind: quantity, type, ts, value, unit, source, device} |
+# {sample_id, kind: category, type, start_ts, end_ts, category, source, device}]} → {ok, duplicate_batch, inserted, skipped}.
+# Eingerichtet wird per QR-Code „ahb://configure?host=…&scheme=https&token=…&user=…“. iOS lässt nur HTTPS mit vertrautem
+# Zertifikat zu: Orchard legt dafür eine eigene kleine Zertifizierungsstelle an, deren Zertifikat einmal aufs iPhone kommt.
+# Standardmäßig aus. An: systemd-Socket auf dem Port (alltag.hbPort), der Dienst startet erst bei einer Verbindung und
+# beendet sich nach 2 Minuten Ruhe. Nur Adressen aus dem Heimnetz (privat, link-lokal, 100.64/10) werden bedient.
+HB_ZUGANG = "alltag-healthbridge"
+HB_ORDNER = "healthbridge"
+HB_GRENZE = 48 << 20  # größter Auftrag (erster Abgleich mit langer Vorgeschichte)
+HB_LEERLAUF = float(os.environ.get("ORCHARD_HB_LEERLAUF", "120"))
+HB_ARTEN = {"stepcount": "schritte", "steps": "schritte", "distancewalkingrunning": "distanz", "walkingrunningdistance": "distanz",
+            "distance": "distanz", "activeenergyburned": "energie", "activeenergy": "energie", "activecalories": "energie",
+            "heartrate": "puls", "restingheartrate": "ruhepuls", "bodymass": "gewicht", "weight": "gewicht", "bodyweight": "gewicht"}
+HB_SCHLAF = {"sleepstage", "sleepanalysis", "sleep"}
+HB_TAILNET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _hb_ordner():
+    p = os.path.join(ordner(), HB_ORDNER)
+    os.makedirs(p, mode=0o700, exist_ok=True)
+    os.chmod(p, 0o700)
+    return p
+
+
+def hb_port():
+    try:
+        p = int(einstellungen().get("hbPort", 8743))
+    except (TypeError, ValueError):
+        p = 8743
+    return p if 1024 < p < 65536 else 8743
+
+
+def hb_heimnetz(adresse):
+    """Nur Geräte aus dem eigenen Netz: private, link-lokale und Loopback-Adressen sowie das Tailnet (100.64/10)."""
+    try:
+        ip = ipaddress.ip_address(str(adresse).split("%")[0])
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    return ip.is_private or ip.is_loopback or ip.is_link_local or (ip.version == 4 and ip in HB_TAILNET)
+
+
+def hb_adressen():
+    """IPv4-Adressen dieses Rechners im Heimnetz (die erste ist die, über die er ins Netz geht)."""
+    aus = []
+    with contextlib.suppress(OSError):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("192.0.2.1", 9))  # Dokumentations-Adresse: es wird nichts gesendet, nur der Weg bestimmt
+        aus.append(s.getsockname()[0])
+        s.close()
+    if shutil.which("ip"):
+        with contextlib.suppress(OSError, subprocess.SubprocessError, ValueError):
+            p = subprocess.run(["ip", "-j", "-4", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=5)
+            for g in json.loads(p.stdout or "[]"):
+                for a in g.get("addr_info", []):
+                    if a.get("local") and a["local"] not in aus:
+                        aus.append(a["local"])
+    return [a for a in aus if hb_heimnetz(a) and not a.startswith("127.")]
+
+
+def _openssl(*argv, eingabe=None):
+    if not shutil.which("openssl"):
+        raise Fehler("openssl fehlt (Paket openssl).", "openssl is missing (package openssl).", art="paket")
+    p = subprocess.run(["openssl", *argv], input=eingabe, capture_output=True, text=True, timeout=60)
+    if p.returncode != 0:
+        raise Fehler("Das Zertifikat ließ sich nicht anlegen: " + (p.stderr.strip().splitlines() or ["?"])[-1][:160],
+                     "The certificate could not be created: " + (p.stderr.strip().splitlines() or ["?"])[-1][:160], art="zertifikat")
+    return p.stdout
+
+
+def hb_zertifikat(adressen):
+    """Eigene Zertifizierungsstelle (einmal, 10 Jahre) + Server-Zertifikat für die Adressen (800 Tage, wie iOS es verlangt).
+    Neu ausgestellt wird nur, wenn eine Adresse fehlt oder es bald abläuft – das iPhone muss dann nichts neu lernen."""
+    d = _hb_ordner()
+    ca, ca_key, srv, srv_key = (os.path.join(d, n) for n in ("ca.crt", "ca.key", "server.crt", "server.key"))
+    if not (os.path.exists(ca) and os.path.exists(ca_key)):
+        _openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", ca_key, "-out", ca,
+                 "-days", "3650", "-subj", "/O=Orchard/CN=Orchard Alltag " + secrets.token_hex(3),
+                 "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                 "-addext", "subjectKeyIdentifier=hash")
+        with contextlib.suppress(OSError):
+            os.remove(srv)
+    namen = sorted(set(adressen) | {"127.0.0.1"})
+    stand_p = os.path.join(d, "server.json")
+    stand = lies_json(stand_p, {})
+    if os.path.exists(srv) and os.path.exists(srv_key) and set(namen) <= set(stand.get("namen", [])) and stand.get("bis", 0) > time.time() + 30 * 86400:
+        return stand
+    host = re.sub(r"[^A-Za-z0-9-]", "", socket.gethostname().split(".")[0])[:60] or "orchard"
+    san = ",".join(["IP:" + n for n in namen] + ["DNS:" + host + ".local", "DNS:localhost"])
+    ext = os.path.join(d, "server.ext")
+    with open(ext, "w") as f:
+        f.write(f"basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName={san}\n"
+                "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n")
+    csr = os.path.join(d, "server.csr")
+    _openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", srv_key, "-out", csr, "-subj", "/O=Orchard/CN=" + host)
+    _openssl("x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key, "-set_serial", str(secrets.randbits(63)), "-days", "800",
+             "-sha256", "-out", srv, "-extfile", ext)
+    for p in (csr, ext):
+        with contextlib.suppress(OSError):
+            os.remove(p)
+    for p in (ca_key, srv_key, ca, srv):
+        os.chmod(p, 0o600)
+    stand = {"namen": namen, "bis": int(time.time() + 799 * 86400), "fingerabdruck": _openssl("x509", "-in", ca, "-noout", "-fingerprint", "-sha256").strip().split("=")[-1]}
+    schreib_atomar(stand_p, json.dumps(stand))
+    return stand
+
+
+def hb_token(neu=False):
+    tok = None if neu else (geheim("lies", HB_ZUGANG) or "").strip()
+    if not tok:
+        tok = secrets.token_urlsafe(32)
+        if not geheim("setze", HB_ZUGANG, tok):
+            raise Fehler("Der Schlüssel lässt sich nicht sicher ablegen (orchard-geheim).", "The key cannot be stored securely (orchard-geheim).", art="geheim")
+    return tok
+
+
+def hb_zustand():
+    return lies_json(os.path.join(DATEN, HB_ORDNER, "zustand.json"), {})
+
+
+def _hb_zustand_setze(**neu):
+    z = hb_zustand()
+    z.update(neu)
+    schreib_atomar(os.path.join(_hb_ordner(), "zustand.json"), json.dumps(z))
+
+
+def _systemctl(*argv):
+    if os.environ.get("ORCHARD_HB_KEIN_SYSTEMD") or not shutil.which("systemctl"):
+        return False
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        return subprocess.run(["systemctl", "--user", *argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=20).returncode == 0
+    return False
+
+
+def _hb_port_dropin(port):
+    """Port des Sockets über eine Ergänzungsdatei (die Unit selbst bleibt aus dem Repo)."""
+    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HEIM, ".config"), "systemd", "user", "orchard-healthbridge.socket.d")
+    os.makedirs(d, exist_ok=True)
+    schreib_atomar(os.path.join(d, "port.conf"), f"[Socket]\nListenStream=\nListenStream={port}\n")
+
+
+def b_hb_schalte(a):
+    """Empfänger an (Token, Zertifikat, Socket) oder aus. Aus heißt: kein offener Port mehr."""
+    an = bool(a.get("an"))
+    if an:
+        hb_token()
+        stand = hb_zertifikat(hb_adressen())
+        port = hb_port()
+        _hb_port_dropin(port)
+        _systemctl("daemon-reload")
+        if _systemctl("is-active", "--quiet", "orchard-healthbridge.socket"):
+            _systemctl("restart", "orchard-healthbridge.socket")  # neuer Port
+        ok = _systemctl("enable", "--now", "orchard-healthbridge.socket")
+        _hb_zustand_setze(an=True, port=port)
+        sag(ok=True, an=True, systemd=ok, port=port, namen=stand.get("namen", []))
+    else:
+        _systemctl("disable", "--now", "orchard-healthbridge.socket")
+        _systemctl("stop", "orchard-healthbridge.service")
+        _hb_zustand_setze(an=False)
+        sag(ok=True, an=False)
+
+
+def b_hb_token_neu(a):
+    """Neuer Schlüssel: das alte iPhone kommt nicht mehr durch, bis es den neuen QR-Code liest."""
+    hb_token(neu=True)
+    _systemctl("stop", "orchard-healthbridge.service")  # der laufende Dienst kennt noch den alten
+    sag(ok=True)
+
+
+def b_hb_status(a):
+    z = hb_zustand()
+    d = os.path.join(DATEN, HB_ORDNER)
+    stand = lies_json(os.path.join(d, "server.json"), {})
+    adressen = hb_adressen()
+    geraete, proben = [], 0
+    if os.path.exists(db_pfad()):
+        con = db()
+        try:
+            proben = con.execute("SELECT COUNT(*) FROM hb_proben").fetchone()[0]
+            geraete = [{"id": g, "zuletzt": zt, "lieferungen": n} for g, zt, n in
+                       con.execute("SELECT geraet, MAX(zeit), COUNT(*) FROM hb_lieferungen GROUP BY geraet ORDER BY MAX(zeit) DESC LIMIT 10")]
+        finally:
+            con.close()
+    sag(an=bool(z.get("an")), port=hb_port(), adressen=adressen, adresse=adressen[0] if adressen else "",
+        zertifikat=bool(stand), fingerabdruck=stand.get("fingerabdruck", ""), neuNoetig=bool(z.get("an")) and bool(adressen) and adressen[0] not in stand.get("namen", []),
+        tokenDa=geheim("da", HB_ZUGANG) is True, proben=proben, geraete=geraete, zuletzt=z.get("zuletzt", 0),
+        fehlt=[p for p in ("openssl", "qrencode") if not shutil.which(p)])
+
+
+def _qr_svg(text, ziel):
+    if not shutil.which("qrencode"):
+        return ""
+    p = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-l", "M", "-o", "-", text], capture_output=True, timeout=10)
+    if p.returncode != 0 or not p.stdout:
+        return ""
+    fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(p.stdout)
+    return ziel
+
+
+def b_hb_qr(a):
+    """Zwei QR-Codes für die Einrichtung: 1) Zertifikat laden (Safari), 2) „A Health Bridge“ konfigurieren (mit Schlüssel).
+    Die Bilder liegen nur im Laufzeitordner (RAM) und werden mit hb_qr {weg: true} gelöscht."""
+    lauf = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "orchard")
+    os.makedirs(lauf, mode=0o700, exist_ok=True)
+    pfade = [os.path.join(lauf, "alltag-hb-zert.svg"), os.path.join(lauf, "alltag-hb-app.svg")]
+    if a.get("weg"):
+        for p in pfade:
+            with contextlib.suppress(OSError):
+                os.remove(p)
+        sag(ok=True)
+        return
+    adressen = hb_adressen()
+    adresse = str(a.get("adresse") or (adressen[0] if adressen else ""))
+    if not adresse or not hb_heimnetz(adresse):
+        raise Fehler("Kein Heimnetz gefunden. Ist der Rechner mit dem WLAN verbunden?", "No home network found. Is the computer connected to Wi-Fi?", art="netz")
+    hb_zertifikat(sorted(set(adressen + [adresse])))
+    host = f"{adresse}:{hb_port()}"
+    zert = f"https://{host}/"
+    konf = "ahb://configure?" + urllib.parse.urlencode({"host": host, "scheme": "https", "token": hb_token(), "user": "orchard"})
+    sag(ok=True, host=host, zertAdresse=zert, zertBild=_qr_svg(zert, pfade[0]), appBild=_qr_svg(konf, pfade[1]),
+        token=hb_token() if a.get("mitToken") else "", konfig=konf if a.get("mitToken") else "",
+        fingerabdruck=hb_zustand_zert().get("fingerabdruck", ""))
+
+
+def hb_zustand_zert():
+    return lies_json(os.path.join(DATEN, HB_ORDNER, "server.json"), {})
+
+
+# ── Proben speichern und Tageswerte neu rechnen (Proben in hb_proben, siehe db()) ──
+def _hb_sek(x):
+    v = _zahl(x)
+    if v is None or v != v:
+        return None
+    return v / 1000 if v > 1e11 else v  # Millisekunden ebenfalls verstehen
+
+
+def hb_probe(p):
+    """Eine Probe der App → (id, art, beginn, ende, wert, gerät) in eigenen Einheiten, oder None (unbekannt/unbrauchbar)."""
+    if not isinstance(p, dict):
+        return None
+    sid = str(p.get("sample_id") or "")[:120]
+    typ = re.sub(r"[^a-z]", "", str(p.get("type") or "").lower())
+    for vor in ("hkquantitytypeidentifier", "hkcategorytypeidentifier"):
+        typ = typ[len(vor):] if typ.startswith(vor) else typ
+    geraet = str(p.get("device") or p.get("source") or "")[:80]
+    if len(sid) < 8:
+        return None
+    if p.get("kind") == "category" or typ in HB_SCHLAF:
+        if typ not in HB_SCHLAF:
+            return None
+        kat = str(p.get("category") or "").lower()
+        if "asleep" not in kat and kat not in ("core", "deep", "rem"):
+            return None
+        b, e = _hb_sek(p.get("start_ts")), _hb_sek(p.get("end_ts"))
+        if b is None or e is None or not (0 < e - b < 24 * 3600):
+            return None
+        return (sid, "schlaf", int(b), int(e), 1.0, geraet)
+    art = HB_ARTEN.get(typ)
+    ts, wert = _hb_sek(p.get("ts")), _zahl(p.get("value"))
+    if not art or ts is None or wert is None or wert != wert or wert < 0:
+        return None
+    einheit = str(p.get("unit") or "")
+    if art == "distanz":
+        faktor = METER.get(einheit) or METER.get(einheit.lower()) or (1.0 if einheit == "" else None)
+        if faktor is None:
+            return None
+        wert *= faktor
+    elif art == "energie":
+        wert *= KCAL.get(einheit, 1.0)
+    elif art == "gewicht":
+        wert *= KG.get(einheit, 1.0)
+    if wert <= 0 and art != "schritte":
+        return None
+    return (sid, art, int(ts), int(ts), float(wert), geraet)
+
+
+def hb_neu_rechnen(con, tage):
+    """Tageswerte der Quelle „healthbridge“ für diese Tage aus den gespeicherten Proben neu rechnen."""
+    if not tage:
+        return
+    von = dt.datetime.combine(dt.date.fromisoformat(min(tage)) - dt.timedelta(days=1), dt.time()).astimezone().timestamp()
+    bis = dt.datetime.combine(dt.date.fromisoformat(max(tage)) + dt.timedelta(days=2), dt.time()).astimezone().timestamp()
+    s = Sammler()
+    for art, b, e, wert, geraet in con.execute("SELECT art, beginn, ende, wert, geraet FROM hb_proben WHERE beginn >= ? AND beginn < ?", (int(von) - 86400, int(bis))):
+        w, datum = _ort_von_epoch(b)
+        if art == "schlaf":
+            s.schlaeft(b, e, _ort_von_epoch(e)[1], geraet or "")
+        elif art == "puls":
+            s.herz(datum, wert)
+        elif art == "ruhepuls":
+            s.ruhe(datum, wert)
+        elif art == "gewicht":
+            s.waage(datum, b, wert)
+        else:
+            s.plus(art, datum, wert, geraet or "")
+    werte = s.tage()
+    con.executemany("DELETE FROM tage WHERE datum = ? AND quelle = 'healthbridge'", ((d,) for d in tage))
+    con.executemany("INSERT OR REPLACE INTO tage (datum, quelle, art, wert) VALUES (?, 'healthbridge', ?, ?)",
+                    ((d, art, float(w)) for d in tage for art, w in werte.get(d, {}).items() if art in ARTEN))
+    r = con.execute("SELECT MIN(datum), MAX(datum), COUNT(DISTINCT datum) FROM tage WHERE quelle = 'healthbridge'").fetchone()
+    con.execute("INSERT OR REPLACE INTO importe (quelle, zeit, datei, tage, trainings, von, bis) VALUES ('healthbridge', ?, 'Health Bridge', ?, 0, ?, ?)",
+                (int(time.time()), r[2], r[0] or "", r[1] or ""))
+
+
+def hb_annehmen(o):
+    """Eine Lieferung der App speichern → (http-Status, Antwort)."""
+    if not isinstance(o, dict) or not isinstance(o.get("samples"), list) or not str(o.get("batch_id") or "") or len(str(o.get("device_id") or "")) < 3:
+        return 422, {"detail": "invalid payload"}
+    batch, geraet = str(o["batch_id"])[:120], str(o["device_id"])[:80]
+    con = db()
+    try:
+        with con:
+            if con.execute("SELECT 1 FROM hb_lieferungen WHERE batch = ?", (batch,)).fetchone():
+                return 200, {"ok": True, "duplicate_batch": True, "inserted": 0, "skipped": len(o["samples"])}
+            proben = [x for x in (hb_probe(p) for p in o["samples"][:500000]) if x]
+            vorher = con.total_changes
+            con.executemany("INSERT OR IGNORE INTO hb_proben (id, art, beginn, ende, wert, geraet) VALUES (?, ?, ?, ?, ?, ?)", proben)
+            neu = con.total_changes - vorher
+            tage = set()
+            for _sid, art, b, e, _w, _g in proben:
+                tage.add(_ort_von_epoch(e if art == "schlaf" else b)[1])
+            hb_neu_rechnen(con, sorted(tage))
+            con.execute("INSERT INTO hb_lieferungen (batch, geraet, zeit, proben) VALUES (?, ?, ?, ?)", (batch, geraet, int(time.time()), neu))
+    finally:
+        con.close()
+    return 200, {"ok": True, "duplicate_batch": False, "inserted": neu, "skipped": len(o["samples"]) - neu}
+
+
+SEITE_ZERT = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orchard</title>
+<style>body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:28px;background:#f5f5f7;color:#1d1d1f;line-height:1.45}
+@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f5f5f7}}a.k{display:block;margin:22px 0;padding:14px;border-radius:14px;
+background:#13a07f;color:#fff;text-align:center;text-decoration:none;font-weight:600}ol{padding-left:1.2em}small{opacity:.7}</style>
+<h2>Orchard · Alltag</h2><p>Damit „A Health Bridge“ Daten sicher an diesen Rechner schicken darf, braucht das iPhone einmal sein Zertifikat.
+<br><small>So that “A Health Bridge” may send data securely to this computer, the iPhone needs its certificate once.</small></p>
+<a class="k" href="/orchard-ca.crt">Zertifikat laden · Download certificate</a>
+<ol><li>Einstellungen → Profil geladen → Installieren</li><li>Einstellungen → Allgemein → Info → Zertifikatsvertrauenseinstellungen →
+„Orchard Alltag …“ einschalten</li><li>Zurück in Alltag den zweiten QR-Code mit „A Health Bridge“ scannen</li></ol>
+<p><small>Fingerabdruck (SHA-256) · Fingerprint: %s</small></p>"""
+
+
+def b_hb_dienst(a):
+    """Der Empfänger selbst (vom systemd-Socket gestartet; ohne Socket bindet er selbst, z. B. in Tests)."""
+    tok = hb_token()
+    d = _hb_ordner()
+    hb_zertifikat(hb_adressen())
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(os.path.join(d, "server.crt"), os.path.join(d, "server.key"))
+    with open(os.path.join(d, "ca.crt"), "rb") as f:
+        ca_roh = f.read()
+    fp = hb_zustand_zert().get("fingerabdruck", "")
+    zuletzt = [time.time()]
+
+    class Empfang(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 60
+        server_version = "Orchard-Alltag"
+        sys_version = ""
+
+        def log_message(self, *_):
+            pass
+
+        def setup(self):
+            self.request.do_handshake()
+            super().setup()
+
+        def antwort(self, status, o, art="application/json"):
+            roh = o if isinstance(o, bytes) else json.dumps(o).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", art)
+            self.send_header("Content-Length", str(len(roh)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(roh)
+
+        def erlaubt(self):
+            if secrets.compare_digest(self.headers.get("X-Ingest-Token", ""), tok) or \
+                    secrets.compare_digest(self.headers.get("Authorization", ""), "Bearer " + tok):
+                return True
+            self.antwort(401, {"detail": "invalid token"})
+            return False
+
+        def do_GET(self):
+            zuletzt[0] = time.time()
+            pfad = urllib.parse.urlsplit(self.path).path
+            if pfad == "/healthz":
+                self.antwort(200, {"ok": "true", "ts": int(time.time())})
+            elif pfad == "/ping":
+                if self.erlaubt():
+                    self.antwort(200, {"ok": "true"})
+            elif pfad == "/orchard-ca.crt":
+                self.antwort(200, ca_roh, "application/x-x509-ca-cert")
+            elif pfad == "/":
+                self.antwort(200, (SEITE_ZERT % fp).encode(), "text/html; charset=utf-8")
+            else:
+                self.antwort(404, {"detail": "not found"})
+
+        def do_POST(self):
+            zuletzt[0] = time.time()
+            if urllib.parse.urlsplit(self.path).path != "/ingest":
+                self.antwort(404, {"detail": "not found"})
+                return
+            if not self.erlaubt():
+                return
+            try:
+                laenge = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                laenge = -1
+            if laenge < 0 or laenge > HB_GRENZE:
+                self.antwort(413, {"detail": "too large"})
+                self.close_connection = True
+                return
+            roh = self.rfile.read(laenge)
+            if (self.headers.get("Content-Encoding") or "").lower() == "gzip":
+                try:
+                    roh = gzip.decompress(roh)[:HB_GRENZE + 1]
+                except (OSError, EOFError):
+                    roh = b""
+            try:
+                o = json.loads(roh)
+            except ValueError:
+                self.antwort(422, {"detail": "invalid json"})
+                return
+            try:
+                status, aus = hb_annehmen(o)
+            except sqlite3.DatabaseError:
+                status, aus = 500, {"detail": "storage error"}
+            if status == 200:
+                with contextlib.suppress(OSError):
+                    _hb_zustand_setze(zuletzt=int(time.time()), geraet=str(o.get("device_id"))[:80])
+            self.antwort(status, aus)
+            zuletzt[0] = time.time()
+
+    class Server(http.server.ThreadingHTTPServer):
+        daemon_threads = True
+        request_queue_size = 16
+
+        def get_request(self):
+            sock, adr = self.socket.accept()
+            if not hb_heimnetz(adr[0]):
+                sock.close()
+                raise OSError("nicht aus dem Heimnetz")
+            sock.settimeout(30)
+            return ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), adr
+
+        def handle_error(self, request, client_address):
+            pass
+
+    aktiviert = os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid())
+    if aktiviert:
+        srv = Server(("127.0.0.1", 0), Empfang, bind_and_activate=False)
+        srv.socket.close()
+        srv.socket = socket.socket(fileno=3)
+    else:
+        srv = Server((os.environ.get("ORCHARD_HB_BIND", "0.0.0.0"), int(a.get("port") or hb_port())), Empfang)
+        sag(laeuft=True, port=srv.server_address[1])
+    srv.timeout = 2
+    try:
+        while time.time() - zuletzt[0] < HB_LEERLAUF:
+            srv.handle_request()
+    finally:
+        srv.server_close()
+
+
 BEFEHLE = {"heute": b_heute, "importiere": b_importiere, "suche_exporte": b_suche_exporte, "gesundheit": b_gesundheit,
            "trainings": b_trainings, "quellen": b_quellen, "quelle_loesche": b_quelle_loesche,
            "strava_status": b_strava_status, "strava_verbinde": b_strava_verbinde, "strava_abgleich": b_strava_abgleich,
@@ -2489,7 +2976,8 @@ BEFEHLE = {"heute": b_heute, "importiere": b_importiere, "suche_exporte": b_such
            "projekt_loesche": b_projekt_loesche, "plan": b_plan, "block": b_block, "block_erledigt": b_block_erledigt,
            "block_loesche": b_block_loesche, "sport": b_sport, "sport_vorschlag": b_sport_vorschlag, "sport_plan_neu": b_sport_plan_neu,
            "sport_plan_aendere": b_sport_plan_aendere, "sport_plan_loesche": b_sport_plan_loesche, "sport_erledigt": b_sport_erledigt,
-           "sport_einplanen": b_sport_einplanen, "sport_ziel": b_sport_ziel, "training": b_training}
+           "sport_einplanen": b_sport_einplanen, "sport_ziel": b_sport_ziel, "training": b_training,
+           "hb_status": b_hb_status, "hb_schalte": b_hb_schalte, "hb_token_neu": b_hb_token_neu, "hb_qr": b_hb_qr, "hb_dienst": b_hb_dienst}
 
 
 def main():
