@@ -873,6 +873,27 @@ class Steuerung:
                 self.sp.pause()
         self.aktiv = False
 
+    def abgeben(self):
+        """Wie pausieren, aber auch, wenn der Dienst Spotify schon als „nicht mehr die Wiedergabe“ markiert hat:
+        spielt Spotify laut letztem Stand, anhalten; klappt das nicht, das eigene Gerät beenden (sicher still)."""
+        if (self.z or {}).get("laeuft"):
+            try:
+                self.sp.pause()
+                self.z = dict(self.z, laeuft=False)
+            except Fehler:
+                self.notaus()
+        self.aktiv = False
+
+    def notaus(self):
+        """Anhalten über Spotify geht nicht (Netz weg, Zeit um): spielt es auf diesem Computer, spotifyd beenden.
+        True, wenn danach sicher Ruhe ist."""
+        if self.ziel or not self.geraet.laeuft():
+            return False
+        self.geraet.stoppen()
+        self.eigen = ""
+        self.z = dict(self.z or {}, laeuft=False)
+        return True
+
     def waehle_geraet(self, kennung):
         """Wiedergabe auf ein Gerät übertragen; leer oder eigenes = dieser Computer."""
         kennung = str(kennung or "")

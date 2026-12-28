@@ -21,7 +21,10 @@ Ohne Netz zeigt die Mediathek nur Heruntergeladenes; Herzen, Sterne und „gehö
 
 ## Tasten
 Leertaste Wiedergabe · Strg+←/→ Titel · Strg+↑/↓ Lautstärke · Strg+F Suche · Strg+L Läuft gerade · Esc/Alt+← zurück.
-Medientasten gehen über MPRIS (mpv-mpris).
+Medientasten, Leiste und Dashboard gehen über MPRIS: der Dienst meldet sich selbst als „Musik“ (nur wenn das
+nicht geht, meldet sich mpv über mpv-mpris).
+Pause und Stopp greifen immer – auch wenn gerade Spotify gewählt war (es gilt, was man hört). `orchard-musik stopp`
+beendet Dienst und Ton; hängt der Dienst, beendet es ihn hart. mpv endet mit dem Dienst, nie läuft Musik ohne ihn.
 
 ## Dateien
 `~/.config/orchard/musik.json` (Quellen), Gruppe `musik` in `einstellungen.json`,
