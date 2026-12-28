@@ -35,6 +35,12 @@ done
 for w in kalender.ansicht kalender.dauer kalender.erinnerung kalender.mitteilungen kalender.abgleichMinuten kalender.stundenHoehe; do
   assert_eq "Einstellung $w hat eine Zeile" "ja" "$(grep -q "w: \"$w\"" "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
 done
+# Konto verbinden ist auffindbar (fi9): große Karte ohne Konto, beschrifteter Knopf in der Seitenleiste, Ablage-Menü.
+assert_eq "Kalender: Karte „Konto verbinden“ ohne Konto" "ja" "$(grep -q 'objectName: "kontoVerbinden"' "$O/apps/kalender/Kalender.qml" && grep -q 'wurzel.konten.length === 0 && Einstellungen.wert("kalender.kontoHinweis", true)' "$O/apps/kalender/Kalender.qml" && echo ja || echo nein)"
+assert_eq "Kalender: Seitenleiste „Konto“ beschriftet" "ja" "$(grep -A3 'symbol: "cloud_sync"' "$O/apps/kalender/Seitenleiste.qml" | grep -q 'text: Sprache.t("Konto"' && echo ja || echo nein)"
+assert_eq "Kalender: Ablage → Konto hinzufügen" "ja" "$(grep -q '{ id: "konto", de: "Konto hinzufügen …"' "$O/kalender.qml" && echo ja || echo nein)"
+assert_eq "Vorgabe kalender.kontoHinweis" "True" "$(std kalender kontoHinweis 2>&1)"
+assert_eq "Einstellung kalender.kontoHinweis hat eine Zeile" "ja" "$(grep -q 'w: "kalender.kontoHinweis"' "$O/module/einstellungen/Seiten.qml" && echo ja || echo nein)"
 # Passwörter nie in Dateien des Kalenders: nur über orchard-geheim
 assert_eq "Passwort geht an orchard-geheim" "ja" "$(grep -q 'orchard-geheim' "$ROOT/bin/orchard-kalender" && echo ja || echo nein)"
 assert_eq "UI-Texte zweisprachig" "" "$(grep -rhoE 'text: \"[A-ZÄÖÜ][a-zäöüß]+' "$O/apps/kalender" "$O/kalender.qml" | head -3)"

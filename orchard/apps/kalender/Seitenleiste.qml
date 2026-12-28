@@ -361,6 +361,7 @@ Item {
         Knopf {
             flach: true
             symbol: "cloud_sync"
+            text: Sprache.t("Konto", "Account")
             Accessible.name: Sprache.t("Konto hinzufügen", "Add account")
             onGedrueckt: wurzel.kal.kontoBlatt()
         }
