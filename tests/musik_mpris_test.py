@@ -10,7 +10,9 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -210,6 +212,15 @@ class Dienst(unittest.TestCase):
         self.assertNotIn("xesam:url", meta)  # Weitergabe (orchard://, 127.0.0.1 mit Schlüssel) geht nie hinaus
         self.assertNotIn(d.schluessel, json.dumps(meta))
 
+    def test_nach_stopp_gestoppt(self):
+        d = self.d
+        d.laeuft, d.gestoppt = False, True
+        try:
+            d.mpris_melden(d.aktuell())
+            self.assertEqual(self.gemeldet[-1][0]["PlaybackStatus"], "Stopped")
+        finally:
+            d.gestoppt = False
+
     def test_nichts_in_der_schlange(self):
         self.d.mpris_melden(None)
         werte, meta = self.gemeldet[-1]
@@ -267,6 +278,105 @@ class Beschriften(unittest.TestCase):
         roh = base64.b64decode(self.m.bild_block(self.cover))
         self.assertEqual(struct.unpack(">I", roh[:4])[0], 3)
         self.assertIn(b"image/jpeg", roh[:40])
+
+
+@unittest.skipUnless(os.path.isdir("/proc/self") and shutil.which("setpriv"), "nur unter Linux mit setpriv")
+class Prozesse(unittest.TestCase):
+    """Nie Musik ohne Dienst: mpv endet mit dem Dienst, übrig gebliebene mpv räumen Dienst und `stopp` ab."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        alt = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = cls.tmp + "/lauf"
+        try:
+            cls.m = lade("orchard_musik_prozesse", WURZEL + "/bin/orchard-musik")
+        finally:
+            if alt is None:
+                os.environ.pop("XDG_RUNTIME_DIR", None)
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = alt
+        os.makedirs(cls.m.LAUFZEIT, mode=0o700)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def schein_mpv(self, *vorne):
+        # Ein „mpv“, dessen Befehlszeile den mpv-Sockel enthält (daran erkennt der Dienst seins).
+        return subprocess.Popen([*vorne, sys.executable, "-c", "import time; time.sleep(60)", "--input-ipc-server=" + self.m.MPV_SOCKEL])
+
+    def weg(self, p, frist=5):
+        try:
+            p.wait(frist)
+            return True
+        except subprocess.TimeoutExpired:
+            p.kill()
+            return False
+
+    def test_waise_wird_beendet(self):
+        p = self.schein_mpv()
+        self.m.pid_merken("mpv", p.pid)
+        self.assertTrue(self.m.waisen_beenden())
+        self.assertTrue(self.weg(p))
+        self.assertFalse(self.m.waisen_beenden())  # nichts mehr da
+
+    def test_fremder_prozess_bleibt(self):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            self.m.pid_merken("mpv", p.pid)  # Nummer passt, Befehlszeile nicht: nie fremde Prozesse beenden
+            self.assertFalse(self.m.waisen_beenden())
+            self.assertIsNone(p.poll())
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_stopp_ohne_dienst_raeumt_ab(self):
+        p = self.schein_mpv()
+        self.m.pid_merken("mpv", p.pid)
+        self.assertEqual(self.m.stopp(frist=0.2), 0)
+        self.assertTrue(self.weg(p))
+
+    def test_mpv_endet_mit_dem_dienst(self):
+        befehl = self.m.mit_dienst_enden(["sleep", "60"])
+        self.assertEqual(befehl[1:4], ["--pdeathsig", "TERM", "--"])
+        # Eltern-Prozess startet das Kind und stirbt hart (wie ein abgestürzter Dienst).
+        eltern = subprocess.run([sys.executable, "-c", "import subprocess, sys, os; p = subprocess.Popen(sys.argv[1:]); print(p.pid, flush=True); import time; time.sleep(0.5); os._exit(0)",
+                                 *befehl], capture_output=True, text=True, timeout=10)
+        pid = int(eltern.stdout.strip())
+        for _ in range(50):
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    if f.read().split()[2] == "Z":
+                        break
+            except OSError:
+                break  # schon fort
+            time.sleep(0.1)
+        else:
+            os.kill(pid, 9)
+            self.fail("Kind lebt nach dem Ende des Dienstes weiter")
+
+
+class LangeBefehle(unittest.TestCase):
+    """„Abspielen“/„Liste anlegen“ mit Tausenden Titeln: ein Befehl über 64 KB darf die Verbindung nicht kappen."""
+
+    def test_befehl_ueber_64_kb(self):
+        tmp = tempfile.mkdtemp(dir="/tmp")  # kurzer Pfad: Unix-Sockel vertragen nur ~100 Zeichen
+        heim = tmp + "/h"
+        os.makedirs(heim + "/.config/orchard")
+        umg = dict(os.environ, HOME=heim, XDG_CONFIG_HOME=heim + "/.config", XDG_STATE_HOME=heim + "/.local/state",
+                   XDG_DATA_HOME=heim + "/.local/share", XDG_CACHE_HOME=heim + "/.cache", XDG_RUNTIME_DIR=tmp + "/l", ORCHARD_LANG="de")
+        os.makedirs(tmp + "/l", mode=0o700)
+        prog = WURZEL + "/bin/orchard-musik"
+        try:
+            ids = ["lokal:%020x" % i for i in range(4000)]  # gut 100 KB
+            p = subprocess.run([sys.executable, prog, "befehl", json.dumps({"b": "liste_neu", "name": "Riesig", "titel": ids})],
+                               env=umg, capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertTrue(json.loads(p.stdout)["ok"])
+        finally:
+            subprocess.run([sys.executable, prog, "stopp"], env=umg, capture_output=True, timeout=30)
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

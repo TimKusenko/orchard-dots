@@ -21,6 +21,22 @@ Item {
     readonly property bool schmal: width < 700
     // Alben mit mehreren CDs bekommen eine Überschrift je CD, sonst fängt die Nummerierung scheinbar grundlos neu an
     readonly property bool mehrereCds: art === "album" && titel.some(t => (t.scheibe || 1) > 1)
+    // Lange Listen (Playlists mit Tausenden Titeln) nicht auf einmal bauen: erst ein Stück, beim Scrollen mehr.
+    // Ein ListModel wächst, ohne dass schon gebaute Zeilen neu entstehen.
+    readonly property int stueck: 120
+    function zeilenNeu() {
+        zeilenModell.clear();
+        mehrZeilen();
+    }
+    function mehrZeilen() {
+        const von = zeilenModell.count, bis = Math.min(titel.length, von + stueck);
+        for (let i = von; i < bis; i++)
+            zeilenModell.append({ i: i });
+    }
+    onTitelChanged: zeilenNeu()
+    ListModel {
+        id: zeilenModell
+    }
 
     function lade() {
         const k = kennung;
@@ -79,6 +95,8 @@ Item {
     clip: true
     contentHeight: spalte.height + 40
     boundsBehavior: Flickable.StopAtBounds
+    onContentYChanged: if (zeilenModell.count < wurzel.titel.length && contentY + height > contentHeight - 1500)
+        wurzel.mehrZeilen()
     ScrollBar.vertical: ScrollBar {}
     Column {
         id: spalte
@@ -222,11 +240,12 @@ Item {
             width: parent.width
             spacing: 2
             Repeater {
-                model: wurzel.titel
+                model: zeilenModell
                 Column {
                     id: eintrag
-                    required property var modelData
-                    required property int index
+                    required property int i
+                    readonly property var modelData: wurzel.titel[i] ?? ({})
+                    readonly property int index: i
                     width: parent.width
                     Schrift {
                         visible: wurzel.mehrereCds && (eintrag.index === 0 || (wurzel.titel[eintrag.index - 1].scheibe || 1) !== (eintrag.modelData.scheibe || 1))

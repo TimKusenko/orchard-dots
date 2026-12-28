@@ -23,6 +23,8 @@ Singleton {
     property string musikordner: ""
     property string meldung: ""
     property bool meldungGut: false
+    property bool meldungSchritt: false // läuft gerade (Kreisel), z. B. „Spotify-Lautsprecher startet …“
+    property string meldungAktion: "" // Knopf an der Meldung: nochmal | freischalten
     property real _empfangen: 0
     property real ort: 0
     property int gebraucht: 0 // Ansichten, die die laufende Stelle zeigen
@@ -59,9 +61,27 @@ Singleton {
                 dann?.(o);
         });
     }
-    function melde(text, gut) {
+    function melde(text, gut, schritt, aktion) {
         meldung = text;
         meldungGut = gut === true;
+        meldungSchritt = schritt === true;
+        meldungAktion = aktion ?? "";
+    }
+    // Knopf an einer Meldung: Spotify noch einmal versuchen oder den Ton hier neu freischalten.
+    function meldungKnopf() {
+        const a = meldungAktion;
+        melde("", true);
+        if (a === "nochmal")
+            tue("sp_nochmal", {});
+        else if (a === "freischalten") {
+            melde(Sprache.t("Bestätige die Freigabe im Browser …", "Confirm in your browser …"), false, true);
+            rufe("sp_geraet_anmelden", {}, o => {
+                if (o.fehler !== undefined)
+                    melde(Sprache.t(o.fehler, o.error), false);
+                else
+                    spotifyNeu();
+            });
+        }
     }
     function cover(id, g) {
         return id && basis !== "" ? basis + "/c/" + encodeURIComponent(id) + "?g=" + (g > 300 ? 600 : 300) : "";
@@ -115,7 +135,7 @@ Singleton {
         else if (o.e === "spotify")
             spotify = Object.assign({}, spotify, o);
         else if (o.e === "meldung")
-            melde(Sprache.t(o.de, o.en), o.gut);
+            melde(Sprache.t(o.de, o.en), o.gut, o.schritt, o.aktion);
     }
     function spotifyNeu() {
         rufe("sp_status", { konto: true }, o => {

@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -66,6 +67,9 @@ class Attrappe(http.server.BaseHTTPRequestHandler):
     GEMERKT = frozenset({"spotify:track:trk1", "spotify:track:trk2", "spotify:album:alb1"})
     gemerkt = set(GEMERKT)
     merkliste_kaputt = False
+    pause_kaputt = False  # Spotify hängt: Pause antwortet mit 502
+    spielen_haengt = 0.0  # Sekunden, die „Abspielen“ auf eine Antwort warten lässt
+    spielen_tut_nichts = False  # … und danach spielt trotzdem nichts
 
     def log_message(self, *a):
         pass
@@ -221,13 +225,18 @@ class Attrappe(http.server.BaseHTTPRequestHandler):
             pos = (o.get("offset") or {}).get("position", 0)
             if o.get("context_uri", "").startswith("spotify:album:alb1"):
                 uris, pos = ["spotify:track:trk1"], 0
-            if uris:
-                tid = uris[pos].split(":")[-1]
-                Attrappe.spielt["titel"] = lied(tid, "Morgenlicht" if tid == "trk1" else "Abendrot")
-            Attrappe.spielt["an"] = True
-            Attrappe.spielt["geraet"] = q.get("device_id") or Attrappe.spielt["geraet"]
+            if not Attrappe.spielen_tut_nichts:
+                if uris:
+                    tid = uris[pos].split(":")[-1]
+                    Attrappe.spielt["titel"] = lied(tid, "Morgenlicht" if tid == "trk1" else "Abendrot")
+                Attrappe.spielt["an"] = True
+                Attrappe.spielt["geraet"] = q.get("device_id") or Attrappe.spielt["geraet"]
+            if Attrappe.spielen_haengt:
+                time.sleep(Attrappe.spielen_haengt)
             return self.antworte(None, 204)
         if p == "/me/player/pause":
+            if Attrappe.pause_kaputt:
+                return self.antworte({"error": {"status": 502, "message": "Bad gateway"}}, 502)
             Attrappe.spielt["an"] = False
             return self.antworte(None, 204)
         if p in ("/me/player/next", "/me/player/previous", "/me/player/seek", "/me/player/volume", "/me/player/shuffle", "/me/player/repeat",
@@ -280,6 +289,7 @@ import json, os, signal, sys, time
 a = sys.argv[1:]
 c = a[a.index("--cache-path") + 1]
 if a and a[0] == "authenticate":
+    print("Browse to: https://accounts.spotify.com/authorize?client_id=probe&state=x", flush=True)
     os.makedirs(c + "/oauth", exist_ok=True)
     open(c + "/oauth/credentials.json", "w").write('{{"username":"probe","auth_type":1,"auth_data":"ZXJmdW5kZW4="}}')
     sys.exit(0)
@@ -511,6 +521,179 @@ while True:
             if d._sp:
                 d._sp.beenden()
             schleife.close()
+
+    def dienst(self, name):
+        """Musikdienst mit Schein-mpv: merkt sich, was mpv tun soll, statt es zu starten."""
+        m = lade(WURZEL + "/bin/orchard-musik", name)
+        d = m.Dienst()
+        d.quellen, d.radio = [], []
+        d.gesendet = []
+        d.sende = d.gesendet.append
+        d.sp_wache_starten = lambda: None
+        d.mpv_befehle = []
+        d.mpv_setze = lambda n, w: d.mpv_befehle.append((n, w))
+
+        async def ruf(befehl):
+            d.mpv_befehle.append(tuple(befehl))
+            return {}
+        d.mpv_ruf = ruf
+        d.schleife = asyncio.new_event_loop()
+        d.schleife_thread = threading.get_ident()
+        return m, d
+
+    def test_9_stopp_greift_immer(self):
+        """Tim: „Musik läuft, ich kann sie nicht ausmachen, Dashboard zeigt nichts“ – Spotify galt noch als Wiedergabe,
+        obwohl mpv spielte; Tasten gingen an Spotify, das Dashboard bekam „nichts“ gemeldet."""
+        self.angemeldet()
+        geheim = self.heim + "/geheim/spotify-geraet"
+        if not os.path.exists(geheim):
+            open(geheim, "w").write("{}")
+        m, d = self.dienst("orchard_musik_stopp_test")
+        s = d.spotify()
+        lauf = d.schleife.run_until_complete
+        try:
+            # 1) Spotify „aktiv“, aber mpv ist hörbar: Pause hält mpv an, nicht Spotify; der Stand zeigt mpv.
+            s.aktiv = True
+            d.schlange, d.platz, d.laeuft, d.mpv_pause, d.mpv_leer = ["x1"], 0, True, False, False
+            d.mpv_schreiber = object()
+            lauf(d.befehl({"b": "taste", "was": "pause"}))
+            self.assertFalse(d.sp_aktiv())
+            self.assertIn(("pause", True), d.mpv_befehle)
+            self.assertNotIn("spotify", [g for g in d.gesendet if g.get("e") == "stand"][-1])
+            # 2) Gerät „Dieser Computer“ gewählt, während mpv spielt: mpv hält an.
+            d.mpv_befehle.clear()
+            d.laeuft = True
+            lauf(d.befehl({"b": "sp_geraet", "id": "dieser"}))
+            lauf(asyncio.sleep(0.05))  # aus_thread-Rückrufe laufen
+            self.assertTrue(d.sp_aktiv())
+            self.assertIn(("pause", True), d.mpv_befehle)
+            self.assertFalse(d.laeuft)
+            # 3) Spotify spielt hier, antwortet aber nicht auf Pause: spotifyd wird beendet – sicher still.
+            lauf(d.befehl({"b": "spiele", "titel": ["sp:t:trk1"]}))
+            self.assertTrue(s.geraet.laeuft())
+            d.mpv_befehle.clear()
+            Attrappe.pause_kaputt = True
+            o = lauf(d.befehl({"b": "taste", "was": "stopp"}))
+            self.assertEqual(o, {"ok": True})
+            self.assertFalse(s.geraet.laeuft())
+            self.assertIn(("pause", True), d.mpv_befehle)  # mpv bekommt Stopp immer mit
+            # 4) Eigene Musik übernimmt, Spotify hängt: höchstens kurz warten, dann ist mpv dran.
+            s.aktiv, s.z = True, {"laeuft": True}
+            t = time.time()
+            lauf(d.sp_abgeben(warten=0.5))
+            self.assertLess(time.time() - t, 3)
+            self.assertFalse(d.sp_aktiv())
+        finally:
+            Attrappe.pause_kaputt = False
+            d.beenden = lambda: None
+            s.beenden()
+            d.schleife.close()
+
+    def test_10_zeit_ist_nicht_kein_netz(self):
+        """Tim: „keine Verbindung mit Spotify, obwohl Internet da war“ – eine zu lange Antwort ist kein fehlendes Netz."""
+        stumm = socket.socket()
+        stumm.bind(("127.0.0.1", 0))
+        stumm.listen(1)
+        try:
+            with self.assertRaises(self.sp.Fehler) as e:
+                self.sp.anfrage("GET", f"http://127.0.0.1:{stumm.getsockname()[1]}/x", frist=0.5)
+            self.assertEqual(e.exception.art, "zeit")
+        finally:
+            stumm.close()
+        frei = socket.socket()
+        frei.bind(("127.0.0.1", 0))
+        port = frei.getsockname()[1]
+        frei.close()  # niemand hört zu: das ist „kein Netz“
+        with self.assertRaises(self.sp.Fehler) as e:
+            self.sp.anfrage("GET", f"http://127.0.0.1:{port}/x", frist=2)
+        self.assertEqual(e.exception.art, "netz")
+
+    def test_11_abspielen_holt_das_geraet_und_bestaetigt(self):
+        self.angemeldet()
+        geheim = self.heim + "/geheim/spotify-geraet"
+        if not os.path.exists(geheim):
+            open(geheim, "w").write("{}")
+        s = self.sp.Steuerung()
+        schritte = []
+        s.schritt = lambda de, en: schritte.append(de)
+        alt = self.sp.FRIST_SPIELEN
+        try:
+            Attrappe.spielt["geraet"] = "handy1"  # zuletzt lief es am Handy
+            n = len(Attrappe.aufrufe)
+            z = s.spiele(ids=["sp:t:trk1"])
+            wege = [a[:2] for a in Attrappe.aufrufe[n:] if a[0] == "PUT"]
+            self.assertLess(wege.index(("PUT", "/v1/me/player")), wege.index(("PUT", "/v1/me/player/play")))  # erst hierher holen
+            self.assertTrue(z["laeuft"])
+            self.assertTrue(any("startet" in x for x in schritte) and any("spielt gleich" in x for x in schritte))
+            # Spotify lässt „Abspielen“ hängen, spielt aber: kein Fehler.
+            self.sp.FRIST_SPIELEN = 0.5
+            Attrappe.spielen_haengt = 1.5
+            self.assertTrue(s.spiele(ids=["sp:t:trk2"])["laeuft"])
+            # … und wenn danach nichts spielt: klarer Grund statt „kein Netz“.
+            Attrappe.spielt["an"] = False
+            Attrappe.spielen_tut_nichts = True
+            with self.assertRaises(self.sp.Fehler) as e:
+                s.spiele(ids=["sp:t:trk2"])
+            self.assertEqual(e.exception.art, "geraet_still")
+        finally:
+            self.sp.FRIST_SPIELEN = alt
+            Attrappe.spielen_haengt, Attrappe.spielen_tut_nichts = 0.0, False
+            s.beenden()
+
+    def test_12_grund_aus_dem_protokoll(self):
+        g = self.sp.Geraet()
+        os.makedirs(os.path.dirname(g.log), exist_ok=True)
+        for zeile, art in (("[ERROR librespot_core::session] Authentication failed: BadCredentials", "geraet_anmeldung"),
+                           ("[ERROR spotifyd] failed to open audio device: Connection refused (pulse)", "geraet_ton"),
+                           ("[WARN librespot_core] dns error: failed to lookup address", "netz"),
+                           ("[INFO spotifyd] alles gut", None)):
+            with open(g.log, "w") as f:
+                f.write("[INFO spotifyd] Loading config\n" + zeile + "\n")
+            self.assertEqual((g.diagnose() or (None, None, None))[2], art, zeile)
+        # spotifyd stirbt gleich nach dem Start: Grund aus dem Protokoll, nicht „Gerät fehlt“.
+        g.prozess = subprocess.Popen(["true"])
+        g.prozess.wait()
+        with open(g.log, "w") as f:
+            f.write("[ERROR librespot_core::session] Authentication failed: BadCredentials\n")
+        with self.assertRaises(self.sp.Fehler) as e:
+            g.finde(self.sp.Spotify(self.angemeldet()), warten=1)
+        self.assertEqual(e.exception.art, "geraet_anmeldung")
+
+    def test_13_freischalten_zeigt_den_link(self):
+        g = self.sp.Geraet()
+        links = []
+        self.assertTrue(g.anmelden(frist=10, oeffnen=links.append))
+        self.assertEqual(links, ["https://accounts.spotify.com/authorize?client_id=probe&state=x"])
+
+    def test_14_erneut_nach_fehler(self):
+        self.angemeldet()
+        geheim = self.heim + "/geheim/spotify-geraet"
+        if not os.path.exists(geheim):
+            open(geheim, "w").write("{}")
+        m, d = self.dienst("orchard_musik_erneut_test")
+        lauf = d.schleife.run_until_complete
+        alt = self.sp.FRIST_SPIELEN
+        try:
+            sp = m.spotify_modul()
+            sp.FRIST_SPIELEN = 0.5
+            Attrappe.spielt["an"] = False
+            Attrappe.spielen_haengt, Attrappe.spielen_tut_nichts = 1.0, True
+            o = lauf(d.befehl({"b": "spiele", "titel": ["sp:t:trk1"]}))
+            self.assertEqual(o.get("art"), "spotify_geraet_still")
+            meldung = [g for g in d.gesendet if g.get("e") == "meldung"][-1]
+            self.assertEqual(meldung["aktion"], "nochmal")
+            self.assertTrue(any(g.get("schritt") for g in d.gesendet if g.get("e") == "meldung"))  # Fortschritt kam an
+            Attrappe.spielen_haengt, Attrappe.spielen_tut_nichts = 0.0, False
+            self.assertEqual(lauf(d.befehl({"b": "sp_nochmal"})), {"ok": True})
+            self.assertTrue(d.sp_aktiv())
+            self.assertEqual([g for g in d.gesendet if g.get("e") == "meldung"][-1]["de"], "")  # Fortschritt weg
+        finally:
+            m.spotify_modul().FRIST_SPIELEN = alt
+            Attrappe.spielen_haengt, Attrappe.spielen_tut_nichts = 0.0, False
+            d.beenden = lambda: None
+            if d._sp:
+                d._sp.beenden()
+            d.schleife.close()
 
     def test_8_befehlszeile(self):
         p = subprocess.run([WURZEL + "/bin/orchard-spotify"], capture_output=True, text=True)
