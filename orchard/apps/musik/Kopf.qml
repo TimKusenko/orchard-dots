@@ -20,14 +20,13 @@ Item {
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
         text: wurzel.titel
-        groesse: Optik.gross + 7
-        font.weight: Font.Bold
+        stufe: "titel"
     }
     Schrift {
         anchors.left: name.right
         anchors.leftMargin: name.visible ? 10 : 0
         anchors.verticalCenter: parent.verticalCenter
-        text: wurzel.zusatz === "" ? "" : wurzel.seitenTitel && /^[0-9.,  ]+$/.test(wurzel.zusatz) ? Sprache.t("%1 Einträge", "%1 items").arg(wurzel.zusatz) : wurzel.zusatz
+        text: wurzel.zusatz === "" ? "" : wurzel.seitenTitel && /^[0-9.,  ]+$/.test(wurzel.zusatz) ? (wurzel.zusatz.trim() === "1" ? Sprache.t("1 Eintrag", "1 item") : Sprache.t("%1 Einträge", "%1 items").arg(wurzel.zusatz)) : wurzel.zusatz
         leise: true
     }
     Row {

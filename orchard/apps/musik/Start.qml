@@ -64,7 +64,7 @@ Flickable {
                 Schrift {
                     anchors.verticalCenter: parent.verticalCenter
                     text: Sprache.t("Favoriten", "Favourites")
-                    groesse: Optik.gross + 5
+                    stufe: "ueberschrift"
                     font.weight: Font.Bold
                 }
                 Knopf {

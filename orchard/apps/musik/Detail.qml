@@ -123,16 +123,14 @@ Item {
                 spacing: 6
                 Schrift {
                     text: wurzel.art === "kuenstler" ? Sprache.t("KÜNSTLER", "ARTIST") : wurzel.art === "liste" ? Sprache.t("WIEDERGABELISTE", "PLAYLIST") : Sprache.t("ALBUM", "ALBUM")
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     font.letterSpacing: 1.2
                     font.weight: Font.DemiBold
                 }
                 Schrift {
                     width: parent.width
                     text: wurzel.d?.name ?? ""
-                    groesse: wurzel.schmal ? 24 : 32
-                    font.weight: Font.Bold
+                    stufe: wurzel.schmal ? "titel" : "grosstitel"
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                 }
@@ -156,7 +154,8 @@ Item {
                         if (!d)
                             return "";
                         if (wurzel.art === "kuenstler") {
-                            const t = [(d.alben_liste ?? []).length + Sprache.t(" Alben", " albums")];
+                            const na = (d.alben_liste ?? []).length;
+                            const t = [na === 1 ? Sprache.t("1 Album", "1 album") : na + Sprache.t(" Alben", " albums")];
                             if (d.fans)
                                 t.push(Number(d.fans).toLocaleString(Sprache.gebiet, "f", 0) + Sprache.t(" Fans", " fans"));
                             return t.join(" · ");
@@ -166,7 +165,8 @@ Item {
                             teile.push(d.genres[0]);
                         if (d.jahr)
                             teile.push(d.jahr);
-                        teile.push((d.anzahl ?? wurzel.titel.length) + Sprache.t(" Titel", " songs"));
+                        const nt = d.anzahl ?? wurzel.titel.length;
+                        teile.push(nt + Sprache.t(" Titel", nt === 1 ? " song" : " songs"));
                         teile.push(Bibliothek.dauer(d.dauer));
                         return teile.join(" · ");
                     }
@@ -233,7 +233,7 @@ Item {
         Schrift {
             visible: wurzel.art === "kuenstler" && wurzel.titel.length > 0
             text: Sprache.t("Beliebt", "Popular")
-            groesse: Optik.gross + 5
+            stufe: "ueberschrift"
             font.weight: Font.Bold
         }
         Column {
@@ -272,7 +272,7 @@ Item {
         Schrift {
             visible: wurzel.art === "kuenstler"
             text: Sprache.t("Alben", "Albums")
-            groesse: Optik.gross + 5
+            stufe: "ueberschrift"
             font.weight: Font.Bold
         }
         Flow {
@@ -332,7 +332,7 @@ Item {
             spacing: 10
             Schrift {
                 text: Sprache.t("Angaben", "Details")
-                groesse: Optik.gross + 5
+                stufe: "ueberschrift"
                 font.weight: Font.Bold
             }
             Repeater {
@@ -361,16 +361,14 @@ Item {
             text: (wurzel.art === "album" && (wurzel.d?.label ?? "") !== "" ? "℗ " + wurzel.d.label + " · " : "") + Sprache.t("Von Spotify · Herunterladen gibt es bei Spotify nicht (Kopierschutz, Nutzungsbedingungen).", "From Spotify · no downloading from Spotify (copy protection, terms of use).")
             wrapMode: Text.Wrap
             elide: Text.ElideNone
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             opacity: 0.7
         }
         Schrift {
             visible: wurzel.netz && (wurzel.d?.katalog ?? "") !== ""
             width: parent.width
             text: Sprache.t("Liedangaben: %1 · MusicBrainz · Ton: YouTube", "Song details: %1 · MusicBrainz · Audio: YouTube").arg(wurzel.d?.katalog ?? "")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             opacity: 0.7
         }
     }

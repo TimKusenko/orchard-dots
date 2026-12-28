@@ -347,8 +347,7 @@ Flickable {
             visible: wurzel.netzZahl > 0
             width: parent.width
             text: Sprache.t("Liedangaben: %1 · Ton: YouTube", "Song details: %1 · Audio: YouTube").arg(wurzel.n.katalog || "MusicBrainz")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             opacity: 0.7
         }
 

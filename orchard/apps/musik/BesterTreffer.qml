@@ -57,8 +57,7 @@ Rectangle {
         Schrift {
             width: parent.width
             text: wurzel.kuenstler ? (wurzel.eintrag?.name ?? "") : (wurzel.eintrag?.titel ?? "")
-            groesse: 24
-            font.weight: Font.Bold
+            stufe: "titel"
         }
         Row {
             spacing: 8
@@ -72,7 +71,7 @@ Rectangle {
                     id: art
                     anchors.centerIn: parent
                     text: wurzel.kuenstler ? Sprache.t("Künstler", "Artist") : Sprache.t("Titel", "Song")
-                    groesse: Optik.klein
+                    stufe: "klein"
                     color: Optik.akzent
                     font.weight: Font.DemiBold
                 }

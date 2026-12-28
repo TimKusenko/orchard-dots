@@ -140,8 +140,7 @@ Item {
                     width: parent.width
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: Sprache.t("Herunterladen gibt es bei Spotify nicht: Die Titel sind kopiergeschützt, und die Nutzungsbedingungen verbieten es. Offline hören geht weiter in der Spotify-App.", "There is no downloading from Spotify: songs are copy-protected and the terms of use forbid it. Offline listening still works in the Spotify app.")
                 }
             }
@@ -194,8 +193,7 @@ Item {
                     width: parent.width
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: Sprache.t("Wichtig: „127.0.0.1“, nicht „localhost“ – Spotify nimmt nur diese Form an. Willst du Familie mitnutzen lassen: unter „User Management“ bis zu fünf Konten eintragen.", "Important: “127.0.0.1”, not “localhost” – Spotify only accepts this form. To let family use it: add up to five accounts under “User Management”.")
                 }
             }
@@ -354,8 +352,7 @@ Item {
                             font.weight: Font.DemiBold
                         }
                         Schrift {
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                             text: wurzel.s.konto?.premium === false ? Sprache.t("Kein Premium – Abspielen geht nicht", "No Premium – playback is not possible") : Sprache.t("Spotify Premium", "Spotify Premium")
                             color: wurzel.s.konto?.premium === false ? Optik.warnung : Optik.leise
                         }
@@ -405,8 +402,7 @@ Item {
                     }
                     Schrift {
                         width: parent.width
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         text: Sprache.t("Noch nicht freigeschaltet – du steuerst gerade nur andere Geräte.", "Not unlocked yet – you only control other devices for now.")
                     }
                 }
@@ -449,7 +445,7 @@ Item {
                 spacing: 6
                 Schrift {
                     text: Sprache.t("Zuletzt gehört", "Recently played")
-                    groesse: Optik.gross + 5
+                    stufe: "ueberschrift"
                     font.weight: Font.Bold
                 }
                 Repeater {
@@ -474,7 +470,7 @@ Item {
                     Schrift {
                         anchors.verticalCenter: parent.verticalCenter
                         text: Sprache.t("Lieblingssongs", "Liked songs")
-                        groesse: Optik.gross + 5
+                        stufe: "ueberschrift"
                         font.weight: Font.Bold
                     }
                     Knopf {
@@ -522,8 +518,7 @@ Item {
                     width: parent.width - abmelden.width - 16
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: Sprache.t("Ton über spotifyd · Angaben über die Spotify Web API. Herunterladen gibt es bei Spotify nicht: Die Titel sind kopiergeschützt, und die Nutzungsbedingungen verbieten es – offline hören geht in der Spotify-App.", "Audio via spotifyd · details via the Spotify Web API. There is no downloading from Spotify: songs are copy-protected and the terms of use forbid it – offline listening works in the Spotify app.")
                 }
                 Knopf {

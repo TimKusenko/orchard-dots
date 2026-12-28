@@ -26,8 +26,7 @@ Item {
             width: parent.width
             visible: text !== ""
             text: wurzel.text
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
             elide: Text.ElideNone
         }

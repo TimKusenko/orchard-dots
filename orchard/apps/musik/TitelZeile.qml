@@ -77,7 +77,7 @@ Item {
             width: parent.width
             text: (wurzel.fehlt ? Sprache.t("Nicht verfügbar", "Not available") + " · " : "") + (wurzel.titel?.kuenstler ?? "")
             color: wurzel.fehlt ? Optik.warnung : Optik.leise
-            groesse: Optik.klein
+            stufe: "klein"
         }
     }
     Schrift {

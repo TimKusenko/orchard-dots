@@ -74,8 +74,7 @@ Item {
                     Schrift {
                         width: parent.width
                         text: zelle.laeuftHier && Bibliothek.titel?.titel !== zelle.d?.name ? Bibliothek.titel.titel : (zelle.d?.adresse ?? "")
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                 }
                 MouseArea {

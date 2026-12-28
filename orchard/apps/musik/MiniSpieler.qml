@@ -77,8 +77,7 @@ Karte {
         Schrift {
             width: parent.width
             text: wurzel.t ? (wurzel.t.kuenstler ?? "") + (Bibliothek.stand.puffert ? Sprache.t(" · lädt …", " · buffering …") : "") : Sprache.t("Wähle ein Album oder einen Titel.", "Pick an album or a song.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
     }
     Steuerknoepfe {
@@ -100,8 +99,7 @@ Karte {
             visible: !wurzel.schmal && Bibliothek.laenge > 0
             anchors.verticalCenter: parent.verticalCenter
             text: Bibliothek.zeit(Bibliothek.ort) + " / " + Bibliothek.zeit(Bibliothek.laenge)
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             font.features: ({ tnum: 1 })
         }
         Regler {

@@ -17,8 +17,7 @@ Column {
     spacing: 5
     Schrift {
         text: wurzel.titel
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
     }
     Suchfeld {
         id: feld

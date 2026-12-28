@@ -80,8 +80,7 @@ Flickable {
                 spacing: 2
                 Schrift {
                     text: parent.modelData[0]
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
                 Schrift {
                     width: parent.width

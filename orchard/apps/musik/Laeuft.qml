@@ -61,8 +61,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: wurzel.t?.titel ?? Sprache.t("Nichts läuft", "Nothing playing")
-                groesse: 22
-                font.weight: Font.Bold
+                stufe: "titel"
             }
             Schrift {
                 width: parent.width
