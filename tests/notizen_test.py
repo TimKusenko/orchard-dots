@@ -337,6 +337,59 @@ class Notizen(unittest.TestCase):
 
 
 
+class Eigenschaften(unittest.TestCase):
+    """Kopfdaten (Symbol, Titelbild, Eigenschaften) lesen und atomar setzen – Rest bleibt unberührt."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.w = os.path.join(self.tmp.name, "Notizen")
+        os.makedirs(os.path.join(self.w, "Projekte"))
+        with open(os.path.join(self.w, "Projekte", "Plan.md"), "w", encoding="utf-8") as f:
+            f.write("---\nsymbol: 🚀\ntags:\n  - a\n  - b\nstatus: offen\n---\n# Plan\n\nText.\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def text(self):
+        with open(os.path.join(self.w, "Projekte", "Plan.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_liste_zeigt_symbol_und_eigenschaften(self):
+        code, aus = rufe("liste", {"ordner": self.w})
+        self.assertEqual(code, 0)
+        n = [e for t in aus if "teil" in t for e in t["teil"] if e["pfad"] == "Projekte/Plan.md"][0]
+        self.assertEqual(n["symbol"], "🚀")
+        self.assertEqual(n["eigen"]["status"], "offen")
+        self.assertEqual(n["eigen"]["tags"], "a, b")
+
+    def test_setzen_aendern_entfernen(self):
+        code, _ = rufe("eigenschaft", {"ordner": self.w, "pfad": "Projekte/Plan.md", "schluessel": "status", "wert": "fertig"})
+        self.assertEqual(code, 0)
+        self.assertIn("status: fertig\n", self.text())
+        self.assertTrue(self.text().endswith("---\n# Plan\n\nText.\n"))
+        rufe("eigenschaft", {"ordner": self.w, "pfad": "Projekte/Plan.md", "schluessel": "zeit", "wert": "10:30"})
+        self.assertIn('zeit: "10:30"', self.text())
+        rufe("eigenschaft", {"ordner": self.w, "pfad": "Projekte/Plan.md", "schluessel": "neu", "wert": "", "leer": True})
+        self.assertIn("\nneu:\n", self.text())
+        rufe("eigenschaft", {"ordner": self.w, "pfad": "Projekte/Plan.md", "schluessel": "status", "wert": ""})
+        self.assertNotIn("status", self.text())
+        self.assertIn("  - b\n", self.text())
+
+    def test_kein_ausbruch_aus_dem_ordner(self):
+        code, _ = rufe("eigenschaft", {"ordner": self.w, "pfad": "../x.md", "schluessel": "a", "wert": "b"})
+        self.assertNotEqual(code, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "x.md")))
+
+    def test_oberflaeche_verdrahtet(self):
+        with open(os.path.join(HIER, "..", "orchard", "apps", "notizen", "Notizen.qml"), encoding="utf-8") as f:
+            n = f.read()
+        for stueck in ("Seitenbaum {", "Datenbank {", "function setzeKopf", "Kopf.setze(", "\"eigenschaft\"", "papierFarbe", "notizen.aufbau"):
+            self.assertIn(stueck, n)
+        with open(os.path.join(HIER, "..", "orchard", "standard.json"), encoding="utf-8") as f:
+            std = json.load(f)
+        self.assertEqual(std["notizen"]["aufbau"], "baum")
+
+
 class KonfliktBeimWechsel(unittest.TestCase):
     """W6: Wer mitten in einem Konflikt die Notiz wechselt, eine neue anlegt, umbenennt oder schließt,
     verliert seinen Text nicht – sofort() legt ihn als Kopie daneben."""
@@ -358,7 +411,31 @@ class KonfliktBeimWechsel(unittest.TestCase):
         for f in ["oeffne", "schliesse", "neu", "umbenenneDatei", "dupliziere", "verschiebe", "kopiereText"]:
             self.assertTrue("sofort()" in rumpf(f) or "verlasse()" in rumpf(f), f)
         with open(os.path.join(HIER, "..", "orchard", "notizen.qml"), encoding="utf-8") as f:
-            self.assertIn("notizen.sofort()", f.read())
+            self.assertIn("notizen.beenden()", f.read())
+        self.assertIn("sofort()", rumpf("beenden"))
+
+    def test_absturz_waechter(self):
+        q = self.quelle("Notizen.qml")
+        # Die offene Notiz steht synchron auf der Platte, bevor der Editor sie setzt
+        o = q[q.index("function oeffne("):]
+        o = o[: o.index("\n    }\n")]
+        self.assertLess(o.index("wacheSchreiben(rel)"), o.index("editor.setze(t)"))
+        self.assertIn("blockWrites: true", q[q.index("id: wache"):q.index("id: vorlog")])
+        # Sauberes Ende leert den Wächter; ein Absturz (orchard-app schreibt das Signal) schaltet die Notiz einfach
+        b = q[q.index("function beenden("):]
+        self.assertIn('wacheSchreiben("")', b[: b.index("\n    }\n")])
+        self.assertIn("onAboutToQuit", q)
+        self.assertIn("abgestürzt (Signal", q)
+        with open(os.path.join(HIER, "..", "bin", "orchard-app"), encoding="utf-8") as f:
+            app = f.read()
+        self.assertIn("abgestürzt (Signal", app)
+        self.assertIn('mv -f "$log" "$log.1"', app)
+        self.assertIn("coredumpctl info", app)
+        self.assertNotIn("exec qs", app)
+        # Einfache Ansicht leert erst ganz (sonst erbt der Text das 1-px-Format des Kopf-Absatzes)
+        e = self.quelle("Editor.qml")
+        v = e[e.index("function voll("):]
+        self.assertLess(v.index("flaeche.clear()"), v.index('flaeche.text = "\\n" + md'))
 
     def test_editor_nutzt_vorhandene_schnittstellen(self):
         # Sprache kennt „deutsch“ (kein „de“); Eigenschaften mit Unterstrich bekommen keinen on…Changed-Handler

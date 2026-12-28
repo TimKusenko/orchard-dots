@@ -14,6 +14,8 @@ if command -v node >/dev/null 2>&1; then
   assert_eq "Schreiben: Titel aus erster Zeile, Verweise, Vorschau" "gut" "$(node "$TMP/t.js" 2>&1)"
   { sed '/^\.pragma/d' "$ROOT/orchard/apps/notizen/Editor.js"; cat "$ROOT/tests/notizen_editor_test.js"; } >"$TMP/e.js"
   assert_eq "Editor: Formatierung ohne Zeichenverlust, Cursor, Rückgängig, Befehle" "gut" "$(node "$TMP/e.js" 2>&1)"
+  { sed '/^\.pragma/d' "$ROOT/orchard/apps/notizen/Kopf.js"; cat "$ROOT/tests/notizen_kopf_test.js"; } >"$TMP/k.js"
+  assert_eq "Kopfdaten: Symbol, Titelbild, Eigenschaften lesen und setzen" "gut" "$(node "$TMP/k.js" 2>&1)"
   rm -rf "$TMP"
 else
   echo "Hinweis: node fehlt – Schreiben.js und Editor.js übersprungen"

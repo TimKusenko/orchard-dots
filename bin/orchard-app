@@ -22,4 +22,29 @@ QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null)" || QS_ICON_THEME=""
 export QS_ICON_THEME="${QS_ICON_THEME:-Papirus-Dark}"
 # ORCHARD_APP: unter diesem Namen legt das Fenster seine Menüs für die Menüleiste ab.
 export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1 ORCHARD_ARGUMENT="$arg" ORCHARD_APP="$name"
-exec qs -p "$datei" >"$zustand/$name.log" 2>&1
+log="$zustand/$name.log"
+# Das Log des vorigen Laufs bleibt als .log.1 liegen: nach einem Absturz startet man das Programm
+# meist gleich wieder, die Spur des Absturzes soll dabei nicht verloren gehen.
+[ -s "$log" ] && mv -f "$log" "$log.1"
+qs -p "$datei" >"$log" 2>&1 &
+pid=$!
+# Signale an orchard-app gehen an das Programm weiter (Abmelden, kill).
+trap 'kill -TERM "$pid" 2>/dev/null' TERM INT HUP
+wait "$pid"
+code=$?
+while kill -0 "$pid" 2>/dev/null; do
+  wait "$pid"
+  code=$?
+done
+# Beendet durch ein Signal (Absturz): Signal und, falls vorhanden, die Rückverfolgung aus coredumpctl ins Log.
+if [ "$code" -gt 128 ] && [ "$code" -ne 143 ] && [ "$code" -ne 130 ]; then
+  {
+    printf '\n=== orchard-app: %s abgestürzt (Signal %s) am %s ===\n' "$name" "$((code - 128))" "$(date '+%F %T')"
+    printf 'Qt %s, %s\n' "$(pacman -Q qt6-base 2>/dev/null | cut -d' ' -f2)" "$(pacman -Q quickshell 2>/dev/null)"
+    if command -v coredumpctl >/dev/null 2>&1; then
+      sleep 2 # systemd-coredump schreibt den Bericht etwas später
+      coredumpctl info --no-pager "$pid" 2>/dev/null | head -n 120
+    fi
+  } >>"$log" 2>&1
+fi
+exit "$code"

@@ -32,6 +32,7 @@ ShellRoot {
                     { id: "gliederung", de: "Gliederung", en: "Outline", haken: Einstellungen.wert("notizen.gliederung", false) === true },
                     { id: "fokus", de: "Fokus-Modus", en: "Focus Mode", taste: "Strg+Umschalt+F", haken: notizen.fokus },
                     { id: "galerie", de: "Als Galerie", en: "As Gallery", haken: Einstellungen.wert("notizen.ansicht", "liste") === "galerie" },
+                    { id: "einfach", de: "Einfache Ansicht (ohne Formatierung)", en: "Plain View (no formatting)", haken: notizen.offenSchlicht },
                     { strich: true },
                     { id: "nachZeit", de: "Nach Änderung sortieren", en: "Sort by Date Edited", haken: Einstellungen.wert("notizen.sortierung", "geaendert") !== "titel" },
                     { id: "nachTitel", de: "Nach Titel sortieren", en: "Sort by Title", haken: Einstellungen.wert("notizen.sortierung", "geaendert") === "titel" },
@@ -53,6 +54,8 @@ ShellRoot {
                 notizen.zeigeVerlauf();
             else if (id === "drucken")
                 notizen.drucke();
+            else if (id === "einfach")
+                notizen.setzeSchlicht(!notizen.offenSchlicht);
             else if (id === "fokus")
                 notizen.fokus = !notizen.fokus;
             else if (id === "galerie")
@@ -64,9 +67,9 @@ ShellRoot {
             else if (id === "gliederung")
                 Einstellungen.setze("notizen.gliederung", Einstellungen.wert("notizen.gliederung", false) !== true);
         }
-        // Vor dem Beenden (AppFenster schließt mit Qt.quit) Ausstehendes noch speichern.
+        // Vor dem Beenden (AppFenster schließt mit Qt.quit) Ausstehendes speichern und den Absturz-Wächter leeren.
         onVisibleChanged: if (!visible)
-            notizen.sofort()
+            notizen.beenden()
         onGerufen: arg => {
             if (arg !== "") {
                 notizen.argument = arg;

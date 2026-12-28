@@ -105,7 +105,9 @@ FloatingWindow {
         id: menueSchreiben
         interval: 300
         running: fenster.menueDatei !== ""
-        onTriggered: menueAblage.setText(JSON.stringify({ einstellungen: fenster.einstellungsSeite, menues: fenster.menueListe }))
+        // Ohne ORCHARD_APP (direkt mit qs gestartet) gibt es keine Ablage: dann nichts schreiben
+        onTriggered: if (fenster.menueDatei !== "")
+            menueAblage.setText(JSON.stringify({ einstellungen: fenster.einstellungsSeite, menues: fenster.menueListe }))
     }
     FileView {
         id: menueAblage
