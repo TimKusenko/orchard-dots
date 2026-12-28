@@ -206,7 +206,7 @@ class Basis(unittest.TestCase):
             "PATH": self.attrappen + ":" + self.nurpython + ":/usr/bin:/bin", "HOME": os.path.join(self.t, "heim"),
             "XDG_CONFIG_HOME": os.path.join(self.t, "konf"), "XDG_RUNTIME_DIR": os.path.join(self.t, "lauf"),
             "XDG_CACHE_HOME": os.path.join(self.t, "heim", ".cache"), "FAKE_LOG": self.log, "FAKE_GEHEIM": os.path.join(self.t, "geheim"),
-            "ORCHARD_MOUNTINFO": os.path.join(self.t, "mountinfo"), "PYTHONDONTWRITEBYTECODE": "1",
+            "ORCHARD_MOUNTINFO": os.path.join(self.t, "mountinfo"), "PYTHONDONTWRITEBYTECODE": "1", "ORCHARD_WARTE_EINBINDEN": "0.5",
         }
 
     def ruf(self, befehl, auftrag=None, **env):
@@ -479,6 +479,8 @@ class Wolken(Basis):
         r.stdin.write(json.dumps({"anbieter": "icloud", "appleid": "anna@example.org", "passwort": "geheim1"}).encode())
         r.stdin.close()
         self.assertEqual(json.loads(r.stdout.readline())["schritt"], "code")
+        # Sobald das Code-Feld erscheint, nimmt die Leitung den Code an (kein verlorener Code bei schnellem Tippen).
+        self.assertTrue(os.path.exists(os.path.join(self.t, "lauf", "orchard-wolke-icloud.code")))
         r.terminate()  # „Abbrechen“ in der Oberfläche
         r.wait(timeout=10)
         r.stdout.close()

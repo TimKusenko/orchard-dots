@@ -512,14 +512,18 @@ def codeleitung(k):
     return os.path.join(LAUFZEIT, f"orchard-wolke-{k}.code")
 
 
-def warte_auf_code(k):
-    """Wartet auf den 2FA-Code aus „wolke-code“ (über eine Leitung nur für diesen Nutzer)."""
+def warte_auf_code(k, **meldung):
+    """Wartet auf den 2FA-Code aus „wolke-code“ (über eine Leitung nur für diesen Nutzer).
+    Die Meldung an die Oberfläche geht erst raus, wenn die Leitung offen ist – sonst ginge ein schnell
+    getippter Code verloren, und ein Abbrechen genau dazwischen ließe die Leitung liegen."""
     leitung = codeleitung(k)
-    still(os.unlink, leitung)
-    os.mkfifo(leitung, 0o600)
     try:
+        still(os.unlink, leitung)
+        os.mkfifo(leitung, 0o600)
         fd = os.open(leitung, os.O_RDONLY | os.O_NONBLOCK)
         try:
+            if meldung:
+                sag(**meldung)
             ende = time.monotonic() + WARTE_CODE
             daten = b""
             while time.monotonic() < ende:
@@ -565,6 +569,11 @@ def wolke_verbinde(a):
         still(entferne_wolke, k)
         raise
     starte_wolke(k)
+    # rclone braucht einen Moment zum Einbinden; sonst öffnet Dateien einen noch leeren, nicht lesbaren Ordner.
+    sag(schritt="einbinden")
+    ende = time.monotonic() + float(os.environ.get("ORCHARD_WARTE_EINBINDEN", "15"))
+    while not eingehaengt(ordner_von(k)) and time.monotonic() < ende:
+        time.sleep(0.3)
     sag(ergebnis={"id": k, "pfad": ordner_von(k)})
 
 
@@ -699,8 +708,7 @@ def icloud_anmelden(k, umwelt):
             if name in ("config_2fa", "config_2fa_sms"):
                 art = "sms" if name == "config_2fa_sms" else "geraete"
                 ziel = next((m[1] for z in block for m in [re.search(r"sent to (.+?)\s*$", z)] if m), "")
-                sag(schritt="code", art=art, ziel=sauber(ziel, 40), falsch=falsch, frist=int(WARTE_CODE))
-                antw = warte_auf_code(k)
+                antw = warte_auf_code(k, schritt="code", art=art, ziel=sauber(ziel, 40), falsch=falsch, frist=int(WARTE_CODE))
                 if antw == "neu":
                     raise NeuerVersuch()
                 if antw == "sms" and art == "sms":
@@ -716,8 +724,7 @@ def icloud_anmelden(k, umwelt):
                     return "1"
                 if len(liste_) == 1:
                     return liste_[0]["wert"]
-                sag(schritt="telefon", nummern=liste_, frist=int(WARTE_CODE))
-                antw = warte_auf_code(k)
+                antw = warte_auf_code(k, schritt="telefon", nummern=liste_, frist=int(WARTE_CODE))
                 if antw not in [t["wert"] for t in liste_]:
                     raise NeuerVersuch() if antw == "neu" else Fehler("Bitte eine Nummer wählen.", "Please choose a number.")
                 sag(schritt="warten")

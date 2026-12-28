@@ -83,7 +83,7 @@ Blatt {
     onSchrittChanged: langsam = false
     Timer {
         // Nur während „Melde an …“ sichtbar ist: einmaliger Hinweis, wenn es auffällig lange dauert.
-        running: wurzel.visible && (wurzel.schritt === "warten" || wurzel.schritt === "pruefe")
+        running: wurzel.visible && (wurzel.schritt === "warten" || wurzel.schritt === "pruefe" || wurzel.schritt === "einbinden")
         interval: 30000
         onTriggered: wurzel.langsam = true
     }
@@ -111,7 +111,7 @@ Blatt {
                 wurzel.nummern = o.nummern ?? [];
                 wurzel.fristEnde = Date.now() + (o.frist ?? 300) * 1000;
                 wurzel.schritt = "telefon";
-            } else if (o.schritt === "warten" || o.schritt === "pruefe")
+            } else if (o.schritt === "warten" || o.schritt === "pruefe" || o.schritt === "einbinden")
                 wurzel.schritt = o.schritt;
             else if (o.schritt === "browser")
                 wurzel.link = o.link;
@@ -267,7 +267,7 @@ Blatt {
 
     // Warten (iCloud) und Browser (Google, OneDrive)
     Row {
-        visible: wurzel.schritt === "warten" || wurzel.schritt === "pruefe" || wurzel.schritt === "browser"
+        visible: wurzel.schritt === "warten" || wurzel.schritt === "pruefe" || wurzel.schritt === "einbinden" || wurzel.schritt === "browser"
         width: parent.width
         spacing: 12
         Symbol {
@@ -288,7 +288,7 @@ Blatt {
             width: parent.width - 40
             anchors.verticalCenter: parent.verticalCenter
             wrapMode: Text.Wrap
-            text: wurzel.schritt === "pruefe" ? Sprache.t("Prüfe den Code …", "Checking the code …") : wurzel.schritt === "warten" ? Sprache.t("Melde an …", "Signing in …") + (wurzel.langsam ? Sprache.t(" Das dauert länger als üblich. Nach spätestens 90 Sekunden kommt eine Meldung – oder „Abbrechen“.", " This is taking longer than usual. A message appears within 90 seconds at most – or press “Cancel”.") : "") : Sprache.t("Im Browser anmelden und den Zugriff erlauben. Danach geht es hier von selbst weiter.", "Sign in in the browser and allow access. It then continues here by itself.")
+            text: wurzel.schritt === "einbinden" ? Sprache.t("Angemeldet. Binde den Speicher ein …", "Signed in. Mounting the storage …") : wurzel.schritt === "pruefe" ? Sprache.t("Prüfe den Code …", "Checking the code …") : wurzel.schritt === "warten" ? Sprache.t("Melde an …", "Signing in …") + (wurzel.langsam ? Sprache.t(" Das dauert länger als üblich. Nach spätestens 90 Sekunden kommt eine Meldung – oder „Abbrechen“.", " This is taking longer than usual. A message appears within 90 seconds at most – or press “Cancel”.") : "") : Sprache.t("Im Browser anmelden und den Zugriff erlauben. Danach geht es hier von selbst weiter.", "Sign in in the browser and allow access. It then continues here by itself.")
         }
     }
     Column {
