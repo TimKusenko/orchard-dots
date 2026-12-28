@@ -60,7 +60,10 @@ FocusScope {
             Einstellungen.setze("kalender.ansicht", ansicht);
         ladeTermine();
     }
-    onVonChanged: ladeTermine()
+    onVonChanged: {
+        info.zu();
+        ladeTermine();
+    }
     onSucheChanged: sucher.restart()
     Component.onCompleted: {
         ansicht = Einstellungen.wert("kalender.ansicht", "woche");
@@ -214,9 +217,21 @@ FocusScope {
         const s = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m);
         neu(Z.zeitText(s), Z.zeitText(new Date(+s + Einstellungen.wert("kalender.dauer", 60) * 60000)), false);
     }
-    function oeffne(t) {
+    // Klick auf einen Termin: Kurzinfo daneben (oder gleich bearbeiten, Einstellungen → Kalender).
+    function oeffne(t, quelle) {
+        gewaehlt = t.uid + t.instanz;
+        if (Einstellungen.wert("kalender.klick", "info") === "info")
+            info.zeige(t, quelle ?? null);
+        else
+            bearbeite(t);
+    }
+    function bearbeite(t) {
+        info.zu();
         gewaehlt = t.uid + t.instanz;
         editor.zeige(t, false);
+    }
+    function dupliziere(t) {
+        editor.zeige(Object.assign({}, t, { uid: "", instanz: "", wiederholt: false, kalender: t.nurLesen ? standardKalender : t.kalender }), true);
     }
     // Speichern; bei Wiederholungen erst fragen, ob nur dieses oder auch die folgenden.
     function speichere(auftrag, fragen) {
@@ -373,6 +388,8 @@ FocusScope {
             heute();
         else if (e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace)
             loescheGewaehlten();
+        else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && termine.some(x => x.uid + x.instanz === gewaehlt))
+            bearbeite(termine.find(x => x.uid + x.instanz === gewaehlt));
         else
             return;
         e.accepted = true;
@@ -554,7 +571,7 @@ FocusScope {
                     wurzel.suchenBeenden();
                     wurzel.zeigeTag(Z.lies(tz.modelData.beginn));
                 }
-                onDoubleClicked: wurzel.oeffne(tz.modelData)
+                onDoubleClicked: wurzel.bearbeite(tz.modelData)
             }
         }
         footer: Column {
@@ -602,6 +619,12 @@ FocusScope {
     }
 
     // ── Blätter ──
+    TerminInfo {
+        id: info
+        kal: wurzel
+        onOffenChanged: if (!offen)
+            wurzel.forceActiveFocus()
+    }
     Editor {
         id: editor
         kal: wurzel

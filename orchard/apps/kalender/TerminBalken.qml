@@ -62,7 +62,8 @@ Item {
                 if (d !== 0)
                     wurzel.kal.verschiebe(wurzel.t, d * 1440, 0);
             } else
-                wurzel.kal.oeffne(wurzel.t);
+                wurzel.kal.oeffne(wurzel.t, wurzel);
         }
+        onDoubleClicked: wurzel.kal.bearbeite(wurzel.t)
     }
 }

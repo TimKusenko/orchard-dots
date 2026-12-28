@@ -123,8 +123,9 @@ Item {
                 if (m !== 0 || d !== 0)
                     wurzel.kal.verschiebe(wurzel.t, m + d * 1440, 0);
             } else
-                wurzel.kal.oeffne(wurzel.t);
+                wurzel.kal.oeffne(wurzel.t, wurzel);
         }
+        onDoubleClicked: wurzel.kal.bearbeite(wurzel.t)
     }
     MouseArea {
         id: kante
