@@ -3,11 +3,13 @@
 dazu Liedangaben und Cover in heruntergeladenen Dateien. Kein echter Sitzungsbus: ein kleiner Schein-Bus auf einem
 Unix-Socket im Temp-Ordner beantwortet Anmeldung, Hello und RequestName und schickt dann selbst Aufrufe."""
 import asyncio
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
 import os
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -16,6 +18,18 @@ import time
 import unittest
 
 WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Großzügige Fristen: tests/run.sh startet alle Tests parallel, unter Last dauert alles länger.
+# Gewartet wird immer per Abfrage – fertig ist fertig, die Frist ist nur die Obergrenze.
+FRIST = 20
+
+
+def warte_bis(bedingung, frist=FRIST, schritt=0.05):
+    ende = time.monotonic() + frist
+    while time.monotonic() < ende:
+        if bedingung():
+            return True
+        time.sleep(schritt)
+    return bool(bedingung())
 
 
 def lade(name, pfad):
@@ -81,21 +95,26 @@ class ScheinBus(unittest.IsolatedAsyncioTestCase):
         os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + self.sock + ",guid=00"
         self.befehle = []
         self.s = M.Schnittstelle(self.befehle.append, lambda: 42.0, lambda: self.befehle.append("heben"), name="Musik")
-        self.assertTrue(await self.s.start())
-        self.r, self.w = await self.verbunden
+        self.assertTrue(await self.s.start(FRIST))
+        self.r, self.w = await asyncio.wait_for(self.verbunden, FRIST)
         self.n = 0
 
     async def asyncTearDown(self):
         self.s.beenden()
         self.w.close()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(self.w.wait_closed(), FRIST)
         self.server.close()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(self.server.wait_closed(), FRIST)
+        os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     async def ruf(self, schnitt, methode, sig="", werte=()):
         self.n += 1
         self.w.write(M.nachricht(1, self.n, {1: ("o", M.PFAD), 2: ("s", schnitt), 3: ("s", methode), 6: ("s", M.BUSNAME), 7: ("s", ":1.9")}, sig, werte))
         while True:
-            art, _, _, felder, werte = await asyncio.wait_for(lies_nachricht(self.r), 3)
+            art, _, _, felder, werte = await asyncio.wait_for(lies_nachricht(self.r), FRIST)
             if art in (2, 3) and felder.get(5) == self.n:
                 return art, werte
 
@@ -107,7 +126,7 @@ class ScheinBus(unittest.IsolatedAsyncioTestCase):
                                                                      "xesam:artist": ["Mira Sand"], "mpris:length": 184000000,
                                                                      "mpris:artUrl": "file:///tmp/c.jpg", "unbekannt": 1})
         # Erst das Signal PropertiesChanged, dann die Antwort auf GetAll
-        art, _, _, felder, werte = await asyncio.wait_for(lies_nachricht(self.r), 3)
+        art, _, _, felder, werte = await asyncio.wait_for(lies_nachricht(self.r), FRIST)
         self.assertEqual((art, felder[3], werte[0]), (4, "PropertiesChanged", M.SPIELER))
         self.assertEqual(werte[1]["Metadata"][1]["xesam:title"], ("s", "Nebel Kalo"))
         _, (alle,) = await self.ruf(M.EIGENSCHAFTEN, "GetAll", "s", (M.SPIELER,))
@@ -160,6 +179,8 @@ class Dienst(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls.d.arbeit.shutdown(wait=True)
+        cls.d.m.db.close()  # nur dieser Thread hat eine Verbindung (submit läuft hier sofort)
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
@@ -306,16 +327,18 @@ class Prozesse(unittest.TestCase):
         # Ein „mpv“, dessen Befehlszeile den mpv-Sockel enthält (daran erkennt der Dienst seins).
         return subprocess.Popen([*vorne, sys.executable, "-c", "import time; time.sleep(60)", "--input-ipc-server=" + self.m.MPV_SOCKEL])
 
-    def weg(self, p, frist=5):
+    def weg(self, p, frist=FRIST):
         try:
             p.wait(frist)
             return True
         except subprocess.TimeoutExpired:
             p.kill()
+            p.wait()
             return False
 
     def test_waise_wird_beendet(self):
         p = self.schein_mpv()
+        self.addCleanup(self.weg, p, 0)
         self.m.pid_merken("mpv", p.pid)
         self.assertTrue(self.m.waisen_beenden())
         self.assertTrue(self.weg(p))
@@ -333,6 +356,7 @@ class Prozesse(unittest.TestCase):
 
     def test_stopp_ohne_dienst_raeumt_ab(self):
         p = self.schein_mpv()
+        self.addCleanup(self.weg, p, 0)
         self.m.pid_merken("mpv", p.pid)
         self.assertEqual(self.m.stopp(frist=0.2), 0)
         self.assertTrue(self.weg(p))
@@ -340,20 +364,32 @@ class Prozesse(unittest.TestCase):
     def test_mpv_endet_mit_dem_dienst(self):
         befehl = self.m.mit_dienst_enden(["sleep", "60"])
         self.assertEqual(befehl[1:4], ["--pdeathsig", "TERM", "--"])
-        # Eltern-Prozess startet das Kind und stirbt hart (wie ein abgestürzter Dienst).
-        eltern = subprocess.run([sys.executable, "-c", "import subprocess, sys, os; p = subprocess.Popen(sys.argv[1:]); print(p.pid, flush=True); import time; time.sleep(0.5); os._exit(0)",
-                                 *befehl], capture_output=True, text=True, timeout=10)
+        # Eltern-Prozess startet das Kind und stirbt hart (wie ein abgestürzter Dienst). Vorher wartet er, bis setpriv
+        # das Signal gesetzt und „sleep“ gestartet hat – sonst misst der Test unter Last nur, wer schneller war.
+        eltern_code = (
+            "import os, subprocess, sys, time\n"
+            "p = subprocess.Popen(sys.argv[2:])\n"
+            "print(p.pid, flush=True)\n"
+            "ende = time.monotonic() + float(sys.argv[1])\n"
+            "while time.monotonic() < ende:\n"
+            "    try:\n"
+            "        if open('/proc/%d/cmdline' % p.pid, 'rb').read().split(b'\\0')[0].endswith(b'sleep'): break\n"
+            "    except OSError: break\n"
+            "    time.sleep(0.02)\n"
+            "os._exit(0)\n")
+        eltern = subprocess.run([sys.executable, "-c", eltern_code, str(FRIST), *befehl], capture_output=True, text=True, timeout=FRIST * 2)
         pid = int(eltern.stdout.strip())
-        for _ in range(50):
+
+        def fort():
             try:
                 with open(f"/proc/{pid}/stat") as f:
-                    if f.read().split()[2] == "Z":
-                        break
+                    return f.read().rsplit(")", 1)[1].split()[0] == "Z"
             except OSError:
-                break  # schon fort
-            time.sleep(0.1)
-        else:
-            os.kill(pid, 9)
+                return True  # schon abgeräumt
+
+        if not warte_bis(fort):
+            with contextlib.suppress(OSError):
+                os.kill(pid, 9)
             self.fail("Kind lebt nach dem Ende des Dienstes weiter")
 
 
@@ -368,14 +404,33 @@ class LangeBefehle(unittest.TestCase):
                    XDG_DATA_HOME=heim + "/.local/share", XDG_CACHE_HOME=heim + "/.cache", XDG_RUNTIME_DIR=tmp + "/l", ORCHARD_LANG="de")
         os.makedirs(tmp + "/l", mode=0o700)
         prog = WURZEL + "/bin/orchard-musik"
+        sockel = tmp + "/l/orchard-musik/dienst.sock"
+        # Dienst selbst starten und per Abfrage auf seinen Sockel warten: „befehl“ wartet nur 5 s, unter Last zu knapp.
+        dienst = subprocess.Popen([sys.executable, prog, "dienst"], env=umg, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+        def bereit():
+            with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(1)
+                s.connect(sockel)
+                return True
+            return False
+
         try:
+            self.assertTrue(warte_bis(bereit, FRIST * 2), "Dienst startet nicht")
             ids = ["lokal:%020x" % i for i in range(4000)]  # gut 100 KB
             p = subprocess.run([sys.executable, prog, "befehl", json.dumps({"b": "liste_neu", "name": "Riesig", "titel": ids})],
-                               env=umg, capture_output=True, text=True, timeout=60)
+                               env=umg, capture_output=True, text=True, timeout=FRIST * 3)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertTrue(json.loads(p.stdout)["ok"])
         finally:
-            subprocess.run([sys.executable, prog, "stopp"], env=umg, capture_output=True, timeout=30)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                subprocess.run([sys.executable, prog, "stopp"], env=umg, capture_output=True, timeout=FRIST * 2)
+            try:
+                dienst.wait(FRIST)
+            except subprocess.TimeoutExpired:  # nie einen Dienst übrig lassen
+                dienst.kill()
+                dienst.wait()
             shutil.rmtree(tmp, ignore_errors=True)
 
 

@@ -3718,7 +3718,11 @@ def lrc_lesen(text):
 def verbinden(frist=0.3):
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(frist)
-    s.connect(SOCKEL)
+    try:
+        s.connect(SOCKEL)
+    except BaseException:
+        s.close()
+        raise
     return s
 
 
@@ -3745,9 +3749,9 @@ def stopp(frist=4):
     ein mpv ohne Dienst ebenso. Danach ist garantiert Ruhe."""
     antwort = b""
     with contextlib.suppress(OSError, ValueError):
-        s = verbinden(frist)
-        s.sendall(b'{"b":"beenden","n":1}\n')
-        antwort = s.recv(4096)
+        with verbinden(frist) as s:
+            s.sendall(b'{"b":"beenden","n":1}\n')
+            antwort = s.recv(4096)
     if not antwort:
         # Hängt der Dienst, läuft auch sein Signal-Handler nicht: erst bitten, dann hart beenden.
         pid = _pid_von("dienst", "orchard-musik")
