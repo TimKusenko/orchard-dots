@@ -3,6 +3,7 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 import "Pfad.js" as Pfad
+import "Datum.js" as Datum
 
 // Der offene Ordner: Inhalt, Auswahl, Verlauf und Reiter. Gelesen wird nur über den Helfer,
 // damit ein toter Netzordner nie das Fenster anhält.
@@ -45,10 +46,58 @@ Scope {
     readonly property bool absteigend: Einstellungen.wert("dateien.absteigend", false)
     readonly property bool kannZurueck: reiter[offen].stelle > 0
     readonly property bool kannVor: reiter[offen].stelle < reiter[offen].verlauf.length - 1
-    readonly property var liste: ordne(alle, sucht ? "" : filter, sortierung, absteigend)
+    // Gruppen (Einstellung) nur in der Liste: dort trennt ein Kopf die Gruppen.
+    readonly property string gruppierung: ansicht === "liste" ? Einstellungen.wert("dateien.gruppieren", "aus") : "aus"
+    readonly property bool datumRelativ: Einstellungen.wert("dateien.datumRelativ", true)
+    property double jetzt: Date.now() // beim Lesen gesetzt, damit „heute“ ohne Uhr im Hintergrund stimmt
+    readonly property var liste: Datum.nachGruppen(ordne(alle, sucht ? "" : filter, sortierung, absteigend), gruppierung, jetzt)
     readonly property var gewaehlt: liste.filter(e => auswahl[ganz(e)] === true)
     signal zeige(int stelle)
 
+    // Zeitangabe zum Anzeigen: „Heute, 09:12“, „Gestern, 18:03“, „Montag, 11:40“ oder das kurze Datum.
+    function datum(sek) {
+        if (!sek)
+            return "–";
+        const d = new Date(sek * 1000), loc = Sprache.gebiet;
+        if (!datumRelativ)
+            return d.toLocaleString(loc, Locale.ShortFormat);
+        const zeit = d.toLocaleTimeString(loc, Locale.ShortFormat);
+        switch (Datum.art(sek, jetzt)) {
+        case "heute":
+            return Sprache.t("Heute, %1", "Today, %1").arg(zeit);
+        case "gestern":
+            return Sprache.t("Gestern, %1", "Yesterday, %1").arg(zeit);
+        case "wochentag":
+            return loc.dayName(d.getDay(), Locale.LongFormat) + ", " + zeit;
+        }
+        return d.toLocaleString(loc, Locale.ShortFormat);
+    }
+    function gruppeVon(e) {
+        return Datum.gruppe(e, gruppierung, jetzt);
+    }
+    function gruppenName(g) {
+        return ({
+                heute: Sprache.t("Heute", "Today"),
+                gestern: Sprache.t("Gestern", "Yesterday"),
+                woche: Sprache.t("Letzte 7 Tage", "Previous 7 days"),
+                monat: Sprache.t("Letzte 30 Tage", "Previous 30 days"),
+                jahr: Sprache.t("Dieses Jahr", "This year"),
+                frueher: Sprache.t("Früher", "Earlier"),
+                ohne: Sprache.t("Ohne Datum", "No date"),
+                ordner: Sprache.t("Ordner", "Folders"),
+                dokument: Sprache.t("Dokumente", "Documents"),
+                pdf: "PDF",
+                text: Sprache.t("Texte", "Text"),
+                bild: Sprache.t("Bilder", "Images"),
+                video: Sprache.t("Videos", "Videos"),
+                musik: Sprache.t("Musik", "Audio"),
+                archiv: Sprache.t("Archive", "Archives"),
+                programm: Sprache.t("Programme", "Programs"),
+                datei: Sprache.t("Andere", "Other"),
+                besonders: Sprache.t("Gerätedateien", "Special files"),
+                kaputt: Sprache.t("Links ins Leere", "Broken links")
+            })[g] ?? g;
+    }
     function ganz(e) {
         return e.pfad ?? Pfad.kind(pfad, e.name);
     }
@@ -139,6 +188,7 @@ Scope {
             _lies();
     }
     function _lies() {
+        jetzt = Date.now();
         _neu = [];
         gelesen = 0;
         laedt = true;
@@ -152,6 +202,7 @@ Scope {
         _neu = [];
         gelesen = 0;
         sucht = true;
+        jetzt = Date.now();
         laedt = true;
         fehler = "";
         unvollstaendig = false;
