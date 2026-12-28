@@ -181,6 +181,7 @@ Klappe {
                 visible: rolle !== "nutzer" // die Frage steht ja gerade noch im Kopf
                 height: visible ? implicitHeight : 0
                 onZuruecknehmen: w => leitung.zuruecknehmen(w)
+                onWaehle: t => leitung.sende(t)
             }
         }
         Item {

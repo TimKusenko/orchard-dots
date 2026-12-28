@@ -23,6 +23,7 @@ Item {
     required property string wid // Kennung des Werkzeugaufrufs
     required property bool rueck // lässt sich rückgängig machen
     required property bool rueckgaengig // schon rückgängig gemacht
+    required property string optionen // JSON: Antwort-Knöpfe einer Rückfrage des Assistenten
     property bool offen: false
     property bool letzteFrage: false
     property bool ende: false
@@ -31,6 +32,7 @@ Item {
     signal nochmal
     signal bearbeiten(string text)
     signal zuruecknehmen(string wid)
+    signal waehle(string text)
 
     readonly property var stil: ({
             akzent: String(Optik.akzent),
@@ -40,6 +42,13 @@ Item {
     readonly property var bildListe: {
         try {
             return bilder !== "" ? JSON.parse(bilder) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+    readonly property var optionListe: {
+        try {
+            return optionen !== "" ? JSON.parse(optionen) : [];
         } catch (e) {
             return [];
         }
@@ -390,6 +399,21 @@ Item {
                             }
                         }
                     }
+                }
+            }
+        }
+        // Rückfrage des Assistenten: ein Druck auf einen Knopf ist die Antwort.
+        Flow {
+            width: parent.width
+            spacing: 8
+            visible: wurzel.optionListe.length > 0
+            Repeater {
+                model: wurzel.optionListe
+                Knopf {
+                    required property string modelData
+                    text: modelData
+                    enabled: wurzel.ende && !wurzel.ruhig
+                    onGedrueckt: wurzel.waehle(modelData)
                 }
             }
         }

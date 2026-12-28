@@ -1616,27 +1616,164 @@ def programme():
     return aus
 
 
+# ── Absicht: was meint der Nutzer? ───────────────────────────────────────────
+# Kleine Modelle nehmen „Life-App“ wörtlich. Diese Tabelle übersetzt Alltagswörter in Orchards Apps,
+# ohne Modell und ohne Netz. Kennung: (Name, Name englisch, wofür, Stichwörter).
+APPS = {
+    "alltag": ("Alltag", "Life", "Tagesplan, Aufgaben, Projekte, Gesundheit, Sport und Training",
+               "alltag leben life day tag tagesplan heute today aufgaben todo projekte gesundheit health sport training trainingsplan fitness workout schlaf schritte routine gewohnheiten"),
+    "geschaeft": ("Geschäft", "Business", "Kunden, Angebote, Rechnungen, Verträge und Ausgaben",
+                  "geschäft geschaeft business firma unternehmen kunden kunde rechnung rechnungen angebot angebote buchhaltung umsatz ausgaben vertrag verträge arbeit work job selbstständig"),
+    "notizen": ("Notizen", "Notes", "Notizen, Seiten und Listen", "notizen notiz notes note notion obsidian journal tagebuch wiki schreiben seiten"),
+    "mail": ("Mail", "Mail", "E-Mails lesen, sortieren und schreiben", "mail mails email e-mail emails post postfach inbox nachrichten gmail outlook"),
+    "kalender": ("Kalender", "Calendar", "Termine und Erinnerungen", "kalender calendar termin termine planer erinnerungen woche meeting"),
+    "musik": ("Musik", "Music", "Musik, Spotify, Radio und Podcasts", "musik music spotify lieder lied songs song radio podcast podcasts playlist hören"),
+    "dateien": ("Dateien", "Files", "Ordner und Dateien, auch iCloud", "dateien datei files file finder explorer ordner dokumente downloads icloud cloud"),
+    "laden": ("Laden", "Get programs", "Programme finden und installieren", "laden store appstore app-store programme installieren install apps get software"),
+    "fotos": ("Fotos", "Photos", "Fotos und Bilder", "fotos foto photos photo bilder bild galerie gallery"),
+    "video": ("Video", "Video", "Filme und Videos abspielen", "video videos film filme movie player"),
+    "kamera": ("Kamera", "Camera", "Fotos und Videos mit der Kamera", "kamera camera webcam selfie"),
+    "rechner": ("Rechner", "Calculator", "Taschenrechner", "rechner taschenrechner calculator rechnen"),
+    "monitor": ("Monitor", "Monitor", "Prozesse, Speicher und Auslastung", "monitor aktivität aktivitaet taskmanager task prozesse auslastung"),
+    "uhr": ("Uhr", "Clock", "Wecker, Timer, Stoppuhr und Weltzeit", "uhr clock wecker alarm timer stoppuhr weltzeit"),
+    "passwoerter": ("Passwörter", "Passwords", "Passwörter und Zugänge", "passwörter passwoerter passwort passwords password schlüsselbund keychain zugänge"),
+    "vorschau": ("Vorschau", "Preview", "PDFs und Bilder ansehen", "vorschau preview pdf viewer betrachter"),
+    "aufnahme": ("Aufnahme", "Recorder", "Bildschirmfoto und Bildschirmaufnahme", "aufnahme bildschirmaufnahme bildschirmfoto screenshot recorder"),
+    "infrastruktur": ("Infrastruktur", "Infrastructure", "Eigene Server und Geräte", "infrastruktur infrastructure server heimnetz homelab geräte nas"),
+    "assistent": ("Assistent", "Assistant", "Gespräche mit der KI", "assistent assistant ki ai chat chatbot"),
+}
+FUELLWOERTER = {"app", "apps", "die", "der", "das", "den", "dem", "mein", "meine", "meinen", "öffne", "oeffne", "open", "starte", "start", "zeig", "zeige",
+                "mir", "bitte", "programm", "anwendung", "mal", "the", "my", "please", "show", "launch", "von", "im", "in", "mit", "und", "ein", "eine"}
+
+
+def woerter(text):
+    text = unicodedata.normalize("NFC", str(text or "")).casefold()
+    return [w for w in re.findall(r"[\wäöüß+-]+", text) if len(w) > 1]
+
+
+def deute(text, programme_auch=True):
+    """Passende Apps zu einem Begriff, beste zuerst: [{kennung, name, wofuer, punkte, orchard}]."""
+    import difflib
+    ws = [w for w in woerter(text) if w not in FUELLWOERTER] or woerter(text)
+    if not ws:
+        return []
+    funde = []
+    for k, (de, en, wofuer, stich) in APPS.items():
+        stichwoerter = set(stich.split()) | {k, de.casefold(), en.casefold()}
+        punkte = 0.0
+        for w in ws:
+            if w in stichwoerter:
+                punkte += 3 if w in (k, de.casefold(), en.casefold()) else 2
+            elif len(w) >= 4 and any(s.startswith(w) or (len(s) >= 4 and w.startswith(s)) for s in stichwoerter):
+                punkte += 1.2
+            elif len(w) >= 4 and difflib.get_close_matches(w, stichwoerter, 1, 0.82):
+                punkte += 1  # Tippfehler wie „notizn“, „kallender“
+        if punkte:
+            funde.append({"kennung": k, "name": de if DEUTSCH else en, "wofuer": wofuer, "punkte": round(punkte, 2), "orchard": True})
+    if programme_auch:
+        gesucht = " ".join(ws)
+        for k, (name, _, _) in programme().items():
+            if k.startswith("orchard-"):
+                continue
+            n = name.casefold()
+            if gesucht == n or gesucht == k.casefold():
+                punkte = 3.5
+            elif len(gesucht) >= 3 and (gesucht in n or gesucht in k.casefold()):
+                punkte = 1.5
+            else:
+                continue
+            funde.append({"kennung": k, "name": sichtbar(name), "wofuer": t("installiertes Programm", "installed program"), "punkte": punkte, "orchard": False})
+    funde.sort(key=lambda f: (-f["punkte"], f["name"]))
+    return funde[:6]
+
+
+def eindeutig(funde):
+    """Der klare Sieger oder None, wenn zwei ähnlich gut passen."""
+    if not funde:
+        return None
+    if len(funde) == 1 or funde[0]["punkte"] >= funde[1]["punkte"] + 1:
+        return funde[0]
+    return None
+
+
+def w_app_finden(e):
+    begriff = str(e.get("begriff") or "").strip()[:200]
+    if not begriff:
+        raise Gesperrt(t("„begriff“ fehlt.", "“begriff” is missing."))
+    funde = deute(begriff)
+    if not funde:
+        return t("Nichts Passendes gefunden. Frag den Nutzer mit nachfragen, was er meint, oder schlag Laden (Programme installieren) vor.",
+                 "Nothing fitting found. Ask the user with nachfragen what they mean, or suggest Get programs (installing).")
+    zeilen = ["%d. %s – %s%s" % (i + 1, f["name"], f["wofuer"], "" if f["orchard"] else " (" + f["kennung"] + ")") for i, f in enumerate(funde)]
+    rat = t("Klarer Treffer: %s.", "Clear match: %s.") % funde[0]["name"] if eindeutig(funde) else t("Mehrere passen: mit nachfragen den Nutzer wählen lassen.", "Several fit: let the user choose with nachfragen.")
+    return "\n".join(zeilen) + "\n" + rat
+
+
+def v_nachfragen(e):
+    frage, optionen = e.get("frage"), e.get("optionen") or []
+    if not isinstance(frage, str) or not frage.strip() or len(frage) > 400:
+        raise Gesperrt(t("„frage“ fehlt oder ist zu lang.", "“frage” is missing or too long."))
+    if not isinstance(optionen, list) or not all(isinstance(x, str) and x.strip() for x in optionen):
+        raise Gesperrt(t("„optionen“ muss eine Liste kurzer Texte sein.", "“optionen” must be a list of short texts."))
+    e["_frage"] = sichtbar(" ".join(frage.split()))
+    e["_optionen"] = list(dict.fromkeys(sichtbar(" ".join(x.split()))[:80] for x in optionen))[:5]
+    return {"text": e["_frage"]}
+
+
+def w_nachfragen(e):
+    e["_ende"] = {"frage": e["_frage"], "optionen": e["_optionen"]}
+    return t("Die Frage steht jetzt beim Nutzer. Ruf kein weiteres Werkzeug auf und warte auf seine Antwort.",
+             "The question is now shown to the user. Do not call another tool, wait for the answer.")
+
+
+def absicht_hinweis(text):
+    """Ein Satz für den Systemtext, wenn die Frage nach einer App klingt (z. B. „öffne die Life-App“)."""
+    funde = [f for f in deute(text, programme_auch=False) if f["punkte"] >= 2]
+    if not funde:
+        return ""
+    if eindeutig(funde):
+        f = funde[0]
+        return t(" Hinweis zur Frage: Damit ist wahrscheinlich die App „%s“ gemeint (%s).", " Hint about the question: this most likely means the app “%s” (%s).") % (f["name"], f["wofuer"])
+    namen = ", ".join("„%s“ (%s)" % (f["name"], f["wofuer"]) for f in funde[:3])
+    return t(" Hinweis zur Frage: Mehrere Apps könnten gemeint sein: %s. Wenn unklar, mit nachfragen wählen lassen.", " Hint about the question: several apps could be meant: %s. If unclear, let the user choose with nachfragen.") % namen
+
+
 def v_programm(e):
     gesucht = str(e.get("programm") or "").strip().casefold()
     if not gesucht:
         raise Gesperrt(t("„programm“ fehlt.", "“programm” is missing."))
     alle = programme()
-    passend = [k for k, (n, _, _) in alle.items() if gesucht in (k.casefold(), n.casefold())] or [k for k, (n, _, _) in alle.items() if gesucht in k.casefold() or gesucht in n.casefold()]
+    passend = [k for k, (n, _, _) in alle.items() if gesucht in (k.casefold(), n.casefold())]
     if not passend:
-        raise Gesperrt(t("Dieses Programm ist nicht installiert.", "This program is not installed."))
+        # Nicht wörtlich nehmen: „Life-App“ heißt Alltag, „Notion“ heißt Notizen. Nur ein klarer Sieger wird geöffnet.
+        funde = deute(gesucht)
+        f = eindeutig(funde)
+        if f and f["orchard"]:
+            e["_orchard"] = f["kennung"]
+            return {"name": f["name"], "programm": "orchard-app " + f["kennung"], "befehl": t("verstanden als %s", "understood as %s") % f["name"]}
+        if f:
+            passend = [f["kennung"]]
+        elif funde:
+            raise Gesperrt(t("Nicht eindeutig. In Frage kommen: ", "Not clear. Possible: ") + "; ".join("%s (%s)" % (x["name"], x["wofuer"]) for x in funde[:4])
+                           + t(". Frag den Nutzer mit nachfragen, welches er meint.", ". Ask the user with nachfragen which one."))
+    if not passend:
+        passend = [k for k, (n, _, _) in alle.items() if gesucht in k.casefold() or gesucht in n.casefold()]
+    if not passend:
+        raise Gesperrt(t("Dazu passt kein installiertes Programm. Schlag die App Laden vor oder frag nach.", "No installed program fits. Suggest the Get programs app or ask."))
     if len(passend) > 1 and gesucht not in (passend[0].casefold(), alle[passend[0]][0].casefold()):
-        raise Gesperrt(t("Mehrere Programme passen: ", "Several programs match: ") + ", ".join(passend[:10]))
+        raise Gesperrt(t("Mehrere Programme passen: ", "Several programs match: ") + ", ".join(passend[:10]) + t(". Mit nachfragen wählen lassen.", ". Let the user choose with nachfragen."))
     name, befehl, datei = alle[passend[0]]
     e["_datei"] = datei
     return {"name": sichtbar(name), "programm": sichtbar(datei), "befehl": sichtbar(befehl)}
 
 
 def w_programm(e):
+    argv = ["orchard-app", e["_orchard"]] if e.get("_orchard") else ["gio", "launch", e["_datei"]]
     try:
         # Das Programm soll den Assistenten überleben, darum nicht in der Not-Aus-Liste.
-        p = subprocess.Popen(["gio", "launch", e["_datei"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, umask=UMASK)
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, umask=UMASK)
     except OSError:
-        raise Gesperrt(t("gio fehlt (Paket glib2).", "gio is missing (package glib2).")) from None
+        raise Gesperrt(t("%s fehlt.", "%s is missing.") % argv[0]) from None
     try:
         if p.wait(3) != 0:
             raise Gesperrt(t("Das Programm ließ sich nicht starten.", "The program could not be started."))
@@ -2322,7 +2459,9 @@ WERKZEUGE = {
     "protokoll_lesen": (v_protokoll, w_protokoll_lesen, "privat", "Letzte Zeilen des Nutzer-Protokolls (journalctl --user).", {"zeilen": {"type": "integer"}, "einheit": {"type": "string", "description": "Name eines Dienstes, optional"}, "nur_fehler": {"type": "boolean"}}, []),
     "befehl_ausfuehren": (v_befehl, w_befehl, "frage", "Ein Programm ohne Shell ausführen. Der Nutzer muss jedes Mal zustimmen. Keine Pipes, keine Umleitungen.", {"befehl": {"type": "array", "items": {"type": "string"}, "description": "Programm und Argumente einzeln"}, "ordner": {"type": "string"}, "zeitlimit": {"type": "integer", "description": "Sekunden, höchstens 300"}}, ["befehl"]),
     "datei_schreiben": (v_schreiben, w_schreiben, "frage", "Textdatei in einem freigegebenen Ordner ganz neu schreiben. Der Nutzer sieht den Unterschied und muss zustimmen.", {"pfad": {"type": "string"}, "inhalt": {"type": "string", "description": "der vollständige neue Inhalt"}}, ["pfad", "inhalt"]),
-    "programm_oeffnen": (v_programm, w_programm, "sanft", "Ein installiertes Programm öffnen.", {"programm": {"type": "string", "description": "Name"}}, ["programm"]),
+    "programm_oeffnen": (v_programm, w_programm, "sanft", "Eine App oder ein Programm öffnen. Auch ungefähre Wörter gehen (\"Life-App\" öffnet Alltag).", {"programm": {"type": "string", "description": "Name oder Begriff"}}, ["programm"]),
+    "app_finden": (None, w_app_finden, "frei", "Welche App passt zu einem Begriff? Liefert passende Apps mit Zweck, beste zuerst. Nutzen, wenn unklar ist, welche App gemeint ist.", {"begriff": {"type": "string"}}, ["begriff"]),
+    "nachfragen": (v_nachfragen, w_nachfragen, "frei", "Dem Nutzer eine kurze Rückfrage mit 2 bis 5 Antwort-Knöpfen zeigen, wenn die Bitte unklar ist. Danach endet deine Runde.", {"frage": {"type": "string"}, "optionen": {"type": "array", "items": {"type": "string"}}}, ["frage", "optionen"]),
     "erinnerung": (v_erinnerung, w_erinnerung, "frage", "Eine Erinnerung als Mitteilung anlegen. Der Nutzer muss zustimmen.", {"text": {"type": "string"}, "in_minuten": {"type": "integer"}}, ["text", "in_minuten"]),
     "dateien_suchen": (v_suche, w_suche, "privat", "Dateien in den freigegebenen Ordnern nach Namen (Teil oder Muster wie *.pdf) und/oder Inhalt suchen. Liefert Pfad, Größe, Datum und die passende Zeile. Zum Zusammenfassen danach datei_lesen.", {"name": {"type": "string"}, "inhalt": {"type": "string"}, "ordner": {"type": "string", "description": "optional, ein freigegebener Ordner"}}, []),
     "einstellungen_suchen": (None, w_einstellungen_suchen, "privat", "Einstellungen von Orchard mit aktuellem Wert und Vorgabe finden, z. B. suche=\"dunkel\" oder \"leiste\". Vor einstellung_aendern benutzen.", {"suche": {"type": "string"}}, []),
@@ -2362,7 +2501,8 @@ THEMEN = {
     "protokoll_lesen": r"protokoll|log|journal|fehler|absturz",
     "befehl_ausfuehren": r"befehl|terminal|ausführ|ausfuehr|kommando|skript",
     "befehl_vorschlagen": r"install|update|aktualis|sudo|pacman|paket|terminal",
-    "programm_oeffnen": r"öffne|oeffne|start|programm|app|browser|terminal|editor",
+    "programm_oeffnen": r"öffne|oeffne|start|programm|app|browser|terminal|editor|open|zeig",
+    "app_finden": r"app|programm|welche|womit|wo kann|wo finde",
     "einstellungen_suchen": r"einstell|dunkel|hell|leiste|dock|farbe|schrift|design|modus|hintergrund",
     "einstellung_aendern": r"einstell|dunkel|hell|leiste|dock|farbe|schrift|design|modus|hintergrund|stell|änder|aender",
     "timer": r"timer|minuten|stoppuhr|countdown|eieruhr",
@@ -2385,7 +2525,7 @@ THEMEN = {
     "wecker": r"wecker|weck|alarm|uhr",
     "merken": r"merk|erinner dich|vergiss nicht|ich heiße|ich heisse|ich bin|mein name",
 }
-GRUNDSTOCK = ("system_zustand", "programm_oeffnen", "einstellungen_suchen")
+GRUNDSTOCK = ("system_zustand", "programm_oeffnen", "einstellungen_suchen", "nachfragen")
 KNAPP_AB = 12  # so viele Werkzeuge verkraften kleine Modelle noch
 
 
@@ -2578,6 +2718,7 @@ def kurz_fuer_protokoll(name, e, anzeige):
 def benutze(name, roh, g, a, modell):
     """Ein Werkzeugaufruf des Modells. Gibt (Text fürs Modell, Kurzform, Stand) zurück."""
     benutze.rueck = None
+    benutze.ende = None
     eintrag = {"id": secrets.token_hex(6), "zeit": int(time.time()), "gespraech": g["id"], "anbieter": a["name"], "lokal": ist_lokal(a, modell), "werkzeug": sichtbar(str(name))[:60]}
     anzeige, e = {}, {}
     try:
@@ -2612,6 +2753,8 @@ def benutze(name, roh, g, a, modell):
         ok = e.get("_ok", True)
         if ok and name in RUECK and isinstance(e.get("_rueck"), dict):
             benutze.rueck = e["_rueck"]
+        if ok and isinstance(e.get("_ende"), dict):
+            benutze.ende = e["_ende"]
     except Gesperrt as x:
         text = str(x)
     finally:
@@ -2725,11 +2868,24 @@ def systemtext(g, a=None, modell=""):
                ". For questions about the computer use system_zustand first. Look settings up with einstellungen_suchen, then einstellung_aendern. Anything that needs a password goes to the terminal with befehl_vorschlagen.")
         s += t(" Wenn der Nutzer etwas getan haben will (Musik, Lautstärke, Termin, Notiz, Timer, Programm …), rufe das Werkzeug sofort auf, statt es zu beschreiben oder nachzufragen. Danach ein kurzer Satz, was passiert ist.",
                " When the user wants something done (music, volume, event, note, timer, app …), call the tool right away instead of describing it or asking. Then one short sentence about what happened.")
+        s += AGENT_REGELN_DE if DEUTSCH else AGENT_REGELN_EN
+        s += absicht_hinweis(letzte_frage(g))
     # Uhrzeit ganz am Ende: Der Anfang bleibt gleich, so kann ein lokaler Server (MLX, Ollama) ihn
     # zwischen zwei Fragen im Zwischenspeicher behalten und muss ihn nicht jedes Mal neu lesen.
     tage = t("Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag", "Monday Tuesday Wednesday Thursday Friday Saturday Sunday").split()
     s += t(" Jetzt ist %s, der %s, %s Uhr.", " It is now %s, %s, %s.") % (tage[time.localtime().tm_wday], time.strftime("%Y-%m-%d"), time.strftime("%H:%M"))
     return s
+
+
+# Wie ein Agent arbeitet – kurz und nummeriert, damit auch kleine lokale Modelle (3–9 B) es befolgen.
+AGENT_REGELN_DE = (" So arbeitest du: 1) Überleg, was der Nutzer wirklich meint, nicht nur die Worte (\"Life-App\" = Alltag, \"Business\" = Geschäft, \"Notion\" = Notizen)."
+                   " 2) Ist die Bitte wirklich unklar, frag mit nachfragen und 2–4 Knöpfen, statt zu raten. 3) Bei mehreren Teilen nenn erst in einem Satz deinen Plan,"
+                   " dann ruf die Werkzeuge nacheinander auf und nutze ihre Ergebnisse. 4) Prüf das Ergebnis; klappt etwas nicht, versuch einen anderen Weg oder sag ehrlich warum."
+                   " 5) Schließ mit höchstens einem passenden Vorschlag für den nächsten Schritt. Dateien, Mails und Termine änderst du nur, wenn der Nutzer es verlangt.")
+AGENT_REGELN_EN = (" How you work: 1) Think about what the user really means, not only the words (\"life app\" = Alltag, \"business\" = Geschäft, \"Notion\" = Notizen)."
+                   " 2) If the request is really unclear, ask with nachfragen and 2–4 buttons instead of guessing. 3) For several parts, first state your plan in one sentence,"
+                   " then call the tools one after another and use their results. 4) Check the result; if something fails, try another way or say honestly why."
+                   " 5) End with at most one fitting suggestion for the next step. Change files, mails and events only when the user asks for it.")
 
 
 def als_daten(g, m):
@@ -2998,6 +3154,13 @@ def antworte(a, modell, g):
             g["nachrichten"].append(w)
             speichere_gespraech(g)
             gib({"nachrichten": g["nachrichten"]})
+            if stand == "ok" and getattr(benutze, "ende", None):
+                # Rückfrage mit Knöpfen: die Runde endet, die Antwort des Nutzers kommt als neue Frage.
+                g["nachrichten"].append({"rolle": "assistent", "text": benutze.ende["frage"], "optionen": benutze.ende["optionen"], "zeit": int(time.time()),
+                                         "anbieter": a["name"], "modell": modell, "lokal": ist_lokal(a, modell)})
+                speichere_gespraech(g)
+                gib({"nachrichten": g["nachrichten"]})
+                return
 
 
 # ── Agent als Motor (orchard-agent) ──────────────────────────────────────────
