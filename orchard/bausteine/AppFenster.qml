@@ -174,11 +174,60 @@ FloatingWindow {
         }
     }
 
-    // Deckender Grund: ruhiger Text, egal welches Bild dahinter liegt. Kein Rand – den zeichnet,
-    // wenn überhaupt, der Fenstermanager.
+    // Deckender Grund: ruhiger Text, egal welches Bild dahinter liegt – auch im Dunkelmodus schimmert nichts
+    // vom Schreibtisch durch. Kein Rand – den zeichnet, wenn überhaupt, der Fenstermanager.
     Rectangle {
         anchors.fill: parent
-        color: Qt.alpha(Rahmen.inhalt, Optik.stufe === "schlicht" ? 1 : 0.98)
+        color: Rahmen.inhalt
+    }
+
+    // Seitenwechsel: der neue Inhalt blendet kurz ein und rückt ein paar Pixel nach oben – einmalig je Wechsel,
+    // ohne Ebenen oder Dauer-Timer, damit es auch auf schwacher Grafik nicht ruckelt.
+    property string _letzteSeite: ""
+    onSeiteChanged: {
+        if (_letzteSeite !== "" && Bewegung.flaechen && !leisteAus)
+            seitenWechsel.restart();
+        _letzteSeite = seite;
+        _zeigeSeite();
+    }
+    Component.onCompleted: _letzteSeite = seite
+    ParallelAnimation {
+        id: seitenWechsel
+        NumberAnimation {
+            target: halter
+            property: "opacity"
+            from: 0.35
+            to: 1
+            duration: Bewegung.effekt
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: rutsch
+            property: "y"
+            from: 6
+            to: 0
+            duration: Bewegung.effekt * 1.3
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Bewegung.weich
+        }
+    }
+    // Die gewählte Seite ist in der Seitenleiste immer zu sehen – auch wenn sie per Argument (orchard-app … <seite>)
+    // oder über das Menü geöffnet wurde und weit unten steht.
+    function _zeigeSeite() {
+        if (eigeneLeiste || !seitenListe)
+            return;
+        const i = seiten.findIndex(s => s.id === seite);
+        if (i >= 0)
+            Qt.callLater(() => seitenListe.positionViewAtIndex(i, ListView.Contain));
+    }
+    // Pfeiltasten in der Seitenleiste: vorige/nächste Seite, der Tastaturfokus wandert mit.
+    function _nachbar(schritt) {
+        const i = seiten.findIndex(s => s.id === seite) + schritt;
+        if (i < 0 || i >= seiten.length)
+            return;
+        seite = seiten[i].id;
+        seitenListe.positionViewAtIndex(i, ListView.Contain);
+        seitenListe.itemAtIndex(i)?.forceActiveFocus();
     }
 
     // Seitenleiste
@@ -209,6 +258,7 @@ FloatingWindow {
             font.weight: Font.Bold
         }
         ListView {
+            id: seitenListe
             visible: !fenster.eigeneLeiste
             anchors {
                 top: kopf.bottom
@@ -224,6 +274,8 @@ FloatingWindow {
             spacing: 2
             boundsBehavior: Flickable.StopAtBounds
             model: fenster.eigeneLeiste ? [] : fenster.seiten
+            onCountChanged: fenster._zeigeSeite()
+            onHeightChanged: fenster._zeigeSeite()
             delegate: LeistenZeile {
                 required property var modelData
                 width: ListView.view.width
@@ -232,6 +284,8 @@ FloatingWindow {
                 zusatz: modelData.zusatz ?? ""
                 an: fenster.seite === modelData.id
                 onGewaehlt: fenster.seite = modelData.id
+                Keys.onUpPressed: fenster._nachbar(-1)
+                Keys.onDownPressed: fenster._nachbar(1)
             }
         }
         Item {
@@ -314,6 +368,9 @@ FloatingWindow {
                 right: parent.right
                 top: werkzeug.bottom
                 bottom: parent.bottom
+            }
+            transform: Translate {
+                id: rutsch
             }
         }
     }
