@@ -34,6 +34,8 @@ ShellRoot {
                     { id: "abrufen", de: "Alle Konten abrufen", en: "Get All New Mail", taste: "Strg+Umschalt+N" },
                     { strich: true },
                     { id: "konto", de: "Konto hinzufügen …", en: "Add Account …" }] },
+            { id: "bearbeiten", punkte: [
+                    { id: "rueck", de: "Verschieben rückgängig", en: "Undo Move", taste: "Strg+Z", aus: mail._wartet === null }] },
             { id: "darstellung", punkte: [
                     { id: "unterhaltungen", de: "Nach Unterhaltungen ordnen", en: "Organise by Conversation", haken: Einstellungen.wert("mail.unterhaltungen", true) === true },
                     { id: "ungelesen", de: "Nur ungelesene", en: "Unread Only", haken: mail.nurUngelesen }] },
@@ -49,10 +51,13 @@ ShellRoot {
                     { strich: true },
                     { id: "gelesen", de: "Gelesen/ungelesen", en: "Mark as Read/Unread", taste: "Strg+Umschalt+U", aus: !hatMail },
                     { id: "markieren", de: "Markieren", en: "Flag", taste: "Strg+Umschalt+L", aus: !hatMail },
+                    { id: "allegelesen", de: "Alle als gelesen markieren", en: "Mark All as Read" },
                     { strich: true },
                     { id: "archiv", de: "Archivieren", en: "Archive", taste: "Strg+Umschalt+A", aus: !hatMail },
                     { id: "spam", de: "Als Werbung einstufen", en: "Move to Junk", aus: !hatMail },
-                    { id: "loeschen", de: "Löschen", en: "Delete", taste: "Entf", aus: !hatMail }] }
+                    { id: "loeschen", de: "Löschen", en: "Delete", taste: "Entf", aus: !hatMail }] },
+            { id: "hilfe", punkte: [
+                    { id: "kuerzel", de: "Kürzel in Mail", en: "Mail Shortcuts", taste: "?" }] }
         ]
         onMenuePunkt: id => {
             if (id === "neu")
@@ -65,10 +70,14 @@ ShellRoot {
             } else if (id === "unterhaltungen") {
                 Einstellungen.setze("mail.unterhaltungen", Einstellungen.wert("mail.unterhaltungen", true) !== true);
                 Qt.callLater(mail.ladeListe);
-            } else if (id === "ungelesen") {
-                mail.nurUngelesen = !mail.nurUngelesen;
-                mail.ladeListe();
-            } else if (id.startsWith("zeige."))
+            } else if (id === "ungelesen")
+                mail.filtere(mail.nurUngelesen ? "alle" : "ungelesen");
+            else if (id === "allegelesen")
+                mail.alleGelesen();
+            else if (id === "rueck")
+                mail.rueckgaengig();
+            else if (id === "kuerzel")
+                mail.zeigeKuerzel(); else if (id.startsWith("zeige."))
                 mail.zeige(id.slice(6));
             else if (id === "antworten")
                 mail.antworte("antwort");
