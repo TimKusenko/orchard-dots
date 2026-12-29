@@ -169,8 +169,7 @@ Blatt {
         spacing: 10
         Schrift {
             width: parent.width
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
             text: Sprache.t("Das normale Passwort des iCloud-Kontos, kein App-Passwort. Auf dem iPhone muss in den Einstellungen unter iCloud „Auf iCloud-Daten im Web zugreifen“ an sein. Danach kommt ein Code auf deine Geräte.", "Your normal iCloud account password, not an app password. On the iPhone, in Settings under iCloud, “Access iCloud Data on the Web” must be on. A code is then sent to your devices.")
         }
@@ -235,8 +234,7 @@ Blatt {
         }
         Schrift {
             width: parent.width
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: Sprache.t("Wartet noch ", "Waiting for ") + Math.floor(wurzel.restSek / 60) + ":" + String(wurzel.restSek % 60).padStart(2, "0") + Sprache.t(" Min. auf den Code.", " min for the code.")
         }
     }
@@ -297,14 +295,14 @@ Blatt {
         spacing: 6
         Schrift {
             width: parent.width
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
             text: Sprache.t("Kein Browser aufgegangen? Diesen Link öffnen:", "No browser opened? Open this link:")
         }
         Schrift {
             width: parent.width
-            groesse: Optik.klein
+            stufe: "klein"
+            leise: false
             color: Optik.akzent
             elide: Text.ElideMiddle
             text: wurzel.link

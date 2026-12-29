@@ -17,6 +17,8 @@ FocusScope {
     property string bildDatei: "" // fertiges Bild: Datei selbst, PDF-Seite oder aus dem Archiv geholt
     property int seite: 1
     property int seiten: 0
+    property int nr: 0 // Stelle im Ordner, zum Blättern mit der Maus
+    property int anzahl: 0
     readonly property bool bild: e !== null && e.art === "bild"
     readonly property bool pdf: e !== null && e.art === "pdf"
     signal weiter(int um)
@@ -123,12 +125,19 @@ FocusScope {
         Schrift {
             id: titel
             x: 20
-            y: 14
-            width: parent.width - 140
+            y: 10
+            width: parent.width - 260
             text: Pfad.zeige(wurzel.e?.name ?? "")
             elide: Text.ElideMiddle
-            groesse: Optik.gross + 2
-            font.weight: Font.DemiBold
+            stufe: "ueberschrift"
+        }
+        Schrift {
+            // Größe und wo man im Ordner steht: „63,3 KB  ·  2 von 14“
+            x: 20
+            anchors.top: titel.bottom
+            width: titel.width
+            stufe: "klein"
+            text: [wurzel.e && wurzel.e.art !== "ordner" ? Pfad.groesse(wurzel.e.groesse, Sprache.gebiet) : "", wurzel.anzahl > 1 && wurzel.nr > 0 ? Sprache.t("%1 von %2", "%1 of %2").arg(wurzel.nr).arg(wurzel.anzahl) : ""].filter(t => t !== "").join("  ·  ")
         }
         Row {
             anchors {
@@ -169,8 +178,10 @@ FocusScope {
             id: rahmen
             anchors {
                 fill: parent
-                topMargin: 50
+                topMargin: 62
                 margins: 20
+                leftMargin: wurzel.anzahl > 1 ? 64 : 20
+                rightMargin: wurzel.anzahl > 1 ? 64 : 20
             }
             Image {
                 id: foto
@@ -254,6 +265,33 @@ FocusScope {
                     text: foto.status === Image.Error ? Sprache.t("Dieses Bild lässt sich nicht anzeigen.", "This image cannot be shown.") : wurzel.meldung !== "" ? wurzel.meldung : lesen.laeuft ? Sprache.t("Wird vorbereitet …", "Preparing …") : ""
                 }
             }
+        }
+        // Blättern mit der Maus: runde Knöpfe links und rechts (wie ← und → auf der Tastatur)
+        Knopf {
+            visible: wurzel.anzahl > 1
+            anchors.left: parent.left
+            anchors.leftMargin: 14
+            anchors.verticalCenter: rahmen.verticalCenter
+            width: 40
+            height: 40
+            symbol: "chevron_left"
+            symbolGroesse: 22
+            enabled: wurzel.nr > 1
+            Accessible.name: Sprache.t("Vorige Datei", "Previous file")
+            onGedrueckt: wurzel.weiter(-1)
+        }
+        Knopf {
+            visible: wurzel.anzahl > 1
+            anchors.right: parent.right
+            anchors.rightMargin: 14
+            anchors.verticalCenter: rahmen.verticalCenter
+            width: 40
+            height: 40
+            symbol: "chevron_right"
+            symbolGroesse: 22
+            enabled: wurzel.nr < wurzel.anzahl
+            Accessible.name: Sprache.t("Nächste Datei", "Next file")
+            onGedrueckt: wurzel.weiter(1)
         }
     }
 }

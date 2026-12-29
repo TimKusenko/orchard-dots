@@ -17,6 +17,9 @@ FocusScope {
     readonly property bool hierRein: ordner.schreibbar && !ordner.sucht && !ordner.papierkorb && !ordner.archiv
     // Rückgängig (Strg+Z): die letzten Verschiebungen, Umbenennungen und Papierkorb-Aufträge, neueste hinten.
     property var rueck: []
+    readonly property var offenerOrdner: ordner // für Bausteine im Loader („ordner: ordner“ fände dort sich selbst)
+    // In den Spalten zeigt die letzte Spalte schon die Vorschau – dort bleibt der Infobereich zu.
+    readonly property bool infoAn: Einstellungen.wert("dateien.infobereich", false) && rechts.width > 640 && !ansicht.inSpalten
     focus: true
 
     Component.onCompleted: {
@@ -240,7 +243,7 @@ FocusScope {
         menue.zeige(x, y, [
             { symbol: "open_in_new", text: Sprache.t("Öffnen", "Open"), taste: "↵", aus: !einer, tun: () => oeffne(e) },
             { symbol: "tab", text: Sprache.t("In neuem Reiter öffnen", "Open in new tab"), aus: !einer || !istOrdner, tun: () => oeffneOrt(p[0]) },
-            { symbol: "apps", text: Sprache.t("Öffnen mit …", "Open with …"), aus: istOrdner, tun: () => oeffnenMit.frage(p[0], id => starten(["orchard-dateien", "oeffne", "-"], { pfade: p, mit: id })) },
+            { symbol: "apps", text: Sprache.t("Öffnen mit …", "Open with …"), aus: istOrdner, tun: () => spaeter(oeffnenMitL).frage(p[0], id => starten(["orchard-dateien", "oeffne", "-"], { pfade: p, mit: id })) },
             { symbol: "visibility", text: Sprache.t("Vorschau", "Preview"), taste: Sprache.t("Leer", "Space"), aus: !einer || istOrdner, tun: () => vorschau.zeige(e, p[0]) },
             { symbol: "folder_open", text: Sprache.t("Im Ordner zeigen", "Show in folder"), aus: !einer || !(ordner.sucht || ordner.sammlung), tun: () => ordner.gehe(Pfad.eltern(p[0]), Pfad.name(p[0])) },
             { symbol: "terminal", text: Sprache.t("Terminal hier", "Terminal here"), aus: !einer || !istOrdner, tun: () => starten(["orchard-dateien", "terminal", "-"], { pfad: p[0] }) },
@@ -249,7 +252,7 @@ FocusScope {
             { symbol: "content_copy", text: Sprache.t("Kopieren", "Copy"), taste: Sprache.t("Strg+C", "Ctrl+C"), tun: () => kopieren(false) },
             { symbol: "edit", text: Sprache.t("Umbenennen", "Rename"), taste: "F2", aus: !einer, tun: () => umbenennen() },
             { symbol: "bookmark_add", text: Sprache.t("Zu Favoriten", "Add to favourites"), aus: !einer || !istOrdner, tun: () => orte.lesezeichen({ dazu: p[0] }) },
-            { symbol: "palette", text: Sprache.t("Ordner anpassen …", "Customize folder …"), aus: !einer || !istOrdner || ordner.sucht || ordner.sammlung, tun: () => anpassen.zeige(p[0], e) },
+            { symbol: "palette", text: Sprache.t("Ordner anpassen …", "Customize folder …"), aus: !einer || !istOrdner || ordner.sucht || ordner.sammlung, tun: () => spaeter(anpassenL).zeige(p[0], e) },
             null,
             farbzeile(g, p),
             { symbol: "label_off", text: Sprache.t("Markierungen entfernen", "Remove tags"), aus: !g.some(x => (x.tags ?? []).length > 0), tun: () => markiere(p, "", false) },
@@ -257,7 +260,7 @@ FocusScope {
             { symbol: "folder_zip", text: Sprache.t("Packen …", "Compress …"), aus: !selberOrdner, tun: () => packen() },
             { symbol: "folder_zip", text: Sprache.t("Inhalt ansehen", "Browse contents"), aus: !einer || e.art !== "archiv" || !lesbar.test(e.name), tun: () => ordner.gehe("archiv:" + p[0] + "!") },
             { symbol: "unarchive", text: Sprache.t("Hier entpacken", "Extract here"), aus: !einer || e.art !== "archiv", tun: () => anlegen("entpacke", { pfad: p[0] }) },
-            { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => eigenschaften.zeige(p) },
+            { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => spaeter(eigenschaftenL).zeige(p) },
             null,
             { symbol: "delete", text: Sprache.t("In den Papierkorb", "Move to trash"), taste: Sprache.t("Entf", "Del"), gefahr: true, tun: () => wegwerfen(false) }
         ]);
@@ -320,8 +323,8 @@ FocusScope {
             { symbol: ordner.zeigeVersteckte ? "visibility_off" : "visibility", text: ordner.zeigeVersteckte ? Sprache.t("Versteckte ausblenden", "Hide hidden files") : Sprache.t("Versteckte zeigen", "Show hidden files"), taste: Sprache.t("Strg+H", "Ctrl+H"), tun: () => Einstellungen.setze("dateien.versteckt", !ordner.zeigeVersteckte) },
             { symbol: "tab", text: Sprache.t("Neuer Reiter", "New tab"), taste: Sprache.t("Strg+T", "Ctrl+T"), tun: () => oeffneOrt(ordner.pfad) },
             { symbol: "bookmark_add", text: Sprache.t("Zu Favoriten", "Add to favourites"), tun: () => orte.lesezeichen({ dazu: ordner.pfad }) },
-            { symbol: "palette", text: Sprache.t("Diesen Ordner anpassen …", "Customize this folder …"), aus: ordner.sucht, tun: () => anpassen.zeige(ordner.pfad, {}) },
-            { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => eigenschaften.zeige([ordner.pfad]) }
+            { symbol: "palette", text: Sprache.t("Diesen Ordner anpassen …", "Customize this folder …"), aus: ordner.sucht, tun: () => spaeter(anpassenL).zeige(ordner.pfad, {}) },
+            { symbol: "info", text: Sprache.t("Eigenschaften", "Properties"), tun: () => spaeter(eigenschaftenL).zeige([ordner.pfad]) }
         ]);
     }
     function menueOrt(o, x, y) {
@@ -330,7 +333,7 @@ FocusScope {
             { symbol: "bookmark_remove", text: Sprache.t("Aus Favoriten entfernen", "Remove from favourites"), aus: o.art !== "lesezeichen", tun: () => orte.lesezeichen({ weg: o.pfad }) },
             { symbol: "hard_drive", text: Sprache.t("Einhängen", "Mount"), aus: o.art !== "geraet" || o.pfad !== "", tun: () => orte.geraet(o, true) },
             { symbol: "eject", text: Sprache.t("Aushängen", "Unmount"), aus: o.art !== "geraet" || o.pfad === "", tun: () => orte.geraet(o, false) },
-            { symbol: "add_link", text: Sprache.t("Verbinden …", "Connect …"), aus: !(o.art === "gefunden" || o.art === "server" && !o.verbunden), tun: () => o.art === "server" ? verbinden.versuche(o) : verbinden.oeffne({ url: o.url, name: o.name }) },
+            { symbol: "add_link", text: Sprache.t("Verbinden …", "Connect …"), aus: !(o.art === "gefunden" || o.art === "server" && !o.verbunden), tun: () => o.art === "server" ? spaeter(verbindenL).versuche(o) : spaeter(verbindenL).oeffne({ url: o.url, name: o.name }) },
             { symbol: "eject", text: Sprache.t("Trennen", "Disconnect"), aus: !((o.art === "server" || o.art === "wolke") && o.verbunden), tun: () => orte.trenne(o) },
             { symbol: "bookmark_remove", text: Sprache.t("Server vergessen", "Forget server"), aus: !(o.art === "server" && o.gemerkt), tun: () => orte.vergiss(o) },
             { symbol: "logout", text: Sprache.t("Abmelden und entfernen …", "Sign out and remove …"), gefahr: true, aus: o.art !== "wolke", tun: () => rueckfrage.frage(Sprache.t("%1 entfernen?", "Remove %1?").arg(o.name), Sprache.t("Die Anmeldung wird gelöscht. Dateien in der Cloud bleiben, wie sie sind.", "The sign-in is deleted. Files in the cloud stay as they are."), Sprache.t("Entfernen", "Remove"), true, () => orte.vergiss(o)) },
@@ -376,7 +379,20 @@ FocusScope {
             case Qt.Key_Z:
                 return rueckgaengig();
             case Qt.Key_K:
-                return verbinden.oeffne(null);
+                return spaeter(verbindenL).oeffne(null);
+            case Qt.Key_I:
+                return Einstellungen.setze("dateien.infobereich", !Einstellungen.wert("dateien.infobereich", false));
+            case Qt.Key_1:
+            case Qt.Key_2:
+            case Qt.Key_3:
+                return kopf.ansicht(["symbole", "liste", "spalten"][e.key - Qt.Key_1]);
+            case Qt.Key_Plus:
+            case Qt.Key_Equal:
+                return ansicht.zoom(1);
+            case Qt.Key_Minus:
+                return ansicht.zoom(-1);
+            case Qt.Key_0:
+                return ansicht.zoom(0);
             }
         } else if (alt) {
             if (e.key === Qt.Key_Left)
@@ -442,8 +458,8 @@ FocusScope {
         onMenue: (o, x, y) => wurzel.menueOrt(o, x + orte.x, y + orte.y)
         onAbgelegt: (u, z, x, y) => wurzel.abgelegt(u, z, x + orte.x, y + orte.y)
         onMeldung: (t, s) => wurzel.melde(t, s)
-        onVerbinde: o => o && o.id ? verbinden.versuche(o) : verbinden.oeffne(o)
-        onWolke: wolke.oeffne()
+        onVerbinde: o => o && o.id ? spaeter(verbindenL).versuche(o) : spaeter(verbindenL).oeffne(o)
+        onWolke: spaeter(wolkeL).oeffne()
     }
     Item {
         id: rechts
@@ -541,13 +557,15 @@ FocusScope {
             anchors {
                 top: kopf.bottom
                 left: parent.left
-                right: parent.right
+                right: info.visible ? info.left : parent.right
                 bottom: fuss.top
             }
             focus: true
             ordner: ordner
             geschnitten: wurzel.geschnitten
             onOeffne: e => wurzel.oeffne(e)
+            onNeuerOrdner: wurzel.neuerEintrag(false)
+            onEinfuegen: wurzel.einfuegen()
             onMenue: (x, y, auf) => {
                 const p = ansicht.mapToItem(wurzel, x, y);
                 if (auf)
@@ -560,21 +578,46 @@ FocusScope {
                 wurzel.abgelegt(u, z, p.x, p.y);
             }
         }
+        Loader {
+            // Infobereich (Strg+I): nur geladen, solange er offen ist – geschlossen kostet er nichts.
+            id: info
+            visible: active
+            active: wurzel.infoAn
+            anchors {
+                top: kopf.bottom
+                right: parent.right
+                bottom: fuss.top
+            }
+            width: Math.round(Math.max(240, Math.min(300, rechts.width * 0.26)))
+            sourceComponent: Info {
+                ordner: wurzel.offenerOrdner
+                onOeffne: e => wurzel.oeffne(e)
+                onZeigeVorschau: if (ordner.gewaehlt.length === 1)
+                    vorschau.zeige(ordner.gewaehlt[0], wurzel.pfade[0])
+                onZeigeEigenschaften: spaeter(eigenschaftenL).zeige(wurzel.pfade)
+            }
+        }
         Item {
             id: fuss
             width: parent.width
             height: 40
             anchors.bottom: parent.bottom
+            Rectangle {
+                // feine Linie über der Fußleiste
+                width: parent.width
+                height: 1
+                color: Optik.linie
+                opacity: 0.6
+            }
             Schrift {
                 anchors {
                     left: parent.left
-                    right: knoepfe.left
+                    right: zoom.visible ? zoom.left : knoepfe.left
                     leftMargin: 18
                     rightMargin: 10
                     verticalCenter: parent.verticalCenter
                 }
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: {
                     const g = ordner.gewaehlt, teile = [];
                     if (g.length > 0) {
@@ -591,6 +634,85 @@ FocusScope {
                     else if (!ordner.schreibbar && !ordner.papierkorb && ordner.fehler === "" && !ordner.laedt)
                         teile.push(Sprache.t("nur lesen", "read-only"));
                     return teile.join("  ·  ");
+                }
+            }
+            // Größe der Symbole, gleich hier unten (Einstellung „Größenregler in der Fußleiste“)
+            Item {
+                id: zoom
+                readonly property real anteil: (ansicht.groesse - 48) / 144
+                visible: ansicht.symbole && Einstellungen.wert("dateien.zoomRegler", true) && rechts.width > 520
+                anchors {
+                    right: knoepfe.left
+                    rightMargin: knoepfe.width > 0 ? 12 : 0
+                    verticalCenter: parent.verticalCenter
+                }
+                width: 156
+                height: 28
+                Accessible.role: Accessible.Slider
+                Accessible.name: Sprache.t("Größe der Symbole", "Icon size")
+                Symbol {
+                    id: kleinZeichen
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "grid_view"
+                    groesse: 13
+                    color: Optik.leise
+                }
+                Item {
+                    id: bahn
+                    anchors {
+                        left: kleinZeichen.right
+                        right: grossZeichen.left
+                        leftMargin: 8
+                        rightMargin: 8
+                        verticalCenter: parent.verticalCenter
+                    }
+                    height: 16
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width
+                        height: 4
+                        radius: 2
+                        color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+                        Rectangle {
+                            width: zoom.anteil * parent.width
+                            height: parent.height
+                            radius: 2
+                            color: Optik.akzent
+                        }
+                    }
+                    Rectangle {
+                        x: zoom.anteil * (parent.width - width)
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 14
+                        height: 14
+                        radius: 7
+                        color: zoomMaus.pressed ? Qt.lighter(Optik.akzent, 1.15) : Optik.dunkel ? "#f2f2f4" : "#ffffff"
+                        border.width: 1
+                        border.color: Optik.dunkel ? Qt.rgba(0, 0, 0, 0.4) : Qt.rgba(0, 0, 0, 0.2)
+                    }
+                    MouseArea {
+                        id: zoomMaus
+                        anchors.fill: parent
+                        anchors.margins: -6
+                        function setze(x) {
+                            const a = Math.max(0, Math.min(1, (x - 6) / bahn.width));
+                            Einstellungen.setze("dateien.symbolGroesse", 48 + Math.round(a * 18) * 8);
+                        }
+                        onPressed: m => setze(m.x)
+                        onPositionChanged: m => {
+                            if (pressed)
+                                setze(m.x);
+                        }
+                        onWheel: r => ansicht.zoom(r.angleDelta.y > 0 ? 1 : -1)
+                    }
+                }
+                Symbol {
+                    id: grossZeichen
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "grid_view"
+                    groesse: 19
+                    color: Optik.leise
                 }
             }
             Row {
@@ -636,11 +758,13 @@ FocusScope {
             z: 10
             onMeldung: (t, s) => wurzel.melde(t, s)
             onKonflikte: (a, l) => {
-                konflikt.auftrag = a;
-                konflikt.frage(l);
+                const k = spaeter(konfliktL);
+                k.auftrag = a;
+                k.frage(l);
             }
             onErledigt: {
                 ordner.neuLaden();
+                orte.lies(); // Papierkorb-Zahl, Markierungen
             }
         }
         Rectangle {
@@ -716,9 +840,21 @@ FocusScope {
                 wurzel.melde(meldung, true);
         }
     }
-    Anpassen {
-        id: anpassen
-        onGeaendert: ordner.neuLaden()
+    // Selten gebrauchte Blätter entstehen erst beim ersten Aufruf (spart beim Start Speicher) und bleiben dann.
+    function spaeter(l) {
+        l.active = true;
+        return l.item;
+    }
+    component Spaeter: Loader {
+        anchors.fill: parent
+        z: 90
+        active: false
+    }
+    Spaeter {
+        id: anpassenL
+        sourceComponent: Anpassen {
+            onGeaendert: ordner.neuLaden()
+        }
     }
     Ruf {
         id: ablage
@@ -738,6 +874,8 @@ FocusScope {
 
     Vorschau {
         id: vorschau
+        nr: ordner.stelle + 1
+        anzahl: ordner.liste.length
         onWeiter: um => {
             const i = Math.max(0, Math.min(ordner.liste.length - 1, ordner.stelle + um));
             ordner.waehle(i);
@@ -754,38 +892,46 @@ FocusScope {
     Eingabe {
         id: eingabe
     }
-    Eigenschaften {
-        id: eigenschaften
+    Spaeter {
+        id: eigenschaftenL
+        sourceComponent: Eigenschaften {}
     }
-    OeffnenMit {
-        id: oeffnenMit
+    Spaeter {
+        id: oeffnenMitL
+        sourceComponent: OeffnenMit {}
     }
-    Konflikt {
-        id: konflikt
-        property var auftrag: null
-        onFertig: w => {
-            for (const bei of ["ersetzen", "beide"])
-                if (w[bei].length > 0)
-                    wurzel.uebertrage(auftrag.befehl, { pfade: w[bei], ziel: auftrag.auftrag.ziel, bei: bei });
+    Spaeter {
+        id: konfliktL
+        sourceComponent: Konflikt {
+            property var auftrag: null
+            onFertig: w => {
+                for (const bei of ["ersetzen", "beide"])
+                    if (w[bei].length > 0)
+                        wurzel.uebertrage(auftrag.befehl, { pfade: w[bei], ziel: auftrag.auftrag.ziel, bei: bei });
+            }
         }
     }
     Rueckfrage {
         id: rueckfrage
     }
-    Wolke {
-        id: wolke
-        onVerbunden: p => {
-            orte.lies();
-            ordner.gehe(p);
-            ansicht.forceActiveFocus();
+    Spaeter {
+        id: wolkeL
+        sourceComponent: Wolke {
+            onVerbunden: p => {
+                orte.lies();
+                ordner.gehe(p);
+                ansicht.forceActiveFocus();
+            }
         }
     }
-    Verbinden {
-        id: verbinden
-        onVerbunden: p => {
-            orte.lies();
-            ordner.gehe(p);
-            ansicht.forceActiveFocus();
+    Spaeter {
+        id: verbindenL
+        sourceComponent: Verbinden {
+            onVerbunden: p => {
+                orte.lies();
+                ordner.gehe(p);
+                ansicht.forceActiveFocus();
+            }
         }
     }
 }

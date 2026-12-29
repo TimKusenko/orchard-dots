@@ -56,11 +56,13 @@ Item {
         dazu(Sprache.t("Cloud", "Cloud"), (abschnitte.wolken ?? []).map(o => ({ art: "wolke", symbol: o.verbunden ? "cloud_done" : "cloud_off", name: o.name, pfad: o.verbunden ? o.pfad : "", ziel: o.pfad, verbunden: o.verbunden, id: o.id }))
             .concat([{ art: "wolke-neu", symbol: "add", name: Sprache.t("Cloud verbinden …", "Connect cloud …"), pfad: "" }]));
         dazu(Sprache.t("Markierungen", "Tags"), (abschnitte.tags ?? []).map(o => ({ art: "tag", symbol: "circle", farbe: o.farbe, name: Sprache.t(Farbe.de(o.farbe), Farbe.en(o.farbe)), zusatz: String(o.anzahl), pfad: "markiert:" + o.farbe })));
-        dazu(" ", [{ art: "papierkorb", symbol: "delete", name: Sprache.t("Papierkorb", "Trash"), pfad: "papierkorb:" }]);
         return l;
     }
+    // Der Papierkorb steht fest unten (immer sichtbar, auch auf kleinen Bildschirmen) und zeigt, wie viel darin liegt.
+    readonly property int imPapierkorb: (abschnitte.papierkorb ?? [{}])[0]?.anzahl ?? 0
+    readonly property var papierkorbZeile: ({ art: "papierkorb", symbol: "delete", name: Sprache.t("Papierkorb", "Trash"), zusatz: imPapierkorb > 0 ? String(imPapierkorb) : "", pfad: "papierkorb:" })
     // Die tiefste passende Zeile leuchtet; der persönliche Ordner nur, wenn er selbst offen ist.
-    readonly property string hier: zeilen.reduce((b, z) => z.pfad && (z.pfad === pfad || z.symbol !== "home" && z.pfad !== "/" && Pfad.in_(pfad, z.pfad)) && z.pfad.length > b.length ? z.pfad : b, "")
+    readonly property string hier: pfad === "papierkorb:" ? pfad : zeilen.reduce((b, z) => z.pfad && (z.pfad === pfad || z.symbol !== "home" && z.pfad !== "/" && Pfad.in_(pfad, z.pfad)) && z.pfad.length > b.length ? z.pfad : b, "")
 
     property double _gelesen: 0
     property double _gesucht: 0
@@ -199,8 +201,7 @@ Item {
         y: 16 + wurzel.tiefe
         height: 28
         text: Sprache.t("Dateien", "Files")
-        groesse: Optik.gross + 7
-        font.weight: Font.Bold
+        stufe: "titel"
     }
     ListView {
         anchors {
@@ -208,18 +209,49 @@ Item {
             topMargin: 58 + wurzel.tiefe
             leftMargin: 10
             rightMargin: 10
-            bottomMargin: 10
+            bottomMargin: 10 + unten.height
         }
         spacing: 2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         model: wurzel.zeilen
-        delegate: Item {
+        delegate: ortZeile
+    }
+    Column {
+        id: unten
+        anchors {
+            left: parent.left
+            right: parent.right
+            bottom: parent.bottom
+            leftMargin: 10
+            rightMargin: 10
+            bottomMargin: 10
+        }
+        topPadding: 6
+        Rectangle {
+            x: 10
+            width: parent.width - 20
+            height: 1
+            color: Optik.linie
+            opacity: 0.7
+        }
+        Item {
+            width: 1
+            height: 6
+        }
+        Repeater {
+            model: [wurzel.papierkorbZeile]
+            delegate: ortZeile
+        }
+    }
+    Component {
+        id: ortZeile
+        Item {
             id: zeile
             required property var modelData
             readonly property bool istKopf: modelData.kopf !== undefined
             readonly property bool eingehaengt: (modelData.art === "geraet" && modelData.pfad !== "") || (modelData.art === "server" || modelData.art === "wolke") && modelData.verbunden === true
-            width: ListView.view.width
+            width: parent?.width ?? 0
             height: istKopf ? (modelData.kopf.trim() === "" ? 12 : 34) : 36
             Schrift {
                 visible: zeile.istKopf
@@ -227,8 +259,7 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 4
                 text: zeile.modelData.kopf ?? ""
-                leise: true
-                groesse: Optik.klein
+                stufe: "abschnitt"
             }
             LeistenZeile {
                 visible: !zeile.istKopf

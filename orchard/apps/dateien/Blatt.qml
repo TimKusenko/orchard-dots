@@ -66,8 +66,9 @@ FocusScope {
             spacing: 12
             Schrift {
                 width: parent.width
+                visible: text !== "" // ohne Titel bringt der Inhalt seinen eigenen Kopf mit
                 text: wurzel.titel
-                groesse: Optik.gross + 4
+                stufe: "ueberschrift"
                 font.weight: Font.Bold
                 wrapMode: Text.Wrap
                 maximumLineCount: 3

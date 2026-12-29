@@ -18,12 +18,31 @@ FocusScope {
     readonly property bool inSpalten: ordner.ansicht === "spalten" && !ordner.sucht && !ordner.papierkorb && !ordner.archiv
     readonly property int groesse: Math.max(48, Math.min(192, Einstellungen.wert("dateien.symbolGroesse", 80)))
     readonly property bool bilder: Einstellungen.wert("dateien.vorschaubilder", true)
+    readonly property bool streifen: Einstellungen.wert("dateien.streifen", true) && ordner.gruppierung === "aus" // in Gruppen wäre es unruhig
+    // Wie viele Einträge jede Gruppe hat (nur wenn gruppiert wird), für den Kopf über der Gruppe.
+    readonly property var gruppenZahl: {
+        const z = {};
+        if (ordner.gruppierung !== "aus")
+            for (const e of liste) {
+                const g = ordner.gruppeVon(e);
+                z[g] = (z[g] ?? 0) + 1;
+            }
+        return z;
+    }
+    // Strg+Mausrad, Strg+Plus/Minus/0: Symbole größer oder kleiner (in Achterschritten, wie der Regler).
+    function zoom(um) {
+        const g = um === 0 ? 80 : Math.max(48, Math.min(192, groesse + um * 8));
+        if (g !== groesse)
+            Einstellungen.setze("dateien.symbolGroesse", g);
+    }
     readonly property var liste: ordner.liste
     readonly property int spalten: symbole ? Math.max(1, Math.floor((width - 24) / (groesse + 52))) : 1
     readonly property var sicht: symbole ? gitter : inSpalten ? spaltenAnsicht.aktuell : zeilen
     signal oeffne(var eintrag)
     signal menue(real x, real y, bool aufEintrag)
     signal abgelegt(var daten, string ziel, real x, real y)
+    signal neuerOrdner
+    signal einfuegen
 
     function zeigeStelle(i) {
         sicht.positionViewAtIndex(i, GridView.Contain);
@@ -94,6 +113,7 @@ FocusScope {
         readonly property bool ziel: ablage.containsDrag
         readonly property alias beruehrt: maus.containsMouse
         readonly property bool mitBild: wurzel.bilder && e.art === "bild" && !wurzel.ordner.netz && e.groesse > 0 && e.groesse < 40e6
+        property real oben: 0 // Platz für einen Gruppenkopf über dem Eintrag
         property bool _spaeter: false
         opacity: wurzel.geschnitten[ganz] ? 0.45 : e.name.startsWith(".") ? 0.7 : 1
         Accessible.role: Accessible.ListItem
@@ -103,6 +123,7 @@ FocusScope {
         MouseArea {
             id: maus
             anchors.fill: parent
+            anchors.topMargin: eintrag.oben
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onPressed: m => {
@@ -138,6 +159,7 @@ FocusScope {
         DropArea {
             id: ablage
             anchors.fill: parent
+            anchors.topMargin: eintrag.oben
             enabled: eintrag.e.art === "ordner" && !wurzel.ordner.papierkorb && !wurzel.ordner.archiv
             keys: ["text/uri-list"]
             onDropped: d => wurzel.nimm(d, eintrag.ganz, eintrag)
@@ -201,6 +223,46 @@ FocusScope {
         keys: ["text/uri-list"]
         onDropped: d => wurzel.nimm(d, wurzel.ordner.pfad, flaeche)
     }
+    WheelHandler {
+        acceptedModifiers: Qt.ControlModifier
+        enabled: wurzel.symbole
+        onWheel: r => wurzel.zoom(r.angleDelta.y > 0 ? 1 : -1)
+    }
+    // Beim Ziehen über die freie Fläche: ein Akzentrahmen und wohin es geht. Über einem Ordner zeigt der Ordner selbst.
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 6
+        z: 5
+        visible: flaeche.containsDrag
+        radius: 14
+        color: Qt.alpha(Optik.akzent, 0.05)
+        border.width: 2
+        border.color: Qt.alpha(Optik.akzent, 0.8)
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 14
+            width: ablegenText.implicitWidth + 44
+            height: 34
+            radius: 17
+            color: Optik.akzent
+            Symbol {
+                x: 12
+                anchors.verticalCenter: parent.verticalCenter
+                name: "download"
+                groesse: 18
+                color: Optik.aufAkzent
+            }
+            Schrift {
+                id: ablegenText
+                x: 34
+                anchors.verticalCenter: parent.verticalCenter
+                color: Optik.aufAkzent
+                font.weight: Font.DemiBold
+                text: Sprache.t("In „%1“ ablegen", "Drop into “%1”").arg(Pfad.zeige(Pfad.name(wurzel.ordner.pfad)))
+            }
+        }
+    }
 
     component Balken: ScrollBar {
         id: balken
@@ -227,24 +289,28 @@ FocusScope {
         acceptedButtons: Qt.NoButton // mit der Maus wird gezogen, nicht gewischt
         reuseItems: true
         cellWidth: Math.floor((width - 12) / wurzel.spalten)
-        cellHeight: wurzel.groesse + 54
+        cellHeight: wurzel.groesse + 58
         model: wurzel.symbole ? wurzel.liste.length : 0
         ScrollBar.vertical: Balken {}
         delegate: Eintrag {
             id: kachel
             width: GridView.view.cellWidth
             height: GridView.view.cellHeight
+            // Ruhig: die Fläche um das Bild hebt sich nur leicht ab; gewählt trägt der Name eine Akzent-Pille.
             Rectangle {
-                anchors.fill: parent
-                anchors.margins: 3
-                radius: 12
-                color: kachel.gewaehlt ? Qt.alpha(Optik.akzent, 0.28) : kachel.beruehrt ? Optik.erhoben : "transparent"
-                border.width: kachel.ziel || kachel.dran ? 2 : 0
+                id: flaecheK
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 3
+                width: Math.min(parent.width - 6, wurzel.groesse + 28)
+                height: wurzel.groesse + 12
+                radius: Math.min(14, 6 + wurzel.groesse / 12)
+                color: kachel.ziel ? Qt.alpha(Optik.akzent, 0.22) : kachel.gewaehlt ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(0, 0, 0, 0.07)) : kachel.beruehrt ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.035)) : "transparent"
+                border.width: kachel.ziel ? 2 : 0
                 border.color: Optik.akzent
             }
             Item {
                 id: oben
-                y: 8
+                y: 9
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: wurzel.groesse + 20
                 height: wurzel.groesse
@@ -262,11 +328,23 @@ FocusScope {
                     groesse: Math.round(wurzel.groesse * 0.8)
                     color: Optik.leise
                 }
+                // Feine Kante um das Vorschaubild, damit helle Bilder nicht im Grund verschwimmen (kein Effekt, nur ein Rahmen).
+                Rectangle {
+                    visible: foto.status === Image.Ready
+                    anchors.centerIn: parent
+                    width: foto.paintedWidth + 2
+                    height: foto.paintedHeight + 2
+                    radius: 3
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Optik.dunkel ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.14)
+                    z: 1
+                }
                 Image {
                     id: foto
                     anchors.centerIn: parent
-                    width: parent.width
-                    height: parent.height
+                    width: parent.width - 4
+                    height: parent.height - 4
                     source: kachel.mitBild ? Pfad.url(kachel.ganz) : ""
                     sourceSize: Qt.size(width * 1.5, height * 1.5)
                     fillMode: Image.PreserveAspectFit
@@ -282,6 +360,7 @@ FocusScope {
                     }
                     name: kachel.e.netz ? "lan" : "arrow_outward"
                     groesse: 15
+                    z: 2
                 }
                 Punkte {
                     anchors {
@@ -290,23 +369,39 @@ FocusScope {
                         leftMargin: 4
                     }
                     tags: kachel.e.tags ?? []
+                    z: 2
                 }
             }
+            Rectangle {
+                // Akzent-Pille hinter dem Namen (gewählt) – Tastaturrahmen als Ring darum
+                visible: kachel.gewaehlt || kachel.dran
+                anchors.horizontalCenter: kachelName.horizontalCenter
+                y: kachelName.y - 3
+                width: Math.min(parent.width - 6, kachelName.contentWidth + 18)
+                height: kachelName.contentHeight + 6
+                radius: Math.min(10, height / 2)
+                color: kachel.gewaehlt ? Optik.akzent : "transparent"
+                border.width: kachel.dran && !kachel.gewaehlt ? 2 : 0 // gewählt reicht die Pille selbst
+                border.color: Optik.akzent
+            }
             Schrift {
+                id: kachelName
                 anchors {
                     top: oben.bottom
-                    topMargin: 3
+                    topMargin: 8
                     left: parent.left
                     right: parent.right
-                    leftMargin: 8
-                    rightMargin: 8
+                    leftMargin: 11
+                    rightMargin: 11
                 }
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignTop
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                 maximumLineCount: 2
-                groesse: Optik.gross - 1
+                stufe: "text"
                 lineHeight: 0.95
+                color: kachel.gewaehlt ? Optik.aufAkzent : Optik.text
+                font.weight: kachel.gewaehlt ? Font.DemiBold : Font.Normal
                 text: Pfad.zeige(kachel.e.name)
             }
         }
@@ -346,7 +441,7 @@ FocusScope {
             spacing: 3
             Schrift {
                 text: kopf.text
-                groesse: Optik.klein
+                stufe: "klein"
                 leise: !kopf.an
             }
             Symbol {
@@ -430,21 +525,56 @@ FocusScope {
         ScrollBar.vertical: Balken {}
         delegate: Eintrag {
             id: zeile
+            // Gruppenkopf über dem ersten Eintrag jeder Gruppe (Einstellung „Gruppieren“)
+            readonly property string gruppe: wurzel.ordner.gruppierung === "aus" ? "" : wurzel.ordner.gruppeVon(e)
+            readonly property bool kopfDa: gruppe !== "" && (index === 0 || wurzel.ordner.gruppeVon(wurzel.liste[index - 1] ?? {}) !== gruppe)
             width: ListView.view.width - 12
-            height: 34
+            height: 34 + oben
+            oben: kopfDa ? (index === 0 ? 34 : 44) : 0
+            Item {
+                visible: zeile.kopfDa
+                width: parent.width
+                height: zeile.oben
+                Schrift {
+                    id: gruppenTitel
+                    x: 8
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 7
+                    stufe: "abschnitt"
+                    leise: false
+                    text: wurzel.ordner.gruppenName(zeile.gruppe)
+                }
+                Schrift {
+                    anchors.left: gruppenTitel.right
+                    anchors.leftMargin: 8
+                    anchors.baseline: gruppenTitel.baseline
+                    stufe: "klein"
+                    text: wurzel.gruppenZahl[zeile.gruppe] ?? ""
+                }
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 2
+                    x: 8
+                    width: parent.width - 16
+                    height: 1
+                    color: Optik.linie
+                }
+            }
             Rectangle {
                 anchors.fill: parent
-                anchors.topMargin: 1
+                anchors.topMargin: zeile.oben + 1
                 anchors.bottomMargin: 1
                 radius: 9
-                color: zeile.gewaehlt ? Qt.alpha(Optik.akzent, 0.28) : zeile.beruehrt ? Optik.erhoben : "transparent"
+                // Zebrastreifen (Einstellung): jede zweite Zeile ein Hauch dunkler, damit das Auge in der Zeile bleibt.
+                color: zeile.ziel ? Qt.alpha(Optik.akzent, 0.22) : zeile.gewaehlt ? Qt.alpha(Optik.akzent, Optik.dunkel ? 0.3 : 0.22) : zeile.beruehrt ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.05)) : wurzel.streifen && zeile.index % 2 === 1 ? (Optik.dunkel ? Qt.rgba(1, 1, 1, 0.028) : Qt.rgba(0, 0, 0, 0.025)) : "transparent"
                 border.width: zeile.ziel || zeile.dran ? 2 : 0
                 border.color: Optik.akzent
             }
             Item {
                 x: 6
+                y: zeile.oben
                 width: 28
-                height: parent.height
+                height: 34
                 Symbol {
                     anchors.centerIn: parent
                     visible: mini.status !== Image.Ready
@@ -468,7 +598,8 @@ FocusScope {
             }
             Row {
                 x: 42
-                height: parent.height
+                y: zeile.oben
+                height: 34
                 spacing: 12
                 Item {
                     width: wurzel.wName - 8
@@ -493,8 +624,7 @@ FocusScope {
                         anchors.right: parent.right
                         anchors.leftMargin: 10
                         height: parent.height
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         elide: Text.ElideMiddle
                         // Im Papierkorb und bei Treffern aus Unterordnern: wo es lag oder liegt.
                         text: zeile.e.ursprung ? Pfad.zeige(Pfad.eltern(zeile.e.ursprung)) : wurzel.ordner.sucht && zeile.e.pfad ? Pfad.zeige(Pfad.eltern(zeile.e.pfad).slice(wurzel.ordner.pfad.length).replace(/^\//, "")) : wurzel.ordner.sammlung && zeile.e.pfad ? ((d, h) => h !== "" && (d === h || d.startsWith(h + "/")) ? "~" + d.slice(h.length) : d)(Pfad.zeige(Pfad.eltern(zeile.e.pfad)), Quickshell.env("HOME") || "") : ""
@@ -511,7 +641,7 @@ FocusScope {
                     width: wurzel.wZeit
                     height: parent.height
                     leise: true
-                    text: zeile.e.zeit ? new Date(zeile.e.zeit * 1000).toLocaleString(Sprache.gebiet, Locale.ShortFormat) : "–"
+                    text: wurzel.ordner.datum(zeile.e.zeit)
                 }
                 Schrift {
                     visible: wurzel.wArt > 0
@@ -754,9 +884,8 @@ FocusScope {
                     Schrift {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        leise: true
-                        groesse: Optik.klein
-                        text: vorschauSpalte.e ? [wurzel.arten[vorschauSpalte.e.art] ?? "", Pfad.groesse(vorschauSpalte.e.groesse, Sprache.gebiet), vorschauSpalte.e.zeit ? new Date(vorschauSpalte.e.zeit * 1000).toLocaleString(Sprache.gebiet, Locale.ShortFormat) : ""].filter(t => t !== "").join("  ·  ") : ""
+                        stufe: "klein"
+                        text: vorschauSpalte.e ? [wurzel.arten[vorschauSpalte.e.art] ?? "", Pfad.groesse(vorschauSpalte.e.groesse, Sprache.gebiet), vorschauSpalte.e.zeit ? wurzel.ordner.datum(vorschauSpalte.e.zeit) : ""].filter(t => t !== "").join("  ·  ") : ""
                     }
                     Knopf {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -772,16 +901,26 @@ FocusScope {
 
     // Leerzustand wie in allen Programmen: Symbol, Titel, ein Satz, bei Fehlern ein Knopf.
     Leer {
+        id: leer
         anchors.centerIn: parent
         visible: wurzel.liste.length === 0 && !wurzel.inSpalten && (!wurzel.ordner.laedt || warte.lang)
         readonly property var o: wurzel.ordner
         warnt: o.fehler !== ""
         symbol: o.laedt ? "hourglass_empty" : o.fehler !== "" ? "folder_off" : o.papierkorb ? "delete" : o.filter !== "" ? "search_off" : "folder_open"
         titel: o.laedt ? Sprache.t("Wird gelesen …", "Reading …") + (o.gelesen > 0 ? " " + o.gelesen : "") : o.fehler !== "" ? Sprache.t("Ordner nicht lesbar", "Folder cannot be read") : o.papierkorb ? Sprache.t("Der Papierkorb ist leer", "The trash is empty") : o.filter !== "" ? Sprache.t("Nichts gefunden", "Nothing found") : Sprache.t("Dieser Ordner ist leer", "This folder is empty")
-        text: o.laedt ? "" : o.fehler !== "" ? o.fehler : o.filter !== "" && !o.sucht ? Sprache.t("Enter sucht auch in den Unterordnern.", "Enter also searches the subfolders.") : ""
-        knopf: o.fehler !== "" ? Sprache.t("Noch einmal", "Try again") : ""
-        knopfSymbol: "refresh"
-        onGedrueckt: o.neuLaden()
+        // Gleich das Naheliegende anbieten: neu laden, tiefer suchen oder im leeren Ordner etwas anlegen.
+        readonly property bool frei: !o.laedt && o.fehler === "" && o.filter === "" && o.schreibbar && !o.papierkorb && !o.sammlung && !o.archiv && !o.sucht
+        text: o.laedt ? "" : o.fehler !== "" ? o.fehler : o.filter !== "" && !o.sucht ? Sprache.t("Auch in den Unterordnern suchen? (Enter)", "Also search the subfolders? (Enter)") : frei ? Sprache.t("Zieh Dateien hierher oder leg einen Ordner an.", "Drag files here or create a folder.") : ""
+        knopf: o.fehler !== "" ? Sprache.t("Noch einmal", "Try again") : o.filter !== "" && !o.sucht && !o.laedt ? Sprache.t("Unterordner durchsuchen", "Search subfolders") : frei ? Sprache.t("Neuer Ordner", "New folder") : ""
+        knopfSymbol: o.fehler !== "" ? "refresh" : o.filter !== "" ? "manage_search" : "create_new_folder"
+        onGedrueckt: o.fehler !== "" ? o.neuLaden() : o.filter !== "" ? o.suche() : wurzel.neuerOrdner()
+        Knopf {
+            visible: leer.frei
+            implicitHeight: 36
+            symbol: "content_paste"
+            text: Sprache.t("Einfügen", "Paste")
+            onGedrueckt: wurzel.einfuegen()
+        }
     }
     Timer {
         id: warte
