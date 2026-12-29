@@ -68,14 +68,18 @@ Blatt {
     }
     // Kleiner Monat unter dem Datumsfeld; die Wahl wirkt wie Tippen und Enter.
     function waehleDatum(feld, quelle) {
-        datumswahl.zeige(liesTag(feld.text), quelle, d => {
+        datumsLader.active = true;
+        datumsLader.item.zeige(liesTag(feld.text), quelle, d => {
             feld.text = d.toLocaleDateString(Sprache.gebiet, "dd.MM.yyyy");
             feld.fertig();
         });
     }
     ueber: [
-        Datumswahl {
-            id: datumswahl
+        Loader {
+            id: datumsLader
+            anchors.fill: parent
+            active: false
+            sourceComponent: Datumswahl {}
         }
     ]
     function liesZeit(s) {

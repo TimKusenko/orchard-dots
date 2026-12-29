@@ -189,20 +189,35 @@ Item {
                             font.weight: t.heute || t.gewaehlt ? Font.Bold : Font.Normal
                             font.features: ({ tnum: 1 })
                         }
-                        Row {
+                        // bis drei Punkte, ohne Repeater je Tag (42 Tage)
+                        Item {
+                            visible: t.farben.length > 0
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: 22
-                            spacing: 2
+                            width: t.farben.length * 6 - 2
+                            height: 4
                             opacity: t.d.getMonth() === wurzel.monat.getMonth() ? 1 : 0.4
-                            Repeater {
-                                model: t.farben
-                                Rectangle {
-                                    required property string modelData
-                                    width: 4
-                                    height: 4
-                                    radius: 2
-                                    color: modelData
-                                }
+                            Rectangle {
+                                width: 4
+                                height: 4
+                                radius: 2
+                                color: t.farben[0] ?? "transparent"
+                            }
+                            Rectangle {
+                                x: 6
+                                visible: t.farben.length > 1
+                                width: 4
+                                height: 4
+                                radius: 2
+                                color: t.farben[1] ?? "transparent"
+                            }
+                            Rectangle {
+                                x: 12
+                                visible: t.farben.length > 2
+                                width: 4
+                                height: 4
+                                radius: 2
+                                color: t.farben[2] ?? "transparent"
                             }
                         }
                         MouseArea {

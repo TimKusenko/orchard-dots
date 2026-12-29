@@ -660,15 +660,42 @@ FocusScope {
     }
 
     // ── Blätter ──
-    SchnellEingabe {
-        id: schnell
-        kal: wurzel
+    // Kurzinfo und Schnelleingabe erst beim ersten Gebrauch laden (Speicher)
+    Loader {
+        id: schnellLader
+        anchors.fill: parent
+        z: 160
+        active: false
+        sourceComponent: SchnellEingabe {
+            kal: wurzel
+        }
     }
-    TerminInfo {
-        id: info
-        kal: wurzel
-        onOffenChanged: if (!offen)
-            wurzel.forceActiveFocus()
+    Loader {
+        id: infoLader
+        anchors.fill: parent
+        z: 150
+        active: false
+        sourceComponent: TerminInfo {
+            kal: wurzel
+            onOffenChanged: if (!offen)
+                wurzel.forceActiveFocus()
+        }
+    }
+    readonly property QtObject info: QtObject {
+        function zeige(t, q) {
+            infoLader.active = true;
+            infoLader.item.zeige(t, q);
+        }
+        function zu() {
+            if (infoLader.item)
+                infoLader.item.zu();
+        }
+    }
+    readonly property QtObject schnell: QtObject {
+        function zeige(d) {
+            schnellLader.active = true;
+            schnellLader.item.zeige(d);
+        }
     }
     Editor {
         id: editor
