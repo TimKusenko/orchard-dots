@@ -80,8 +80,7 @@ Item {
                     y: 14
                     width: parent.width - 28
                     text: Sprache.t("Alles bleibt auf diesem Gerät. Es wird nichts von selbst verschickt, ausgestellt oder aktualisiert. Das Programm ersetzt keine Steuerberatung.", "Everything stays on this device. Nothing is sent, issued or updated by itself. It does not replace tax advice.")
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     lineHeight: 1.2
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone

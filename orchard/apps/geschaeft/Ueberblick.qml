@@ -9,6 +9,17 @@ Item {
     property var d: null
     property int jahr: 0
 
+    // „+12 % zum Vorjahr (bis Juni)“ – nur mit echten Zahlen aus dem Vorjahr, sonst leer.
+    function vergleich() {
+        const v = d?.vorjahr;
+        if (!v || Einstellungen.wert("geschaeft.vorjahrVergleich", true) !== true)
+            return "";
+        const bis = d.bis_monat < 12 ? Sprache.t(" (bis %1)", " (to %1)").arg(Sprache.gebiet.standaloneMonthName(d.bis_monat - 1, Locale.ShortFormat)) : "";
+        if (v.gewinn_cent <= 0)
+            return Sprache.t("Vorjahr: %1", "Last year: %1").arg(Geschaeft.geld(v.gewinn_cent)) + bis;
+        const p = Math.round((d.vergleich.gewinn_cent - v.gewinn_cent) / v.gewinn_cent * 100);
+        return (p > 0 ? "+" : p < 0 ? "−" : "±") + Math.abs(p) + Sprache.t(" % zum Vorjahr", " % vs. last year") + bis;
+    }
     function lade() {
         Geschaeft.hole("ueberblick", jahr > 0 ? { jahr: jahr } : {}, o => {
             wurzel.d = o;
@@ -104,7 +115,7 @@ Item {
             Repeater {
                 model: wurzel.d ? [[Sprache.t("Offen", "Open"), Geschaeft.geld(wurzel.d.offen_cent), wurzel.d.offen.length === 1 ? Sprache.t("1 Rechnung", "1 invoice") : Sprache.t("%1 Rechnungen", "%1 invoices").arg(wurzel.d.offen.length), Optik.text],
                     [Sprache.t("Überfällig", "Overdue"), Geschaeft.geld(wurzel.d.ueberfaellig_cent), wurzel.d.ueberfaellig === 1 ? Sprache.t("1 Rechnung", "1 invoice") : Sprache.t("%1 Rechnungen", "%1 invoices").arg(wurzel.d.ueberfaellig), wurzel.d.ueberfaellig > 0 ? Optik.warnung : Optik.text],
-                    [Sprache.t("Gewinn %1", "Profit %1").arg(wurzel.d.jahr), Geschaeft.geld(wurzel.d.summe.gewinn_cent), Sprache.t("vor Steuern", "before tax"), Optik.text]] : []
+                    [Sprache.t("Gewinn %1", "Profit %1").arg(wurzel.d.jahr), Geschaeft.geld(wurzel.d.summe.gewinn_cent), wurzel.vergleich() || Sprache.t("vor Steuern", "before tax"), wurzel.d.summe.gewinn_cent < 0 ? Optik.warnung : Optik.text]] : []
                 Karte {
                     required property var modelData
                     Layout.fillWidth: true
@@ -117,25 +128,77 @@ Item {
                         Schrift {
                             width: parent.width
                             text: modelData[0]
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                         Schrift {
                             width: parent.width
                             text: modelData[1]
                             color: modelData[3]
-                            groesse: Optik.gross + 6
-                            font.weight: Font.DemiBold
+                            stufe: "titel"
+                            font.features: ({ tnum: 1 })
                             fontSizeMode: Text.HorizontalFit
                             minimumPixelSize: Optik.gross
                         }
                         Schrift {
                             width: parent.width
                             text: modelData[2]
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                     }
+                }
+            }
+        }
+
+        // Heute: was jetzt dran ist. Nur wenn es etwas gibt.
+        Abschnitt {
+            id: heuteBlock
+            readonly property bool an: Einstellungen.wert("geschaeft.heuteImUeberblick", true) === true
+            readonly property var auf: wurzel.d?.aufgaben ?? []
+            visible: an && (auf.length > 0 || (wurzel.d?.laeuft ?? null) !== null || (wurzel.d?.mahnbar ?? 0) > 0 || (wurzel.d?.zeit_offen_minuten ?? 0) > 0)
+            titel: Sprache.t("Heute", "Today")
+            Zeile {
+                visible: (wurzel.d?.laeuft ?? null) !== null
+                symbol: "timer"
+                ton: Optik.akzent
+                titel: Sprache.t("Stoppuhr läuft: %1", "Timer running: %1").arg(wurzel.d?.laeuft?.kunde ?? "")
+                text: [wurzel.d?.laeuft?.text ?? "", Sprache.t("seit %1", "for %1").arg(Geschaeft.dauer(wurzel.d?.laeuft?.bisher_minuten ?? 0))].filter(t => t !== "").join(" · ")
+                knopf: Sprache.t("Ansehen", "View")
+                onGewaehlt: Geschaeft.oeffne("arbeit", 0)
+            }
+            Zeile {
+                visible: (wurzel.d?.mahnbar ?? 0) > 0
+                symbol: "notification_important"
+                ton: Optik.warnung
+                titel: (wurzel.d?.mahnbar ?? 0) === 1 ? Sprache.t("1 Rechnung kannst du jetzt mahnen", "1 invoice is ready for a reminder") : Sprache.t("%1 Rechnungen kannst du jetzt mahnen", "%1 invoices are ready for a reminder").arg(wurzel.d?.mahnbar ?? 0)
+                text: Sprache.t("Die Zahlungsfrist ist abgelaufen.", "The payment deadline has passed.")
+                knopf: Sprache.t("Ansehen", "View")
+                onGewaehlt: {
+                    const r = (wurzel.d?.offen ?? []).find(x => x.mahnen?.jetzt);
+                    Geschaeft.oeffne("rechnungen", (wurzel.d?.mahnbar ?? 0) === 1 && r ? r.id : 0);
+                }
+            }
+            Repeater {
+                model: heuteBlock.auf.slice(0, 5)
+                AufgabeZeile {
+                    required property var modelData
+                    aufgabe: modelData
+                    heute: wurzel.d?.heute ?? ""
+                }
+            }
+            Zeile {
+                visible: (wurzel.d?.zeit_offen_minuten ?? 0) > 0
+                symbol: "schedule"
+                titel: Sprache.t("%1 noch nicht abgerechnet", "%1 not billed yet").arg(Geschaeft.dauer(wurzel.d?.zeit_offen_minuten ?? 0))
+                knopf: Sprache.t("Abrechnen", "Bill")
+                onGewaehlt: Geschaeft.oeffne("arbeit", 0)
+            }
+            Schrift {
+                Layout.fillWidth: true
+                visible: (wurzel.d?.aufgaben_offen ?? 0) > heuteBlock.auf.length
+                text: Sprache.t("%1 weitere Aufgaben ohne nahes Datum", "%1 more tasks without a close date").arg((wurzel.d?.aufgaben_offen ?? 0) - heuteBlock.auf.length)
+                stufe: "klein"
+                TapHandler {
+                    onTapped: Geschaeft.oeffne("arbeit", 0)
                 }
             }
         }
@@ -183,16 +246,14 @@ Item {
                             Schrift {
                                 width: parent.width - 21
                                 text: kennkarte.k.name
-                                leise: true
-                                groesse: Optik.klein
+                                stufe: "klein"
                             }
                         }
                         Schrift {
                             width: parent.width
                             text: !kennkarte.k.ok ? Sprache.t("Nicht erreichbar", "Not reachable") : kennkarte.k.art === "finanz" ? Dashboards.zahl(kennkarte.k.wert, kennkarte.k.einheit) : kennkarte.k.art === "uptime" ? kennkarte.k.hoch + " / " + kennkarte.k.monitore.length : kennkarte.k.alarme === null || kennkarte.k.alarme === undefined ? String(kennkarte.k.panels?.length ?? 0) : String(kennkarte.k.alarme)
                             color: kennkarte.warnt ? Optik.warnung : Optik.text
-                            groesse: Optik.gross + 9
-                            font.weight: Font.DemiBold
+                            stufe: "titel"
                             font.features: ({ tnum: 1 })
                             fontSizeMode: Text.HorizontalFit
                             minimumPixelSize: Optik.gross
@@ -200,8 +261,7 @@ Item {
                         Schrift {
                             width: parent.width
                             text: !kennkarte.k.ok ? (Sprache.deutsch ? kennkarte.k.fehler : kennkarte.k.error) : kennkarte.k.art === "finanz" ? (kennkarte.k.anzahl !== undefined ? (kennkarte.k.anzahl === 1 ? Sprache.t("1 Rechnung", "1 invoice") : Sprache.t("%1 Rechnungen", "%1 invoices").arg(kennkarte.k.anzahl)) : Dashboards.kennzahlName(Dashboards.liste.find(d => d.id === kennkarte.k.id) ?? {})) : kennkarte.k.art === "uptime" ? ((kennkarte.k.runter ?? 0) > 0 ? Sprache.t("%1 gestört", "%1 down").arg(kennkarte.k.runter) : Sprache.t("alle erreichbar", "all up")) : kennkarte.k.alarme === null || kennkarte.k.alarme === undefined ? Sprache.t("Kennzahlen", "Figures") : Sprache.t("Alarme aktiv", "Alerts firing")
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                     }
                 }
@@ -217,8 +277,7 @@ Item {
             spacing: 6
             Schrift {
                 text: Sprache.t("So geht es los", "Getting started")
-                font.weight: Font.DemiBold
-                groesse: Optik.gross + 2
+                stufe: "ueberschrift"
             }
             Zeile {
                 symbol: "person_add"
@@ -243,15 +302,27 @@ Item {
             }
         }
 
-        // Einnahmen und Ausgaben je Monat
+        // Einnahmen und Ausgaben je Monat, mit Hilfslinien und dem laufenden Monat hervorgehoben.
         Karte {
             id: jahreskarte
             readonly property var monate: wurzel.d?.monate ?? []
             readonly property real hoechst: monate.reduce((h, m) => Math.max(h, m.einnahmen_cent, m.ausgaben_cent), 0)
+            // Runde Schritte (1, 2 oder 5 × 10ⁿ €), damit die Hilfslinien glatte Beträge zeigen.
+            readonly property real schritt: {
+                if (hoechst <= 0)
+                    return 1;
+                const roh = hoechst / 3, p = Math.pow(10, Math.floor(Math.log10(roh)));
+                return [1, 2, 5, 10].map(f => f * p).find(x => x >= roh);
+            }
+            readonly property real oben: Math.max(1, Math.ceil(hoechst / schritt) * schritt)
+            readonly property int jetztMonat: wurzel.jahr === new Date().getFullYear() ? new Date().getMonth() : -1
             property int zeiger: -1
             readonly property var gezeigt: zeiger >= 0 && monate.length > 0 ? monate[zeiger] : wurzel.d?.summe
+            function kurz(c) {
+                return (c / 100).toLocaleString(Qt.locale("de_DE"), "f", 0) + " €";
+            }
             Layout.fillWidth: true
-            implicitHeight: 262
+            implicitHeight: 286
             // Ohne Zahlen bleibt die leere Grafik weg: Der Überblick soll ruhig sein, nicht voller Nullen.
             visible: hoechst > 0 || (wurzel.d?.jahre ?? []).length > 1
 
@@ -263,7 +334,7 @@ Item {
                 Schrift {
                     Layout.fillWidth: true
                     text: jahreskarte.zeiger >= 0 ? Sprache.gebiet.standaloneMonthName(jahreskarte.zeiger) + " " + wurzel.jahr : Sprache.t("Jahr %1", "Year %1").arg(wurzel.jahr)
-                    font.weight: Font.DemiBold
+                    stufe: "ueberschrift"
                 }
                 Knopf {
                     symbol: "chevron_left"
@@ -308,23 +379,51 @@ Item {
                         }
                         Schrift {
                             text: parent.modelData[1]
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                         Schrift {
                             text: Geschaeft.geld(parent.modelData[2])
-                            groesse: Optik.klein
+                            stufe: "klein"
+                            leise: false
+                            color: parent.modelData[0] === "transparent" && parent.modelData[2] < 0 ? Optik.warnung : Optik.text
+                            font.features: ({ tnum: 1 })
                         }
+                    }
+                }
+            }
+            // Hilfslinien mit Beträgen links
+            Repeater {
+                model: jahreskarte.hoechst > 0 ? Math.round(jahreskarte.oben / jahreskarte.schritt) : 0
+                Item {
+                    required property int index
+                    readonly property real wert: (index + 1) * jahreskarte.schritt
+                    x: 16
+                    y: balken.y + balken.height - Math.round(balken.height * wert / jahreskarte.oben)
+                    width: jahreskarte.width - 32
+                    Rectangle {
+                        x: 58
+                        width: parent.width - 58
+                        height: 1
+                        color: Optik.linie
+                        opacity: 0.55
+                    }
+                    Schrift {
+                        width: 52
+                        y: -height / 2
+                        text: jahreskarte.kurz(parent.wert)
+                        stufe: "klein"
+                        horizontalAlignment: Text.AlignRight
+                        font.features: ({ tnum: 1 })
                     }
                 }
             }
             Row {
                 id: balken
-                x: 16
+                x: 16 + 58
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 34
-                width: parent.width - 32
-                height: 138
+                width: parent.width - 32 - 58
+                height: 150
                 Repeater {
                     model: jahreskarte.monate
                     Item {
@@ -352,10 +451,11 @@ Item {
                                     required property var modelData
                                     anchors.bottom: parent.bottom
                                     width: Math.min(16, (monat.width - 8) / 2)
-                                    height: jahreskarte.hoechst > 0 ? Math.max(modelData[0] > 0 ? 2 : 0, Math.round((monat.height - 6) * modelData[0] / jahreskarte.hoechst)) : 0
+                                    height: jahreskarte.hoechst > 0 ? Math.max(modelData[0] > 0 ? 2 : 0, Math.round(monat.height * modelData[0] / jahreskarte.oben)) : 0
                                     topLeftRadius: 4
                                     topRightRadius: 4
                                     color: modelData[1]
+                                    opacity: jahreskarte.zeiger < 0 || jahreskarte.zeiger === monat.index ? 1 : 0.45
                                 }
                             }
                         }
@@ -364,8 +464,10 @@ Item {
                             anchors.topMargin: 4
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: monat.width > 34 ? Sprache.gebiet.standaloneMonthName(monat.index, Locale.ShortFormat).slice(0, 3) : monat.index + 1
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
+                            leise: monat.index !== jahreskarte.jetztMonat
+                            color: monat.index === jahreskarte.jetztMonat ? Optik.akzent : Optik.leise
+                            font.weight: monat.index === jahreskarte.jetztMonat ? Font.DemiBold : Font.Normal
                         }
                         HoverHandler {
                             onHoveredChanged: if (hovered)
@@ -377,7 +479,7 @@ Item {
                 }
             }
             Rectangle {
-                x: 16
+                x: balken.x
                 anchors.bottom: balken.bottom
                 anchors.bottomMargin: -1
                 width: balken.width
@@ -396,8 +498,7 @@ Item {
             visible: jahreskarte.visible
             text: (wurzel.d?.kleinunternehmer ? Sprache.t("Nach Zahlungsdatum.", "By payment date.") : Sprache.t("Nach Zahlungsdatum, ohne Umsatzsteuer. Im Jahr %1: %2 Umsatzsteuer eingenommen, %3 Vorsteuer bezahlt.", "By payment date, without VAT. In %1: %2 VAT received, %3 input tax paid.").arg(wurzel.jahr).arg(Geschaeft.geld(wurzel.d?.summe.ust_cent ?? 0)).arg(Geschaeft.geld(wurzel.d?.summe.vorsteuer_cent ?? 0))) + " " + Sprache.t("Ersetzt keine Steuerberatung.", "Not a substitute for tax advice.")
             wrapMode: Text.Wrap
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
 
         Abschnitt {

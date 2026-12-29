@@ -20,7 +20,7 @@ Karte {
             Layout.fillWidth: true
             visible: text !== ""
             text: wurzel.titel
-            font.weight: Font.DemiBold
+            stufe: "ueberschrift"
         }
     }
 }

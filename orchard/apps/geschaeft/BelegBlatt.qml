@@ -88,8 +88,7 @@ Blatt {
             Schrift {
                 Layout.fillWidth: true
                 text: wurzel.b.empfaenger?.name ?? ""
-                groesse: Optik.gross + 3
-                font.weight: Font.DemiBold
+                stufe: "ueberschrift"
             }
             Marke {
                 zustand: wurzel.b.zustand ?? ""
@@ -113,7 +112,7 @@ Blatt {
         }
         Paar {
             links: Sprache.t("Fällig am", "Due on")
-            wert: wurzel.rechnung ? Geschaeft.tag(wurzel.b.faellig_am) : ""
+            wert: wurzel.rechnung ? Geschaeft.tag(wurzel.b.faellig_am) + ((wurzel.b.tage_ueber ?? 0) > 0 ? " · " + Geschaeft.ueberfaelligSeit(wurzel.b.tage_ueber) : "") : ""
         }
         Paar {
             links: Sprache.t("Storniert durch", "Cancelled by")
@@ -159,8 +158,7 @@ Blatt {
                     Schrift {
                         Layout.fillWidth: true
                         text: (p.modelData.menge + " " + p.modelData.einheit).trim() + " × " + Geschaeft.geld(p.modelData.preis_cent) + (wurzel.d.kleinunternehmer ? "" : " · " + p.modelData.satz + " %")
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                 }
                 Schrift {
@@ -305,6 +303,58 @@ Blatt {
                         text: Sprache.t("Abbrechen", "Back")
                         onGedrueckt: wurzel.offen = ""
                     }
+                }
+            }
+        }
+    }
+
+    // Mahnwesen: Erinnerung, 1. und 2. Mahnung, jede mit eigener Frist und archiviertem PDF.
+    Abschnitt {
+        id: mahn
+        readonly property var liste: wurzel.d?.mahnungen ?? []
+        readonly property var naechste: wurzel.d?.mahnen ?? null
+        visible: wurzel.rechnung && (liste.length > 0 || naechste !== null)
+        titel: Sprache.t("Mahnungen", "Reminders")
+        Repeater {
+            model: mahn.liste
+            RowLayout {
+                id: mz
+                required property var modelData
+                Layout.fillWidth: true
+                spacing: 8
+                Zeile {
+                    symbol: mz.modelData.stufe === 1 ? "notifications" : "priority_high"
+                    titel: Geschaeft.mahnName(mz.modelData.stufe)
+                    text: Sprache.t("am %1 · Frist bis %2 · %3 offen", "on %1 · deadline %2 · %3 open").arg(Geschaeft.tag(mz.modelData.datum)).arg(Geschaeft.tag(mz.modelData.frist)).arg(Geschaeft.geld(mz.modelData.offen_cent))
+                    knopf: Sprache.t("PDF", "PDF")
+                    onGewaehlt: Geschaeft.hole("mahnung-pdf", { id: mz.modelData.id, oeffnen: true })
+                }
+                Knopf {
+                    symbol: "mail"
+                    Accessible.name: Sprache.t("E-Mail vorbereiten", "Prepare e-mail")
+                    onGedrueckt: Geschaeft.hole("mahnung-mail", { id: mz.modelData.id }, () => Geschaeft.melde(Sprache.t("Dein Mailprogramm öffnet sich mit der Mahnung im Anhang. Gesendet wird erst, wenn du es abschickst.", "Your mail app is opening with the reminder attached. Nothing is sent until you send it."), true))
+                }
+            }
+        }
+        Schrift {
+            Layout.fillWidth: true
+            visible: mahn.naechste !== null && !mahn.naechste.jetzt
+            text: Sprache.t("%1 geht ab dem %2 – vorher läuft noch die Frist.", "%1 is possible after %2 – the deadline is still running.").arg(Geschaeft.mahnName(mahn.naechste?.stufe ?? 1)).arg(Geschaeft.tag(mahn.naechste?.ab ?? ""))
+            stufe: "klein"
+            wrapMode: Text.Wrap
+        }
+        Flow {
+            Layout.fillWidth: true
+            visible: mahn.naechste !== null && mahn.naechste.jetzt
+            spacing: 8
+            Knopf {
+                symbol: "notification_add"
+                text: Sprache.t("%1 erstellen", "Create %1").arg(Geschaeft.mahnName(mahn.naechste?.stufe ?? 1))
+                aktiv: true
+                enabled: !Geschaeft.schreibt
+                onGedrueckt: {
+                    const tage = Einstellungen.wert("geschaeft.mahnFrist", 10);
+                    Geschaeft.frage(Sprache.t("%1 erstellen?", "Create %1?").arg(Geschaeft.mahnName(mahn.naechste.stufe)), Sprache.t("Für %1 über %2 offen. Die neue Frist ist %3 Tage. Das PDF wird archiviert und lässt sich danach nicht mehr ändern.", "For %1 with %2 open. The new deadline is %3 days. The PDF is archived and cannot be changed afterwards.").arg(wurzel.b.nummer).arg(Geschaeft.geld(wurzel.b.offen_cent)).arg(tage), Sprache.t("Erstellen", "Create"), false, () => Geschaeft.tue("mahnung", { id: wurzel.b.id, frist_tage: tage, oeffnen: true }, o => Geschaeft.melde(Sprache.t("%1 ist erstellt und geöffnet. Frist bis %2.", "%1 created and opened. Deadline %2.").arg(Geschaeft.mahnName(o.stufe)).arg(Geschaeft.tag(o.frist)), true)));
                 }
             }
         }

@@ -107,8 +107,7 @@ Feld {
                         width: 36
                         horizontalAlignment: Text.AlignHCenter
                         text: modelData
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                 }
                 Repeater {

@@ -8,7 +8,7 @@ assert_eq "orchard-geschaeft ist ausführbar" "ja" "$([ -x "$ROOT/bin/orchard-ge
 AUS="$(mktemp -d)"
 trap 'rm -rf "$AUS"' EXIT
 # Die Gruppen laufen gleichzeitig, jede in eigenen Temp-Ordnern.
-gruppen="Rechnen Belege Ausgaben Sicherungen Wartung Regeln"
+gruppen="Rechnen Belege Ausgaben Sicherungen Wartung Arbeit Regeln"
 for k in $gruppen; do
   (
     python3 "$ROOT/tests/geschaeft_test.py" "$k" >"$AUS/$k" 2>&1

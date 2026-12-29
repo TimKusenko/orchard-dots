@@ -8,6 +8,7 @@ Rectangle {
     id: wurzel
 
     property string symbol: ""
+    property string initialen: "" // Kennzeichen im Kreis statt Symbol, z. B. bei Kunden
     property string titel: ""
     property string text: ""
     property string wert: ""
@@ -42,6 +43,20 @@ Rectangle {
         anchors.leftMargin: 14
         anchors.rightMargin: 14
         spacing: 12
+        Rectangle {
+            visible: wurzel.initialen !== ""
+            implicitWidth: 34
+            implicitHeight: 34
+            radius: 17
+            color: Qt.rgba(Optik.akzent.r, Optik.akzent.g, Optik.akzent.b, 0.16)
+            Schrift {
+                anchors.centerIn: parent
+                text: wurzel.initialen
+                color: Optik.akzent
+                stufe: "klein"
+                font.weight: Font.DemiBold
+            }
+        }
         Symbol {
             visible: wurzel.symbol !== ""
             name: wurzel.symbol
@@ -59,8 +74,7 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: text !== ""
                 text: wurzel.text
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
         }
         Row {
@@ -95,8 +109,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignRight
                 visible: text !== ""
                 text: wurzel.neben
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
         }
     }

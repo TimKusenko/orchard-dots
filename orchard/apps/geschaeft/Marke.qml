@@ -15,7 +15,8 @@ Rectangle {
         id: schrift
         anchors.centerIn: parent
         text: Geschaeft.name(wurzel.zustand)
-        groesse: Optik.klein
+        stufe: "klein"
+        leise: false
         color: wurzel.zustand !== "" && wurzel.ton !== Optik.leise ? wurzel.ton : Optik.text
     }
 }

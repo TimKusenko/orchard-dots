@@ -14,7 +14,8 @@ Liste {
             storno: ["rechnungen", "receipt_long"],
             angebot: ["angebote", "request_quote"],
             ausgabe: ["ausgaben", "shopping_bag"],
-            system: ["systeme", "dns"]
+            system: ["systeme", "dns"],
+            aufgabe: ["arbeit", "task_alt"]
         })
 
     onTextChanged: warte.restart()

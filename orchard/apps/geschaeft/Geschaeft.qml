@@ -53,6 +53,22 @@ Singleton {
     function heute() {
         return Qt.formatDate(new Date(), "dd.MM.yyyy");
     }
+    function ueberfaelligSeit(tage) {
+        return tage === 1 ? Sprache.t("seit 1 Tag überfällig", "1 day overdue") : Sprache.t("seit %1 Tagen überfällig", "%1 days overdue").arg(tage);
+    }
+    function mahnName(stufe) {
+        return stufe === 1 ? Sprache.t("Zahlungserinnerung", "Payment reminder") : stufe === 2 ? Sprache.t("1. Mahnung", "1st reminder") : Sprache.t("2. Mahnung", "2nd reminder");
+    }
+    // Minuten als „1:05 Std.“ – so liest man Arbeitszeit am schnellsten.
+    function dauer(min) {
+        const m = Math.max(0, Math.round(min));
+        return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") + " " + Sprache.t("Std.", "h");
+    }
+    // „Bäckerei Sonnenschein“ → „BS“: Kennzeichen ohne Bild.
+    function initialen(name) {
+        const w = String(name ?? "").replace(/[^0-9A-Za-zÀ-ž\s-]/g, "").split(/[\s-]+/).filter(x => x !== "");
+        return ((w[0]?.[0] ?? "") + (w.length > 1 ? w[1][0] : (w[0]?.[1] ?? ""))).toUpperCase();
+    }
     readonly property var _namen: ({
             entwurf: ["Entwurf", "Draft"],
             offen: ["Offen", "Open"],
@@ -79,7 +95,8 @@ Singleton {
             rueckweg: ["Rückweg", "Rollback"],
             wartung: ["Wartung", "Maintenance"],
             rechnung: ["Rechnung", "Invoice"],
-            angebot: ["Angebot", "Quote"]
+            angebot: ["Angebot", "Quote"],
+            gemahnt: ["Gemahnt", "Reminded"]
         })
     function name(z) {
         const n = _namen[z];

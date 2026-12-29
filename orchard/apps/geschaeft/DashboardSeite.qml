@@ -83,8 +83,7 @@ Item {
             Layout.fillWidth: true
             visible: wurzel.gezeigt.length > 0
             text: Sprache.t("Abgefragt wird nur, solange diese Seite offen ist. Alles bleibt lesend: Orchard ändert nichts an deinen Diensten.", "Figures are only fetched while this page is open. Everything is read-only: Orchard changes nothing on your services.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
         }
     }

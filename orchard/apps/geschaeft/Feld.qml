@@ -29,8 +29,7 @@ Item {
         visible: wurzel.titel !== ""
         width: parent.width
         text: wurzel.titel
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
     }
     Rectangle {
         id: kasten
