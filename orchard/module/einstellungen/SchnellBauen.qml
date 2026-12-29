@@ -28,8 +28,7 @@ Item {
                 Schrift {
                     width: parent.width
                     wrapMode: Text.Wrap
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: Sprache.t("Ziehen sortiert, Rechtsklick oder lange drücken wechselt die Größe, das Minus entfernt. Grau: fehlt auf diesem Gerät. Musik erscheint nur, wenn etwas läuft.", "Drag to sort, right-click or long press changes the size, the minus removes. Grey: missing on this device. Music only appears while something plays.")
                 }
             }

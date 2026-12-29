@@ -85,8 +85,7 @@ ColumnLayout {
                     Schrift {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         text: zeile.modelData.automatisch ? (wurzel.standardThema ? Sprache.t("Empfohlen: ", "Recommended: ") + wurzel.standardThema.titel : Sprache.t("Kein Symbol-Thema installiert", "No icon theme installed")) : zeile.e && zeile.e.hell !== zeile.e.dunkel ? Sprache.t("Passt sich hell und dunkel an", "Follows light and dark") : Sprache.t("Eine Variante", "One variant")
                     }
                 }

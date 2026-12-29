@@ -7,7 +7,5 @@ import qs.bausteine
 Schrift {
     Layout.fillWidth: true
     Layout.topMargin: 6
-    font.weight: Font.DemiBold
-    leise: true
-    groesse: Optik.klein
+    stufe: "abschnitt"
 }

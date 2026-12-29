@@ -135,8 +135,7 @@ ColumnLayout {
                 Einstellungen.setze(wurzel.schluessel, wurzel.liste[0].name)
         }
         Schrift {
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: lesen.running ? Sprache.t("Lese Schriften …", "Reading fonts …") : wurzel.liste.length + (wurzel.liste.length === 1 ? Sprache.t(" Schrift", " font") : Sprache.t(" Schriften", " fonts"))
         }
     }

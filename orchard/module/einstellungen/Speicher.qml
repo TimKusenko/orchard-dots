@@ -173,8 +173,7 @@ ColumnLayout {
                 }
                 Schrift {
                     text: (wurzel.arten[parent.modelData.id] ?? wurzel.arten.sonstiges)[2]
-                    groesse: Optik.klein
-                    leise: true
+                    stufe: "klein"
                 }
             }
         }
@@ -287,8 +286,7 @@ ColumnLayout {
         Layout.topMargin: 6
         Schrift {
             Layout.fillWidth: true
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: wurzel.misst ? Sprache.t("Misst im Hintergrund …", "Measuring in the background …") : ""
         }
         Knopf {

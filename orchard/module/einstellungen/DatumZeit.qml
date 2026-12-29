@@ -111,8 +111,7 @@ ColumnLayout {
         Schrift {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: Sprache.t("Zum Ändern fragt das System nach deinem Passwort. Das Wetter folgt der Zeitzone, wenn dort kein Ort eingetragen ist.", "The system asks for your password to change it. The weather follows the time zone unless a place is set there.")
         }
     }

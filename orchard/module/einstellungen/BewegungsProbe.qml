@@ -89,8 +89,7 @@ RowLayout {
         Schrift {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: Sprache.t("Öffnen dauert jetzt ", "Opening now takes ") + Bewegung.oeffnen + " ms, " + Sprache.t("Schließen ", "closing ") + Bewegung.schliessen + " ms."
         }
         Knopf {

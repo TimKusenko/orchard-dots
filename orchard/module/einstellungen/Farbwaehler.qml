@@ -225,15 +225,13 @@ Item {
                     Layout.fillWidth: true
                     visible: wurzel.lesbar !== "" && wurzel._hex(wirkt) !== wurzel.farbe
                     wrapMode: Text.Wrap
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: Sprache.t("Wird für lesbaren Text etwas angepasst.", "Adjusted a little to keep text readable.")
                 }
             }
             Schrift {
                 text: Sprache.t("Vorschläge", "Suggestions")
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
             Flow {
                 Layout.fillWidth: true
@@ -246,8 +244,7 @@ Item {
             Schrift {
                 visible: wurzel.zuletzt.length > 0
                 text: Sprache.t("Zuletzt benutzt", "Recently used")
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
             Flow {
                 visible: wurzel.zuletzt.length > 0

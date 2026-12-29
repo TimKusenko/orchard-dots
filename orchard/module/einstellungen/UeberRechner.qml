@@ -125,8 +125,7 @@ ColumnLayout {
         visible: wurzel.benennt
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         text: Sprache.t("Unter diesem Namen sehen andere Geräte im Netz den Rechner. Das System fragt nach deinem Passwort.", "Other devices on the network see the computer under this name. The system asks for your password.")
     }
 

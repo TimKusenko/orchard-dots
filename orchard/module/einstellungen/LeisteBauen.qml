@@ -230,8 +230,7 @@ Item {
                         anchors.rightMargin: 14
                         height: spalte.oben
                         text: spalte.drin.length
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                     Schrift {
                         visible: spalte.drin.length === 0
@@ -239,8 +238,7 @@ Item {
                         width: parent.width
                         height: wurzel.zeile * 3
                         horizontalAlignment: Text.AlignHCenter
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         text: Sprache.t("Hierher ziehen", "Drop here")
                     }
                     Column {
@@ -365,8 +363,7 @@ Item {
                     rightMargin: 10
                     verticalCenter: parent.verticalCenter
                 }
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 text: !wurzel.gewaehlt ? Sprache.t("Zum Verschieben ziehen. Ein Klick wählt aus.", "Drag to move. Click to select.") : Sprache.t(wurzel.gewaehlt.hde ?? wurzel.gewaehlt.de + " ist ausgewählt.", wurzel.gewaehlt.hen ?? wurzel.gewaehlt.en + " is selected.")

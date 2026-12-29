@@ -84,6 +84,12 @@ FloatingWindow {
         _hin(id, "");
     }
 
+    function blaettern(d) {
+        const i = Math.max(0, Math.min(Seiten.liste.length - 1, Seiten.liste.findIndex(s => s.id === seite) + d));
+        geh(Seiten.liste[i].id, "");
+        Qt.callLater(() => seitenListe.currentItem?.forceActiveFocus());
+    }
+
     // Zurücksetzen (Seite, Bereich oder alles) lässt sich ein paar Sekunden lang rückgängig machen.
     property var rueck: null // { text, werte: [[name, alter Wert], …] }
     readonly property int rueckSekunden: Einstellungen.wert("einstellungen.rueckgaengig", 10)
@@ -256,7 +262,10 @@ FloatingWindow {
             // Zur gewählten Seite rollen, in fester kurzer Zeit (sonst kriecht die Liste mit 400 px/s hinterher).
             highlightMoveVelocity: -1
             highlightMoveDuration: Bewegung.effekt
-            keyNavigationEnabled: true
+            // Pfeiltasten in der Seitenleiste blättern durch die Seiten (und zeigen sie gleich).
+            keyNavigationEnabled: false
+            Keys.onDownPressed: fenster.blaettern(1)
+            Keys.onUpPressed: fenster.blaettern(-1)
             // Oben „Geändert“: alles, was vom Standard abweicht, auf einen Blick.
             header: Item {
                 width: seitenListe.width
@@ -540,6 +549,8 @@ FloatingWindow {
         width: rueckZeile.implicitWidth + 28
         height: 48
         radius: height / 2
+        // Deckend, damit die Zeilen darunter den Text nicht stören.
+        color: Optik.dunkel ? Qt.lighter(Optik.grund, 1.45) : Qt.darker(Optik.grund, 1.02)
         opacity: da ? 1 : 0
         visible: opacity > 0
         Behavior on y {

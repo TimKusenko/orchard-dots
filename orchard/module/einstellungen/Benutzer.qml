@@ -146,8 +146,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.leftMargin: 44
         wrapMode: Text.Wrap
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         text: Sprache.t("Erscheint auf Anmeldung und Sperre. Ein Terminal fragt nach deinem Passwort.", "Shown on the login and lock screen. A terminal asks for your password.")
     }
 

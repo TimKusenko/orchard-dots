@@ -475,7 +475,7 @@ Item {
                     Schrift {
                         visible: zeile.doppelt !== null
                         color: Optik.warnung
-                        groesse: Optik.klein
+                        stufe: "klein"
                         text: Sprache.t("doppelt", "used twice")
                     }
                     Knopf {
