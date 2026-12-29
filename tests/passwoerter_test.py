@@ -127,6 +127,23 @@ class MitAttrappen(unittest.TestCase):
         self.assertNotIn("--clear", self.aufrufe())
         self.assertNotIn(GEHEIM, self.aufrufe())
 
+    def test_leere_falls_eigen(self):
+        alt = os.environ["PATH"]
+        os.environ["PATH"] = self.env["PATH"]
+        os.environ["T"] = self.t
+        try:
+            with open(os.path.join(self.t, "ablage"), "w") as f:
+                f.write("fremder Text")
+            salz, wert = pw.pruefwert(GEHEIM)
+            self.assertFalse(pw.leere_falls_eigen(salz, wert))
+            self.assertFalse(pw.leere_falls_eigen("", ""))
+            with open(os.path.join(self.t, "ablage"), "w") as f:
+                f.write(GEHEIM)
+            self.assertTrue(pw.leere_falls_eigen(salz, wert))
+            self.assertEqual(open(os.path.join(self.t, "ablage")).read(), "")
+        finally:
+            os.environ["PATH"] = alt
+
 
 @unittest.skipUnless(MIT_BIB, "python-pykeepass fehlt")
 class Dienst(MitAttrappen):
@@ -213,6 +230,35 @@ class Dienst(MitAttrappen):
         # Weder Passwort noch Nutzer stehen je in einer Befehlszeile.
         self.assertNotIn(GEHEIM, self.aufrufe())
         self.assertNotIn("example.org", self.aufrufe())
+
+    def test_sicherheit_und_codes(self):
+        id_ = self.anlegen()
+        self.ruf("speichere", eintrag={"titel": "Zweit", "passwort": GEHEIM})
+        self.ruf("speichere", eintrag={"titel": "Dritt", "passwort": "anderes-Pw-77!x"})
+        l = {e["titel"]: e for e in self.ruf("liste")["eintraege"]}
+        self.assertEqual((l["Beispiel"]["doppeltAnzahl"], l["Zweit"]["doppeltAnzahl"], l["Dritt"]["doppeltAnzahl"]), (2, 2, 0))
+        self.assertEqual(l["Beispiel"]["doppeltGruppe"], l["Zweit"]["doppeltGruppe"])
+        self.assertGreater(l["Beispiel"]["doppeltGruppe"], 0)
+        self.assertEqual(l["Dritt"]["doppeltGruppe"], 0)
+        # Passwortalter: Ändern ohne neues Passwort lässt das Alter stehen, ein neues Passwort setzt es neu.
+        z0 = l["Beispiel"]["pwZeit"]
+        self.assertGreater(z0, 0)
+        time.sleep(1.1)
+        self.ruf("speichere", eintrag={"id": id_, "titel": "Beispiel", "notiz": "neu"})
+        self.assertEqual(self.ruf("eintrag", id=id_)["pwZeit"], z0)
+        time.sleep(1.1)
+        self.ruf("speichere", eintrag={"id": id_, "titel": "Beispiel", "passwort": "Neu-Pw-123!abc"})
+        self.assertGreater(self.ruf("eintrag", id=id_)["pwZeit"], z0)
+        # Einmalcodes aller Einträge, ohne Passwörter
+        c = self.ruf("codes")["codes"]
+        self.assertEqual(list(c), [id_])
+        self.assertEqual(len(c[id_]["code"]), 6)
+        self.assertNotIn(GEHEIM, json.dumps(c))
+        # Jetzt leeren: nur das eigene Geheimnis
+        self.assertTrue(self.ruf("kopiere", id=id_, feld="passwort", sekunden=0)["ok"])
+        self.assertTrue(self.ruf("leereJetzt")["geleert"])
+        self.assertEqual(open(os.path.join(self.t, "ablage")).read(), "")
+        self.assertFalse(self.ruf("leereJetzt")["geleert"])
 
     def test_aussen_geaendert(self):
         id_ = self.anlegen()

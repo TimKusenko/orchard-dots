@@ -8,8 +8,8 @@ in Befehlszeilen (die kann jeder Nutzer in /proc lesen): Passwörter kommen und 
 
   dienst         JSON-Zeilen {n, b, …} auf stdin, Antworten {n, …} auf stdout. Endet mit stdin.
                  b: zustand | oeffne {pfad, passwort, schluessel?} | neu {pfad, passwort, schluessel?}
-                    | sperre | liste | eintrag {id} | zeige {id} | totp {id}
-                    | kopiere {id, feld, sekunden} | tippe {id, art, warten, enter?}
+                    | sperre | liste | eintrag {id} | zeige {id} | totp {id} | codes
+                    | kopiere {id, feld, sekunden} | leereJetzt | tippe {id, art, warten, enter?}
                     | speichere {eintrag} | loesche {id} | gruppe {name} | generiere {…} | pruefe {passwort}
   leere <s>      (intern) leert nach <s> Sekunden die Zwischenablage, falls sie noch das Geheimnis enthält.
                  Prüfwert (Salz + SHA-256) kommt über stdin, nie das Geheimnis selbst.
@@ -182,6 +182,10 @@ def als_otpauth(wert, titel, nutzer):
 
 
 # ── Zwischenablage und Tippen ─────────────────────────────────────────────────────────────────────────
+# Prüfwert des zuletzt kopierten Geheimnisses (nie das Geheimnis selbst) für „Jetzt leeren“.
+LETZTE = {"salz": "", "wert": ""}
+
+
 def pruefwert(geheim, salz=None):
     salz = salz or secrets.token_hex(16)
     return salz, hashlib.sha256((salz + geheim).encode()).hexdigest()
@@ -200,6 +204,7 @@ def kopiere(geheim, sekunden):
             break
     else:
         return False
+    LETZTE["salz"], LETZTE["wert"] = pruefwert(geheim)
     if sekunden > 0:
         salz, wert = pruefwert(geheim)
         try:
@@ -212,18 +217,30 @@ def kopiere(geheim, sekunden):
     return True
 
 
+def leere_falls_eigen(salz, wert):
+    """Leert die Zwischenablage nur, wenn dort noch genau das kopierte Geheimnis liegt."""
+    if not salz or not wert:
+        return False
+    try:
+        r = subprocess.run(["wl-paste", "--no-newline", "--type", "text/plain"], capture_output=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    jetzt = r.stdout.decode(errors="replace") if r.returncode == 0 else ""
+    if jetzt and pruefwert(jetzt, salz)[1] == wert:
+        subprocess.run(["wl-copy", "--clear"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        return True
+    return False
+
+
 def leere(sekunden):
     zeile = sys.stdin.readline().split()
     if len(zeile) != 2:
         return 64
     time.sleep(max(1, min(600, sekunden)))
     try:
-        r = subprocess.run(["wl-paste", "--no-newline", "--type", "text/plain"], capture_output=True, timeout=3)
+        leere_falls_eigen(zeile[0], zeile[1])
     except (OSError, subprocess.TimeoutExpired):
         return 1
-    jetzt = r.stdout.decode(errors="replace") if r.returncode == 0 else ""
-    if jetzt and pruefwert(jetzt, zeile[0])[1] == zeile[1]:
-        subprocess.run(["wl-copy", "--clear"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
     return 0
 
 
@@ -364,19 +381,43 @@ class Tresor:
             g = g.parentgroup
         return "/".join(reversed(teile))
 
+    @staticmethod
+    def _pw_zeit(e):
+        """Wann das jetzige Passwort gesetzt wurde: der älteste Stand im Verlauf, der schon dasselbe Passwort hatte."""
+        t = e.mtime
+        pw = e.password or ""
+        try:
+            verlauf = sorted(e.history or [], key=lambda h: h.mtime.timestamp() if h.mtime else 0)
+        except Exception:
+            verlauf = []
+        for h in reversed(verlauf):
+            if (h.password or "") != pw:
+                break
+            if h.mtime:
+                t = h.mtime
+        return int(t.timestamp()) if t else 0
+
     def liste(self):
         eintraege = self._eintraege()
-        # Doppelte Passwörter: nur im Speicher verglichen, als Hash.
+        # Doppelte Passwörter: nur im Speicher verglichen, als Hash. Nach außen geht nur eine laufende Nummer
+        # je Gruppe gleicher Passwörter (nie der Hash), damit die App „auch bei …“ zeigen kann.
         zaehler = {}
         for e in eintraege:
             if e.password:
                 h = hashlib.sha256(e.password.encode()).digest()
                 zaehler[h] = zaehler.get(h, 0) + 1
+        nummern = {}
         aus = []
         for e in eintraege:
             pw = e.password or ""
             b = bits(pw)
+            h = hashlib.sha256(pw.encode()).digest() if pw else None
+            anzahl = zaehler.get(h, 0) if h else 0
+            if anzahl > 1 and h not in nummern:
+                nummern[h] = len(nummern) + 1
             aus.append({
+                "doppeltAnzahl": anzahl if anzahl > 1 else 0, "doppeltGruppe": nummern.get(h, 0) if anzahl > 1 else 0,
+                "pwZeit": self._pw_zeit(e) if pw else 0,
                 "id": str(e.uuid), "titel": e.title or "", "nutzer": e.username or "", "url": e.url or "",
                 "gruppe": self._gruppenpfad(e.group), "totp": bool(totp_angaben(self._otp(e))), "hatPasswort": pw != "",
                 "stufe": stufe(b) if pw else "", "doppelt": bool(pw) and zaehler.get(hashlib.sha256(pw.encode()).digest(), 0) > 1,
@@ -386,7 +427,17 @@ class Tresor:
         aus.sort(key=lambda x: x["titel"].lower())
         gruppen = sorted({self._gruppenpfad(g) for g in self.kp.groups if g.parentgroup is not None and not
                           (self.kp.recyclebin_group is not None and (g.uuid == self.kp.recyclebin_group.uuid))} - {""}, key=str.lower)
+        zaehler = nummern = None
         return {"eintraege": aus, "gruppen": gruppen, "pfad": self.pfad}
+
+    def codes(self):
+        """Aktuelle Einmalcodes aller Einträge mit Schlüssel (für die Seite „Einmalcodes“)."""
+        aus = {}
+        for e in self._eintraege():
+            t = totp(self._otp(e))
+            if t:
+                aus[str(e.uuid)] = t
+        return {"codes": aus}
 
     def eintrag(self, id_):
         e = self._finde(id_)
@@ -396,7 +447,8 @@ class Tresor:
         return {"id": str(e.uuid), "titel": e.title or "", "nutzer": e.username or "", "url": e.url or "", "notiz": e.notes or "",
                 "gruppe": self._gruppenpfad(e.group), "totp": bool(totp_angaben(self._otp(e))), "laenge": len(pw),
                 "stufe": stufe(bits(pw)) if pw else "", "bits": bits(pw), "favorit": "Favorit" in (e.tags or []),
-                "geaendert": int(e.mtime.timestamp()) if e.mtime else 0, "erstellt": int(e.ctime.timestamp()) if e.ctime else 0}
+                "geaendert": int(e.mtime.timestamp()) if e.mtime else 0, "erstellt": int(e.ctime.timestamp()) if e.ctime else 0,
+                "pwZeit": self._pw_zeit(e) if pw else 0}
 
     def zeige(self, id_):
         e = self._finde(id_)
@@ -493,7 +545,7 @@ def dienst():
             sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
             sys.stdout.flush()
 
-    braucht_offen = {"liste", "eintrag", "zeige", "totp", "kopiere", "tippe", "speichere", "loesche", "gruppe"}
+    braucht_offen = {"liste", "eintrag", "zeige", "totp", "codes", "kopiere", "tippe", "speichere", "loesche", "gruppe"}
     for zeile in sys.stdin:
         try:
             a = json.loads(zeile)
@@ -519,6 +571,12 @@ def dienst():
                 antworte(n, t.zeige(a.get("id")))
             elif b == "totp":
                 antworte(n, t.totp(a.get("id")))
+            elif b == "codes":
+                antworte(n, t.codes())
+            elif b == "leereJetzt":
+                geleert = leere_falls_eigen(LETZTE["salz"], LETZTE["wert"])
+                LETZTE["salz"] = LETZTE["wert"] = ""
+                antworte(n, {"ok": True, "geleert": geleert})
             elif b == "kopiere":
                 wert = t.feld(a.get("id"), a.get("feld", "passwort"))
                 if not wert:
