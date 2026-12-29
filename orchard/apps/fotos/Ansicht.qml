@@ -6,9 +6,9 @@ import qs.bausteine
 import "../dateien/Pfad.js" as P
 
 // Ein Bild groß auf deckendem Grund (dunkel schwarz, hell weiß): zoomen (Rad, Geste, Doppelklick), ziehen,
-// vor und zurück, Diashow (überblendet, Takt einstellbar), Favorit, Angaben zum Bild, Bearbeiten, Rechtsklick.
-// Die Bedienleiste blendet sich nach 2 s ohne Maus aus.
-// Bearbeitet wird nur die Vorschau; gespeichert wird immer eine Kopie.
+// vor und zurück, Filmstreifen, Diashow (überblendet, Takt einstellbar), Favorit, Angaben zum Bild, Bearbeiten,
+// Rechtsklick. Die Bedienleiste blendet sich nach 2 s ohne Maus aus.
+// Bearbeitet wird nur die Vorschau (Stile, Regler, Vorher/Nachher); gespeichert wird immer eine Kopie.
 FocusScope {
     id: wurzel
 
@@ -31,6 +31,28 @@ FocusScope {
     property real hell: 0 // −1 … 1 im Regler, gespeichert als ±0,4
     property real kontrast: 0
     property real saettigung: 0
+    property bool vergleich: false // Vorher zeigen: das Original ohne Änderungen
+    readonly property int winkel: vergleich ? 0 : drehen
+    readonly property bool farbig: !vergleich && (hell !== 0 || kontrast !== 0 || saettigung !== 0)
+    onHellChanged: vergleich = false
+    onKontrastChanged: vergleich = false
+    onSaettigungChanged: vergleich = false
+    onDrehenChanged: vergleich = false
+    onBearbeitetChanged: vergleich = false
+    // Stile: fertige Mischungen der drei Regler (Werte wie im Regler, −1 … 1)
+    readonly property var stile: [
+        { de: "Original", en: "Original", h: 0, k: 0, s: 0 },
+        { de: "Lebendig", en: "Vivid", h: 0.05, k: 0.35, s: 0.5 },
+        { de: "Weich", en: "Soft", h: 0.25, k: -0.45, s: -0.2 },
+        { de: "Kräftig", en: "Punchy", h: -0.1, k: 0.75, s: 0.2 },
+        { de: "S/W", en: "Mono", h: 0, k: 0.15, s: -1 }
+    ]
+    function stil(t) {
+        hell = t.h;
+        kontrast = t.k;
+        saettigung = t.s;
+    }
+    readonly property bool filmAn: Einstellungen.wert("fotos.filmstreifen", true) === true && fotos.alle.length > 1
     readonly property bool veraendert: drehen !== 0 || hell !== 0 || kontrast !== 0 || saettigung !== 0 || schnitt !== Qt.rect(0, 0, 1, 1)
     // Bedienelemente ruhen nach 2 s ohne Mausbewegung, solange nichts bearbeitet wird.
     property bool ruhig: false
@@ -52,6 +74,8 @@ FocusScope {
         if (infoAn && e)
             infoRuf.rufe(["orchard-fotos", "info", "-"], JSON.stringify({ pfad: e.p }));
         zuruecksetzen();
+        if (film.currentIndex !== stelle)
+            film.currentIndex = stelle;
         if (e && !e.qt)
             fotos.umwandeln(e.p, p => {
                 if (wurzel.e && wurzel.e.p !== p)
@@ -128,6 +152,12 @@ FocusScope {
             zeigeInfo(!infoAn);
         else if (k.key === Qt.Key_Delete)
             fotos.wegwerfen([e.p]);
+        else if (k.key === Qt.Key_F2 && e)
+            fotos.umbenennen(e.p);
+        else if (k.key === Qt.Key_Home)
+            stelle = 0;
+        else if (k.key === Qt.Key_End)
+            stelle = fotos.alle.length - 1;
         else
             k.accepted = false;
     }
@@ -135,7 +165,7 @@ FocusScope {
         id: schlaf
         interval: 2000
         running: wurzel.visible
-        onTriggered: wurzel.ruhig = !leistenMaus.hovered && !kopfMaus.hovered && !wurzel.fotos.menueOffen
+        onTriggered: wurzel.ruhig = !leistenMaus.hovered && !kopfMaus.hovered && !filmMaus.hovered && !film.moving && !wurzel.fotos.menueOffen
     }
     onVisibleChanged: if (visible)
         wach()
@@ -207,12 +237,12 @@ FocusScope {
             // Das gedrehte Bild, so groß wie es ins Fenster passt
             Item {
                 id: rahmen
-                readonly property bool quer: wurzel.drehen % 180 !== 0
+                readonly property bool quer: wurzel.winkel % 180 !== 0
                 readonly property real qb: quer ? foto.implicitHeight : foto.implicitWidth
                 readonly property real qh: quer ? foto.implicitWidth : foto.implicitHeight
-                readonly property real f: qb > 0 && qh > 0 ? Math.min((buehne.width - 40) / qb, (buehne.height - (wurzel.diashow ? 0 : 170)) / qh, 1) : 1
+                readonly property real f: qb > 0 && qh > 0 ? Math.min((buehne.width - 40) / qb, (buehne.height - (wurzel.diashow ? 0 : wurzel.filmAn && !wurzel.bearbeitet ? 226 : 170)) / qh, 1) : 1
                 anchors.centerIn: parent
-                anchors.verticalCenterOffset: wurzel.diashow ? 0 : -6
+                anchors.verticalCenterOffset: wurzel.diashow ? 0 : wurzel.filmAn && !wurzel.bearbeitet ? -32 : -6
                 width: qb * f
                 height: qh * f
                 scale: wurzel.zoom
@@ -228,7 +258,7 @@ FocusScope {
                     anchors.centerIn: parent
                     width: rahmen.quer ? parent.height : parent.width
                     height: rahmen.quer ? parent.width : parent.height
-                    rotation: wurzel.drehen
+                    rotation: wurzel.winkel
                     source: wurzel.e ? (wurzel.e.qt ? wurzel.fotos.url(wurzel.e.p) : wurzel.ersatz !== "" ? wurzel.fotos.url(wurzel.ersatz) : "") : ""
                     sourceSize: wurzel.zoom > 1.05 ? undefined : Qt.size(Math.min(3840, buehne.width * 1.5), Math.min(3840, buehne.height * 1.5))
                     asynchronous: true
@@ -236,7 +266,7 @@ FocusScope {
                     retainWhileLoading: true
                     smooth: true
                     mipmap: true
-                    layer.enabled: wurzel.hell !== 0 || wurzel.kontrast !== 0 || wurzel.saettigung !== 0
+                    layer.enabled: wurzel.farbig
                     layer.effect: MultiEffect {
                         brightness: wurzel.hell * 0.4
                         contrast: wurzel.kontrast * 0.4
@@ -252,7 +282,7 @@ FocusScope {
                 }
                 // Außerhalb des Zuschnitts abdunkeln, auch wenn gerade nicht geschnitten wird
                 Rectangle {
-                    visible: !wurzel.schneidet && wurzel.schnitt !== Qt.rect(0, 0, 1, 1)
+                    visible: !wurzel.schneidet && !wurzel.vergleich && wurzel.schnitt !== Qt.rect(0, 0, 1, 1)
                     x: wurzel.schnitt.x * parent.width
                     y: wurzel.schnitt.y * parent.height
                     width: wurzel.schnitt.width * parent.width
@@ -360,15 +390,12 @@ FocusScope {
         Schrift {
             width: parent.width
             text: wurzel.e ? wurzel.e.p.slice(wurzel.e.p.lastIndexOf("/") + 1) : ""
-            color: Optik.text
-            groesse: Optik.gross + 2
-            font.weight: Font.DemiBold
+            stufe: "ueberschrift"
             elide: Text.ElideMiddle
         }
         Schrift {
             text: wurzel.e ? new Date(wurzel.e.d * 1000).toLocaleString(Sprache.gebiet, Sprache.t("dddd, d. MMMM yyyy, HH:mm", "dddd, d MMMM yyyy, HH:mm")) + "  ·  " + (wurzel.stelle + 1) + " / " + wurzel.fotos.alle.length : ""
-            color: Optik.leise
-            groesse: Optik.klein
+            stufe: "klein"
         }
     }
     Knopf {
@@ -385,6 +412,100 @@ FocusScope {
         symbol: "close"
         Accessible.name: Sprache.t("Schließen", "Close")
         onGedrueckt: wurzel.zu()
+    }
+
+    // Filmstreifen: kleine Vorschaubilder, das offene in der Mitte; ziehen blättert, Klick springt.
+    // Nur sichtbare Bildchen leben (ListView), fehlende Vorschaubilder werden bestellt wie im Raster.
+    ListView {
+        id: film
+        visible: wurzel.filmAn && !wurzel.diashow && !wurzel.bearbeitet
+        opacity: wurzel.bedienung
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Bewegung.oeffnen
+            }
+        }
+        anchors.horizontalCenter: buehne.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 80
+        width: Math.min(buehne.width - 160, 640, count * 40 + 8)
+        height: 50
+        orientation: ListView.Horizontal
+        spacing: 0
+        clip: true
+        model: visible ? wurzel.fotos.alle.length : 0
+        highlightRangeMode: ListView.StrictlyEnforceRange
+        preferredHighlightBegin: width / 2 - 20
+        preferredHighlightEnd: width / 2 + 20
+        highlightMoveDuration: Bewegung.an ? Bewegung.effekt * 1.5 : 0
+        boundsBehavior: Flickable.StopAtBounds
+        reuseItems: true
+        onCountChanged: if (count > 0) {
+            currentIndex = wurzel.stelle;
+            positionViewAtIndex(wurzel.stelle, ListView.Center);
+        }
+        // Ziehen und Rad verschieben die Mitte: das Bild darunter wird das offene.
+        onCurrentIndexChanged: if ((moving || dragging) && currentIndex >= 0 && currentIndex !== wurzel.stelle)
+            wurzel.stelle = currentIndex
+        HoverHandler {
+            id: filmMaus
+        }
+        delegate: Item {
+            id: bildchen
+            required property int index
+            readonly property var e: wurzel.fotos.alle[index] ?? null
+            readonly property bool an: index === wurzel.stelle
+            readonly property string v: e ? wurzel.fotos.vorschau(e) : ""
+            width: 40
+            height: 50
+            onVChanged: if (v === "" && e)
+                wurzel.fotos.bitte(e.p)
+            Component.onCompleted: if (v === "" && e)
+                wurzel.fotos.bitte(e.p)
+            Item {
+                anchors.centerIn: parent
+                width: bildchen.an ? 40 : 34
+                height: bildchen.an ? 50 : 42
+                clip: true
+                Behavior on width {
+                    NumberAnimation {
+                        duration: Bewegung.effekt
+                    }
+                }
+                Behavior on height {
+                    NumberAnimation {
+                        duration: Bewegung.effekt
+                    }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    color: Optik.erhoben
+                }
+                Image {
+                    anchors.fill: parent
+                    source: bildchen.v !== "" ? "file://" + bildchen.v : bildchen.e && bildchen.e.qt ? wurzel.fotos.url(bildchen.e.p) : ""
+                    sourceSize: Qt.size(96, 96)
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    opacity: bildchen.an || filmMaus.hovered ? 1 : 0.72
+                }
+                Rectangle {
+                    visible: bildchen.an
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Optik.dunkel ? "white" : Optik.akzent
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    wurzel.stelle = bildchen.index;
+                    wurzel.forceActiveFocus();
+                }
+            }
+        }
     }
 
     // Leiste unten
@@ -512,8 +633,7 @@ FocusScope {
                 Schrift {
                     anchors.verticalCenter: parent.verticalCenter
                     text: Sprache.t("Angaben", "Info")
-                    groesse: Optik.gross + 4
-                    font.weight: Font.Bold
+                    stufe: "ueberschrift"
                 }
                 Knopf {
                     anchors.right: parent.right
@@ -534,8 +654,7 @@ FocusScope {
                 spacing: 2
                 Schrift {
                     text: parent.titel
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
                 Schrift {
                     width: parent.width
@@ -596,23 +715,73 @@ FocusScope {
             x: 18
             y: 18
             width: parent.width - 36
-            spacing: 14
+            spacing: 12
             Schrift {
                 text: Sprache.t("Bearbeiten", "Edit")
-                groesse: Optik.gross + 4
-                font.weight: Font.Bold
-            }
-            Schrift {
-                width: parent.width
-                text: Sprache.t("Gespeichert wird eine Kopie, das Original bleibt.", "A copy is saved, the original stays.")
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
-                leise: true
-                groesse: Optik.klein
+                stufe: "ueberschrift"
             }
             component Titel: Schrift {
-                font.weight: Font.DemiBold
-                groesse: Optik.klein + 1
+                stufe: "abschnitt"
+            }
+            Titel {
+                text: Sprache.t("Stile", "Styles")
+            }
+            // Fertige Stile mit kleinem Vorschaubild des Bildes; nur sichtbar, solange bearbeitet wird
+            Row {
+                spacing: 6
+                Repeater {
+                    model: wurzel.stile
+                    Item {
+                        id: stilKnopf
+                        required property var modelData
+                        required property int index
+                        readonly property bool an: Math.abs(wurzel.hell - modelData.h) < 0.01 && Math.abs(wurzel.kontrast - modelData.k) < 0.01 && Math.abs(wurzel.saettigung - modelData.s) < 0.01
+                        width: 45
+                        height: 66
+                        Accessible.role: Accessible.Button
+                        Accessible.name: Sprache.t(modelData.de, modelData.en)
+                        Rectangle {
+                            id: stilRahmen
+                            width: 45
+                            height: 45
+                            radius: 8
+                            color: Optik.erhoben
+                            border.width: stilKnopf.an ? 2 : 1
+                            border.color: stilKnopf.an ? Optik.akzent : Optik.linie
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                readonly property string v: wurzel.e ? wurzel.fotos.vorschau(wurzel.e) : ""
+                                source: !seite.visible || !wurzel.e ? "" : v !== "" ? "file://" + v : wurzel.e.qt ? wurzel.fotos.url(wurzel.e.p) : ""
+                                sourceSize: Qt.size(96, 96)
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                layer.enabled: seite.visible && stilKnopf.index > 0
+                                layer.effect: MultiEffect {
+                                    brightness: stilKnopf.modelData.h * 0.4
+                                    contrast: stilKnopf.modelData.k * 0.4
+                                    saturation: stilKnopf.modelData.s
+                                }
+                            }
+                        }
+                        Schrift {
+                            anchors.top: stilRahmen.bottom
+                            anchors.topMargin: 4
+                            width: parent.width + 4
+                            x: -2
+                            horizontalAlignment: Text.AlignHCenter
+                            text: Sprache.t(stilKnopf.modelData.de, stilKnopf.modelData.en)
+                            groesse: Optik.klein - 1
+                            leise: !stilKnopf.an
+                            font.weight: stilKnopf.an ? Font.DemiBold : Font.Normal
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: wurzel.stil(stilKnopf.modelData)
+                        }
+                    }
+                }
             }
             Titel {
                 text: Sprache.t("Drehen und Zuschneiden", "Rotate and crop")
@@ -669,12 +838,6 @@ FocusScope {
                 wert: wurzel.saettigung
                 onBewegt: v => wurzel.saettigung = v
             }
-            Knopf {
-                symbol: "filter_b_and_w"
-                text: Sprache.t("Schwarzweiß", "Black and white")
-                aktiv: wurzel.saettigung === -1
-                onGedrueckt: wurzel.saettigung = wurzel.saettigung === -1 ? 0 : -1
-            }
         }
         Column {
             anchors.bottom: parent.bottom
@@ -690,11 +853,31 @@ FocusScope {
                 enabled: wurzel.veraendert
                 onGedrueckt: wurzel.speichern()
             }
-            Knopf {
+            Schrift {
                 width: parent.width
-                text: Sprache.t("Zurücksetzen", "Reset")
-                enabled: wurzel.veraendert
-                onGedrueckt: wurzel.zuruecksetzen()
+                horizontalAlignment: Text.AlignHCenter
+                text: Sprache.t("Das Original bleibt unverändert.", "The original stays unchanged.")
+                stufe: "klein"
+            }
+            Row {
+                width: parent.width
+                spacing: 8
+                Knopf {
+                    width: (parent.width - 8) / 2
+                    symbol: "compare"
+                    text: wurzel.vergleich ? Sprache.t("Nachher", "After") : Sprache.t("Vorher", "Before")
+                    aktiv: wurzel.vergleich
+                    enabled: wurzel.veraendert
+                    Accessible.name: Sprache.t("Vorher und nachher vergleichen", "Compare before and after")
+                    onGedrueckt: wurzel.vergleich = !wurzel.vergleich
+                }
+                Knopf {
+                    width: (parent.width - 8) / 2
+                    symbol: "restart_alt"
+                    text: Sprache.t("Zurücksetzen", "Reset")
+                    enabled: wurzel.veraendert
+                    onGedrueckt: wurzel.zuruecksetzen()
+                }
             }
             Knopf {
                 width: parent.width
