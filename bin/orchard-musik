@@ -950,7 +950,11 @@ class Dienst:
             "favoriten": self.mit_offline(self.m.alle(f"SELECT {self.TITEL} FROM titel t WHERE {tw} AND t.favorit=1 ORDER BY t.zuletzt DESC, t.such LIMIT 8", *tp)),
             # Bei kleiner Sammlung wiederholt sich sonst nur, was unter „Neu“ schon steht.
             "zufall": reihe("1 ORDER BY random()", 10) if self.m.eins(f"SELECT count(*) n FROM alben a WHERE {w}", *p)["n"] >= 12 else [],
+            # Einzelne zuletzt gehörte Titel (nicht nur Alben): ein Klick spielt genau dort weiter.
+            "zuletzt": self.mit_offline(self.m.alle(f"SELECT {self.TITEL} FROM titel t WHERE {tw} AND t.zuletzt>0 ORDER BY t.zuletzt DESC LIMIT 8", *tp)),
             "gesamt": self.m.eins("SELECT count(*) n FROM titel WHERE quelle<>'netz'")["n"],
+            "alben": self.m.eins(f"SELECT count(*) n FROM alben a WHERE {w}", *p)["n"],
+            "kuenstler": self.m.eins(f"SELECT count(DISTINCT a.kuenstler_id) n FROM alben a WHERE {w}", *p)["n"],
             "quellen": len(self.quellen),
         }
 
