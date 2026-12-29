@@ -95,7 +95,12 @@ ShellRoot {
                 { id: "bearbeiten", punkte: [
                         { id: "kopiereNutzer", de: "Benutzername kopieren", en: "Copy User Name", taste: "Strg+B", aus: !Tresor.offen },
                         { id: "kopierePasswort", de: "Passwort kopieren", en: "Copy Password", taste: "Strg+C", aus: !Tresor.offen },
-                        { id: "kopiereCode", de: "Einmalcode kopieren", en: "Copy One-Time Code", taste: "Strg+T", aus: !Tresor.offen }] }
+                        { id: "kopiereCode", de: "Einmalcode kopieren", en: "Copy One-Time Code", taste: "Strg+T", aus: !Tresor.offen },
+                        { strich: true },
+                        { id: "leeren", de: "Zwischenablage jetzt leeren", en: "Clear Clipboard Now", aus: Tresor.ablageRest <= 0 }] },
+                { id: "darstellung", punkte: [
+                        { id: "sortName", de: "Nach Name sortieren", en: "Sort by Name", haken: Tresor.sortierung === "name" },
+                        { id: "sortGeaendert", de: "Zuletzt geänderte zuerst", en: "Recently Changed First", haken: Tresor.sortierung === "geaendert" }] }
             ]
             onMenuePunkt: id => {
                 if (id === "neu")
@@ -110,9 +115,27 @@ ShellRoot {
                     inhalt.kopiereGewaehlt("passwort");
                 else if (id === "kopiereCode")
                     inhalt.kopiereGewaehlt("totp");
+                else if (id === "leeren")
+                    Tresor.leereJetzt();
+                else if (id === "sortName")
+                    Einstellungen.setze("passwoerter.sortierung", "name");
+                else if (id === "sortGeaendert")
+                    Einstellungen.setze("passwoerter.sortierung", "geaendert");
             }
             onGerufen: arg => wurzel.ruf(arg)
             onSeiteChanged: suchText = ""
+            Shortcut {
+                sequence: "Ctrl+F"
+                enabled: Tresor.offen
+                onActivated: fenster.suchfeld.feld.forceActiveFocus()
+            }
+            Connections {
+                // Enter oder ↓ in der Suche: in die Liste, erster Treffer gewählt
+                target: fenster.suchfeld
+                function onAngenommen() {
+                    inhalt.fokusListe();
+                }
+            }
             Shortcut {
                 sequence: "Ctrl+N"
                 onActivated: inhalt.neuerEintrag()

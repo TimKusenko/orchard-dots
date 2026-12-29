@@ -53,17 +53,14 @@ Flickable {
 
         Schrift {
             text: wurzel.neu ? Sprache.t("Neuer Eintrag", "New entry") : Sprache.t("Eintrag bearbeiten", "Edit entry")
-            groesse: Optik.gross + 8
-            font.weight: Font.Bold
+            stufe: "titel"
         }
         Item {
             width: 1
             height: 4
         }
         component Beschriftung: Schrift {
-            leise: true
-            groesse: Optik.klein
-            font.weight: Font.Medium
+            stufe: "abschnitt"
         }
         Beschriftung {
             text: Sprache.t("Name", "Name")

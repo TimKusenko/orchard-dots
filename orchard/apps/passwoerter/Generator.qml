@@ -101,8 +101,7 @@ FocusScope {
                 Schrift {
                     anchors.verticalCenter: parent.verticalCenter
                     text: Sprache.t("Passwort erzeugen", "Generate password")
-                    groesse: Optik.gross + 5
-                    font.weight: Font.Bold
+                    stufe: "ueberschrift"
                 }
             }
             // Das Passwort groß, Ziffern und Zeichen farbig – so liest man es leichter ab.
@@ -231,7 +230,12 @@ FocusScope {
                     farbe: wurzel.mitUebernehmen ? "transparent" : Optik.akzent
                     onGedrueckt: {
                         // Kopiert über den Helfer, damit die Zwischenablage auch hier wieder geleert wird.
-                        Tresor.tue("kopiereText", { text: wurzel.passwort, sekunden: Tresor.sekunden }, () => Tresor.melde(Sprache.t("Kopiert – wird nach " + Tresor.sekunden + " s geleert", "Copied – cleared after " + Tresor.sekunden + " s"), true));
+                        Tresor.tue("kopiereText", { text: wurzel.passwort, sekunden: Tresor.sekunden }, () => {
+                            if (Tresor.sekunden > 0)
+                                Tresor.ablageLaeuft(Sprache.t("Passwort", "Password"));
+                            else
+                                Tresor.melde(Sprache.t("Kopiert", "Copied"), true);
+                        });
                     }
                 }
                 Knopf {

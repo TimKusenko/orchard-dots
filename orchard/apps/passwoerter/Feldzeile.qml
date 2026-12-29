@@ -54,8 +54,7 @@ Item {
         x: 16
         y: wurzel.gross ? 10 : 10
         text: wurzel.name
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
     }
     Schrift {
         id: wertText
