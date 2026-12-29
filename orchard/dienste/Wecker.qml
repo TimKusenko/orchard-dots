@@ -14,12 +14,15 @@ Singleton {
     // Nur die Shell klingelt und meldet; Programme (orchard-app setzt ORCHARD_APP) zeigen und ändern nur.
     readonly property bool zustaendig: (Quickshell.env("ORCHARD_APP") || "") === ""
     readonly property string pfad: Einstellungen.zustandOrdner + "/wecker.json"
-    property var zustand: ({ timer: [], wecker: [], klingelt: [], schlummer: [], zuletzt: [] })
+    property var zustand: ({ timer: [], wecker: [], klingelt: [], schlummer: [], zuletzt: [], fokus: {} })
     readonly property var timer: zustand.timer ?? []
     readonly property var wecker: zustand.wecker ?? []
     readonly property var klingelt: zustand.klingelt ?? []
     readonly property var schlummer: zustand.schlummer ?? []
     readonly property var zuletzt: zustand.zuletzt ?? []
+    // Fokus (Arbeitsblöcke mit Pausen): { phase: "fokus"|"pause"|"lang", runde, tag, anzahl, minuten }
+    readonly property var fokus: zustand.fokus ?? ({})
+    readonly property var fokusTimer: timer.find(t => t.art === "fokus") ?? null
     property real jetzt: Date.now()
 
     // ── Wie bisher (Karte, Leiste, Assistent): der Timer, der als nächster abläuft ──
@@ -82,6 +85,79 @@ Singleton {
     function timerWeg(id) {
         _aendere(z => z.timer = z.timer.filter(x => x.id !== id));
     }
+    // Mehr Zeit für einen Timer (laufend oder angehalten).
+    function timerDazu(id, sekunden) {
+        _aendere(z => {
+            const t = z.timer.find(x => x.id === id);
+            if (!t)
+                return;
+            if (t.ende > 0)
+                t.ende += sekunden * 1000;
+            else
+                t.rest = (t.rest ?? t.dauer) + sekunden;
+            t.dauer += sekunden;
+        });
+    }
+
+    // ── Fokus: Arbeitsblock, kurze Pause, nach einigen Runden eine lange. Läuft im Dienst weiter wie jeder Timer. ──
+    function _heute() {
+        const d = new Date();
+        return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+    }
+    function fokusSekunden(phase) {
+        const m = phase === "lang" ? Einstellungen.wert("uhr.langePauseMinuten", 15) : phase === "pause" ? Einstellungen.wert("uhr.pauseMinuten", 5) : Einstellungen.wert("uhr.fokusMinuten", 25);
+        return Math.max(1, Math.round(m)) * 60;
+    }
+    function fokusName(phase) {
+        return phase === "lang" ? Sprache.t("Lange Pause", "Long break") : phase === "pause" ? Sprache.t("Pause", "Break") : Sprache.t("Fokus", "Focus");
+    }
+    function _fokusGrund(z) {
+        const f = Object.assign({ phase: "fokus", runde: 1, tag: "", anzahl: 0, minuten: 0 }, z.fokus || {});
+        if (f.tag !== _heute())
+            Object.assign(f, { tag: _heute(), anzahl: 0, minuten: 0 });
+        z.fokus = f;
+        return f;
+    }
+    function _fokusTimer(z, f, laeuft) {
+        const s = fokusSekunden(f.phase);
+        z.timer = z.timer.filter(x => x.art !== "fokus");
+        z.timer.push({ id: "f" + Date.now().toString(36), art: "fokus", phase: f.phase, name: fokusName(f.phase), dauer: s, ende: laeuft ? Date.now() + s * 1000 : 0, rest: s });
+    }
+    // Nächste Phase; gezaehlt = der Block wurde zu Ende gebracht (nicht übersprungen).
+    function _fokusNaechste(z, gezaehlt, dauer) {
+        const f = _fokusGrund(z);
+        if (f.phase === "fokus") {
+            if (gezaehlt) {
+                f.anzahl += 1;
+                f.minuten += Math.round(dauer / 60);
+            }
+            f.phase = f.runde >= Math.max(1, Einstellungen.wert("uhr.fokusRunden", 4)) ? "lang" : "pause";
+        } else {
+            f.runde = f.phase === "lang" ? 1 : f.runde + 1;
+            f.phase = "fokus";
+        }
+        _fokusTimer(z, f, Einstellungen.wert("uhr.fokusAuto", true) === true);
+    }
+    function fokusStart() {
+        _aendere(z => {
+            const t = z.timer.find(x => x.art === "fokus");
+            if (t && t.ende === 0)
+                t.ende = Date.now() + (t.rest ?? t.dauer) * 1000;
+            else if (!t)
+                _fokusTimer(z, _fokusGrund(z), true);
+        });
+    }
+    function fokusUeberspringen() {
+        _aendere(z => _fokusNaechste(z, false, 0));
+    }
+    function fokusStopp() {
+        _aendere(z => {
+            z.timer = z.timer.filter(x => x.art !== "fokus");
+            const f = _fokusGrund(z);
+            f.phase = "fokus";
+            f.runde = 1;
+        });
+    }
 
     // ── Wecker: { id, zeit: "07:00", tage: [1..5] (0 = Sonntag), an, name, schlummern } ──
     function weckerSetze(w) {
@@ -109,12 +185,24 @@ Singleton {
         const teile = w.zeit.split(":");
         const d = new Date(ab);
         d.setHours(Number(teile[0]), Number(teile[1]), 0, 0);
-        for (let i = 0; i < 8; i++) {
-            if (d.getTime() > ab && ((w.tage ?? []).length === 0 || w.tage.indexOf(d.getDay()) >= 0))
+        for (let i = 0; i < 9; i++) {
+            if (d.getTime() > ab && d.getTime() !== (w.auslassen ?? 0) && ((w.tage ?? []).length === 0 || w.tage.indexOf(d.getDay()) >= 0))
                 return d.getTime();
             d.setDate(d.getDate() + 1);
         }
         return 0;
+    }
+    // Das nächste Klingeln eines Weckers auslassen (oder das wieder rückgängig machen).
+    function weckerAuslassen(id) {
+        _aendere(z => {
+            const w = z.wecker.find(x => x.id === id);
+            if (!w)
+                return;
+            if ((w.auslassen ?? 0) > Date.now())
+                w.auslassen = 0;
+            else
+                w.auslassen = naechstesMal(Object.assign({}, w, { auslassen: 0 }), Date.now());
+        });
     }
     readonly property real naechsterWecker: {
         let b = 0;
@@ -162,6 +250,8 @@ Singleton {
             for (const k of ["timer", "wecker", "klingelt", "schlummer", "zuletzt"])
                 if (!Array.isArray(o[k]))
                     o[k] = [];
+            if (typeof o.fokus !== "object" || o.fokus === null)
+                o.fokus = {};
             zustand = o;
         } catch (e) {}
     }
@@ -177,6 +267,8 @@ Singleton {
         for (const k of ["timer", "wecker", "klingelt", "schlummer", "zuletzt"])
             if (!Array.isArray(z[k]))
                 z[k] = [];
+        if (typeof z.fokus !== "object" || z.fokus === null)
+            z.fokus = {};
         f(z);
         zustand = z;
         jetzt = Date.now();
@@ -207,16 +299,27 @@ Singleton {
         }
     }
     function _pruefeTimer() {
-        const fertig = timer.filter(t => t.ende > 0 && t.ende <= Date.now());
-        if (fertig.length === 0)
+        const alle = timer.filter(t => t.ende > 0 && t.ende <= Date.now());
+        if (alle.length === 0)
             return;
+        const fertig = alle.filter(t => t.art !== "fokus"), fokusFertig = alle.find(t => t.art === "fokus");
         _aendere(z => {
             for (const t of fertig) {
                 z.timer = z.timer.filter(x => x.id !== t.id);
                 z.klingelt.push({ id: t.id, art: "timer", name: t.name || "", seit: Date.now(), dauer: t.dauer });
             }
+            if (fokusFertig && z.timer.some(x => x.id === fokusFertig.id))
+                _fokusNaechste(z, true, fokusFertig.dauer);
         });
-        _klingle(Sprache.t("Timer abgelaufen", "Timer finished"), fertig.map(t => t.name).filter(n => n !== "").join(", "));
+        if (fertig.length > 0)
+            _klingle(Sprache.t("Timer abgelaufen", "Timer finished"), fertig.map(t => t.name).filter(n => n !== "").join(", "));
+        // Fokus klingelt nicht in Schleife: ein kurzer Ton und ein Hinweis, die nächste Phase steht bereit.
+        if (fokusFertig) {
+            const pause = fokusFertig.phase === "fokus";
+            if (Einstellungen.wert("uhr.fokusTon", true) === true)
+                Quickshell.execDetached(["pw-play", "--volume", (Math.max(10, Math.min(100, Einstellungen.wert("uhr.lautstaerke", 70))) / 100).toFixed(2), Quickshell.shellPath("klang/wecker/glocke.wav")]);
+            Quickshell.execDetached(["notify-send", "-i", "alarm-symbolic", "-a", Sprache.t("Uhr", "Clock"), "--", pause ? Sprache.t("Fokus geschafft", "Focus done") : Sprache.t("Pause vorbei", "Break over"), pause ? Sprache.t("Zeit für eine Pause.", "Time for a break.") : Sprache.t("Weiter geht’s mit dem nächsten Block.", "On to the next block.")]);
+        }
     }
 
     // Kalender-Erinnerungen: orchard-kalender legt die der nächsten Tage hier ab.
@@ -290,7 +393,12 @@ Singleton {
     }
 
     // Klingelton: läuft in Schleife, bis jemand aus- oder schlummern drückt (höchstens uhr.klingelMinuten).
-    readonly property string tonArt: Einstellungen.wert("uhr.ton", "sanft")
+    // Eigener Ton des klingelnden Weckers geht vor dem allgemeinen.
+    readonly property string tonArt: {
+        const k = klingelt.find(x => x.art === "wecker");
+        const w = k ? wecker.find(x => x.id === k.id) : null;
+        return w && ["sanft", "glocke", "puls"].indexOf(w.ton ?? "") >= 0 ? w.ton : Einstellungen.wert("uhr.ton", "sanft");
+    }
     readonly property string tonDatei: tonArt === "musik" && Einstellungen.wert("uhr.tonDatei", "") !== "" ? Einstellungen.wert("uhr.tonDatei", "").replace(/^~/, Quickshell.env("HOME")) : Quickshell.shellPath("klang/wecker/" + (["sanft", "glocke", "puls"].indexOf(tonArt) >= 0 ? tonArt : "sanft") + ".wav")
     function _klingle(titel, text) {
         Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.dpms({ action = \"on\" })"]);
