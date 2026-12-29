@@ -72,14 +72,14 @@ ColumnLayout {
                 implicitHeight: 22
                 Schrift {
                     width: 120
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: parent.modelData[0]
                 }
                 Schrift {
                     x: 130
                     width: parent.width - 130
-                    groesse: Optik.klein
+                    stufe: "klein"
+                    leise: false
                     elide: Text.ElideRight
                     font.features: ({ tnum: 1 })
                     text: parent.modelData[1]

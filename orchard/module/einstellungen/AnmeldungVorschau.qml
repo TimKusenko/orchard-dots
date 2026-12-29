@@ -75,8 +75,7 @@ ColumnLayout {
     Schrift {
         Layout.fillWidth: true
         text: Sprache.t("Gilt für den Anmeldebildschirm und die Sperre. Der Anmeldebildschirm übernimmt Änderungen nach wenigen Sekunden.", "Applies to the login screen and the lock screen. The login screen picks up changes after a few seconds.")
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         wrapMode: Text.Wrap
     }
     Flow {

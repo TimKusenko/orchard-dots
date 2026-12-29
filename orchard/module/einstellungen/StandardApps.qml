@@ -66,8 +66,7 @@ ColumnLayout {
                 onGewaehlt: wurzel.offen = wurzel.offen === art.modelData.art ? "" : art.modelData.art
                 Schrift {
                     visible: art.modelData.wahl.length > 1
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: art.modelData.wahl.length + Sprache.t(" zur Wahl", " to choose")
                 }
                 Symbol {

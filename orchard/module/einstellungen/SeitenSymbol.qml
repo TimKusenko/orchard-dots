@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.dienste
+import qs.bausteine
 
 // Symbol einer Einstellungsseite: gezeichnetes weißes Zeichen (bilder/einstellungen/<seite>.svg)
 // auf einer runden Fläche – je Seite eigene Farbe („farbig“) oder überall der Akzent („einfarbig“).
@@ -8,6 +9,7 @@ Item {
     id: wurzel
 
     property string seite: ""
+    property string zeichen: "" // ohne Seite: Schriftsymbol (z. B. für „Geändert“)
     property color farbe: Optik.akzent
     property int groesse: 24
     readonly property bool einfarbig: Einstellungen.wert("einstellungen.symbolStil", "farbig") === "einfarbig"
@@ -39,5 +41,12 @@ Item {
         source: wurzel.seite !== "" ? Quickshell.shellPath("bilder/einstellungen/" + wurzel.seite + ".svg") : ""
         smooth: true
         asynchronous: false
+    }
+    Symbol {
+        visible: wurzel.seite === "" && wurzel.zeichen !== ""
+        anchors.centerIn: parent
+        name: wurzel.zeichen
+        groesse: Math.round(wurzel.groesse * 0.66)
+        color: "white"
     }
 }

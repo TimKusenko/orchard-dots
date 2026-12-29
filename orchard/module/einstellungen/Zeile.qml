@@ -46,8 +46,7 @@ RowLayout {
             Layout.fillWidth: true
             visible: text !== ""
             text: wurzel.zeile
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             elide: Text.ElideRight
         }
     }

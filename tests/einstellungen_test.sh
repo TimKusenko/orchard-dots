@@ -88,6 +88,59 @@ for k in modi tastatur_optionen wiederholung_rate maus_tempo maus_profil linksha
   assert_eq "Hypr.qml schreibt $k" "1" "$(grep -c "\[\"$k\"" orchard/dienste/Hypr.qml)"
 done
 
+# --- Einstellungsfenster: neue Einstellungen mit Vorgabe und Zeile, Bedienung per Tastatur, Rückgängig, Leerzustand ---
+for k in geaenderteZeigen hervorheben rueckgaengig trefferMax; do
+  assert_eq "Vorgabe einstellungen.$k" "ja" "$(python3 -c "import json; print('ja' if '$k' in json.load(open('orchard/standard.json'))['einstellungen'] else 'nein')")"
+  assert_eq "Zeile einstellungen.$k in Seiten.qml" "1" "$(grep -c "w: \"einstellungen.$k\"" "$S")"
+done
+F=orchard/module/einstellungen/Einstellungsfenster.qml
+for muster in 'sequences: \[StandardKey.Find\]' 'sequence: "Alt\+Left"' 'sequence: "Alt\+Right"' 'function setzeZurueck' 'function rueckgaengig' 'Leer {' 'Finden.geaendert' 'trefferMax: Math.max' 'Keys.onDownPressed: fenster.blaettern'; do
+  assert_eq "Einstellungsfenster: $muster" "ja" "$(grep -qE "$muster" "$F" && echo ja)"
+done
+# Typo-Skala: keine handgesetzte kleine Schrift mehr in den Einstellungen.
+assert_eq "Einstellungen nutzen stufe statt groesse: Optik.klein" "" "$(grep -rln 'groesse: Optik.klein$' orchard/module/einstellungen || true)"
+# Ein Dauer-Timer darf es nicht geben: der Rückgängig-Timer läuft nur nach einem Zurücksetzen (restart, kein repeat).
+assert_eq "kein wiederholender Timer im Einstellungsfenster" "0" "$(grep -c 'repeat: true' "$F")"
+
+# --- Suche: Treffer-Hervorhebung, Gruppenpfad, Geändert-Liste, Vorgabe in Worten (finden.js, mit node) ---
+if command -v node >/dev/null 2>&1; then
+  { sed '/^\.pragma/d' orchard/module/einstellungen/finden.js; cat <<'JS'; } >"$T/finden.js"
+const f = [];
+const pr = (name, ist, soll) => f.push([name, JSON.stringify(ist), JSON.stringify(soll)]);
+pr("Stellen oe für ö", stellen("Schriftgröße", "groesse"), [[7, 12]]);
+pr("Suche oe für ö", suche([{ id: "s", de: "S", en: "S", punkte: [{ w: "x", art: "regler", de: "Schriftgröße", en: "Font size" }] }], "groesse").length, 1);
+pr("Suche Bluetooth bleibt", suche([{ id: "s", de: "S", en: "S", punkte: [{ w: "x", art: "schalter", de: "Bluetooth", en: "Bluetooth" }] }], "bluet").length, 1);
+pr("Stellen mit Umlaut", stellen("Schriftgröße", "grosse"), [[7, 12]]);
+pr("Stellen ß→ss", stellen("Größe der Leiste", "grosse leiste"), [[0, 5], [10, 16]]);
+pr("Stellen überlappend zusammen", stellen("Terminal", "term rmin"), [[0, 6]]);
+pr("Stellen mehrfach", stellen("an an", "an"), [[0, 2], [3, 5]]);
+pr("Stellen leer", stellen("Text", "  "), []);
+pr("markiere maskiert", markiere("<b>Größe</b>", "grösse", "#fff"), "&lt;b&gt;<b><font color=\"#fff\">Größe</font></b>&lt;/b&gt;");
+pr("markiere ohne Treffer", markiere("A & B", "x", "#fff"), "A &amp; B");
+const seiten = [
+  { id: "a", de: "A", en: "A", symbol: "x", punkte: [{ w: "a.eins", art: "schalter", de: "Eins", en: "One" }, { art: "gruppe", de: "Kopf", en: "Head" }, { w: "a.zwei", art: "regler", de: "Zwei", en: "Two" }, { art: "bau", datei: "X", de: "Bau", en: "Build" }] },
+  { id: "b", de: "B", en: "B", symbol: "y", punkte: [{ w: "b.drei", art: "text", de: "Drei", en: "Three" }] }];
+const g = geaendert(seiten, w => w !== "a.eins");
+pr("geaendert Seiten", g.map(x => x.seite), ["a", "b"]);
+pr("geaendert Punkte", g[0].punkte.map(p => p.w), ["a.zwei"]);
+pr("geaendert Gruppenpfad", g[0].punkte[0]._kopf, ["Kopf", "Head"]);
+pr("geaendert nichts", geaendert(seiten, () => false), []);
+pr("Suche liefert Gruppenpfad", suche(seiten, "zwei")[0].punkte[0]._kopf, ["Kopf", "Head"]);
+pr("Suche ohne Gruppe", suche(seiten, "eins")[0].punkte[0]._kopf, null);
+pr("Vorgabe Schalter", vorgabeText({ art: "schalter" }, false), ["Aus", "Off"]);
+pr("Vorgabe Wahl", vorgabeText({ art: "wahl", werte: [["x", "Ix", "Ex"]] }, "x"), ["Ix", "Ex"]);
+pr("Vorgabe Wahl unbekannt", vorgabeText({ art: "wahl", werte: [] }, "x"), null);
+pr("Vorgabe Regler", vorgabeText({ art: "regler", einheit: "px" }, 1.5), ["1,5 px", "1.5 px"]);
+pr("Vorgabe Text leer", vorgabeText({ art: "text" }, ""), ["leer", "empty"]);
+pr("Vorgabe Karten", vorgabeText({ art: "karten" }, []), null);
+const b = f.find(x => x[1] !== x[2]);
+console.log(b ? b[0] + ": " + b[1] + " statt " + b[2] : "gut");
+JS
+  assert_eq "finden.js: Hervorhebung, Geändert, Vorgabe" "gut" "$(node "$T/finden.js" 2>&1)"
+else
+  echo "Hinweis: node fehlt – finden.js-Rechnungen übersprungen"
+fi
+
 # --- bin/orchard-system ---
 assert_eq "orchard-system ist ausführbar" "ja" "$([ -x bin/orchard-system ] && echo ja)"
 aus="$(python3 tests/einstellungen_test.py 2>&1)"

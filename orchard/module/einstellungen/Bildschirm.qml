@@ -164,8 +164,7 @@ ColumnLayout {
             }
             Schrift {
                 Layout.leftMargin: 44
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: Sprache.t("Auflösung", "Resolution")
             }
             Flow {
@@ -194,8 +193,7 @@ ColumnLayout {
             Schrift {
                 Layout.leftMargin: 44
                 visible: hz.count > 1
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: Sprache.t("Bildwiederholrate", "Refresh rate")
             }
             Flow {

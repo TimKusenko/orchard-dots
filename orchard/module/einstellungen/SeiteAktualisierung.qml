@@ -111,8 +111,7 @@ Item {
                     Layout.topMargin: -6
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: Sprache.t("Einmal das Passwort, der Rest läuft von selbst.", "Your password once, the rest runs by itself.")
                 }
 
@@ -173,7 +172,7 @@ Item {
                                 }
                                 Schrift {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    groesse: Optik.klein
+                                    stufe: "klein"
                                     leise: chip.modelData.zustand !== "laeuft"
                                     text: Sprache.t(chip.modelData.de, chip.modelData.en)
                                 }
@@ -383,8 +382,7 @@ Item {
                     }
                     Schrift {
                         Layout.fillWidth: true
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         elide: Text.ElideRight
                         text: Sprache.t("Pakete und Dateien, die Orchard nicht mehr braucht. Vor dem Entfernen siehst du jedes einzeln.", "Packages and files Orchard no longer needs. You see each one before removing.")
                     }
@@ -447,8 +445,7 @@ Item {
             }
             Schrift {
                 width: parent.width
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: eck.name
             }
             Schrift {
@@ -559,16 +556,14 @@ Item {
                 }
                 Schrift {
                     Layout.maximumWidth: 260
-                    groesse: Optik.klein
-                    leise: true
+                    stufe: "klein"
                     text: (paket.modelData.alt !== "" ? paket.modelData.alt + "  →  " : "") + paket.modelData.neu
                     font.features: ({ tnum: 1 })
                 }
                 Schrift {
                     Layout.preferredWidth: 64
                     horizontalAlignment: Text.AlignRight
-                    groesse: Optik.klein
-                    leise: true
+                    stufe: "klein"
                     text: paket.modelData.groesse > 0 ? System.menge(paket.modelData.groesse) : ""
                 }
             }
