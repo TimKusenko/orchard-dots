@@ -171,6 +171,34 @@ class Zeigen(unittest.TestCase):
         code, z = self.ruf("text", {"pfad": self.pdf, "seite": 2})
         self.assertIn("Seite 2 Hallo Welt", z[0]["text"])
 
+    def test_angaben_und_ausschnitt(self):
+        code, z = self.ruf("info", {"pfad": self.pdf})
+        self.assertEqual(z[0]["angaben"]["groesse"], os.path.getsize(self.pdf))
+        self.assertEqual(z[0]["angaben"]["version"], "1.7")
+        code, z = self.ruf("suche", {"pfad": self.pdf, "text": "hallo"})
+        t = z[0]["treffer"][1]
+        self.assertEqual((t["vor"], t["fund"], t["nach"]), ("Seite 2", "Hallo", "Welt"))
+        self.assertEqual(V.ausschnitt([["x" * 30], ["y" * 30]], True)[0], "…")
+        self.assertEqual(len(V.ausschnitt([["x" * 30], ["y" * 30]], False)), 48)
+
+    def test_bilder_export(self):
+        code, z = self.ruf("export", {"pfad": self.pdf, "format": "png", "dpi": 40, "seiten": [{"s": 2}, {"s": 0}]})
+        if not HAT_PYPDF:
+            self.assertEqual(code, 1)
+            return
+        self.assertEqual(code, 0, z)
+        namen = [os.path.basename(d) for d in z[0]["dateien"]]
+        self.assertEqual(namen, ["Brief – Seite 1.png", "Brief – Seite 2.png"])
+        with open(z[0]["dateien"][0], "rb") as f:
+            self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+        # Nochmal: nichts wird ersetzt, ein freier Name entsteht
+        code, z = self.ruf("export", {"pfad": self.pdf, "format": "jpeg", "dpi": 40, "seiten": [{"s": 1}]})
+        self.assertEqual([os.path.basename(d) for d in z[0]["dateien"]], ["Brief.jpg"])
+        code, z = self.ruf("export", {"pfad": self.pdf, "format": "jpeg", "dpi": 40, "seiten": [{"s": 1}]})
+        self.assertEqual([os.path.basename(d) for d in z[0]["dateien"]], ["Brief (Kopie).jpg"])
+        code, z = self.ruf("export", {"pfad": self.pdf, "format": "gif", "seiten": [{"s": 1}]})
+        self.assertEqual(z[0]["fehler"], "Dieses Format gibt es nicht.")
+
 
 @unittest.skipUnless(HAT_POPPLER and HAT_PYPDF, "poppler oder pypdf fehlt")
 class Aendern(Zeigen):
@@ -236,6 +264,30 @@ class Aendern(Zeigen):
         self.assertEqual([s.rotation % 360 for s in r.pages], [0, 90, 270])
         self.assertEqual(os.listdir(self.tmp.name).count("Brief.pdf"), 1)
         self.assertEqual([n for n in os.listdir(self.tmp.name) if n.startswith(".orchard-teil")], [])
+
+    def test_auszug_als_pdf(self):
+        code, z = self.ruf("export", {"pfad": self.pdf, "format": "pdf", "seiten": [{"s": 2}, {"s": 1, "drehen": 90}],
+                                      "anmerkungen": [{"q": self.pdf, "s": 2, "art": "notiz", "x": 0.5, "y": 0.5, "text": "Merken"}]})
+        self.assertEqual(code, 0, z)
+        self.assertEqual(os.path.basename(z[0]["pfad"]), "Brief (Auszug).pdf")
+        r = pypdf.PdfReader(z[0]["pfad"])
+        self.assertEqual([s.extract_text().strip() for s in r.pages], ["Seite 3 Hallo Welt", "Seite 2 Hallo Welt"])
+        self.assertIn("/Text", [str(a.get_object()["/Subtype"]) for a in (r.pages[0].get("/Annots") or [])])
+        self.assertEqual(len(pypdf.PdfReader(self.pdf).pages), 3)  # Original unberührt
+
+    def test_inhalt(self):
+        code, z = self.ruf("inhalt", {"pfad": self.pdf})
+        self.assertEqual((code, z[0]["inhalt"]), (0, []))
+        w = pypdf.PdfWriter(clone_from=pypdf.PdfReader(self.pdf))
+        k = w.add_outline_item(title="Kapitel  Eins", page_number=0)
+        w.add_outline_item(title="Teil A", page_number=2, parent=k)
+        w.add_outline_item(title="Kapitel Zwei", page_number=1)
+        mit = os.path.join(self.tmp.name, "Mit Inhalt.pdf")
+        with open(mit, "wb") as f:
+            w.write(f)
+        code, z = self.ruf("inhalt", {"pfad": mit})
+        self.assertEqual(z[0]["inhalt"], [{"titel": "Kapitel Eins", "seite": 1, "tiefe": 0}, {"titel": "Teil A", "seite": 3, "tiefe": 1},
+                                          {"titel": "Kapitel Zwei", "seite": 2, "tiefe": 0}])
 
     def test_ungueltiges(self):
         code, z = self.ruf("sichern", {"pfad": self.pdf, "seiten": []})
