@@ -9,6 +9,7 @@ trap 'rm -rf "$T"' EXIT
 ja() { "$@" >/dev/null 2>&1 && echo ja || echo nein; }
 
 for f in orchard/kamera.qml orchard/apps/kamera/Kamera.qml orchard/apps/kamera/Filter.js bin/orchard-kamera \
+  orchard/apps/kamera/Taste.qml orchard/apps/kamera/Countdown.qml orchard/apps/kamera/Streifen.qml \
   menue/orchard-kamera.desktop menue/symbole/orchard-kamera.svg orchard/bilder/einstellungen/kamera.svg \
   orchard/shader/kamera.frag orchard/shader/kamera.frag.qsb; do
   assert_file "$f"
@@ -17,9 +18,28 @@ assert_eq "Shader übersetzt" "ja" "$(ja test ! orchard/shader/kamera.frag -nt o
 assert_eq "orchard-kamera ausführbar" "ja" "$(ja test -x bin/orchard-kamera)"
 assert_eq "orchard-app kennt kamera" "ja" "$(ja grep -q '| kamera[ )|]' bin/orchard-app)"
 assert_eq "Menüleiste kennt kamera" "ja" "$(ja grep -q '"kamera"[],]' orchard/module/leiste/teile/TeilAppmenue.qml)"
-for w in aufloesung spiegeln selbstausloeser ton raster klang; do
+for w in aufloesung spiegeln selbstausloeser ton raster klang modus serie helligkeit streifen; do
   assert_eq "Vorgabe kamera.$w" "ja" "$(ja python3 -c 'import json,sys; json.load(open("orchard/standard.json"))["kamera"][sys.argv[1]]' "$w")"
   assert_eq "Zeile kamera.$w" "1" "$(grep -c "w: \"kamera.$w\"" orchard/module/einstellungen/Seiten.qml)"
+done
+
+# Oberfläche: Typo-Skala statt eigener Schriftgrößen, Leerzustand aus dem gemeinsamen Baustein
+K=orchard/apps/kamera
+assert_eq "kein rohes Text {} in der Kamera" "" "$(grep -nE '^\s*Text \{' $K/*.qml || true)"
+assert_eq "keine eigenen Schriftgrößen aus Optik" "" "$(grep -nE 'font\.pixelSize: *Optik\.' $K/*.qml || true)"
+assert_eq "Leerzustand über Leer" "1" "$(grep -c '^        Leer {' $K/Kamera.qml)"
+# Sparsam: Filter-Vorschau und Galerie nur geladen, wenn offen; Timer laufen nur bei Bedarf
+assert_eq "Band über einen Loader" "ja" "$(ja grep -q 'active: wurzel.bereit && (wurzel.klappe === "streifen"' $K/Kamera.qml)"
+assert_eq "kein Timer läuft von selbst" "" "$(grep -A4 -E '^\s*Timer \{' $K/*.qml | grep -E 'running: true|repeat: true.*running' || true)"
+assert_eq "keine Dauer-Animation ohne Bedingung" "" "$(grep -n 'loops: Animation.Infinite' -B2 $K/*.qml | grep -E 'running: (true|1)' || true)"
+# Jeder Menüpunkt der Kamera hat eine Behandlung
+for id in $(grep -oE '\{ id: "[a-z.]+"' orchard/kamera.qml | sed 's/{ id: "//;s/"//' | grep -vE '^(ablage|darstellung)$'); do
+  case "$id" in modus.*) id=modus. ;; esac
+  assert_eq "Menüpunkt $id behandelt" "ja" "$(ja grep -qE "id( ===|\.startsWith\() ?\"$id" orchard/kamera.qml)"
+done
+# Tastenkürzel aus den Hinweisen gibt es auch wirklich
+for k in F S V T M G L H P; do
+  assert_eq "Kürzel $k" "1" "$(grep -c "sequence: \"$k\"" $K/Kamera.qml)"
 done
 
 if command -v node >/dev/null 2>&1; then
