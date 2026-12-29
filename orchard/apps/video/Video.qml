@@ -82,7 +82,7 @@ Item {
         const g = gesehen[e.p];
         const ab = g && Einstellungen.wert("video.fortsetzen", true) ? Zeit.fortsetzen(g.pos, g.dauer) : 0;
         spieler.ab = ab;
-        spieler.video = { quelle: url(e.p), pfad: e.p, titel: e.n, schluessel: e.p };
+        spieler.video = { quelle: url(e.p), pfad: e.p, titel: e.n, schluessel: e.p, bild: e.v || "" };
     }
     function oeffneAdresse(a) {
         adresse.status = "laedt";
