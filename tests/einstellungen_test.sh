@@ -88,6 +88,20 @@ for k in modi tastatur_optionen wiederholung_rate maus_tempo maus_profil linksha
   assert_eq "Hypr.qml schreibt $k" "1" "$(grep -c "\[\"$k\"" orchard/dienste/Hypr.qml)"
 done
 
+# --- Einstellungsfenster: neue Einstellungen mit Vorgabe und Zeile, Bedienung per Tastatur, Rückgängig, Leerzustand ---
+for k in geaenderteZeigen hervorheben rueckgaengig trefferMax; do
+  assert_eq "Vorgabe einstellungen.$k" "ja" "$(python3 -c "import json; print('ja' if '$k' in json.load(open('orchard/standard.json'))['einstellungen'] else 'nein')")"
+  assert_eq "Zeile einstellungen.$k in Seiten.qml" "1" "$(grep -c "w: \"einstellungen.$k\"" "$S")"
+done
+F=orchard/module/einstellungen/Einstellungsfenster.qml
+for muster in 'sequences: \[StandardKey.Find\]' 'sequence: "Alt\+Left"' 'sequence: "Alt\+Right"' 'function setzeZurueck' 'function rueckgaengig' 'Leer {' 'Finden.geaendert' 'trefferMax: Math.max' 'Keys.onDownPressed: fenster.blaettern'; do
+  assert_eq "Einstellungsfenster: $muster" "ja" "$(grep -qE "$muster" "$F" && echo ja)"
+done
+# Typo-Skala: keine handgesetzte kleine Schrift mehr in den Einstellungen.
+assert_eq "Einstellungen nutzen stufe statt groesse: Optik.klein" "" "$(grep -rln 'groesse: Optik.klein$' orchard/module/einstellungen || true)"
+# Ein Dauer-Timer darf es nicht geben: der Rückgängig-Timer läuft nur nach einem Zurücksetzen (restart, kein repeat).
+assert_eq "kein wiederholender Timer im Einstellungsfenster" "0" "$(grep -c 'repeat: true' "$F")"
+
 # --- Suche: Treffer-Hervorhebung, Gruppenpfad, Geändert-Liste, Vorgabe in Worten (finden.js, mit node) ---
 if command -v node >/dev/null 2>&1; then
   { sed '/^\.pragma/d' orchard/module/einstellungen/finden.js; cat <<'JS'; } >"$T/finden.js"
