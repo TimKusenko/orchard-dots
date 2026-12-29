@@ -93,7 +93,9 @@ Item {
                 id: name
                 width: 200
                 hinweis: Sprache.t("Name (frei)", "Label (optional)")
-                onFertig: wurzel.starten()
+                // „fertig“ kommt auch beim Verlassen des Feldes – starten nur mit Enter (Fokus noch im Feld).
+                onFertig: if (name.eingabe.activeFocus)
+                    wurzel.starten()
             }
             Knopf {
                 symbol: "bookmark_add"
