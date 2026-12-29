@@ -2,10 +2,10 @@
 Type=Application
 Name=Uhr
 Name[en]=Clock
-Comment=Wecker, Timer, Stoppuhr und Weltzeit
-Comment[en]=Alarms, timers, stopwatch and world clock
+Comment=Wecker, Timer, Stoppuhr, Weltzeit und Fokus
+Comment[en]=Alarms, timers, stopwatch, world clock and focus
 Exec=orchard-app uhr
 Icon=orchard-uhr
 Categories=Utility;Clock;
-Keywords=Wecker;Timer;Stoppuhr;Weltzeit;Zeitzone;alarm;stopwatch;world clock;
+Keywords=Wecker;Timer;Stoppuhr;Weltzeit;Zeitzone;Fokus;Konzentration;alarm;stopwatch;world clock;focus;
 StartupWMClass=orchard-uhr

@@ -431,8 +431,7 @@ Item {
                     anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: w.modelData.zone.replace(/_/g, " ")
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
                 MouseArea {
                     id: wm
