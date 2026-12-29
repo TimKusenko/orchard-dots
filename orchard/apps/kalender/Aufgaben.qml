@@ -46,8 +46,7 @@ Item {
             x: Rahmen.rand
             anchors.verticalCenter: parent.verticalCenter
             text: wurzel.eigeneListe ? wurzel.eigeneListe.name : ({ heute: Sprache.t("Heute", "Today"), geplant: Sprache.t("Geplant", "Scheduled"), alle: Sprache.t("Alle", "All"), markiert: Sprache.t("Markiert", "Flagged") })[wurzel.liste]
-            groesse: 28
-            font.weight: Font.Bold
+            stufe: "grosstitel"
             color: wurzel.eigeneListe ? wurzel.eigeneListe.farbe : Optik.akzent
         }
         Row {
@@ -58,9 +57,9 @@ Item {
             Schrift {
                 anchors.verticalCenter: parent.verticalCenter
                 text: wurzel.gefiltert.filter(a => !a.erledigt).length
-                groesse: 28
-                font.weight: Font.Bold
+                stufe: "grosstitel"
                 leise: true
+                font.features: ({ tnum: 1 })
             }
         }
     }
@@ -73,8 +72,7 @@ Item {
             x: Rahmen.rand
             anchors.verticalCenter: parent.verticalCenter
             text: Sprache.t(wurzel.erledigte + " erledigt", wurzel.erledigte + " completed")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
         Knopf {
             anchors.right: parent.right
@@ -228,8 +226,7 @@ Item {
                     visible: text !== ""
                     width: spalte.width
                     text: z.modelData.notiz.split("\n")[0]
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
                 Row {
                     visible: z.modelData.faellig !== "" || wurzel.eigeneListe === null
@@ -237,13 +234,13 @@ Item {
                     Schrift {
                         visible: z.modelData.faellig !== ""
                         text: wurzel.faelligText(z.modelData)
-                        groesse: Optik.klein
+                        stufe: "klein"
                         color: z.ueber ? Optik.warnung : Optik.leise
                     }
                     Schrift {
                         visible: wurzel.eigeneListe === null
                         text: wurzel.kal.kalender.find(k => k.id === z.modelData.liste)?.name ?? ""
-                        groesse: Optik.klein
+                        stufe: "klein"
                         color: z.modelData.farbe
                     }
                 }

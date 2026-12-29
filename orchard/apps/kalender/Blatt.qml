@@ -70,7 +70,7 @@ FocusScope {
             y: 18
             width: parent.width - 44
             text: wurzel.titel
-            groesse: Optik.gross + 4
+            stufe: "ueberschrift"
             font.weight: Font.Bold
             height: text !== "" ? 26 : 0
         }

@@ -103,8 +103,7 @@ Blatt {
         visible: wurzel.mitTag && wurzel.mitZeit
         width: parent.width
         wrapMode: Text.Wrap
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         text: Sprache.t("Zur Uhrzeit kommt eine Mitteilung.", "You get a notification at that time.")
     }
     Row {

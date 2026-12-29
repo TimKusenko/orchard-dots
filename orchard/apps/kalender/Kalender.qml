@@ -593,8 +593,7 @@ FocusScope {
                 Schrift {
                     width: parent.width
                     text: [tz.modelData.ort, tz.modelData.notiz.split("\n")[0]].filter(x => x !== "").join(" · ")
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
             }
             Schrift {

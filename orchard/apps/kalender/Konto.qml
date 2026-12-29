@@ -235,8 +235,7 @@ Blatt {
                     Schrift {
                         width: parent.width
                         text: Sprache.t(zeile.modelData.de, zeile.modelData.en)
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         elide: Text.ElideRight
                     }
                 }
@@ -349,7 +348,8 @@ Blatt {
         visible: wurzel.anbieter === "icloud" && passwort.text !== "" && !wurzel.icloudPasswortGut
         width: parent.width
         wrapMode: Text.Wrap
-        groesse: Optik.klein
+        stufe: "klein"
+        leise: false
         color: Optik.warnung
         text: Sprache.t("Vier Gruppen à vier Buchstaben, z. B. abcd-efgh-ijkl-mnop. Dein normales Passwort geht hier nicht.", "Four groups of four letters, e.g. abcd-efgh-ijkl-mnop. Your normal password does not work here.")
     }
@@ -369,8 +369,7 @@ Blatt {
         visible: wurzel.anbieter === "icloud"
         width: parent.width
         wrapMode: Text.Wrap
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         text: Sprache.t("Erinnerungen kommen mit, soweit iCloud sie über CalDAV anbietet (ältere Listen). Neuere Listen zeigt iCloud nur in den eigenen Apps.", "Reminders come along as far as iCloud offers them over CalDAV (older lists). Newer lists are only shown in iCloud's own apps.")
     }
 
