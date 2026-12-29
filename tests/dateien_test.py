@@ -10,12 +10,14 @@ import re
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import unittest
+import zlib
 from unittest import mock
 
 WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -924,6 +926,65 @@ sys.exit(d.main())
         self.assertEqual((r.returncode, set(json.loads(r.stdout))), (1, {"fehler", "error"}))
         self.assertEqual(ruf("liste", {"pfad": self.p("fehlt")})[1][0]["error"], "The folder does not exist.")
         self.assertEqual(ruf("einhaengen", {"geraet": "/dev/sda1; x"})[0], 1)
+
+
+class Steckbrief(Basis):
+    """Infobereich und Eigenschaften (da10): Bildmaße aus dem Dateikopf, Ordnerinhalt, Papierkorb-Zahl."""
+
+    def png(self, w, h):
+        kopf = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + kopf + struct.pack(">I", zlib.crc32(b"IHDR" + kopf))
+
+    def test_bildmasse(self):
+        faelle = {
+            "a.png": (self.png(640, 480), (640, 480)),
+            "a.gif": (b"GIF89a" + struct.pack("<HH", 33, 44) + b"\0" * 20, (33, 44)),
+            "a.bmp": (b"BM" + b"\0" * 16 + struct.pack("<ii", 120, -90) + b"\0" * 8, (120, 90)),
+            "x.webp": (b"RIFF" + b"\0" * 4 + b"WEBPVP8X" + b"\0" * 8 + (299).to_bytes(3, "little") + (199).to_bytes(3, "little") + b"\0" * 4, (300, 200)),
+            # JPEG: ein APP0-Abschnitt, dann der Bildkopf SOF0 mit Höhe 768 und Breite 1366
+            "a.jpg": (b"\xff\xd8\xff\xe0" + struct.pack(">H", 16) + b"JFIF\0" + b"\0" * 9 + b"\xff\xc0" + struct.pack(">HBHH", 17, 8, 768, 1366) + b"\0" * 12, (1366, 768)),
+            "kaputt.jpg": (b"\xff\xd8\xff", None),
+            "endlos.jpg": (b"\xff\xd8\xff\xe0\x00\x00", None),
+            "text.png": (b"hallo", None),
+        }
+        for n, (inhalt, soll) in faelle.items():
+            self.assertEqual(D.bildmasse(self.schreibe(n, inhalt)), soll, n)
+        self.assertIsNone(D.bildmasse(self.p("fehlt.png")))
+
+    def test_steckbrief_bild_und_ordner(self):
+        self.assertEqual(self.tue("steckbrief", pfad=self.schreibe("b/foto.png", self.png(10, 20))), 0)
+        self.assertEqual(self.feld("steckbrief"), [{"masse": [10, 20]}])
+        self.schreibe("b/.versteckt")
+        self.assertEqual(self.tue("steckbrief", pfad=self.p("b")), 0)
+        self.assertEqual(self.feld("steckbrief"), [{"inhalt": 1}])
+        self.assertEqual(self.tue("steckbrief", pfad=self.p("b"), versteckt=True), 0)
+        self.assertEqual(self.feld("steckbrief"), [{"inhalt": 2}])
+        self.assertEqual(self.tue("steckbrief", pfad=self.schreibe("b/notiz.txt", "x")), 0)
+        self.assertEqual(self.feld("steckbrief"), [{}])
+
+    def test_steckbrief_fasst_netzordner_nicht_an(self):
+        self.schreibe("netz/a")
+        with mock.patch.object(D, "netzpunkte", lambda: [self.p("netz")]):
+            self.assertEqual(self.tue("steckbrief", pfad=self.p("netz")), 0)
+        self.assertEqual(self.feld("steckbrief"), [{}])
+
+    def test_info_mit_massen_und_zugriff(self):
+        q = self.schreibe("i/foto.png", self.png(64, 32))
+        os.utime(q, (5000, 6000))
+        self.assertEqual(self.tue("info", pfade=[q]), 0)
+        i = self.feld("info")[0]
+        self.assertEqual((i["masse"], i["zugriff"], i["zeit"]), ([64, 32], 5000, 6000))
+        self.assertEqual(self.tue("info", pfade=[self.schreibe("i/t.txt", "x")]), 0)
+        self.assertEqual(self.feld("info")[0]["masse"], [])
+
+    def test_orte_zaehlt_den_papierkorb(self):
+        with mock.patch.object(D, "geraeteliste", lambda: []), mock.patch.object(D, "einhaengungen", lambda: []):
+            self.assertEqual(self.tue("orte"), 0)
+            self.assertEqual({z["abschnitt"]: z["orte"] for z in self.zeilen}["papierkorb"], [{"anzahl": 0}])
+            for n in ("eins", "zwei"):
+                self.schreibe(".local/share/Trash/files/" + n)
+            self.assertEqual(self.tue("orte"), 0)
+            self.assertEqual({z["abschnitt"]: z["orte"] for z in self.zeilen}["papierkorb"], [{"anzahl": 2}])
 
 
 class Terminalfarben(unittest.TestCase):
