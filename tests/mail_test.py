@@ -151,6 +151,19 @@ class MailTest(unittest.TestCase):
         self.assertIn("Newsletter", [y["betreff"] for y in self.liste(ansicht="markiert")])
         self.assertEqual(self.liste(ansicht="eingang", text="newsletter")[0]["k"], kid)
 
+    def test_07b_filter(self):
+        # Filterleiste der App: nur mit Anhang, nur markierte, nur ungelesene; Ansicht bleibt dieselbe
+        self.konto()
+        anhang = [x["betreff"] for x in self.liste(ansicht="eingang", nurAnhang=True)]
+        self.assertEqual(anhang, ["Rechnung"])
+        markiert = [x["betreff"] for x in self.liste(ansicht="eingang", nurMarkiert=True)]
+        self.assertEqual(markiert, ["Newsletter"])
+        ungelesen = [x["betreff"] for x in self.liste(ansicht="eingang", nurUngelesen=True, flach=True)]
+        self.assertNotIn("Erste Mail", ungelesen)
+        self.assertNotIn("Newsletter", ungelesen)
+        # Schnittstelle des Assistenten unverändert: liste ohne neue Felder liefert alles
+        self.assertGreaterEqual(len(self.liste(ansicht="eingang", flach=True)), 5)
+
     def test_08_anhang_sichern(self):
         kid = self.konto()
         x = next(x for x in self.liste(ansicht="eingang") if x["betreff"] == "Rechnung")

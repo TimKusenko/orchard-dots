@@ -4,7 +4,7 @@ import qs.bausteine
 import qs.apps.gemeinsam
 import "Zeit.js" as Zeit
 
-// Rechte Spalte: Werkzeugleiste, Kopf der Mail, frühere Mails der Unterhaltung, Inhalt, Anhänge.
+// Rechte Spalte: Werkzeugleiste, Kopf der Mail, frühere Mails der Unterhaltung, Inhalt, Anhänge, Schnellantwort.
 // HTML-Mails stehen auf einem hellen Blatt (so sind sie gestaltet); Text-Mails in den Farben der Oberfläche.
 // Fremde Bilder kommen nur nach einem Klick – der Helfer liefert vorher keine Verweise dorthin.
 Item {
@@ -16,6 +16,10 @@ Item {
     readonly property var n: mail.nachricht
     readonly property bool html: n !== null && n.art === "html"
     readonly property string link: inhalt.hoveredLink
+    // Verweise in der Akzentfarbe; auf dem hellen Blatt der HTML-Mails dunkler, damit sie lesbar bleiben.
+    readonly property string linkStil: "<style>a { color: " + String(html ? Qt.darker(Optik.akzent, 1.9) : Optik.akzent) + "; text-decoration: " + (html ? "underline" : "none") + "; }</style>"
+    readonly property var absender: n && n.von.length > 0 ? n.von[0] : null
+    readonly property bool schnellAn: Einstellungen.wert("mail.schnellantwort", true) === true && n !== null && n.rolle !== "entwuerfe"
 
     // Werkzeugleiste
     Row {
@@ -138,12 +142,12 @@ Item {
                         Schrift {
                             x: 42
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 150
+                            width: Math.min(150, parent.width * 0.3)
                             text: fz.modelData.rolle === "gesendet" ? Sprache.t("Ich", "Me") : fz.modelData.von
                             font.weight: fz.modelData.gelesen ? Font.DemiBold : Font.Bold
                         }
                         Schrift {
-                            x: 200
+                            x: 50 + Math.min(150, parent.width * 0.3)
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - x - 100
                             text: fz.modelData.vorschau
@@ -154,8 +158,7 @@ Item {
                             anchors.rightMargin: 12
                             anchors.verticalCenter: parent.verticalCenter
                             text: Zeit.kurz(fz.modelData.datum, Sprache.deutsch)
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                         MouseArea {
                             id: fm
@@ -168,15 +171,13 @@ Item {
             }
 
             // Betreff und Kopf
-            Text {
+            Schrift {
                 width: parent.width
                 text: wurzel.n ? (wurzel.n.betreff || Sprache.t("(Kein Betreff)", "(No subject)")) : ""
-                color: Optik.text
-                font.family: Optik.schriftKopf
-                font.pixelSize: Optik.gross + 9
-                font.weight: Font.Bold
+                stufe: "titel"
                 wrapMode: Text.Wrap
-                textFormat: Text.PlainText
+                elide: Text.ElideNone
+                lineHeight: 1.1
             }
             Item {
                 width: parent.width
@@ -184,15 +185,25 @@ Item {
                 Kreis {
                     id: bild
                     width: 42
-                    name: wurzel.n && wurzel.n.von.length > 0 ? wurzel.n.von[0].name : ""
-                    adresse: wurzel.n && wurzel.n.von.length > 0 ? wurzel.n.von[0].adresse : ""
+                    name: wurzel.absender ? wurzel.absender.name : ""
+                    adresse: wurzel.absender ? wurzel.absender.adresse : ""
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: e => {
+                            const p = mapToItem(null, e.x, e.y);
+                            wurzel.mail.absenderMenue(wurzel.absender, p.x, p.y);
+                        }
+                    }
                 }
                 Column {
                     id: kopfText
                     x: 56
                     width: parent.width - x - datum.width - 10
                     spacing: 2
+                    // Name als Verweis: ein Klick öffnet das Absendermenü (schreiben, alle Mails, kopieren).
                     TextEdit {
+                        id: absenderText
                         width: parent.width
                         readOnly: true
                         selectByMouse: true
@@ -202,11 +213,20 @@ Item {
                         font.family: Optik.schrift
                         font.pixelSize: Optik.gross + 1
                         text: {
-                            const v = wurzel.n && wurzel.n.von.length > 0 ? wurzel.n.von[0] : null;
+                            const v = wurzel.absender;
                             if (!v)
                                 return "";
                             const e = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-                            return "<b>" + e(v.name || v.adresse) + "</b>" + (v.name ? " <span style='color:#8a8f98'>&lt;" + e(v.adresse) + "&gt;</span>" : "");
+                            return "<style>a { color: " + String(Optik.text) + "; text-decoration: none; }</style><a href='orchard-absender:'><b>" + e(v.name || v.adresse) + "</b></a>" + (v.name ? " <span style='color:#8a8f98'>&lt;" + e(v.adresse) + "&gt;</span>" : "");
+                        }
+                        onLinkActivated: {
+                            const p = mapToItem(null, 0, height);
+                            wurzel.mail.absenderMenue(wurzel.absender, p.x, p.y + 4);
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.NoButton
+                            cursorShape: absenderText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
                         }
                     }
                     Schrift {
@@ -230,8 +250,7 @@ Item {
                     Schrift {
                         anchors.right: parent.right
                         text: wurzel.n ? Zeit.lang(wurzel.n.datum, Sprache.deutsch) : ""
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                     Row {
                         anchors.right: parent.right
@@ -246,8 +265,7 @@ Item {
                         }
                         Schrift {
                             text: wurzel.n ? wurzel.n.konto : ""
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                     }
                 }
@@ -271,7 +289,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - x - bilderKnopf.width - 24
                     text: Sprache.t("Bilder aus dem Netz sind blockiert – so erfährt der Absender nicht, dass du die Mail liest.", "Images from the web are blocked – so the sender can’t tell you opened this email.")
-                    groesse: Optik.klein + 1
+                    stufe: "klein"
+                    leise: false
                 }
                 Knopf {
                     id: bilderKnopf
@@ -302,7 +321,7 @@ Item {
                     persistentSelection: true
                     textFormat: TextEdit.RichText
                     wrapMode: TextEdit.Wrap
-                    text: wurzel.n ? wurzel.n.html : ""
+                    text: wurzel.n ? wurzel.linkStil + wurzel.n.html : ""
                     color: wurzel.html ? "#1c1d21" : Optik.text
                     selectionColor: Optik.akzent
                     selectedTextColor: Optik.aufAkzent
@@ -356,8 +375,7 @@ Item {
                             x: 48
                             y: 29
                             text: Zeit.groesse(ak.modelData.groesse, Sprache.deutsch)
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                         MouseArea {
                             id: am
@@ -389,6 +407,136 @@ Item {
                         wurzel.mail.verfasse({ konto: wurzel.n.k, an: decodeURIComponent(a.slice(7).split("?")[0]), betreff: "unsubscribe" });
                     else
                         Qt.openUrlExternally(a);
+                }
+            }
+
+            // Schnellantwort: kurz antworten, ohne ein Fenster zu öffnen (Strg+Enter sendet).
+            Rectangle {
+                id: schnell
+                property bool sendet: false
+                property var _merk: ({}) // angefangene Antworten je Mail (nur solange die App offen ist)
+                property string _schl: ""
+                width: parent.width
+                height: Math.max(48, antwort.contentHeight + 22) + (antwort.activeFocus || antwort.text !== "" ? 44 : 0)
+                visible: wurzel.schnellAn
+                radius: 14
+                color: Optik.erhoben
+                border.width: 1
+                border.color: antwort.activeFocus ? Qt.alpha(Optik.akzent, 0.7) : Optik.linie
+                Behavior on height {
+                    NumberAnimation {
+                        duration: Bewegung.effekt
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                Connections {
+                    target: wurzel
+                    function onNChanged() {
+                        const s = wurzel.n ? wurzel.n.k + "\n" + wurzel.n.o + "\n" + wurzel.n.u : "";
+                        if (s === schnell._schl)
+                            return;
+                        if (schnell._schl !== "")
+                            schnell._merk[schnell._schl] = antwort.text;
+                        schnell._schl = s;
+                        antwort.text = schnell._merk[s] ?? "";
+                    }
+                }
+                function senden() {
+                    if (sendet || antwort.text.trim() === "")
+                        return;
+                    sendet = true;
+                    const s = _schl;
+                    wurzel.mail.schnellAntwort(antwort.text, alleKnopf.aktiv, ok => {
+                        schnell.sendet = false;
+                        if (ok) {
+                            delete schnell._merk[s];
+                            if (schnell._schl === s)
+                                antwort.text = "";
+                            antwort.focus = false;
+                        }
+                    });
+                }
+                TextEdit {
+                    id: antwort
+                    x: 16
+                    y: 13
+                    width: parent.width - 32
+                    wrapMode: TextEdit.Wrap
+                    color: Optik.text
+                    selectionColor: Optik.akzent
+                    selectedTextColor: Optik.aufAkzent
+                    font.family: Optik.schrift
+                    font.pixelSize: Optik.gross + 1
+                    readOnly: schnell.sendet
+                    Accessible.role: Accessible.EditableText
+                    Accessible.name: platz.text
+                    Keys.onPressed: e => {
+                        if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.ControlModifier)) {
+                            schnell.senden();
+                            e.accepted = true;
+                        } else if (e.key === Qt.Key_Escape) {
+                            antwort.focus = false;
+                            wurzel.mail.forceActiveFocus();
+                            e.accepted = true;
+                        }
+                    }
+                    Schrift {
+                        id: platz
+                        visible: antwort.text === "" && !antwort.activeFocus
+                        width: parent.width
+                        text: wurzel.absender ? Sprache.t("Antworten an ", "Reply to ") + (wurzel.absender.name || wurzel.absender.adresse) + " …" : Sprache.t("Antworten …", "Reply …")
+                        leise: true
+                        groesse: Optik.gross + 1
+                    }
+                }
+                Row {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 8
+                    spacing: 4
+                    visible: schnell.height > 70
+                    Knopf {
+                        id: alleKnopf
+                        flach: true
+                        implicitHeight: 30
+                        symbol: "reply_all"
+                        text: Sprache.t("Allen", "All")
+                        visible: wurzel.n !== null && (wurzel.n.an.length + wurzel.n.cc.length) > 1
+                        onGedrueckt: aktiv = !aktiv
+                        Accessible.name: Sprache.t("Allen antworten", "Reply all")
+                    }
+                    Knopf {
+                        flach: true
+                        implicitHeight: 30
+                        symbol: "open_in_new"
+                        text: Sprache.t("Im Fenster", "Open in window")
+                        onGedrueckt: {
+                            const t = antwort.text;
+                            antwort.text = "";
+                            wurzel.mail.antworteMit(t, alleKnopf.aktiv);
+                        }
+                    }
+                }
+                Knopf {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 8
+                    visible: schnell.height > 70
+                    implicitHeight: 30
+                    aktiv: true
+                    enabled: antwort.text.trim() !== "" && !schnell.sendet
+                    opacity: enabled ? 1 : 0.5
+                    symbol: "send"
+                    text: schnell.sendet ? Sprache.t("Wird gesendet …", "Sending …") : Sprache.t("Senden", "Send")
+                    onGedrueckt: schnell.senden()
+                }
+                MouseArea {
+                    anchors.fill: antwort
+                    visible: !antwort.activeFocus
+                    cursorShape: Qt.IBeamCursor
+                    onClicked: antwort.forceActiveFocus()
                 }
             }
         }

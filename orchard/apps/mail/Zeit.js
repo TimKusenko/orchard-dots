@@ -16,6 +16,26 @@ function kurz(sek, de, jetzt) {
     return de ? zwei(d.getDate()) + "." + zwei(d.getMonth() + 1) + "." + String(d.getFullYear()).slice(2) : d.getFullYear() + "-" + zwei(d.getMonth() + 1) + "-" + zwei(d.getDate());
 }
 
+// Überschrift der Gruppe in der Liste: Heute, Gestern, Diese Woche, Letzte Woche, dann Monate (ältere Jahre mit Jahr).
+function gruppe(sek, de, jetzt) {
+    const d = new Date(sek * 1000);
+    const n = jetzt ?? new Date();
+    const tag = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const abstand = Math.round((tag(n) - tag(d)) / 86400000);
+    if (abstand <= 0)
+        return de ? "Heute" : "Today";
+    if (abstand === 1)
+        return de ? "Gestern" : "Yesterday";
+    // Woche ab Montag
+    const wochentag = (n.getDay() + 6) % 7;
+    if (abstand <= wochentag)
+        return de ? "Diese Woche" : "This Week";
+    if (abstand <= wochentag + 7)
+        return de ? "Letzte Woche" : "Last Week";
+    const monate = de ? ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"] : ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    return monate[d.getMonth()] + (d.getFullYear() !== n.getFullYear() ? " " + d.getFullYear() : "");
+}
+
 function lang(sek, de) {
     const d = new Date(sek * 1000);
     const zwei = x => (x < 10 ? "0" : "") + x;
