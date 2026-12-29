@@ -41,6 +41,14 @@ function rechne(roh, grad, vorher) {
     let s = String(roh).toLowerCase().replace(/\s+/g, "").replace(/[×·]/g, "*").replace(/÷/g, "/").replace(/−/g, "-").replace(/²/g, "^2").replace(/³/g, "^3").replace(/=$/, "");
     if (s === "")
         return null;
+    // Fehlende Klammern am Ende ergänzt: „2*(3+4“ rechnet schon, während man tippt.
+    let offen = 0;
+    for (const z of s) {
+        offen += z === "(" ? 1 : z === ")" ? -1 : 0;
+        if (offen < 0)
+            return null;
+    }
+    s += ")".repeat(offen);
     s = s.replace(/ans/g, wort(vorher || 0)).replace(/π/g, "pi");
     s = s.replace(/(\d)e([-+]?\d+)/g, "$1*10^($2)");
     // „e" allein ist die Eulersche Zahl, nicht der Teil eines Wortes.
@@ -68,7 +76,8 @@ function rechne(roh, grad, vorher) {
             const v = FUNKTIONEN[m[1]](innen, grad);
             if (!isFinite(v))
                 return null;
-            s = s.slice(0, m.index) + wort(Math.abs(v) < 1e-13 ? 0 : v) + s.slice(bis);
+            // sin(30°) ist 0,5 – nicht 0,49999999999999994
+            s = s.slice(0, m.index) + wort(Math.abs(v) < 1e-13 ? 0 : parseFloat(v.toPrecision(15))) + s.slice(bis);
             continue;
         }
         // Fakultät hinter einer Zahl oder Klammer
@@ -105,20 +114,35 @@ function teil(s) {
     return v === null || !isFinite(v) ? null : v;
 }
 
+// Zahl mit Komma/Punkt der Sprache und wahlweise Tausendertrennern, ohne Gebietsschema von Qt
+// (läuft so auch in den Tests). stellen: Nachkommastellen.
+function format(v, stellen, deutsch, tausender) {
+    const t = Math.abs(v).toFixed(stellen).split(".");
+    let ganz = t[0];
+    if (tausender !== false)
+        ganz = ganz.replace(/\B(?=(\d{3})+(?!\d))/g, deutsch ? "." : ",");
+    const s = ganz + (t[1] ? (deutsch ? "," : ".") + t[1] : "");
+    return (v < 0 && Number(t.join(".")) !== 0 ? "−" : "") + s;
+}
+function hoch(e) {
+    return String(Number(e)).replace(/./g, z => "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(z)]);
+}
 // Für die Anzeige: höchstens 12 gültige Stellen, sehr groß oder klein in Zehnerpotenzen.
-function zeige(v, gebiet) {
+// nachkomma: -1 = so viele wie nötig, sonst fest (0–10).
+function zeige(v, deutsch, tausender, nachkomma) {
     if (v === null || v === undefined || !isFinite(v))
         return "";
     const r = parseFloat(v.toPrecision(12));
-    if (r !== 0 && (Math.abs(r) >= 1e15 || Math.abs(r) < 1e-5)) {
+    if (r !== 0 && (Math.abs(r) >= 1e15 || Math.abs(r) < 1e-5 && (nachkomma ?? -1) < 0)) {
         const [m, e] = r.toExponential(6).split("e");
-        const hoch = String(Number(e)).replace(/./g, z => "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(z)]);
-        return Number(parseFloat(m)).toLocaleString(gebiet, "f", (String(parseFloat(m)).split(".")[1] || "").length) + " × 10" + hoch;
+        const mm = parseFloat(m);
+        return format(mm, (String(mm).split(".")[1] || "").length, deutsch, false) + " × 10" + hoch(e);
     }
-    return Number(r).toLocaleString(gebiet, "f", Treffer.stellen(r));
+    const n = nachkomma ?? -1;
+    return format(r, n >= 0 ? n : Treffer.stellen(r), deutsch, tausender);
 }
 // Für Einheiten: höchstens 4 Nachkommastellen (39,3701), sehr groß oder klein wie zeige().
-function kurz(v, gebiet) {
+function kurz(v, deutsch, tausender) {
     const k = Runden.knapp(v);
     if (k === null)
         return "";
@@ -126,10 +150,27 @@ function kurz(v, gebiet) {
     if (a !== 0 && (a >= 1e15 || a < 1e-6)) {
         const [m, e] = v.toExponential(3).split("e");
         const k2 = Runden.knapp(Number(m));
-        const hoch = String(Number(e)).replace(/./g, z => "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(z)]);
-        return Number(k2.wert).toLocaleString(gebiet, "f", k2.stellen) + " × 10" + hoch;
+        return format(k2.wert, k2.stellen, deutsch, false) + " × 10" + hoch(e);
     }
-    return Number(k.wert).toLocaleString(gebiet, "f", k.stellen);
+    return format(k.wert, k.stellen, deutsch, tausender);
+}
+// Warum eine Rechnung nicht geht: "klammer", "null" (durch null geteilt), "offen" (endet mit einem Zeichen),
+// "gross" (zu groß), sonst "".
+function warum(roh) {
+    const s = String(roh).replace(/\s+/g, "").replace(/[÷:]/g, "/").replace(/[×·]/g, "*").replace(/−/g, "-");
+    let tiefe = 0;
+    for (const z of s) {
+        tiefe += z === "(" ? 1 : z === ")" ? -1 : 0;
+        if (tiefe < 0)
+            return "klammer";
+    }
+    if (/[-+*/^(]$/.test(s))
+        return "offen";
+    if (/\/0+([.,]0*)?(?![\d.,])/.test(s))
+        return "null";
+    if (/\d{309,}|\^\(?\d{4,}/.test(s) || /(\d{3,})!/.test(s))
+        return "gross";
+    return "";
 }
 // Zum Weiterrechnen im Eingabefeld: ohne Tausenderpunkte, mit dem Komma der Sprache.
 function roh(v, deutsch) {

@@ -20,8 +20,21 @@ assert_eq "Währungen von frankfurter.dev" "1" "$(grep -c 'api.frankfurter.dev/v
 assert_eq "Kurse höchstens zweimal am Tag" "1" "$(grep -c '12 \* 3600000' "$R/Einheiten.qml")"
 assert_eq "Kurse zwischengespeichert" "1" "$(grep -c 'rechner-kurse.json' "$R/Einheiten.qml")"
 assert_eq "zweite Belegung" "1" "$(grep -c '\["sin⁻¹", "asin("\]' "$R/Rechner.qml")"
+# Welle 10: sichere Auswertung (ohne eval), Programmierer-Modus mit 64 Bit, Formate, Fehlergründe
+assert_eq "kein eval im Rechner" "" "$(grep -nE '\beval\(|new Function|Qt\.createQmlObject' "$R"/*.js "$R"/*.qml || true)"
 if command -v node >/dev/null 2>&1; then
-  printf '%s\n' "$(sed '/^\.pragma/d;/^\.import/d' "$R/Rechnen.js")" 'console.log(schoen("8*3-2/asin(1e-3)"))' >"$TMP/s.js"
-  assert_eq "schöne Rechenzeichen" "8×3−2÷sin⁻¹(1e-3)" "$(node "$TMP/s.js" 2>&1)"
+  {
+    echo 'const Treffer = (function () {'
+    sed '/^\.pragma/d;/^\.import/d' "$ROOT/orchard/module/suche/Treffer.js"
+    echo 'return { rechne: rechne, stellen: stellen }; })();'
+    sed '/^\.pragma/d' "$R/Runden.js"
+    echo 'const Runden = { knapp: knapp };'
+    sed '/^\.pragma/d;/^\.import/d' "$R/Rechnen.js"
+    echo '(function () {'
+    sed '/^\.pragma/d' "$R/Programmierer.js"
+    echo 'globalThis.prechne = rechne; globalThis.ptext = text; globalThis.pkippe = kippe; })();'
+    cat "$ROOT/tests/rechner_rechnen_test.js"
+  } >"$TMP/r.js"
+  assert_eq "Rechnen, Formate und Programmierer" "gut" "$(node "$TMP/r.js" 2>&1 | tail -n 12)"
 fi
 finish

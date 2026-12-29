@@ -12,7 +12,7 @@
   "musik": { "ansicht": "equalizer", "liedtextNetz": true, "liedtextVersatz": 0, "ordner": "", "qualitaet": "original", "qualitaetGetaktet": "128", "ladenQualitaet": "original", "normalisieren": "album", "ueberblenden": 0, "lueckenlos": true, "platz": 20, "favoritenOffline": false, "nurOffline": false, "scrobbeln": true, "weiterhoeren": true, "jamendoKennung": "", "netzSuche": true, "startKopf": true, "zuletztGehoert": true },
   "spotify": { "clientId": "", "port": 8898, "suche": true, "geraetName": "Orchard", "bitrate": 320, "sichtbar": false, "normalisieren": false },
   "klangregler": { "an": false, "baender": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "balance": 0, "mono": false, "eigene": [] },
-  "rechner": { "modus": "standard", "grad": true, "einheitArt": 0 },
+  "rechner": { "modus": "standard", "grad": true, "einheitArt": 0, "tausender": true, "nachkomma": -1, "verlaufMerken": true, "tastenLeuchten": true, "kurseNetz": true, "basis": 10, "bits": 64, "vorzeichen": true },
   "notizen": { "ordner": "", "angeheftet": [], "gliederung": false, "breite": "mittel", "anhang": "", "exportOrdner": "", "sortierung": "geaendert", "ansicht": "liste", "tagesordner": "", "schrift": "standard", "groesse": 0, "abstand": "normal", "aufbau": "baum", "aufgeklappt": [], "zuletzt": [], "datenbank": {} },
   "fotos": { "ordner": "", "gliederung": "monate", "diashowTakt": 4 },
   "vorschau": { "sichern": "frage", "seitenleiste": true, "anpassen": "breite", "markierFarbe": "#ffd84a", "stiftFarbe": "#e5484d" },
