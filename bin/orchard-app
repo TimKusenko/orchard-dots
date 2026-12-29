@@ -38,6 +38,10 @@ if read -r gewaehlt 2>/dev/null <"${XDG_STATE_HOME:-$HOME/.local/state}/orchard/
 fi
 [ -n "$QS_ICON_THEME" ] || QS_ICON_THEME="$(orchard-symbole aktuell 2>/dev/null)" || QS_ICON_THEME=""
 export QS_ICON_THEME="${QS_ICON_THEME:-Papirus-Dark}"
+# Video: Hardware-Dekodierung nach Einstellung (VA-API zuerst für Intel; „aus“ = nur der Prozessor).
+if [ "$name" = video ] && hw="$(orchard-video hwtyp 2>/dev/null)" && [[ "$hw" =~ ^[a-z,]+$ ]]; then
+  export QT_FFMPEG_DECODING_HW_DEVICE_TYPES="$hw"
+fi
 # ORCHARD_APP: unter diesem Namen legt das Fenster seine Menüs für die Menüleiste ab.
 export QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1 ORCHARD_ARGUMENT="$arg" ORCHARD_APP="$name"
 printf '[orchard-app] Start %s\n' "$(date '+%F %T')" >"$log"

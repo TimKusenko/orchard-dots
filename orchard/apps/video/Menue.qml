@@ -115,9 +115,7 @@ FocusScope {
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: 5
                             text: zeile.modelData?.kopf ?? ""
-                            groesse: Optik.klein
-                            leise: true
-                            font.weight: Font.DemiBold
+                            stufe: "abschnitt"
                         }
                         Rectangle {
                             visible: wurzel.waehlbar(zeile.modelData) && wurzel.stelle === zeile.index

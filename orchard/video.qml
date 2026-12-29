@@ -71,6 +71,9 @@ ShellRoot {
                     { id: "zurueck10", de: "10 s zurück", en: "Back 10 s", taste: "J", aus: !spielt },
                     { id: "vor10", de: "10 s vor", en: "Forward 10 s", taste: "L", aus: !spielt },
                     { id: "naechstes", de: "Nächstes Video", en: "Next Video", taste: "N", aus: !spielt || video.naechstes === null },
+                    { id: "kapitelVor", de: "Nächstes Kapitel", en: "Next Chapter", taste: "Bild↓", aus: !spielt || video.spieler.kapitel.length === 0 },
+                    { id: "kapitelZurueck", de: "Voriges Kapitel", en: "Previous Chapter", taste: "Bild↑", aus: !spielt || video.spieler.kapitel.length === 0 },
+                    { id: "wiederholen", de: "Wiederholen", en: "Repeat", taste: "R", aus: !spielt, haken: video.spieler.wiederholen },
                     { strich: true },
                     { id: "schneller", de: "Schneller", en: "Faster", taste: "]", aus: !spielt },
                     { id: "langsamer", de: "Langsamer", en: "Slower", taste: "[", aus: !spielt },
@@ -79,6 +82,8 @@ ShellRoot {
                     { id: "untertitel", de: "Nächste Untertitel", en: "Next Subtitles", taste: "C", aus: !spielt },
                     { id: "tonspur", de: "Nächste Tonspur", en: "Next Audio Track", taste: "A", aus: !spielt },
                     { id: "standbild", de: "Standbild sichern", en: "Save Still", taste: "S", aus: !spielt },
+                    { id: "info", de: "Informationen", en: "Information", taste: "I", aus: !spielt, haken: video.spieler.infoOffen },
+                    { id: "tasten", de: "Tastenkürzel", en: "Keyboard Shortcuts", taste: "?", aus: !spielt },
                     { strich: true },
                     { id: "schliessen", de: "Zur Mediathek", en: "Back to Library", taste: "Esc", aus: !spielt }] }
         ]
@@ -99,9 +104,9 @@ ShellRoot {
             else if (id === "spiel")
                 s.umschalten();
             else if (id === "zurueck10")
-                s.spring(-10000);
+                s.spring(-Number(Einstellungen.wert("video.sprung", 10)) * 1000);
             else if (id === "vor10")
-                s.spring(10000);
+                s.spring(Number(Einstellungen.wert("video.sprung", 10)) * 1000);
             else if (id === "naechstes" && video.naechstes)
                 video.spiele(video.naechstes);
             else if (id === "schneller")
@@ -116,6 +121,16 @@ ShellRoot {
                 s.naechsteTonspur();
             else if (id === "standbild")
                 s.standbildSichern();
+            else if (id === "kapitelVor")
+                s.kapitelSprung(1);
+            else if (id === "kapitelZurueck")
+                s.kapitelSprung(-1);
+            else if (id === "wiederholen")
+                s.wiederholenUmschalten();
+            else if (id === "info")
+                s.infoUmschalten();
+            else if (id === "tasten")
+                s.hilfeOffen = true;
             else if (id === "schliessen")
                 s.schliessen();
         }

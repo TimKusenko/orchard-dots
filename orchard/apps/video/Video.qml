@@ -82,7 +82,7 @@ Item {
         const g = gesehen[e.p];
         const ab = g && Einstellungen.wert("video.fortsetzen", true) ? Zeit.fortsetzen(g.pos, g.dauer) : 0;
         spieler.ab = ab;
-        spieler.video = { quelle: url(e.p), pfad: e.p, titel: e.n, schluessel: e.p };
+        spieler.video = { quelle: url(e.p), pfad: e.p, titel: e.n, schluessel: e.p, bild: e.v || "" };
     }
     function oeffneAdresse(a) {
         adresse.status = "laedt";
@@ -103,20 +103,12 @@ Item {
     }
 
     // ── Listen für die Seiten ──
+    // Angefangene Videos und – nach einer fertigen Folge – die nächste aus dem Ordner
     readonly property var weiter: {
         aenderung;
-        const l = [];
-        for (const k in gesehen) {
-            const g = gesehen[k];
-            if (Zeit.fortsetzen(g.pos, g.dauer) <= 0)
-                continue;
-            const e = _index[k] !== undefined ? alle[_index[k]] : g.seite ? { p: k, n: g.titel, o: "", d: g.dauer, v: "", seite: g.seite } : null;
-            if (e)
-                l.push({ e: e, zeit: g.zeit });
-        }
-        l.sort((a, b) => b.zeit - a.zeit);
-        return l.slice(0, 20).map(x => x.e);
+        return Zeit.weiterschauen(gesehen, alle, _index, Einstellungen.wert("video.naechsteFolge", true), 20);
     }
+    readonly property bool mitKarte: Einstellungen.wert("video.startKarte", true) && weiter.length > 0
     readonly property var neu: {
         aenderung;
         return alle.slice().sort((a, b) => b.z - a.z).slice(0, 20);
@@ -143,16 +135,7 @@ Item {
     }
     readonly property var ordnerListe: {
         aenderung;
-        const m = {};
-        for (const e of alle) {
-            const k = e.o;
-            if (!m[k])
-                m[k] = { ordner: k, n: k === "" ? Sprache.t("Videoordner", "Videos folder") : k, anzahl: 0, v: "", d: 0 };
-            m[k].anzahl += 1;
-            if (m[k].v === "" && e.v)
-                m[k].v = e.v;
-        }
-        return Object.keys(m).sort(Zeit.vergleiche).map(k => m[k]);
+        return Zeit.ordnerMitStand(alle, gesehen, Sprache.t("Videoordner", "Videos folder"));
     }
 
     // ── Stand merken ──
@@ -340,10 +323,20 @@ Item {
                 id: spalte
                 width: parent.width
                 spacing: 22
+                topPadding: 4
+                Loader {
+                    x: Rahmen.rand
+                    width: parent.width - 2 * Rahmen.rand
+                    active: wurzel.mitKarte
+                    visible: active
+                    sourceComponent: Hauptkarte {
+                        e: wurzel.weiter[0] ?? null
+                    }
+                }
                 Reihe {
-                    titel: Sprache.t("Weiterschauen", "Continue watching")
-                    eintraege: wurzel.weiter
-                    gross: true
+                    titel: wurzel.mitKarte ? Sprache.t("Als Nächstes", "Up next") : Sprache.t("Weiterschauen", "Continue watching")
+                    eintraege: wurzel.mitKarte ? wurzel.weiter.slice(1) : wurzel.weiter
+                    gross: !wurzel.mitKarte
                 }
                 Reihe {
                     titel: Sprache.t("Zuletzt hinzugefügt", "Recently added")
@@ -466,7 +459,7 @@ Item {
         Schrift {
             x: Rahmen.rand
             text: reihe.titel
-            groesse: Optik.gross + 6
+            stufe: "ueberschrift"
             font.weight: Font.Bold
         }
         ListView {
@@ -494,9 +487,12 @@ Item {
                 dauer: e?.d ?? 0
                 symbol: e?.seite ? "public" : "movie"
                 anteil: g && Zeit.fortsetzen(g.pos, g.dauer) > 0 ? Zeit.anteil(g.pos, g.dauer) : 0
+                fertig: Zeit.gesehen(g)
                 zeile: {
                     if (!e)
                         return "";
+                    if (e.naechste)
+                        return [Sprache.t("Nächste Folge", "Next episode"), e.o].filter(x => x !== "").join(" · ");
                     if (anteil > 0)
                         return Sprache.t("Noch ", "") + Zeit.lang(g.dauer - g.pos, Sprache.deutsch) + Sprache.t("", " left");
                     if (e.seite)
@@ -505,6 +501,99 @@ Item {
                 }
                 onOeffnen: e.seite ? wurzel.oeffneAdresse(e.seite) : wurzel.spiele(e)
                 onMenue: (x, y) => wurzel.zeigeMenue(e, k, x, y)
+            }
+        }
+    }
+
+    // Große Karte oben auf der Startseite: das zuletzt geschaute Video (oder die nächste Folge)
+    component Hauptkarte: Rectangle {
+        id: karte
+        property var e: null
+        readonly property var g: e ? wurzel.gesehen[e.p] ?? null : null
+        readonly property real rest: g ? Zeit.fortsetzen(g.pos, g.dauer) : 0
+        function los() {
+            if (!e)
+                return;
+            if (e.seite)
+                wurzel.oeffneAdresse(e.seite);
+            else
+                wurzel.spiele(e);
+        }
+        height: Math.min(250, Math.max(170, Math.round(width * 0.24)))
+        radius: Math.max(12, Math.min(Optik.kartenRundung, 22))
+        color: Rahmen.karte
+        border.width: 1
+        border.color: Optik.linie
+        Kachel {
+            id: bildKachel
+            x: 14
+            y: 14
+            width: Math.round((karte.height - 28) * 16 / 9)
+            height: karte.height - 28
+            titel: ""
+            bild: karte.e?.v ?? ""
+            dauer: karte.e?.d ?? 0
+            symbol: karte.e?.seite ? "public" : "movie"
+            anteil: karte.rest > 0 ? Zeit.anteil(karte.g.pos, karte.g.dauer) : 0
+            onOeffnen: karte.los()
+        }
+        Column {
+            anchors.left: bildKachel.right
+            anchors.leftMargin: 22
+            anchors.right: parent.right
+            anchors.rightMargin: 22
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+            Schrift {
+                stufe: "abschnitt"
+                color: Optik.akzent
+                text: karte.e?.naechste ? Sprache.t("Nächste Folge", "Next episode") : Sprache.t("Weiterschauen", "Continue watching")
+            }
+            Schrift {
+                width: parent.width
+                stufe: "titel"
+                text: karte.e?.n ?? ""
+            }
+            Schrift {
+                width: parent.width
+                stufe: "klein"
+                text: {
+                    const e = karte.e;
+                    if (!e)
+                        return "";
+                    const teile = [];
+                    if (karte.rest > 0)
+                        teile.push(Sprache.t("Noch ", "") + Zeit.lang(karte.g.dauer - karte.g.pos, Sprache.deutsch) + Sprache.t("", " left"));
+                    else if (e.d > 0)
+                        teile.push(Zeit.lang(e.d, Sprache.deutsch));
+                    if (e.o)
+                        teile.push(e.o);
+                    if (e.seite)
+                        teile.push(e.seite.replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, ""));
+                    return teile.join(" · ");
+                }
+            }
+            Item {
+                width: 1
+                height: 8
+            }
+            Row {
+                spacing: 8
+                Knopf {
+                    aktiv: true
+                    symbol: "play_arrow"
+                    text: karte.rest > 0 ? Sprache.t("Weiter bei ", "Resume at ") + Zeit.dauer(karte.g.pos) : Sprache.t("Abspielen", "Play")
+                    onGedrueckt: karte.los()
+                }
+                Knopf {
+                    visible: karte.rest > 0 && !karte.e?.seite
+                    symbol: "replay"
+                    text: Sprache.t("Von vorn", "Start over")
+                    onGedrueckt: {
+                        wurzel.vergiss(karte.e.p);
+                        wurzel.spiele(karte.e);
+                    }
+                }
             }
         }
     }
@@ -550,8 +639,7 @@ Item {
                 spacing: 12
                 Schrift {
                     text: Sprache.t("Adresse öffnen", "Open address")
-                    groesse: Optik.gross + 5
-                    font.weight: Font.Bold
+                    stufe: "ueberschrift"
                 }
                 Schrift {
                     width: parent.width

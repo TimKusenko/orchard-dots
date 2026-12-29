@@ -38,8 +38,7 @@ Item {
             anchors.leftMargin: linksReihe.children.length > 0 ? 8 : 0
             anchors.verticalCenter: parent.verticalCenter
             text: wurzel.titel
-            groesse: Optik.gross + 9
-            font.weight: Font.Bold
+            stufe: "titel"
             width: Math.min(implicitWidth, parent.width - kopfReihe.width - 80)
         }
         Schrift {
@@ -47,7 +46,7 @@ Item {
             anchors.leftMargin: 10
             anchors.baseline: kopfTitel.baseline
             text: wurzel.zusatz
-            leise: true
+            stufe: "klein"
         }
         Row {
             id: kopfReihe
@@ -93,13 +92,19 @@ Item {
                 bild: zelle.e?.v ?? ""
                 dauer: zelle.e?.d ?? 0
                 anzahl: zelle.e?.anzahl ?? 0
-                anteil: zelle.g && Zeit.fortsetzen(zelle.g.pos, zelle.g.dauer) > 0 ? Zeit.anteil(zelle.g.pos, zelle.g.dauer) : 0
+                fertig: wurzel.ordner ? (zelle.e?.anzahl ?? 0) > 0 && zelle.e.gesehen === zelle.e.anzahl : Zeit.gesehen(zelle.g)
+                // Ordner: wie weit die Serie geschaut ist; Videos: wie weit das Video
+                anteil: wurzel.ordner ? (zelle.e && zelle.e.gesehen > 0 && zelle.e.gesehen < zelle.e.anzahl ? zelle.e.gesehen / zelle.e.anzahl : 0) : zelle.g && Zeit.fortsetzen(zelle.g.pos, zelle.g.dauer) > 0 ? Zeit.anteil(zelle.g.pos, zelle.g.dauer) : 0
                 zeile: {
                     const e = zelle.e;
                     if (!e)
                         return "";
-                    if (wurzel.ordner)
-                        return e.anzahl === 1 ? Sprache.t("1 Video", "1 video") : e.anzahl + Sprache.t(" Videos", " videos");
+                    if (wurzel.ordner) {
+                        const n = e.anzahl === 1 ? Sprache.t("1 Video", "1 video") : e.anzahl + Sprache.t(" Videos", " videos");
+                        if (e.gesehen > 0 && e.gesehen === e.anzahl)
+                            return n + Sprache.t(" · alle gesehen", " · all watched");
+                        return e.gesehen > 0 ? n + " · " + e.gesehen + Sprache.t(" gesehen", " watched") : n;
+                    }
                     const g = zelle.g;
                     const rest = g ? Zeit.fortsetzen(g.pos, g.dauer) : 0;
                     if (rest > 0)

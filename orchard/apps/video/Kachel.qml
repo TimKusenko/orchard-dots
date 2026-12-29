@@ -16,6 +16,7 @@ Item {
     property real anteil: 0 // schon gesehen, 0…1
     property bool ordner: false
     property int anzahl: 0 // Videos im Ordner
+    property bool fertig: false // ganz gesehen: kleiner Haken oben rechts
     property string symbol: ordner ? "folder" : "movie"
     signal oeffnen
     signal menue(real x, real y)
@@ -117,6 +118,23 @@ Item {
                 font.features: { "tnum": 1 }
             }
         }
+        // Ganz gesehen: ruhiger Haken oben rechts
+        Rectangle {
+            visible: wurzel.fertig
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 8
+            width: 24
+            height: 24
+            radius: 12
+            color: Qt.rgba(0, 0, 0, 0.62)
+            Symbol {
+                anchors.centerIn: parent
+                name: "check"
+                groesse: 16
+                color: "#ffffff"
+            }
+        }
         // Fortschritt: wie weit man schon gesehen hat
         Rectangle {
             visible: wurzel.anteil > 0
@@ -173,14 +191,14 @@ Item {
         width: parent.width
         text: wurzel.titel
         font.weight: Font.DemiBold
+        color: wurzel.fertig ? Optik.leise : Optik.text
     }
     Schrift {
         anchors.top: name.bottom
         anchors.topMargin: 2
         width: parent.width
+        stufe: "klein"
         text: wurzel.zeile
-        leise: true
-        groesse: Optik.klein
     }
     MouseArea {
         id: maus

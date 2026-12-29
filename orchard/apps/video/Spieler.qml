@@ -29,6 +29,15 @@ FocusScope {
     property string meldung: ""
     property real tempo: 1
     property bool fuellen: false
+    property bool wiederholen: false
+    // Kapitel, Technik und Zeitleisten-Bilder (aus orchard-video info/leiste)
+    readonly property var kapitel: Einstellungen.wert("video.kapitel", true) ? (info.kapitel ?? []) : []
+    readonly property int kapitelJetzt: Zeit.kapitelBei(kapitel, mp.position)
+    property var leistenBild: null
+    property bool _leisteGefragt: false
+    property var hw: null // aus orchard-video hardware, erst wenn die Info-Tafel aufgeht
+    property bool infoOffen: false
+    property bool hilfeOffen: false
     // Untertitel
     property var info: ({ ton: [], untertitel: [], extern: [] })
     property var cues: []
@@ -138,7 +147,9 @@ FocusScope {
         const art = Einstellungen.wert("video.untertitel", "automatisch");
         if (art === "aus")
             return;
-        const sprache = Einstellungen.wert("video.untertitelSprache", "");
+        // Ohne eigene Wahl gilt die Sprache der Oberfläche – Untertitel in der Datei kommen so auch ohne Einstellung.
+        const sprache = String(Einstellungen.wert("video.untertitelSprache", "")).trim() || (Sprache.deutsch ? "de" : "en");
+        const eigene = String(Einstellungen.wert("video.untertitelSprache", "")).trim() !== "";
         const ex = info.extern ?? [];
         const sp = info.untertitel ?? [];
         let k = ex.find(e => passt(e, sprache)) ? "datei:" + ex.find(e => passt(e, sprache)).datei : "";
@@ -152,7 +163,7 @@ FocusScope {
             if (i >= 0)
                 k = (sp[i].text ? "spur:" : "bild:") + i;
         }
-        if (k === "" && ex.length > 0 && (sprache === "" || art === "immer"))
+        if (k === "" && ex.length > 0 && (!eigene || art === "immer"))
             k = "datei:" + ex[0].datei;
         if (k === "" && art === "immer" && sp.length > 0)
             k = (sp[0].text ? "spur:" : "bild:") + 0;
@@ -195,6 +206,60 @@ FocusScope {
         info = Object.assign({}, info, { extern: (info.extern ?? []).concat([{ datei: pfad, titel: pfad.slice(pfad.lastIndexOf("/") + 1), sprache: "" }]) });
         waehleUntertitel("datei:" + pfad);
     }
+    // Untertitel früher/später (G/H), gilt für alle Videos wie in den Einstellungen
+    function versatz(d) {
+        const v = Math.max(-5000, Math.min(5000, Number(Einstellungen.wert("video.untertitelVersatz", 0)) + d));
+        Einstellungen.setze("video.untertitelVersatz", v);
+        zeichen.zeige("schedule", (v > 0 ? "+" : "") + (v / 1000).toLocaleString(Sprache.gebiet, "f", 2) + " s");
+        wach();
+    }
+    // ── Kapitel ──
+    function kapitelSprung(richtung) {
+        const z = Zeit.kapitelZiel(kapitel, mp.position, richtung);
+        if (z < 0)
+            return;
+        ende = false;
+        mp.setPosition(z);
+        const i = Zeit.kapitelBei(kapitel, z);
+        zeichen.zeige(richtung > 0 ? "skip_next" : "skip_previous", i >= 0 ? kapitel[i][1] : "");
+        wach();
+    }
+    function kapitelMenue(von) {
+        const l = [{ kopf: Sprache.t("Kapitel", "Chapters") }];
+        kapitel.slice(0, 60).forEach((k, i) => l.push({ text: Zeit.dauer(k[0]) + "  " + k[1], haken: i === kapitelJetzt, tun: () => {
+                ende = false;
+                mp.setPosition(k[0]);
+            } }));
+        menue.zeige(von, von.width / 2, -6, l, true);
+    }
+    // Bild für Bild (, und .): hält an und rückt um ein Bild
+    function bildSchritt(richtung) {
+        if (mp.duration <= 0)
+            return;
+        if (spielt)
+            mp.pause();
+        mp.setPosition(Math.max(0, Math.min(mp.duration - 1, mp.position + richtung * Zeit.bildDauer(info.technik?.fps ?? 0))));
+        wach();
+    }
+    function wiederholenUmschalten() {
+        wiederholen = !wiederholen;
+        zeichen.zeige(wiederholen ? "repeat_one" : "repeat", wiederholen ? Sprache.t("Wiederholen an", "Repeat on") : Sprache.t("Wiederholen aus", "Repeat off"));
+        wach();
+    }
+    // Zeitleisten-Bilder erst beim ersten Überfahren der Leiste errechnen lassen
+    function leisteHolen() {
+        if (_leisteGefragt || !video || !video.pfad || !Einstellungen.wert("video.leistenBilder", true))
+            return;
+        _leisteGefragt = true;
+        leisteRuf.rufe(["orchard-video", "leiste", "-"], JSON.stringify({ pfad: video.pfad, dauer: Math.round(mp.duration) }));
+    }
+    function infoUmschalten() {
+        infoOffen = !infoOffen;
+        hilfeOffen = false;
+        if (infoOffen && hw === null && !hwRuf.laeuft)
+            hwRuf.rufe(["orchard-video", "hardware", "-"], "{}");
+        wach();
+    }
 
     onVideoChanged: {
         _gestartet = false;
@@ -205,6 +270,9 @@ FocusScope {
         utKennung = "aus";
         utName = "";
         fuellen = false;
+        leistenBild = null;
+        _leisteGefragt = false;
+        leisteRuf.abbrechen();
         mp.playbackRate = tempo;
         if (video) {
             mp.source = video.quelle;
@@ -220,6 +288,7 @@ FocusScope {
 
     MediaPlayer {
         id: mp
+        loops: spieler.wiederholen ? MediaPlayer.Infinite : 1
         videoOutput: spieler.bildImBild && spieler.pipAusgabe ? spieler.pipAusgabe : bild
         audioOutput: AudioOutput {
             id: ton
@@ -258,6 +327,17 @@ FocusScope {
         }
     }
     Ruf {
+        id: leisteRuf
+        onZeile: o => {
+            if (o.leiste)
+                spieler.leistenBild = o;
+        }
+    }
+    Ruf {
+        id: hwRuf
+        onZeile: o => spieler.hw = o
+    }
+    Ruf {
         id: utRuf
         onZeile: o => spieler.cues = o.cues ?? []
         onFertig: (code, m) => {
@@ -292,8 +372,20 @@ FocusScope {
         anchors.fill: parent
         color: "#000000"
     }
+    // Vorschaubild, solange noch kein Bild da ist, und am Ende (statt Schwarz)
+    Image {
+        anchors.fill: parent
+        visible: !spieler.bildImBild && (spieler.ende || mp.mediaStatus === MediaPlayer.LoadingMedia) && (spieler.video?.bild ?? "") !== ""
+        source: visible ? "file://" + spieler.video.bild.split("/").map(encodeURIComponent).join("/") : ""
+        sourceSize: Qt.size(480, 270)
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        cache: false
+        opacity: spieler.ende ? 0.45 : 1
+    }
     VideoOutput {
         id: bild
+        visible: !spieler.ende
         anchors.fill: parent
         fillMode: spieler.fuellen ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
     }
@@ -308,12 +400,12 @@ FocusScope {
             groesse: 56
             color: Qt.rgba(1, 1, 1, 0.5)
         }
-        Text {
+        Schrift {
             anchors.horizontalCenter: parent.horizontalCenter
+            stufe: "ueberschrift"
+            font.weight: Font.Normal
             text: Sprache.t("Läuft im Bild-im-Bild", "Playing in picture in picture")
             color: Qt.rgba(1, 1, 1, 0.7)
-            font.family: Optik.schrift
-            font.pixelSize: Optik.gross + 2
         }
         Knopf {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -489,24 +581,23 @@ FocusScope {
             groesse: 48
             color: "#ff8a80"
         }
-        Text {
+        Schrift {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            stufe: "ueberschrift"
             text: Sprache.t("Das Video lässt sich hier nicht abspielen.", "The video can't be played here.")
             color: "#ffffff"
-            font.family: Optik.schrift
-            font.pixelSize: Optik.gross + 3
-            font.weight: Font.Bold
         }
-        Text {
+        Schrift {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            stufe: "klein"
             text: spieler.meldung
             color: Qt.rgba(1, 1, 1, 0.7)
-            font.family: Optik.schrift
-            font.pixelSize: Optik.klein
         }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -566,23 +657,19 @@ FocusScope {
             Column {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.max(100, spieler.width - Math.max(16, spieler.linksFrei) - 120)
-                Text {
+                Schrift {
                     width: parent.width
-                    elide: Text.ElideRight
+                    stufe: "ueberschrift"
+                    font.weight: Font.Bold
                     text: spieler.video?.titel ?? ""
                     color: "#ffffff"
-                    font.family: Optik.schriftKopf
-                    font.pixelSize: Optik.gross + 3
-                    font.weight: Font.Bold
                 }
-                Text {
+                Schrift {
                     width: parent.width
-                    elide: Text.ElideRight
+                    stufe: "klein"
                     visible: text !== ""
-                    text: [spieler.video?.pfad ? "" : Sprache.t("Stream", "Stream"), spieler.utName !== "" ? Sprache.t("Untertitel: ", "Subtitles: ") + spieler.utName : "", spieler.tempo !== 1 ? spieler.tempo.toLocaleString(Sprache.gebiet, "f", 2).replace(/[,.]?0+$/, "") + "×" : ""].filter(x => x !== "").join(" · ")
-                    color: Qt.rgba(1, 1, 1, 0.65)
-                    font.family: Optik.schrift
-                    font.pixelSize: Optik.klein
+                    text: [spieler.kapitelJetzt >= 0 ? spieler.kapitel[spieler.kapitelJetzt][1] : "", spieler.video?.pfad ? "" : Sprache.t("Stream", "Stream"), spieler.utName !== "" ? Sprache.t("Untertitel: ", "Subtitles: ") + spieler.utName : "", spieler.tempo !== 1 ? spieler.zahl(spieler.tempo) + "×" : "", spieler.wiederholen ? Sprache.t("Wiederholen", "Repeat") : ""].filter(x => x !== "").join(" · ")
+                    color: Qt.rgba(1, 1, 1, 0.7)
                 }
             }
         }
@@ -740,6 +827,7 @@ FocusScope {
     // ── Steuerung unten ──
     Item {
         id: steuerung
+        z: 2 // die Blase der Zeitleiste liegt über den Untertiteln
         anchors.bottom: parent.bottom
         width: parent.width
         height: 116
@@ -778,6 +866,10 @@ FocusScope {
             position: mp.position
             dauer: mp.duration
             puffer: spieler.video && !spieler.video.pfad ? mp.bufferProgress * 0.1 : 0
+            kapitel: spieler.kapitel
+            leiste: spieler.leistenBild
+            onUeberChanged: if (ueber)
+                spieler.leisteHolen()
             onSpringe: ms => {
                 spieler.ende = false;
                 weiterZaehler.stop();
@@ -853,8 +945,9 @@ FocusScope {
             spacing: 14
             Taste {
                 anchors.verticalCenter: parent.verticalCenter
-                symbol: "replay_10"
-                name: Sprache.t("10 Sekunden zurück (J)", "Back 10 seconds (J)")
+                readonly property int s: Number(Einstellungen.wert("video.sprung", 10))
+                symbol: [5, 10, 30].indexOf(s) >= 0 ? "replay_" + s : "replay"
+                name: Sprache.t(s + " Sekunden zurück (J)", "Back " + s + " seconds (J)")
                 onGedrueckt: spieler.spring(-Number(Einstellungen.wert("video.sprung", 10)) * 1000)
             }
             Taste {
@@ -866,8 +959,9 @@ FocusScope {
             }
             Taste {
                 anchors.verticalCenter: parent.verticalCenter
-                symbol: "forward_10"
-                name: Sprache.t("10 Sekunden vor (L)", "Forward 10 seconds (L)")
+                readonly property int s: Number(Einstellungen.wert("video.sprung", 10))
+                symbol: [5, 10, 30].indexOf(s) >= 0 ? "forward_" + s : "fast_forward"
+                name: Sprache.t(s + " Sekunden vor (L)", "Forward " + s + " seconds (L)")
                 onGedrueckt: spieler.spring(Number(Einstellungen.wert("video.sprung", 10)) * 1000)
             }
             Taste {
@@ -884,6 +978,13 @@ FocusScope {
             anchors.rightMargin: 18
             anchors.verticalCenter: mitte.verticalCenter
             spacing: 4
+            Taste {
+                id: kapitelTaste
+                visible: spieler.kapitel.length > 1
+                symbol: "format_list_bulleted"
+                name: Sprache.t("Kapitel (Bild↑/Bild↓)", "Chapters (Page Up/Down)")
+                onGedrueckt: spieler.kapitelMenue(kapitelTaste)
+            }
             Taste {
                 id: tempoTaste
                 text: spieler.tempo.toLocaleString(Sprache.gebiet, "f", 2).replace(/[,.]?0+$/, "") + "×"
@@ -944,6 +1045,9 @@ FocusScope {
         const g = Number(Einstellungen.wert("video.untertitelGroesse", 100));
         l.push({ symbol: "text_decrease", text: Sprache.t("Kleiner", "Smaller") + " (" + g + " %)", tun: () => Einstellungen.setze("video.untertitelGroesse", Math.max(50, g - 10)) });
         l.push({ symbol: "text_increase", text: Sprache.t("Größer", "Larger"), tun: () => Einstellungen.setze("video.untertitelGroesse", Math.min(250, g + 10)) });
+        const v = Number(Einstellungen.wert("video.untertitelVersatz", 0));
+        l.push({ symbol: "fast_rewind", text: Sprache.t("Früher (G)", "Earlier (G)") + "  " + (v > 0 ? "+" : "") + (v / 1000).toLocaleString(Sprache.gebiet, "f", 2) + " s", tun: () => versatz(-250) });
+        l.push({ symbol: "fast_forward", text: Sprache.t("Später (H)", "Later (H)"), tun: () => versatz(250) });
         const kasten = Einstellungen.wert("video.untertitelStil", "kasten") === "kasten";
         l.push({ symbol: kasten ? "format_color_text" : "rectangle", text: kasten ? Sprache.t("Mit Rand statt Kasten", "Outline instead of box") : Sprache.t("Mit Kasten statt Rand", "Box instead of outline"), tun: () => Einstellungen.setze("video.untertitelStil", kasten ? "rand" : "kasten") });
         menue.zeige(von, von.width / 2, -6, l, true);
@@ -961,6 +1065,13 @@ FocusScope {
             { symbol: spielt ? "pause" : "play_arrow", text: spielt ? Sprache.t("Pause", "Pause") : Sprache.t("Abspielen", "Play"), tun: umschalten },
             { symbol: "fit_screen", text: fuellen ? Sprache.t("Ganzes Bild zeigen", "Fit to window") : Sprache.t("Fenster füllen", "Fill window"), tun: () => fuellen = !fuellen },
             { symbol: "photo_camera", text: Sprache.t("Standbild sichern (S)", "Save still (S)"), tun: () => standbildSichern() },
+            { symbol: "repeat", haken: wiederholen, text: Sprache.t("Wiederholen (R)", "Repeat (R)"), tun: () => wiederholenUmschalten() },
+            null,
+            { symbol: "info", text: Sprache.t("Informationen (I)", "Information (I)"), tun: () => infoUmschalten() },
+            { symbol: "keyboard", text: Sprache.t("Tastenkürzel (?)", "Keyboard shortcuts (?)"), tun: () => {
+                    hilfeOffen = true;
+                    infoOffen = false;
+                } },
             null,
             { symbol: "picture_in_picture_alt", text: Sprache.t("Bild im Bild", "Picture in picture"), tun: () => pipUmschalten() },
             { symbol: vollbild ? "fullscreen_exit" : "fullscreen", text: vollbild ? Sprache.t("Vollbild beenden", "Exit full screen") : Sprache.t("Vollbild", "Full screen"), tun: () => vollbildUmschalten() },
@@ -976,12 +1087,31 @@ FocusScope {
         bild.grabToImage(r => spieler.standbild(r));
         zeichen.zeige("photo_camera", Sprache.t("Standbild gesichert", "Still saved"));
     }
+    // ── Info-Tafel (I) und Tastenübersicht (?) – nur geladen, solange sie offen sind ──
+    Loader {
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.topMargin: 64
+        anchors.rightMargin: 20
+        active: spieler.infoOffen && spieler.aktiv
+        sourceComponent: InfoTafel {
+            quelle: spieler
+        }
+    }
+    Loader {
+        anchors.fill: parent
+        active: spieler.hilfeOffen && spieler.aktiv
+        z: 60
+        sourceComponent: Tastenhilfe {
+            onZu: spieler.hilfeOffen = false
+        }
+    }
     Menue {
         id: menue
     }
 
     // ── Tasten ──
-    readonly property bool tasten: aktiv && !menue.offen && !bildImBild
+    readonly property bool tasten: aktiv && !menue.offen && !bildImBild && !hilfeOffen
     Shortcut {
         sequences: ["Space", "K", "Media Play"]
         enabled: spieler.tasten
@@ -1078,7 +1208,72 @@ FocusScope {
     Shortcut {
         sequence: "Escape"
         enabled: spieler.tasten
-        onActivated: spieler.vollbild ? spieler.vollbildUmschalten() : spieler.schliessen()
+        onActivated: {
+            if (spieler.infoOffen)
+                spieler.infoOffen = false;
+            else if (spieler.vollbild)
+                spieler.vollbildUmschalten();
+            else
+                spieler.schliessen();
+        }
+    }
+    Shortcut {
+        sequences: ["Page Down", "Shift+Right"]
+        enabled: spieler.tasten && spieler.kapitel.length > 0
+        onActivated: spieler.kapitelSprung(1)
+    }
+    Shortcut {
+        sequences: ["Page Up", "Shift+Left"]
+        enabled: spieler.tasten && spieler.kapitel.length > 0
+        onActivated: spieler.kapitelSprung(-1)
+    }
+    Shortcut {
+        sequence: "."
+        enabled: spieler.tasten
+        onActivated: spieler.bildSchritt(1)
+    }
+    Shortcut {
+        sequence: ","
+        enabled: spieler.tasten
+        onActivated: spieler.bildSchritt(-1)
+    }
+    Shortcut {
+        sequence: "G"
+        enabled: spieler.tasten
+        onActivated: spieler.versatz(-250)
+    }
+    Shortcut {
+        sequence: "H"
+        enabled: spieler.tasten
+        onActivated: spieler.versatz(250)
+    }
+    Shortcut {
+        sequence: "R"
+        enabled: spieler.tasten
+        onActivated: spieler.wiederholenUmschalten()
+    }
+    Shortcut {
+        sequence: "I"
+        enabled: spieler.tasten
+        onActivated: spieler.infoUmschalten()
+    }
+    Shortcut {
+        sequences: ["?", "F1"]
+        enabled: spieler.aktiv && !menue.offen && !spieler.bildImBild
+        onActivated: {
+            spieler.hilfeOffen = !spieler.hilfeOffen;
+            spieler.infoOffen = false;
+        }
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: spieler.hilfeOffen
+        onActivated: spieler.hilfeOffen = false
+    }
+    Shortcut {
+        sequence: "End"
+        enabled: spieler.tasten && mp.duration > 0
+        onActivated: mp.setPosition(Math.max(0, mp.duration - 1000))
     }
     // 0 … 9: an diese Stelle (0 %, 10 %, … 90 %)
     Repeater {
