@@ -11,6 +11,7 @@ Originale werden nie verändert: Bearbeitetes landet immer als neue Datei danebe
              (hell, kontrast −0,5…0,5; saettigung −1 grau … 0 unverändert … 1 doppelt)
   zeige      {pfad}             Format, das Qt nicht kann: große PNG-Kopie im Zwischenspeicher
   papierkorb {pfad | pfade}     in den Papierkorb (orchard-dateien)
+  umbenennen {pfad, name}       neuer Name im selben Ordner, Endung bleibt, nie über ein anderes Bild
   info       {pfad}             Abmessungen, Format, Größe, Kamera und Aufnahmewerte (EXIF)
   duplikate  {ordner}           Gruppen gleicher (Prüfsumme) und ähnlicher Bilder (Fingerabdruck),
                                 das beste Bild (größte Auflösung) zuerst; Zwischenstände als {stand, gesamt}
@@ -407,6 +408,31 @@ def papierkorb(a):
     sag(ok=True)
 
 
+def umbenennen(a):
+    p = os.path.abspath(str(a.get("pfad") or ""))
+    if not os.path.isfile(p):
+        raise Fehler("Das Bild gibt es nicht mehr.", "The image no longer exists.")
+    name = str(a.get("name") or "").strip()
+    endung = os.path.splitext(p)[1]
+    # Wer die Endung mittippt, meint dieselbe: sie bleibt so, wie sie war.
+    if name.lower().endswith(endung.lower()):
+        name = name[:len(name) - len(endung)].rstrip()
+    if not name or name in (".", "..") or "/" in name or "\0" in name or name.startswith("."):
+        raise Fehler("Dieser Name geht nicht.", "This name is not possible.")
+    if len((name + endung).encode()) > 255:
+        raise Fehler("Der Name ist zu lang.", "The name is too long.")
+    ziel = os.path.join(os.path.dirname(p), name + endung)
+    if ziel == p:
+        sag(pfad=p)
+        return
+    # Nur Groß-/Kleinschreibung geändert (auf Dateisystemen, die das gleich sehen): kein fremdes Bild.
+    gleich = os.path.lexists(ziel) and os.path.samefile(ziel, p)
+    if os.path.lexists(ziel) and not gleich:
+        raise Fehler(f"„{name + endung}“ gibt es in diesem Ordner schon.", f"“{name + endung}” already exists in this folder.")
+    os.rename(p, ziel)
+    sag(pfad=ziel, alt=p)
+
+
 # --- Angaben zum Bild -----------------------------------------------------------------------------
 def tiff_angaben(t):
     """Wenige Werte aus einem EXIF-TIFF-Block: Kamera, Objektiv, Blende, Zeit, ISO, Brennweite, Drehung."""
@@ -701,7 +727,7 @@ def gruppiere(pfade, summe, abdruck, mass, grenze=4):
 
 
 BEFEHLE = {"liste": liste, "vorschau": vorschau, "bearbeite": bearbeite, "zeige": zeige, "papierkorb": papierkorb,
-           "info": info, "duplikate": duplikate}
+           "umbenennen": umbenennen, "info": info, "duplikate": duplikate}
 
 
 def main():
