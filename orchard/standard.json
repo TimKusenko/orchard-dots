@@ -15,7 +15,7 @@
   "rechner": { "modus": "standard", "grad": true, "einheitArt": 0 },
   "notizen": { "ordner": "", "angeheftet": [], "gliederung": false, "breite": "mittel", "anhang": "", "exportOrdner": "", "sortierung": "geaendert", "ansicht": "liste", "tagesordner": "", "schrift": "standard", "groesse": 0, "abstand": "normal", "aufbau": "baum", "aufgeklappt": [], "zuletzt": [], "datenbank": {} },
   "fotos": { "ordner": "", "gliederung": "monate", "diashowTakt": 4 },
-  "vorschau": { "sichern": "frage", "seitenleiste": true, "anpassen": "breite", "markierFarbe": "#ffd84a", "stiftFarbe": "#e5484d" },
+  "vorschau": { "sichern": "frage", "seitenleiste": true, "leisteBreite": 200, "anpassen": "breite", "markierFarbe": "#ffd84a", "stiftFarbe": "#e5484d", "position": true, "seitenfeld": true, "trefferLeiste": true, "exportDpi": 150 },
   "aufnahme": { "art": "foto", "wo": "bereich", "verzoegerung": 0, "ordner": "", "videoOrdner": "", "kopieren": true, "vorschauBild": true, "ton": "aus", "zeiger": false, "bilder": 30, "klang": true },
   "mail": { "abruf": 10, "mitteilungen": true, "bilder": false, "unterhaltungen": true, "vorschau": 2, "signatur": "", "vorhalten": 500, "gelesen": true, "fragen": true, "format": "formatiert", "listenBreite": 360, "gruppen": true, "listenBild": true, "filterLeiste": true, "schnellAktionen": true, "rueckgaengig": true, "schnellantwort": true, "einzelTasten": true },
   "video": { "ordner": "", "fortsetzen": true, "weiter": true, "lautstaerke": 80, "sprung": 10, "untertitel": "automatisch", "untertitelSprache": "", "untertitelGroesse": 100, "untertitelStil": "kasten", "untertitelVersatz": 0, "tonSprache": "", "streamHoehe": 720 },

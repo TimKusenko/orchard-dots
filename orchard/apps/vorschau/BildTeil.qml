@@ -94,7 +94,8 @@ FocusScope {
             id: massText
             anchors.centerIn: parent
             color: "#ffffff"
-            groesse: Optik.klein
+            stufe: "klein"
+            leise: false
             text: bearbeitung.endB + " × " + bearbeitung.endH + " px"
         }
     }
@@ -131,8 +132,7 @@ FocusScope {
         }
         Schrift {
             text: Sprache.t("Das Seitenverhältnis bleibt.", "The aspect ratio is kept.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
         Row {
             spacing: 6
@@ -190,8 +190,7 @@ FocusScope {
         Schrift {
             width: parent.width
             wrapMode: Text.Wrap
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: Sprache.t("Wird als neue Datei neben dem Original gesichert.", "Saved as a new file next to the original.")
         }
         Row {

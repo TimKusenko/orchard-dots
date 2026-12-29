@@ -91,7 +91,7 @@ FocusScope {
             y: 20
             width: parent.width - 48
             text: wurzel.titel
-            groesse: Optik.gross + 4
+            stufe: "ueberschrift"
             font.weight: Font.Bold
         }
         // Hoch und Pfad
