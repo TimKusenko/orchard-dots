@@ -108,11 +108,14 @@ class Antworten(http.server.BaseHTTPRequestHandler):
             except OSError:
                 pass
             return
+        koerper = w[1] if isinstance(w[1], bytes) else json.dumps(w[1]).encode()
         self.send_response(w[0])
         if w[0] == 302:
             self.send_header("Location", "/geheim")
+        if len(w) > 2:  # wie fast jeder echte Server: mit Länge (dann schließt http.client die Verbindung früher)
+            self.send_header("Content-Length", str(len(koerper)))
         self.end_headers()
-        self.wfile.write(w[1] if isinstance(w[1], bytes) else json.dumps(w[1]).encode())
+        self.wfile.write(koerper)
 
     def log_message(self, *_):
         pass
@@ -257,8 +260,9 @@ class Arten(Fall):
             self.assertIn(a["kurve"], [w[0] for w in l[-1]["werte"]])
 
     def test_http(self):
-        s, h, url = server({"/": (200, b"ok"), "/kaputt": (503, b""), "/um": (302, b""), "/tropf": "haengt"})
+        s, h, url = server({"/": (200, b"ok"), "/kaputt": (503, b""), "/um": (302, b""), "/tropf": "haengt", "/laenge": (200, b"ok", "laenge")})
         self.assertEqual(self.pruefe(self.neu("http", "a", url=url))["werte"]["status"], 200)
+        self.assertTrue(self.pruefe(self.neu("http", "l", url=url + "/laenge"))["bereit"])
         g = self.pruefe(self.neu("http", "b", url=url + "/kaputt"))
         self.assertEqual((g["bereit"], g["fehler"], g["werte"]["status"]), (False, "Antwortet mit Status 503.", 503))
         self.assertTrue(self.pruefe(self.neu("http", "c", url=url + "/um"))["bereit"])
