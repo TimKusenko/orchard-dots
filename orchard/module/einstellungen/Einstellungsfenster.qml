@@ -40,7 +40,23 @@ FloatingWindow {
         eigeneAnsicht = false
 
     // Treffer mit den Pfeiltasten durchgehen; Enter springt zur Zeile auf ihrer Seite.
-    readonly property var flach: sucht ? treffer.reduce((l, t) => l.concat(t.punkte), []) : []
+    // Gezeigt werden höchstens trefferMax Zeilen (die besten zuerst): ein einzelner Buchstabe trifft sonst
+    // fast alles, und Hunderte Zeilen kosten Zeit und Speicher, ohne zu helfen. Die Seitenleiste zählt alle.
+    readonly property int trefferMax: Math.max(5, Einstellungen.wert("einstellungen.trefferMax", 30))
+    readonly property int trefferAlle: treffer.reduce((n, t) => n + t.punkte.length, 0)
+    readonly property var gezeigt: {
+        const l = [];
+        let rest = trefferMax;
+        for (const t of treffer) {
+            if (rest <= 0)
+                break;
+            const p = t.punkte.slice(0, rest);
+            rest -= p.length;
+            l.push(Object.assign({}, t, { punkte: p }));
+        }
+        return l;
+    }
+    readonly property var flach: gezeigt.reduce((l, t) => l.concat(t.punkte), [])
     property int auswahl: 0
     onFrageChanged: auswahl = 0
 
@@ -124,7 +140,7 @@ FloatingWindow {
     readonly property var gruppen: {
         if (sucht || eigeneAnsicht) {
             let n = 0;
-            return (sucht ? treffer : geaendert).map(t => {
+            return (sucht ? gezeigt : geaendert).map(t => {
                 const g = { kopf: { de: t.de, en: t.en }, seite: t, punkte: t.punkte, start: n };
                 n += t.punkte.length;
                 return g;
@@ -366,6 +382,8 @@ FloatingWindow {
                         text: {
                             if (fenster.sucht) {
                                 const n = fenster.flach.length;
+                                if (n > 0 && fenster.trefferAlle > n)
+                                    return Sprache.t("Die besten " + n + " von " + fenster.trefferAlle + " Treffern · genauer suchen oder links eine Seite wählen", "Best " + n + " of " + fenster.trefferAlle + " results · search more precisely or pick a page on the left");
                                 return n === 0 ? "" : Sprache.t(n + " Treffer auf " + fenster.treffer.length + (fenster.treffer.length === 1 ? " Seite · ↑↓ wählen, Enter öffnet" : " Seiten · ↑↓ wählen, Enter öffnet"), n + (n === 1 ? " result on " : " results on ") + fenster.treffer.length + (fenster.treffer.length === 1 ? " page · ↑↓ choose, Enter opens" : " pages · ↑↓ choose, Enter opens"));
                             }
                             if (fenster.eigeneAnsicht)

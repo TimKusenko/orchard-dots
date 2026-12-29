@@ -46,7 +46,7 @@
   "anmeldung": { "hintergrund": "bild", "bild": "", "unschaerfe": 0, "abdunkeln": 35, "uhrSchrift": "", "uhrGewicht": "halbfett", "datum": true, "gruss": "aus", "grussText": "", "avatar": "buchstabe", "avatarBild": "", "lage": "unten", "akku": true, "netz": false, "uhrLage": "oben", "uhrGroesse": 100, "uhrFarbe": "weiss", "uhrFarbeEigen": "#ffffff", "uhr24": true, "anzeigeName": "", "nachricht": "", "verlauf": "akzent", "verlaufFarbe": "#7c5cff", "diashowOrdner": "", "diashowMinuten": 5, "tastatur": true },
   "sperre": { "an": true, "nachMinuten": 10, "beimZuklappen": true, "musik": true, "uhrStil": "gross", "wetter": true, "mitteilungen": "anzahl", "kalender": false, "kalenderInhalt": "punkte", "wecker": true, "ausschalten": true, "animation": "zoom" },
   "passwoerter": { "tresor": "", "schluessel": "", "sperreMinuten": 5, "mitBildschirm": true, "ablageSekunden": 30, "ausfuellenEnter": false, "generatorLaenge": 20, "generatorArt": "zeichen", "generatorGross": true, "generatorZiffern": true, "generatorZeichen": true },
-  "einstellungen": { "symbolStil": "farbig", "geaenderteZeigen": true, "hervorheben": true, "rueckgaengig": 10 },
+  "einstellungen": { "symbolStil": "farbig", "geaenderteZeigen": true, "hervorheben": true, "rueckgaengig": 10, "trefferMax": 30 },
   "bildschirm": { "modi": {} },
   "tastatur": { "belegungen": [], "verzoegerung": 280, "rate": 32 },
   "maus": { "tempo": 0, "beschleunigung": true, "natuerlichScrollen": false, "linkshaender": false },
