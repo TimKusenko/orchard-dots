@@ -4,6 +4,8 @@ import Quickshell.Widgets
 import qs.dienste
 import qs.bausteine
 import "../dateien" as D
+import "../gemeinsam" as G
+import "Speicher.js" as Speicher
 
 // Laufende Programme, gruppiert, wie eine Aktivitätsanzeige: Spaltenköpfe Name · Speicher · Prozessor,
 // ein Klick sortiert, ein zweiter dreht die Reihenfolge. Beenden steht beim Überfahren und im Rechtsklick
@@ -14,6 +16,7 @@ Item {
     required property var messung
     property string filter: "" // Suche aus der Werkzeugleiste
     property string sortierung: "cpu"
+    property string zeigen: "alle" // alle, orchard, andere
     property bool umgekehrt: false
     property string offen: "" // aufgeklappte Gruppe
     property var beendet: ({}) // schluessel → Zeit, für „Sofort beenden"
@@ -22,7 +25,7 @@ Item {
     property string ueber: ""
     readonly property var liste: {
         const f = filter.trim().toLowerCase();
-        const l = messung.gruppen.filter(g => f === "" || name(g).toLowerCase().includes(f) || g.prozesse.some(p => p.name.toLowerCase().includes(f) || String(p.pid) === f));
+        const l = messung.gruppen.filter(g => (zeigen === "alle" || (zeigen === "orchard") === (g.orchard === true)) && (f === "" || name(g).toLowerCase().includes(f) || g.prozesse.some(p => p.name.toLowerCase().includes(f) || String(p.pid) === f)));
         const s = sortierung, u = umgekehrt ? -1 : 1;
         if (halten) {
             // Maus über der Liste: die Reihenfolge bleibt, nur die Zahlen laufen weiter.
@@ -34,14 +37,18 @@ Item {
         } else
             l.sort((a, b) => u * (s === "name" ? name(a).localeCompare(name(b)) : s === "ram" ? b.ram - a.ram : b.cpu - a.cpu || b.ram - a.ram));
         // Erst was man kennt, darunter eingeklappt der Rest. Gibt es nur den Rest, ist er gleich offen.
-        const vorne = l.filter(g => eintrag(g) !== null), hinten = l.filter(g => eintrag(g) === null);
+        const vorne = l.filter(g => g.orchard || eintrag(g) !== null), hinten = l.filter(g => !g.orchard && eintrag(g) === null);
         const auf = hintergrund || f !== "" || vorne.length === 0;
         return hinten.length === 0 ? vorne : vorne.concat([{ kopf: true, schluessel: "#", anzahl: hinten.length, auf: auf, name: "", cpu: 0, ram: 0, prozesse: [], eigen: false }], auf ? hinten : []);
     }
     property var stand: []
     readonly property bool halten: listenMaus.hovered && stand.length > 0
-    onListeChanged: if (!halten)
-        stand = liste.map(g => g.schluessel)
+    // Erst nach dem Ändern merken: direkt im Signal hinge „liste“ an sich selbst (Bindungsschleife).
+    onListeChanged: Qt.callLater(merke)
+    function merke() {
+        if (!halten)
+            stand = liste.map(g => g.schluessel);
+    }
     readonly property bool eng: width < 760
     readonly property real knopfBreite: eng ? 34 : 104
     // Spalten von rechts: Knopf, Prozessor, Speicher
@@ -55,7 +62,16 @@ Item {
         return DesktopEntries.heuristicLookup(g.name);
     }
     function name(g) {
+        if (g.schale)
+            return Sprache.t("Orchard-Oberfläche", "Orchard desktop shell");
+        if (g.app)
+            return eintrag(g)?.name ?? Speicher.name({ art: "app", id: g.name.replace(/^orchard-/, "") }, Sprache.deutsch);
         return eintrag(g)?.name ?? g.name;
+    }
+    // Zusammenfassung über der Liste: was zu sehen ist, zusammengezählt.
+    readonly property var summe: {
+        const l = liste.filter(g => !g.kopf);
+        return { anzahl: l.length, ram: l.reduce((n, g) => n + g.ram, 0), cpu: l.reduce((n, g) => n + g.cpu, 0) };
     }
     function sortiere(nach) {
         stand = [];
@@ -80,11 +96,35 @@ Item {
         });
     }
 
+    // Filter: alles, nur Orchard (Oberfläche und Apps) oder nur andere Programme
+    G.Segmente {
+        id: filterLeiste
+        x: 24
+        y: 0
+        knapp: wurzel.eng
+        werte: [["alle", "Alle", "All", "apps"], ["orchard", "Orchard", "Orchard", "eco"], ["andere", "Andere", "Others", "widgets"]]
+        wert: wurzel.zeigen
+        onGewaehlt: id => {
+            wurzel.zeigen = id;
+            wurzel.stand = [];
+        }
+    }
+    Schrift {
+        anchors.right: parent.right
+        anchors.rightMargin: 28
+        anchors.verticalCenter: filterLeiste.verticalCenter
+        width: parent.width - filterLeiste.width - 80
+        horizontalAlignment: Text.AlignRight
+        stufe: "klein"
+        font.features: ({ tnum: 1 })
+        visible: wurzel.summe.anzahl > 0
+        text: Sprache.t("%1 Programme  ·  Speicher %2  ·  Prozessor %3 %", "%1 programs  ·  memory %2  ·  processor %3 %").arg(wurzel.summe.anzahl).arg(System.menge(wurzel.summe.ram)).arg((wurzel.summe.cpu * 100).toLocaleString(Sprache.gebiet, "f", 1))
+    }
     Karte {
         anchors {
             fill: parent
             margins: 24
-            topMargin: 0
+            topMargin: filterLeiste.height + 12
         }
         radius: Optik.kartenRundung + 4
 
@@ -112,7 +152,7 @@ Item {
                         id: beschriftung
                         anchors.verticalCenter: parent.verticalCenter
                         text: kopf.text
-                        groesse: Optik.klein
+                        stufe: "abschnitt"
                         font.weight: kopf.an ? Font.Bold : Font.DemiBold
                         color: kopf.an ? Optik.text : Optik.leise
                     }
@@ -158,11 +198,16 @@ Item {
             }
         }
 
-        Schrift {
+        // Leerzustand nur bauen, wenn er gebraucht wird (spart Speicher)
+        Loader {
             anchors.centerIn: parent
-            visible: wurzel.liste.length === 0
-            leise: true
-            text: wurzel.messung.gruppen.length === 0 ? Sprache.t("Misst …", "Measuring …") : Sprache.t("Nichts gefunden", "Nothing found")
+            active: wurzel.liste.length === 0
+            sourceComponent: G.Leer {
+                width: Math.min(380, wurzel.width - 48)
+                symbol: wurzel.messung.gruppen.length === 0 ? "hourglass_top" : "search_off"
+                titel: wurzel.messung.gruppen.length === 0 ? Sprache.t("Misst …", "Measuring …") : Sprache.t("Nichts gefunden", "Nothing found")
+                text: wurzel.messung.gruppen.length === 0 ? "" : wurzel.filter.trim() !== "" ? Sprache.t("Kein laufendes Programm passt zu „%1“.", "No running program matches “%1”.").arg(wurzel.filter.trim()) : Sprache.t("In dieser Auswahl läuft gerade nichts.", "Nothing is running in this selection.")
+            }
         }
         ListView {
             id: ansicht
@@ -245,10 +290,19 @@ Item {
                         visible: (zeile.g.prozesse?.length ?? 0) > 1
                     }
                     IconImage {
+                        id: zeilenBild
                         x: 32
                         anchors.verticalCenter: parent.verticalCenter
                         implicitSize: 24
-                        source: Programme.symbol(wurzel.eintrag(zeile.g), "application-x-executable")
+                        visible: !zeile.g.orchard || wurzel.eintrag(zeile.g) !== null
+                        source: visible ? Programme.symbol(wurzel.eintrag(zeile.g), "application-x-executable") : ""
+                    }
+                    Symbol {
+                        anchors.centerIn: zeilenBild
+                        visible: !zeilenBild.visible
+                        name: zeile.g.schale ? "dock_to_bottom" : "web_asset"
+                        groesse: 22
+                        color: Optik.akzent
                     }
                     Schrift {
                         x: 66
@@ -256,14 +310,35 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: wurzel.name(zeile.g)
                         font.weight: Font.Medium
-                        Schrift {
+                        // Kennzeichen: gehört zu Orchard
+                        Rectangle {
+                            id: marke
                             anchors.left: parent.left
                             anchors.leftMargin: parent.implicitWidth + 8
                             anchors.verticalCenter: parent.verticalCenter
+                            visible: zeile.g.orchard === true
+                            width: visible ? markeText.implicitWidth + 12 : 0
+                            height: 18
+                            radius: 9
+                            color: Qt.alpha(Optik.akzent, 0.16)
+                            Schrift {
+                                id: markeText
+                                anchors.centerIn: parent
+                                text: "Orchard"
+                                stufe: "klein"
+                                leise: false
+                                groesse: Optik.klein - 1
+                                font.weight: Font.DemiBold
+                                color: Optik.akzent
+                            }
+                        }
+                        Schrift {
+                            anchors.left: parent.left
+                            anchors.leftMargin: parent.implicitWidth + 8 + (marke.visible ? marke.width + 8 : 0)
+                            anchors.verticalCenter: parent.verticalCenter
                             visible: zeile.g.prozesse.length > 1 && parent.implicitWidth + implicitWidth + 8 < parent.width
                             text: Sprache.t("%1 Prozesse", "%1 processes").arg(zeile.g.prozesse.length)
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                     }
                     Schrift {
@@ -310,16 +385,14 @@ Item {
                             width: parent.width - x - wurzel.spalteRam - 20
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.name + "   " + modelData.pid
-                            leise: true
-                            groesse: Optik.klein + 1
+                            stufe: "klein"
                         }
                         Schrift {
                             anchors.right: parent.right
                             anchors.rightMargin: wurzel.spalteRam
                             anchors.verticalCenter: parent.verticalCenter
                             text: System.menge(modelData.ram)
-                            leise: true
-                            groesse: Optik.klein + 1
+                            stufe: "klein"
                             font.features: ({ tnum: 1 })
                         }
                         Schrift {
@@ -327,8 +400,7 @@ Item {
                             anchors.rightMargin: wurzel.spalteCpu
                             anchors.verticalCenter: parent.verticalCenter
                             text: (modelData.cpu * 100).toLocaleString(Sprache.gebiet, "f", 1) + " %"
-                            leise: true
-                            groesse: Optik.klein + 1
+                            stufe: "klein"
                             font.features: ({ tnum: 1 })
                         }
                     }

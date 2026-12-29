@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.dienste
 import qs.bausteine
+import "../gemeinsam" as G
 
 // Fehler-Sammler: Brüche (Versionen, Bibliotheken) mit Reparatur-Knopf, Abstürze, gruppierte Fehlermeldungen aller
 // Programme und Dienste. Gesammelt wird nur beim Öffnen und auf Knopfdruck (orchard-bericht), nie im Hintergrund.
@@ -14,9 +15,12 @@ Item {
     property bool laedt: false
     property string meldung: ""
     property string vorschau: "" // geschwärzter Kurzbericht vor dem Übergeben
+    property bool nurNeu: false // nur, was seit „Alles als gesehen markieren“ dazukam
+    property real gesammelt: 0 // Zeit der letzten Sammlung (ms)
     readonly property var brueche: d?.brueche ?? []
-    readonly property var abstuerze: d?.abstuerze ?? []
-    readonly property var gruppen: d?.gruppen ?? []
+    readonly property var abstuerze: (d?.abstuerze ?? []).filter(a => !nurNeu || a.zeit > (d?.gesehen ?? 0))
+    readonly property var gruppen: (d?.gruppen ?? []).filter(g => !nurNeu || g.neu)
+    readonly property bool leer: d !== null && brueche.length + abstuerze.length + gruppen.length === 0
 
     Component.onCompleted: sammle(true)
     function sammle(gruendlich) {
@@ -38,8 +42,10 @@ Item {
     Ruf {
         id: sammler
         onZeile: o => {
-            if (o.brueche !== undefined && o.gruppen !== undefined)
+            if (o.brueche !== undefined && o.gruppen !== undefined) {
                 wurzel.d = o;
+                wurzel.gesammelt = Date.now();
+            }
             else if (o.ergebnis?.kopiert)
                 wurzel.meldung = Sprache.t("Bericht kopiert.", "Report copied.");
             else if (o.ergebnis?.gestartet)
@@ -78,17 +84,50 @@ Item {
         Column {
             width: parent.width - knoepfe.width - 8
             anchors.verticalCenter: parent.verticalCenter
-            Schrift {
-                text: Sprache.t("Fehler und Abstürze", "Errors and crashes")
-                groesse: Optik.gross + 2
-                font.weight: Font.Bold
+            // Zähler statt einer zweiten Überschrift (der Seitentitel steht schon oben)
+            Row {
+                spacing: 6
+                height: 28
+                Repeater {
+                    model: wurzel.d === null ? [] : [
+                        [wurzel.brueche.length, Sprache.t(wurzel.brueche.length === 1 ? "Bruch" : "Brüche", wurzel.brueche.length === 1 ? "breakage" : "breakages"), Optik.warnung],
+                        [wurzel.abstuerze.length, Sprache.t(wurzel.abstuerze.length === 1 ? "Absturz" : "Abstürze", wurzel.abstuerze.length === 1 ? "crash" : "crashes"), "#e6a117"],
+                        [wurzel.gruppen.length, Sprache.t(wurzel.gruppen.length === 1 ? "Meldung" : "Meldungen", wurzel.gruppen.length === 1 ? "message" : "messages"), Optik.akzent]
+                    ]
+                    Rectangle {
+                        required property var modelData
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: zaehler.implicitWidth + 20
+                        height: 26
+                        radius: 13
+                        color: modelData[0] > 0 ? Qt.alpha(modelData[2], 0.16) : Optik.erhoben
+                        Schrift {
+                            id: zaehler
+                            anchors.centerIn: parent
+                            stufe: "klein"
+                            leise: modelData[0] === 0
+                            font.weight: Font.DemiBold
+                            font.features: ({ tnum: 1 })
+                            color: modelData[0] > 0 ? modelData[2] : Optik.leise
+                            text: modelData[0] + " " + modelData[1]
+                        }
+                    }
+                }
+                G.Segmente {
+                    visible: wurzel.d !== null
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 28
+                    knapp: kopf.width < 900
+                    werte: [["alle", "Alle", "All", "list"], ["neu", "Nur neue", "New only", "new_releases"]]
+                    wert: wurzel.nurNeu ? "neu" : "alle"
+                    onGewaehlt: id => wurzel.nurNeu = id === "neu"
+                }
             }
             Schrift {
                 width: parent.width
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 elide: Text.ElideRight
-                text: wurzel.laedt ? Sprache.t("Sammle aus Protokollen, Journal und Absturzberichten …", "Collecting from logs, journal and crash reports …") : wurzel.d === null ? "" : wurzel.brueche.length + wurzel.abstuerze.length + wurzel.gruppen.length === 0 ? Sprache.t("Nichts gefunden – alles in Ordnung.", "Nothing found – all good.") : Sprache.t(wurzel.brueche.length + " Brüche · " + wurzel.abstuerze.length + " Abstürze · " + wurzel.gruppen.length + " Meldungen", wurzel.brueche.length + " breakages · " + wurzel.abstuerze.length + " crashes · " + wurzel.gruppen.length + " messages")
+                text: wurzel.laedt ? Sprache.t("Sammle aus Protokollen, Journal und Absturzberichten …", "Collecting from logs, journal and crash reports …") : wurzel.gesammelt > 0 ? Sprache.t("Geprüft um %1 – gesammelt wird nur hier und auf Knopfdruck.", "Checked at %1 – collected only here and on request.").arg(Qt.formatTime(new Date(wurzel.gesammelt), "HH:mm")) : ""
             }
         }
         Row {
@@ -120,12 +159,27 @@ Item {
         }
     }
 
+    // Leerzustand nur bauen, wenn er gebraucht wird (spart Speicher)
+    Loader {
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: 30
+        active: wurzel.leer && wurzel.meldung === "" && !vorschauKarte.visible
+        sourceComponent: G.Leer {
+            width: Math.min(380, wurzel.width - 48)
+            symbol: "verified"
+            titel: wurzel.nurNeu ? Sprache.t("Nichts Neues", "Nothing new") : Sprache.t("Alles in Ordnung", "All good")
+            text: wurzel.nurNeu ? Sprache.t("Seit dem letzten Ansehen ist kein Fehler dazugekommen.", "No error has appeared since you last looked.") : Sprache.t("Keine Brüche, keine Abstürze und keine Fehlermeldungen in den Protokollen.", "No breakages, no crashes and no error messages in the logs.")
+            knopf: wurzel.nurNeu ? Sprache.t("Alle zeigen", "Show all") : ""
+            knopfSymbol: "list"
+            onGedrueckt: wurzel.nurNeu = false
+        }
+    }
     // ── Liste ──
     Flickable {
         id: liste
         anchors.fill: parent
         anchors.topMargin: kopf.y + kopf.height + 10
-        visible: !vorschauKarte.visible
+        visible: !vorschauKarte.visible && !(wurzel.leer && wurzel.meldung === "")
         contentHeight: inhalt.height + 30
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -177,8 +231,7 @@ Item {
                             }
                             Schrift {
                                 width: parent.width
-                                leise: true
-                                groesse: Optik.klein
+                                stufe: "klein"
                                 wrapMode: Text.Wrap
                                 text: bk.modelData.text
                             }
@@ -244,8 +297,7 @@ Item {
                         width: parent.width - 34
                         Schrift {
                             width: parent.width
-                            groesse: Optik.klein
-                            leise: true
+                            stufe: "klein"
                             elide: Text.ElideRight
                             text: gz.modelData.app + " · ×" + gz.modelData.anzahl + " · " + wurzel.zeit(gz.modelData.zuletzt) + " · " + gz.modelData.quelle
                         }
@@ -273,8 +325,7 @@ Item {
                 visible: wurzel.d !== null
                 width: parent.width
                 topPadding: 10
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 wrapMode: Text.Wrap
                 text: Sprache.t("Protokolle: ", "Logs: ") + ((wurzel.d?.orte ?? []).map(o => o.pfad).join(", ") || Sprache.t("noch keine (Programme schreiben sie beim nächsten Start)", "none yet (apps write them on their next start)"))
             }

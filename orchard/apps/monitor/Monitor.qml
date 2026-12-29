@@ -9,6 +9,7 @@ Item {
     property bool sichtbar: true
     property string filter: "" // Suche aus der Werkzeugleiste
     readonly property alias messung: messung_
+    signal zeige(string seite) // eine Seite bittet um eine andere (z. B. Leistung → Speicher)
 
     Messung {
         id: messung_
@@ -18,11 +19,18 @@ Item {
     Loader {
         anchors.fill: parent
         focus: true
-        sourceComponent: wurzel.seite === "programme" ? laufend : wurzel.seite === "autostart" ? autostart : wurzel.seite === "fehler" ? fehler : leistung
+        sourceComponent: wurzel.seite === "programme" ? laufend : wurzel.seite === "speicher" ? speicher : wurzel.seite === "autostart" ? autostart : wurzel.seite === "fehler" ? fehler : leistung
     }
     Component {
         id: leistung
         Leistung {
+            messung: wurzel.messung
+            onZeige: s => wurzel.zeige(s)
+        }
+    }
+    Component {
+        id: speicher
+        SpeicherSeite {
             messung: wurzel.messung
         }
     }
