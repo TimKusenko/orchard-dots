@@ -9,6 +9,7 @@ Item {
     id: wurzel
 
     required property var messung
+    signal zeige(string seite)
     readonly property color zweite: Qt.hsla((Optik.akzent.hslHue + 0.42) % 1, Math.min(0.6, Optik.akzent.hslSaturation), Optik.akzent.hslLightness, 1)
     readonly property real luecke: 12
 
@@ -50,8 +51,10 @@ Item {
             id: gross
             x: 18
             y: 34
+            visible: kachel.wert !== ""
+            height: visible ? implicitHeight : 0
             text: kachel.wert
-            groesse: 30
+            stufe: "grosstitel"
             font.weight: Font.DemiBold
             font.features: ({ tnum: 1 })
         }
@@ -59,10 +62,12 @@ Item {
             id: klein
             x: 18
             anchors.top: gross.bottom
+            anchors.topMargin: kachel.wert === "" ? 4 : 0
             width: parent.width - 36
             text: kachel.zusatz
-            leise: true
-            groesse: Optik.klein + 1
+            stufe: "klein"
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
         }
         Item {
             id: platz
@@ -134,8 +139,7 @@ Item {
         Schrift {
             anchors.verticalCenter: parent.verticalCenter
             text: parent.text
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
     }
     component Wert: Schrift {
@@ -253,12 +257,49 @@ Item {
                     zusatz: Sprache.t("von %1 GB", "of %1 GB").arg(wurzel.zahl(System.ramGesamtGb, 1)) + Sprache.t("  ·  Zwischenspeicher %1 GB", "  ·  cache %1 GB").arg(wurzel.zahl(wurzel.messung.cacheGb, 1))
                     rechts: [
                         Wert {
+                            anchors.verticalCenter: parent.verticalCenter
                             text: Math.round(System.ram * 100) + " %"
                             color: System.ram > 0.9 ? Optik.warnung : Optik.akzent
+                        },
+                        Knopf {
+                            objectName: "werBelegt"
+                            height: 26
+                            flach: true
+                            symbol: "pie_chart"
+                            symbolGroesse: 15
+                            text: Sprache.t("Wer belegt ihn?", "Who uses it?")
+                            onGedrueckt: wurzel.zeige("speicher")
                         }
                     ]
+                    // Belegt · Zwischenspeicher · frei auf einen Blick
+                    Item {
+                        id: ramBalken
+                        width: parent.width - 68
+                        height: 8
+                        readonly property real belegt: System.ramGb / Math.max(0.01, System.ramGesamtGb)
+                        readonly property real cache: Math.min(1 - belegt, wurzel.messung.cacheGb / Math.max(0.01, System.ramGesamtGb))
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 4
+                            color: Optik.beruehrt
+                        }
+                        Rectangle {
+                            x: parent.width * ramBalken.belegt
+                            width: parent.width * ramBalken.cache
+                            height: parent.height
+                            radius: 4
+                            color: Qt.alpha(Optik.akzent, 0.3)
+                        }
+                        Rectangle {
+                            width: Math.max(parent.height, parent.width * ramBalken.belegt)
+                            height: parent.height
+                            radius: 4
+                            color: System.ram > 0.9 ? Optik.warnung : Optik.akzent
+                        }
+                    }
                     Kurve {
                         anchors.fill: parent
+                        anchors.topMargin: 18
                         hoechstens: 1
                         reihen: [{ werte: wurzel.messung.ramVerlauf, farbe: Optik.akzent }]
                     }
@@ -293,8 +334,10 @@ Item {
                 id: dritte
                 readonly property int n: wurzel.akku ? 3 : 2
                 readonly property real breite: (width - (n - 1) * spacing) / n
+                // Ohne Fühler, Auslagerung und Akku nur eine schmale Zeile statt großer leerer Karten
+                readonly property bool leer: wurzel.messung.fuehler.length === 0 && wurzel.messung.swapGesamtGb <= 0 && !wurzel.akku
                 width: parent.width
-                height: Math.max(210, wurzel.height * 0.32)
+                height: leer ? 96 : Math.max(210, wurzel.height * 0.32)
                 spacing: wurzel.luecke
                 Kachel {
                     id: waermeKarte
@@ -304,8 +347,8 @@ Item {
                     readonly property var kerne: wurzel.messung.fuehler.filter(f => f.art === "kern")
                     readonly property int stufe: Fuehler.stufe(wurzel.hauptFuehler)
                     titel: Sprache.t("Temperatur", "Temperature")
-                    wert: wurzel.hauptFuehler ? Math.round(wurzel.hauptFuehler.grad) + " °C" : "–"
-                    zusatz: !wurzel.hauptFuehler ? Sprache.t("Keine Fühler gefunden", "No sensors found") : wurzel.hauptFuehler.name + "  ·  " + [Sprache.t("kühl", "cool"), Sprache.t("warm", "warm"), Sprache.t("heiß", "hot"), Sprache.t("kritisch", "critical")][stufe]
+                    wert: wurzel.hauptFuehler ? Math.round(wurzel.hauptFuehler.grad) + " °C" : ""
+                    zusatz: !wurzel.hauptFuehler ? Sprache.t("Dieser Rechner meldet keine Temperaturen.", "This computer reports no temperatures.") : wurzel.hauptFuehler.name + "  ·  " + [Sprache.t("kühl", "cool"), Sprache.t("warm", "warm"), Sprache.t("heiß", "hot"), Sprache.t("kritisch", "critical")][stufe]
                     rechts: [
                         Rectangle {
                             visible: wurzel.hauptFuehler !== null
@@ -364,8 +407,7 @@ Item {
                                 verticalAlignment: Text.AlignVCenter
                                 rightPadding: 4
                                 text: Sprache.t("Kerne", "Cores")
-                                leise: true
-                                groesse: Optik.klein
+                                stufe: "klein"
                             }
                             Repeater {
                                 model: waermeKarte.kerne
@@ -385,14 +427,6 @@ Item {
                                 }
                             }
                         }
-                        Schrift {
-                            visible: waermeKarte.liste.length === 0 && waermeKarte.kerne.length === 0
-                            width: parent.width
-                            wrapMode: Text.Wrap
-                            leise: true
-                            groesse: Optik.klein + 1
-                            text: Sprache.t("Dieser Rechner meldet keine Temperaturen (weder hwmon noch thermische Zonen).", "This computer reports no temperatures (neither hwmon nor thermal zones).")
-                        }
                     }
                 }
                 Kachel {
@@ -401,8 +435,8 @@ Item {
                     height: parent.height
                     readonly property bool da: wurzel.messung.swapGesamtGb > 0
                     titel: Sprache.t("Auslagerung", "Swap")
-                    wert: da ? wurzel.zahl(wurzel.messung.swapGb, 1) + " GB" : "–"
-                    zusatz: !da ? Sprache.t("Keine Auslagerung eingerichtet", "No swap set up") : Sprache.t("von %1 GB", "of %1 GB").arg(wurzel.zahl(wurzel.messung.swapGesamtGb, 1)) + "  ·  " + (wurzel.messung.swapArt === "zram" ? Sprache.t("komprimiert im Speicher", "compressed in memory") : wurzel.messung.swapArt === "datei" ? Sprache.t("Datei", "file") : Sprache.t("Partition", "partition"))
+                    wert: da ? wurzel.zahl(wurzel.messung.swapGb, 1) + " GB" : ""
+                    zusatz: !da ? Sprache.t("Keine Auslagerung eingerichtet – mit wenig Speicher hilft zram (komprimiert im Speicher).", "No swap set up – with little memory, zram (compressed in memory) helps.") : Sprache.t("von %1 GB", "of %1 GB").arg(wurzel.zahl(wurzel.messung.swapGesamtGb, 1)) + "  ·  " + (wurzel.messung.swapArt === "zram" ? Sprache.t("komprimiert im Speicher", "compressed in memory") : wurzel.messung.swapArt === "datei" ? Sprache.t("Datei", "file") : Sprache.t("Partition", "partition"))
                     rechts: [
                         Wert {
                             visible: swapKarte.da
@@ -502,8 +536,7 @@ Item {
                                 Schrift {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData[0]
-                                    leise: true
-                                    groesse: Optik.klein + 1
+                                    stufe: "klein"
                                 }
                                 Wert {
                                     anchors.right: parent.right
@@ -571,8 +604,7 @@ Item {
                                 anchors.right: parent.right
                                 y: 4
                                 text: Sprache.t("%1 frei von %2", "%1 free of %2").arg(System.menge(modelData.frei)).arg(System.menge(modelData.groesse))
-                                leise: true
-                                groesse: Optik.klein + 1
+                                stufe: "klein"
                                 font.features: ({ tnum: 1 })
                             }
                             Balken {
