@@ -992,7 +992,8 @@ def lies_zustand(pfad):
 
 
 def schreibe_verlauf(neue, alle):
-    """Ein Wert pro Gerät, höchstens alle 4 Minuten, höchstens 24 Stunden (360 Punkte)."""
+    """Ein Wert pro Gerät, höchstens alle 4 Minuten, höchstens 24 Stunden (360 Punkte).
+    Punkt: [zeit, wert oder None, 1 = erreichbar / 0 = nicht]; manche Geräte sind erreichbar, liefern aber keinen Wert."""
     pfad, jetzt = ZUSTAND + "/infrastruktur-verlauf.json", int(time.time())
     try:
         v = lies_json(pfad, {})
@@ -1002,7 +1003,7 @@ def schreibe_verlauf(neue, alle):
         punkte = [p for p in v.get(n["id"], []) if jetzt - 86400 < p[0] <= jetzt]
         w = n["werte"].get(ARTEN[n["art"]].kurve) if n["bereit"] else None
         if not punkte or jetzt - punkte[-1][0] >= 240:
-            punkte.append([jetzt, w])
+            punkte.append([jetzt, w, 1 if n["bereit"] else 0])
         v[n["id"]] = punkte[-360:]
     schreibe(pfad, json.dumps({k: w for k, w in v.items() if k in alle}))
 

@@ -35,6 +35,9 @@ ShellRoot {
         readonly property bool richtetEin: nurAus || seite === "geraete" && Infra.an && geraete.richtetEin
         leisteAus: richtetEin
         werkzeugleiste: !richtetEin
+        // Suche nach Name, Adresse, Gruppe oder Art – nur auf „Geräte“.
+        suche: seite === "geraete" && Infra.an && Infra.eingerichtet.length > 0
+        suchHinweis: Sprache.t("Geräte suchen", "Search devices")
         seiten: [
             { id: "geraete", symbol: "dns", de: "Geräte", en: "Devices" },
             { id: "netzwerk", symbol: "lan", de: "Netzwerk", en: "Network" },
@@ -90,6 +93,7 @@ ShellRoot {
         Uebersicht {
             id: geraete
             anchors.fill: parent
+            suchText: fenster.suche ? fenster.suchText : ""
             visible: Infra.an && fenster.seite === "geraete"
         }
         Repeater {

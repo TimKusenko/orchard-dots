@@ -128,6 +128,23 @@ Blatt {
                     }
                 }
             }
+            // Schon vergebene Gruppen zum Antippen.
+            Flow {
+                Layout.fillWidth: true
+                visible: zeile.modelData.id === "gruppe" && gruppen.length > 0
+                spacing: 6
+                readonly property var gruppen: [...new Set(Infra.eingerichtet.map(g => (g.gruppe ?? "").trim()).filter(n => n !== ""))].sort()
+                Repeater {
+                    model: parent.gruppen
+                    Knopf {
+                        required property string modelData
+                        text: modelData
+                        aktiv: (wurzel.daten.gruppe ?? "") === modelData
+                        height: 28
+                        onGedrueckt: wurzel.setze("gruppe", modelData)
+                    }
+                }
+            }
             Knopf {
                 visible: zeile.modelData.art === "abdruck"
                 symbol: "verified_user"

@@ -429,7 +429,7 @@ class Waechter(Fall):
         self.assertEqual(list(v), [k])
         self.assertLessEqual(len(v[k]), 360)
         self.assertGreater(v[k][0][0], jetzt - 86400)
-        self.assertEqual(v[k][-1][1], 3.2)
+        self.assertEqual(v[k][-1][1:], [3.2, 1])
 
     def test_laeuft_nur_wenn_erlaubt(self):
         self.neu("ping", "a", host="da")
