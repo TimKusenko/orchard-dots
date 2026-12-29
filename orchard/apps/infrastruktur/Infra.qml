@@ -15,13 +15,20 @@ Singleton {
     property var werte: ({}) // Name → [Reihenfolge, deutsch, englisch, Einheit]
     property var eingerichtet: [] // aus geraete.json
     property var zustand: ({}) // id → letzter Zustand
-    property var verlauf: ({})
+    property var verlauf: ({}) // id → [[zeit, wert|null, 1|0 erreichbar], …]
+    property var ereignisse: ({}) // id → [[zeit, art, de, en], …], älteste zuerst
     property real zeit: 0
     property string meldung: ""
     property bool meldungGut: true
     property Item rueckfrage: null
     readonly property bool prueft: pruefer.laeuft
     readonly property var geraete: eingerichtet.map(g => Object.assign({}, zustand[g.id] ?? {}, g))
+    readonly property var nachId: {
+        const o = {};
+        for (const g of geraete)
+            o[g.id] = g;
+        return o;
+    }
     readonly property bool bereit: arten.length > 0
     property var _schlange: []
     property var _jetzt: null
@@ -111,6 +118,46 @@ Singleton {
         }
         return l;
     }
+    // Lage eines Geräts: pause, neu (noch nie geprüft), weg (antwortet nicht), warnung, gut.
+    function lage(g) {
+        if (!g || g.pause)
+            return g ? "pause" : "neu";
+        if (g.bereit === undefined)
+            return "neu";
+        if (g.bereit === false)
+            return "weg";
+        return (g.warnungen ?? []).length > 0 ? "warnung" : "gut";
+    }
+    function lageFarbe(l) {
+        return l === "gut" ? Optik.gut : l === "weg" ? Optik.warnung : l === "warnung" ? Optik.vorsicht : Optik.leise;
+    }
+    function lageText(l) {
+        return l === "gut" ? Sprache.t("In Ordnung", "Up") : l === "weg" ? Sprache.t("Ausgefallen", "Down") : l === "warnung" ? Sprache.t("Warnung", "Warning") : l === "pause" ? Sprache.t("Pausiert", "Paused") : Sprache.t("Ungeprüft", "Not checked");
+    }
+    // Punkte der letzten `stunden`.
+    function punkte(id, stunden) {
+        const ab = Date.now() / 1000 - stunden * 3600;
+        return (verlauf[id] ?? []).filter(p => p[0] >= ab);
+    }
+    function erreichbar(p) {
+        return p.length > 2 ? p[2] === 1 : p[1] !== null && p[1] !== undefined;
+    }
+    // Verfügbarkeit in Prozent oder -1, wenn es noch keine Messung gibt.
+    function verfuegbar(id, stunden) {
+        const l = punkte(id, stunden);
+        return l.length === 0 ? -1 : l.filter(p => erreichbar(p)).length / l.length * 100;
+    }
+    function prozent(v) {
+        return v < 0 ? "–" : (v >= 99.95 ? "100" : v.toLocaleString(Sprache.gebiet, "f", v >= 99 ? 2 : 1)) + " %";
+    }
+    // Hauptwert der Art (Antwort, Auslastung, Leistung …): [Bezeichnung, Text] oder null.
+    function haupt(g) {
+        const k = art(g.art).kurve, w = g.werte?.[k];
+        return w === undefined || w === null ? null : [Sprache.t(werte[k]?.[1] ?? "", werte[k]?.[2] ?? ""), zeige(k, w)];
+    }
+    function adresse(g) {
+        return g.host || g.url || "";
+    }
     function text(w) {
         return typeof w === "string" ? w : Sprache.t(w.de ?? "", w.en ?? "");
     }
@@ -155,6 +202,17 @@ Singleton {
                             z[g.id] = g;
                         wurzel.zustand = z;
                         wurzel.zeit = o.zeit ?? 0;
+                    } catch (e) {}
+                }
+            }
+            FileView {
+                path: Einstellungen.zustandOrdner + "/infrastruktur-ereignisse.json"
+                watchChanges: true
+                printErrors: false
+                onFileChanged: reload()
+                onLoaded: {
+                    try {
+                        wurzel.ereignisse = JSON.parse(text());
                     } catch (e) {}
                 }
             }

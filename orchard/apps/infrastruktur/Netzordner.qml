@@ -139,15 +139,14 @@ Item {
                         }
                         Schrift {
                             Layout.fillWidth: true
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                             text: ({ smb: "SMB", sftp: "SFTP", webdav: "WebDAV", nfs: "NFS" })[k.o.art] + " · " + (k.o.url || [k.o.host, k.o.pfad].filter(t => t).join("/"))
                         }
                     }
                     Schrift {
                         text: !k.o.an ? Sprache.t("Aus", "Off") : k.o.eingehaengt ? Sprache.t("Verbunden", "Connected") : k.o.hinweis ? Sprache.t("Fehler", "Error") : Sprache.t("Wartet auf den Speicher", "Waiting for the storage")
                         color: k.o.eingehaengt ? Optik.gut : k.o.an && k.o.hinweis ? Optik.warnung : Optik.leise
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                     Schalter {
                         an: k.o.an === true
@@ -197,8 +196,7 @@ Item {
                         }
                         Schrift {
                             Layout.fillWidth: true
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                             wrapMode: Text.Wrap
                             text: {
                                 const f = wurzel.fortschritt;
@@ -212,7 +210,7 @@ Item {
                             visible: text !== "" && !k.laeuft
                             text: Sprache.t(k.o.kopie?.fehler ?? "", k.o.kopie?.error ?? "")
                             color: Optik.warnung
-                            groesse: Optik.klein
+                            stufe: "klein"
                             wrapMode: Text.Wrap
                             elide: Text.ElideNone
                         }

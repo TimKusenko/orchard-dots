@@ -25,8 +25,7 @@ Schritt {
             y: 14
             width: parent.width - 28
             text: Sprache.t("Geprüft werden nur Geräte, die du selbst einträgst, alle paar Minuten und nur lesend. Nach außen öffnet sich nichts, bevor du es einschaltest. Die Seite „Netzwerk“ geht auch ohne.", "Only devices you add yourself are checked, every few minutes and read-only. Nothing is opened to the outside before you turn it on. The “Network” page works without it.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             lineHeight: 1.2
             wrapMode: Text.Wrap
             elide: Text.ElideNone

@@ -71,8 +71,7 @@ Blatt {
         spacing: 6
         Schrift {
             text: Sprache.t("Art", "Type")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
         Auswahl {
             werte: [["smb", Sprache.t("Windows-Freigabe (SMB)", "Windows share (SMB)")], ["sftp", "SFTP (ssh)"], ["webdav", "WebDAV"], ["nfs", "NFS"]]
@@ -82,8 +81,7 @@ Blatt {
         Schrift {
             Layout.fillWidth: true
             text: wurzel.art === "smb" ? Sprache.t("Das Übliche bei Netzspeichern zu Hause.", "The usual choice for storage at home.") : wurzel.art === "sftp" ? Sprache.t("Für Server mit ssh. Verbinde dich einmal im Terminal, damit das Gerät bekannt ist.", "For servers with ssh. Connect once in a terminal so the device is known.") : wurzel.art === "nfs" ? Sprache.t("Für Linux-Server und Netzspeicher mit NFS-Freigabe. Ohne Passwort: Der Server entscheidet nach der Adresse dieses Rechners. Braucht gvfs-nfs.", "For Linux servers and storage with an NFS export. No password: the server decides by this computer's address. Needs gvfs-nfs.") : Sprache.t("Für Cloud-Speicher wie Nextcloud, nur über https.", "For cloud storage such as Nextcloud, over https only.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
         }
     }
@@ -131,8 +129,7 @@ Blatt {
         visible: wurzel.art !== "nfs"
         Layout.fillWidth: true
         text: Sprache.t("Das Passwort wird verschlüsselt auf diesem Gerät abgelegt.", "The password is stored encrypted on this device.")
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
     }
     fuss: [
         Knopf {

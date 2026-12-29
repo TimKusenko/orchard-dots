@@ -21,8 +21,7 @@ ColumnLayout {
     Schrift {
         Layout.fillWidth: true
         text: wurzel.titel
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
     }
     Suchfeld {
         id: feld
@@ -35,8 +34,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: text !== ""
         text: wurzel.erklaerung
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         wrapMode: Text.Wrap
         elide: Text.ElideNone
     }

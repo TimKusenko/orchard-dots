@@ -203,15 +203,14 @@ Item {
                             spacing: 8
                             Schrift {
                                 text: blick.modelData.wert
-                                groesse: Optik.gross + 8
-                                font.weight: Font.DemiBold
+                                stufe: "titel"
                             }
                             Schrift {
                                 anchors.baseline: parent.children[0].baseline
                                 visible: text !== ""
                                 text: blick.modelData.unten ?? ""
                                 color: blick.modelData.leise ? Optik.leise : Optik.warnung
-                                groesse: Optik.klein
+                                stufe: "klein"
                             }
                         }
                     }
@@ -360,8 +359,7 @@ Item {
                 bottomPadding: 10
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: wurzel.teil === "nachbarn" ? Sprache.t("Gesucht wird nur auf Knopfdruck und nur in deinem eigenen Netz. Handys zeigen oft eine wechselnde Adresse und tauchen dann als neu auf.", "Scanning only happens when you press the button, and only on your own network. Phones often use a changing address and then show up as new.") : wurzel.teil === "ports" ? Sprache.t("Über offene Ports nehmen Programme Verbindungen an. „Im Netz“ heißt: Auch andere Geräte können anklopfen, wenn keine Firewall davor ist.", "Programs accept connections through open ports. “On the network” means other devices can knock too, unless a firewall is in the way.") : Sprache.t("Welche Programme gerade mit wem verbunden sind. Verbindungen des Systems erscheinen ohne Namen.", "Which programs are connected to whom right now. Connections of the system appear without a name.")
             }
             delegate: wurzel.teil === "nachbarn" ? nachbar : wurzel.teil === "ports" ? port : verbindung
@@ -401,8 +399,7 @@ Item {
                 width: parent.width
                 visible: text !== ""
                 text: zeile.unten
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
         }
         Row {
@@ -462,7 +459,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: p.modelData.offen ? Sprache.t("Im Netz", "On the network") : Sprache.t("Nur dieser Rechner", "This computer only")
                 color: p.modelData.offen ? Optik.text : Optik.leise
-                groesse: Optik.klein
+                stufe: "klein"
             }
         }
     }
