@@ -22,7 +22,7 @@ Column {
         Schrift {
             anchors.verticalCenter: parent.verticalCenter
             text: wurzel.titel
-            groesse: Optik.gross + 5
+            stufe: "ueberschrift"
             font.weight: Font.Bold
         }
         Row {

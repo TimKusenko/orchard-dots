@@ -229,8 +229,7 @@ Item {
                 Schrift {
                     width: parent.width
                     text: zeile.datei ? [zeile.modelData.nr, zeile.modelData.dauer > 0 ? Bibliothek.zeit(zeile.modelData.dauer) : "", zeile.modelData.groesse > 0 ? Bibliothek.groesse(zeile.modelData.groesse) : ""].filter(x => x && x !== "").join("  ·  ") : [zeile.modelData.kuenstler, zeile.modelData.album, zeile.modelData.jahr, zeile.modelData.lizenz.replace(/^https?:\/\/(www\.)?/, "")].filter(x => x && x !== "").join("  ·  ")
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
             }
             MouseArea {

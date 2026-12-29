@@ -97,12 +97,11 @@ Flickable {
     ScrollBar.vertical: ScrollBar {}
 
     component Ueberschrift: Schrift {
-        groesse: Optik.gross + 5
+        stufe: "ueberschrift"
         font.weight: Font.Bold
     }
     component Abschnitt: Schrift {
-        leise: true
-        groesse: Optik.klein
+        stufe: "abschnitt"
         font.letterSpacing: 1.2
         font.weight: Font.DemiBold
     }
@@ -347,8 +346,7 @@ Flickable {
             visible: wurzel.netzZahl > 0
             width: parent.width
             text: Sprache.t("Liedangaben: %1 · Ton: YouTube", "Song details: %1 · Audio: YouTube").arg(wurzel.n.katalog || "MusicBrainz")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             opacity: 0.7
         }
 

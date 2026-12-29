@@ -66,8 +66,7 @@ Flickable {
                     spacing: 8
                     Schrift {
                         text: Bibliothek.groesse(wurzel.l.belegt ?? 0)
-                        groesse: 30
-                        font.weight: Font.Bold
+                        stufe: "grosstitel"
                     }
                     Schrift {
                         anchors.baseline: parent.children[0].baseline
@@ -151,8 +150,7 @@ Flickable {
                         Schrift {
                             width: parent.width
                             text: Sprache.t("Übersprungen – der Rest lädt weiter.", "Skipped – everything else keeps downloading.")
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                     }
                     Knopf {
@@ -198,7 +196,7 @@ Flickable {
                                 width: parent.width
                                 text: Sprache.t(fz.modelData.grund || "Nicht verfügbar", fz.modelData.reason || "Not available")
                                 color: Optik.warnung
-                                groesse: Optik.klein
+                                stufe: "klein"
                             }
                         }
                         Row {
@@ -300,7 +298,7 @@ Flickable {
             Schrift {
                 anchors.verticalCenter: parent.verticalCenter
                 text: Sprache.t("Heruntergeladen", "Downloaded")
-                groesse: Optik.gross + 5
+                stufe: "ueberschrift"
                 font.weight: Font.Bold
             }
             Knopf {
@@ -353,8 +351,7 @@ Flickable {
                         Schrift {
                             width: parent.width
                             text: zeile.modelData.kuenstler + (zeile.modelData.auto ? Sprache.t(" · Favoriten", " · favourites") : "")
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                     }
                     Schrift {

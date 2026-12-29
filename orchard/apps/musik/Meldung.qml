@@ -2,7 +2,7 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Rückmeldung über dem Mini-Player. Gutes geht von selbst, Fehler bleiben bis zum Klick.
+// Rückmeldung über dem Mini-Player. Gutes geht von selbst, Fehler bleiben bis zum Klick – oder bis wieder Musik läuft.
 // Laufende Schritte (Spotify: „Lautsprecher startet …“) mit Kreisel; manche Fehler mit Knopf („Erneut“, „Freischalten“).
 Rectangle {
     id: wurzel
@@ -72,6 +72,14 @@ Rectangle {
     Timer {
         running: wurzel.visible && wurzel.gut && !wurzel.schritt
         interval: 3500
+        onTriggered: Bibliothek.meldung = ""
+    }
+    // Ein Fehler ohne Knopf („… lässt sich nicht abspielen, es geht weiter“) ist überholt, sobald wieder Musik
+    // läuft: nach ein paar Sekunden Wiedergabe still weg, statt über dem nächsten Titel stehen zu bleiben.
+    // Läuft nichts (etwa „angehalten“), bleibt er bis zum Klick. Der Zeitgeber läuft nur in genau diesem Fall.
+    Timer {
+        running: wurzel.visible && !wurzel.gut && !wurzel.schritt && wurzel.aktion === "" && Bibliothek.laeuft
+        interval: 6000
         onTriggered: Bibliothek.meldung = ""
     }
     // Ein Schritt, auf den nichts mehr folgt (Dienst neu gestartet): nicht ewig kreiseln.

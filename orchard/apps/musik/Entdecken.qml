@@ -92,7 +92,7 @@ Flickable {
                 Schrift {
                     anchors.verticalCenter: parent.verticalCenter
                     text: Sprache.t("Zufällige Titel", "Random songs")
-                    groesse: Optik.gross + 5
+                    stufe: "ueberschrift"
                     font.weight: Font.Bold
                 }
                 Knopf {

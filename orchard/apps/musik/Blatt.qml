@@ -49,8 +49,7 @@ FocusScope {
             y: 20
             width: parent.width - 80
             text: wurzel.titel
-            groesse: Optik.gross + 6
-            font.weight: Font.Bold
+            stufe: "titel"
         }
         Knopf {
             anchors.right: parent.right

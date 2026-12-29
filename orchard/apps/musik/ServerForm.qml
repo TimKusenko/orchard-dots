@@ -56,7 +56,7 @@ Blatt {
         visible: wurzel.unsicher
         text: Sprache.t("Ohne https geht die Anmeldung unverschlüsselt durchs Netz. Nur im eigenen Heimnetz verwenden.", "Without https, signing in travels unencrypted. Only use this in your own home network.")
         color: Optik.warnung
-        groesse: Optik.klein
+        stufe: "klein"
         wrapMode: Text.Wrap
         elide: Text.ElideNone
     }
@@ -126,8 +126,7 @@ Blatt {
                     width: parent.width
                     wrapMode: Text.WrapAnywhere
                     elide: Text.ElideNone
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     font.family: Optik.schriftFest
                     text: Sprache.t("SHA-256-Fingerabdruck: ", "SHA-256 fingerprint: ") + (wurzel.ergebnis?.fingerabdruck ?? "")
                 }

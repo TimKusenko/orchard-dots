@@ -47,7 +47,7 @@ FocusScope {
                         aktiv: true
                         symbol: "dns"
                         text: Sprache.t("Server verbinden", "Connect a server")
-                        onGedrueckt: serverForm.neu(null)
+                        onGedrueckt: serverFormular.neu(null)
                     }
                     Knopf {
                         height: 40
@@ -59,7 +59,7 @@ FocusScope {
                         height: 40
                         symbol: "radio"
                         text: Sprache.t("Radio", "Radio")
-                        onGedrueckt: radioForm.auf()
+                        onGedrueckt: radioFormular.auf()
                     }
                 }
             }
@@ -134,7 +134,7 @@ FocusScope {
                 anchors.fill: parent
                 active: wurzel.seite === "radio"
                 sourceComponent: Radio {
-                    radioForm: radioForm
+                    radioForm: radioFormular
                 }
             }
             Loader {
@@ -146,8 +146,8 @@ FocusScope {
                 anchors.fill: parent
                 active: wurzel.seite === "einrichten"
                 sourceComponent: Einrichten {
-                    serverForm: serverForm
-                    radioForm: radioForm
+                    serverForm: serverFormular
+                    radioForm: radioFormular
                 }
             }
             Loader {
@@ -214,11 +214,12 @@ FocusScope {
         anchors.bottomMargin: 10
     }
 
+    // Eigene Namen: „serverForm: serverForm“ in Einrichten {} zeigte auf sich selbst (Bindungsschleife).
     ServerForm {
-        id: serverForm
+        id: serverFormular
     }
     RadioForm {
-        id: radioForm
+        id: radioFormular
     }
     ListenWahl {
         id: listenWahl

@@ -11,6 +11,8 @@ Item {
     readonly property var t: Bibliothek.titel
     readonly property var s: Bibliothek.stand
     readonly property bool breit: width >= 760
+    // Leere Schlange: ein ruhiger Leerzustand statt „Nichts läuft“ mit voller Zeitleiste, „Live“ und „Kein Liedtext“.
+    readonly property bool nichts: t === null
     // Schmal teilen sich Cover, Liedtext und Warteschlange einen Platz.
     property string schmal: Ansicht.laeuftReiter === "schlange" || Ansicht.laeuftReiter === "angaben" ? Ansicht.laeuftReiter : "laeuft"
     readonly property string reiter: breit ? Ansicht.laeuftReiter : schmal
@@ -32,7 +34,7 @@ Item {
     // Linke Hälfte: die Hauptsache
     Item {
         id: buehne
-        visible: wurzel.breit || wurzel.reiter === "laeuft"
+        visible: !wurzel.nichts && (wurzel.breit || wurzel.reiter === "laeuft")
         x: 24
         y: wurzel.breit ? 0 : umschalter.height + 18
         width: wurzel.breit ? Math.min(420, parent.width * 0.46) : parent.width - 48
@@ -61,8 +63,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: wurzel.t?.titel ?? Sprache.t("Nichts läuft", "Nothing playing")
-                groesse: 22
-                font.weight: Font.Bold
+                stufe: "titel"
             }
             Schrift {
                 width: parent.width
@@ -156,6 +157,7 @@ Item {
     // Rechte Hälfte: Liedtext oder Warteschlange
     Umschalter {
         id: umschalter
+        visible: !wurzel.nichts
         x: wurzel.breit ? buehne.x + buehne.width + 32 : 24
         y: 6
         wahlen: (wurzel.breit ? [] : [{ id: "laeuft", text: Sprache.t("Läuft", "Playing"), symbol: "album" }]).concat([{ id: "liedtext", text: Sprache.t("Liedtext", "Lyrics"), symbol: "lyrics" }, { id: "schlange", text: Sprache.t("Als Nächstes", "Up next"), symbol: "queue_music" }, { id: "angaben", text: Sprache.t("Angaben", "Details"), symbol: "info" }])
@@ -167,7 +169,7 @@ Item {
         }
     }
     Item {
-        visible: wurzel.reiter !== "laeuft" || wurzel.breit
+        visible: !wurzel.nichts && (wurzel.reiter !== "laeuft" || wurzel.breit)
         x: umschalter.x
         y: umschalter.y + umschalter.height + 14
         width: parent.width - x - 20
@@ -186,6 +188,20 @@ Item {
             anchors.fill: parent
             active: wurzel.reiter === "schlange"
             sourceComponent: Schlange {}
+        }
+    }
+    Leer {
+        anchors.centerIn: parent
+        visible: wurzel.nichts
+        symbol: "queue_music"
+        titel: Sprache.t("Gerade läuft nichts", "Nothing is playing")
+        text: Sprache.t("Wähle ein Album, eine Playlist oder einen Sender – oder misch einfach alles.", "Pick an album, a playlist or a station – or just shuffle everything.")
+        Knopf {
+            height: 38
+            aktiv: true
+            symbol: "shuffle"
+            text: Sprache.t("Alles zufällig", "Shuffle all")
+            onGedrueckt: Bibliothek.spiele({ art: "alle", zufall: true })
         }
     }
 }

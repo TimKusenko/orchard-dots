@@ -160,8 +160,7 @@ Blatt {
                     Schrift {
                         width: parent.width
                         text: [zeile.modelData.kuenstler, zeile.modelData.jahr, zeile.modelData.land, Sprache.t("%1 Titel", "%1 tracks").arg(zeile.modelData.titelzahl)].filter(x => x && x !== "").join("  ·  ")
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                 }
                 MouseArea {
@@ -203,7 +202,8 @@ Blatt {
                 required property var modelData
                 width: parent.width
                 text: modelData.nr + ".  " + modelData.alt + "  →  " + modelData.neu
-                groesse: Optik.klein
+                stufe: "klein"
+                leise: false
             }
         }
         Item {

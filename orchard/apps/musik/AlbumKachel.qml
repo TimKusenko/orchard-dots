@@ -66,9 +66,8 @@ Item {
         anchors.topMargin: 2
         width: parent.width
         horizontalAlignment: wurzel.rund ? Text.AlignHCenter : Text.AlignLeft
-        leise: true
-        groesse: Optik.klein
-        text: wurzel.rund ? (wurzel.album?.alben ? wurzel.album.alben + Sprache.t(" Alben", " albums") : "") : (wurzel.album?.kuenstler ?? "") + (wurzel.album?.jahr ? " · " + wurzel.album.jahr : "")
+        stufe: "klein"
+        text: wurzel.rund ? (wurzel.album?.alben ? (wurzel.album.alben === 1 ? Sprache.t("1 Album", "1 album") : wurzel.album.alben + Sprache.t(" Alben", " albums")) : "") : (wurzel.album?.kuenstler ?? "") + (wurzel.album?.jahr ? " · " + wurzel.album.jahr : "")
     }
     MouseArea {
         id: maus

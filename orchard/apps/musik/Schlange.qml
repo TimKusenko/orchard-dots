@@ -28,7 +28,7 @@ Item {
         height: 36
         Schrift {
             anchors.verticalCenter: parent.verticalCenter
-            text: liste.anzahl + Sprache.t(" Titel", " songs")
+            text: liste.anzahl + Sprache.t(" Titel", liste.anzahl === 1 ? " song" : " songs")
             leise: true
         }
         Knopf {

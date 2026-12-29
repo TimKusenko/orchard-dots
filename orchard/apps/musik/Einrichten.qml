@@ -60,8 +60,7 @@ Flickable {
                     }
                     Schrift {
                         width: parent.width
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         text: (karte.modelData.art === "ordner" ? Bibliothek.musikordner : karte.modelData.adresse) + " · " + (karte.modelData.abgleich ? Sprache.t("gleicht ab …", "syncing …") : Number(karte.modelData.titel).toLocaleString(Sprache.gebiet, "f", 0) + Sprache.t(" Titel", " songs"))
                     }
                     Schrift {
@@ -72,7 +71,7 @@ Flickable {
                         wrapMode: Text.Wrap
                         elide: Text.ElideNone
                         color: Optik.warnung
-                        groesse: Optik.klein
+                        stufe: "klein"
                         text: (karte.modelData.fehler?.fehler ?? "") !== "" ? Sprache.t(karte.modelData.fehler.fehler, karte.modelData.fehler.error) : Sprache.t("Nicht erreichbar – Heruntergeladenes läuft weiter.", "Not reachable – downloads keep playing.")
                     }
                 }
@@ -149,8 +148,7 @@ Flickable {
             width: parent.width
             wrapMode: Text.Wrap
             elide: Text.ElideNone
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: Sprache.t("Server mit Subsonic-Schnittstelle, z. B. Navidrome, Gonic oder Airsonic. Das Passwort liegt verschlüsselt auf diesem Computer.", "Servers with a Subsonic interface, e.g. Navidrome, Gonic or Airsonic. The password is stored encrypted on this computer.")
         }
 

@@ -46,7 +46,8 @@ Item {
             width: 40
             height: 40
             radius: 9
-            mass: 300
+            // 40 px Vorschau: klein dekodiert (≈ 37 KB statt 360 KB je Album) – lange Titellisten sparen viel Speicher.
+            mass: 96
             cover: wurzel.titel?.cover ?? ""
             symbol: "music_note"
             opacity: maus.containsMouse || wurzel.laeuftHier ? 0.35 : 1
@@ -77,7 +78,7 @@ Item {
             width: parent.width
             text: (wurzel.fehlt ? Sprache.t("Nicht verfügbar", "Not available") + " · " : "") + (wurzel.titel?.kuenstler ?? "")
             color: wurzel.fehlt ? Optik.warnung : Optik.leise
-            groesse: Optik.klein
+            stufe: "klein"
         }
     }
     Schrift {

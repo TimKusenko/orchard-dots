@@ -8,18 +8,42 @@ import qs.bausteine
 import qs.apps.musik
 
 // Musik: eigene Server, Ordner auf diesem Computer, Radio. Argument: eine Seite (start, entdecken, neu, alben, …,
-// offline) oder „laeuft". Im Vollbildspieler weicht die Seitenleiste.
+// offline, einrichten – auch „quellen“), „laeuft“, „zufall“ oder „suche:<Text>“. Im Vollbildspieler weicht die Seitenleiste.
 // Das Fenster schließen beendet nur die Ansicht; die Musik spielt im Dienst orchard-musik weiter.
 ShellRoot {
     AppFenster {
         id: fenster
         einstellungsSeite: "musik" // „Einstellungen …“ im Programmmenü
 
+        // Argumente: Seiten-Kennung oder ihr sichtbarer Name („quellen“ für „Quellen“), „laeuft“,
+        // „zufall“ (alles gemischt abspielen) oder „suche:<Text>“.
+        property bool zufallOffen: false
+        Connections {
+            target: Bibliothek
+            function onBereitChanged() {
+                if (Bibliothek.bereit && fenster.zufallOffen) {
+                    fenster.zufallOffen = false;
+                    Bibliothek.spiele({ art: "alle", zufall: true });
+                }
+            }
+        }
+        readonly property var namen: ({ quellen: "einrichten", sources: "einrichten", playlists: "listen", songs: "titel", albums: "alben", artists: "kuenstler" })
         function gehe(arg) {
-            if (arg === "laeuft")
+            arg = String(arg ?? "").trim();
+            const klein = arg.toLowerCase();
+            const id = namen[klein] ?? klein;
+            if (klein === "laeuft")
                 Ansicht.laeuftOffen = true;
-            else if (seiten.some(s => s.id === arg))
-                Ansicht.waehle(arg);
+            else if (klein === "zufall") {
+                if (Bibliothek.bereit)
+                    Bibliothek.spiele({ art: "alle", zufall: true });
+                else
+                    zufallOffen = true; // gleich nach dem Start: erst wenn der Dienst antwortet
+            }
+            else if (klein.startsWith("suche:"))
+                Ansicht.suche = arg.slice(6).trim();
+            else if (seiten.some(s => s.id === id))
+                Ansicht.waehle(id);
         }
         titel: Sprache.t("Musik", "Music")
         leisteAus: Ansicht.laeuftOffen

@@ -108,8 +108,7 @@ Blatt {
                     Schrift {
                         width: parent.width
                         text: [zeile.modelData.kanal, zeile.modelData.dauer > 0 ? Bibliothek.zeit(zeile.modelData.dauer) + (Math.abs(zeile.abweichung) >= 3 ? " (" + (zeile.abweichung > 0 ? "+" : "−") + Math.round(Math.abs(zeile.abweichung)) + " s)" : "") : "", zeile.modelData.gesperrt ? Sprache.t("ließ sich nicht laden", "could not be downloaded") : zeile.modelData.passt ? "" : Sprache.t("passt vielleicht nicht", "may not match")].filter(x => x !== "").join("  ·  ")
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                 }
                 MouseArea {
