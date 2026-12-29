@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Widgets
 import qs.dienste
 import qs.bausteine
+import "../gemeinsam" as G
 
 // Was beim Anmelden startet (XDG-Autostart). Ausschalten legt eine eigene Kopie mit Hidden=true
 // in ~/.config/autostart an; die Datei des Systems bleibt unberührt.
@@ -146,8 +147,7 @@ Item {
         y: 6
         width: parent.width - 200
         text: Sprache.t("Startet beim Anmelden", "Starts when you log in")
-        groesse: Optik.gross + 3
-        font.weight: Font.DemiBold
+        stufe: "ueberschrift"
     }
     Knopf {
         anchors.right: parent.right
@@ -161,29 +161,32 @@ Item {
             auswahlSuche.feld.forceActiveFocus();
         }
     }
+    // Leerzustand nur bauen, wenn er gebraucht wird (spart Speicher)
+    Loader {
+        anchors.centerIn: parent
+        active: wurzel.eintraege.length === 0
+        sourceComponent: G.Leer {
+            width: Math.min(380, wurzel.width - 48)
+            symbol: "rocket_launch"
+            titel: Sprache.t("Nichts startet von selbst", "Nothing starts by itself")
+            text: Sprache.t("Programme, die hier stehen, öffnen sich beim Anmelden. Weniger davon heißt: schneller bereit und mehr Speicher frei.", "Programs listed here open when you log in. Fewer of them means ready sooner and more memory free.")
+            knopf: Sprache.t("Programm hinzufügen", "Add program")
+            knopfSymbol: "add"
+            onGedrueckt: {
+                wurzel.waehlt = true;
+                auswahlSuche.text = "";
+                auswahlSuche.feld.forceActiveFocus();
+            }
+        }
+    }
+    // Die Karte ist so hoch wie ihre Einträge (höchstens bis unten), statt einer großen leeren Fläche.
     Karte {
-        anchors {
-            fill: parent
-            topMargin: 48
-            margins: 24
-        }
+        visible: wurzel.eintraege.length > 0
+        x: 24
+        y: 48
+        width: parent.width - 48
+        height: Math.min(parent.height - y - 24, wurzel.eintraege.length * 56 + 12)
         radius: Optik.kartenRundung + 4
-        Column {
-            anchors.centerIn: parent
-            visible: wurzel.eintraege.length === 0
-            spacing: 8
-            Symbol {
-                anchors.horizontalCenter: parent.horizontalCenter
-                name: "rocket_launch"
-                groesse: 44
-                color: Optik.leise
-            }
-            Schrift {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Sprache.t("Nichts startet von selbst", "Nothing starts by itself")
-                leise: true
-            }
-        }
         ListView {
             anchors.fill: parent
             anchors.margins: 6
@@ -225,8 +228,7 @@ Item {
                         width: parent.width
                         visible: text !== ""
                         text: zeile.modelData.kommentar
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                 }
                 Knopf {
@@ -252,6 +254,16 @@ Item {
                 }
             }
         }
+    }
+
+    Schrift {
+        visible: wurzel.eintraege.length > 0
+        x: 28
+        y: 48 + Math.min(parent.height - 72, wurzel.eintraege.length * 56 + 12) + 10
+        width: parent.width - 56
+        stufe: "klein"
+        wrapMode: Text.Wrap
+        text: Sprache.t("Ausschalten legt eine eigene Kopie in deinem Autostart-Ordner an – die Datei des Systems bleibt unberührt. Jedes Programm weniger heißt: schneller bereit, mehr Speicher frei.", "Turning off creates your own copy in your autostart folder – the system file stays untouched. Every program less means: ready sooner, more memory free.")
     }
 
     // Programm auswählen
