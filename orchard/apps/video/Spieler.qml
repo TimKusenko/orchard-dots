@@ -400,12 +400,12 @@ FocusScope {
             groesse: 56
             color: Qt.rgba(1, 1, 1, 0.5)
         }
-        Text {
+        Schrift {
             anchors.horizontalCenter: parent.horizontalCenter
+            stufe: "ueberschrift"
+            font.weight: Font.Normal
             text: Sprache.t("Läuft im Bild-im-Bild", "Playing in picture in picture")
             color: Qt.rgba(1, 1, 1, 0.7)
-            font.family: Optik.schrift
-            font.pixelSize: Optik.gross + 2
         }
         Knopf {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -581,24 +581,23 @@ FocusScope {
             groesse: 48
             color: "#ff8a80"
         }
-        Text {
+        Schrift {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            stufe: "ueberschrift"
             text: Sprache.t("Das Video lässt sich hier nicht abspielen.", "The video can't be played here.")
             color: "#ffffff"
-            font.family: Optik.schrift
-            font.pixelSize: Optik.gross + 3
-            font.weight: Font.Bold
         }
-        Text {
+        Schrift {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            stufe: "klein"
             text: spieler.meldung
             color: Qt.rgba(1, 1, 1, 0.7)
-            font.family: Optik.schrift
-            font.pixelSize: Optik.klein
         }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter

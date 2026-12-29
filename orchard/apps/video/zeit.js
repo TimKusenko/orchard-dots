@@ -72,10 +72,11 @@ function bildDauer(fps) {
 }
 
 // Wo es weitergeht: nur, wenn man schon etwas gesehen hat und nicht fast fertig ist.
+// „Fast fertig“ = im Abspann: die letzte Minute bzw. 5 %, aber nie mehr als ein Zehntel (kurze Videos).
 function fortsetzen(pos, gesamt) {
     if (!(pos > 30000) || !(gesamt > 0))
         return 0;
-    if (pos > gesamt - Math.max(60000, gesamt * 0.05))
+    if (pos > gesamt - Math.min(Math.max(60000, gesamt * 0.05), gesamt * 0.1))
         return 0;
     return pos;
 }
@@ -117,4 +118,60 @@ function naechstes(alle, pfad) {
     if (i < 0 || i + 1 >= alle.length)
         return null;
     return alle[i + 1].o === alle[i].o ? alle[i + 1] : null;
+}
+
+// Gesehen: zu Ende geschaut oder bis in den Abspann (wo fortsetzen() nicht mehr greift)
+function gesehen(g) {
+    if (!g)
+        return false;
+    return !!g.fertig || (g.dauer > 0 && g.pos > 30000 && fortsetzen(g.pos, g.dauer) === 0);
+}
+
+// Die Reihe „Weiterschauen“: angefangene Videos (zuletzt geschaute zuerst) und – wenn mitNaechster – die
+// nächste Folge nach einer fertig geschauten, sofern sie noch nicht angefangen ist. Höchstens max Einträge.
+// gesehen: {schluessel: {pos, dauer, zeit, titel, fertig, seite?}}, alle: sortierte Videos, ix: {pfad: index}.
+// Einträge sind die Videos selbst; die nächste Folge trägt naechste: true (als Kopie).
+function weiterschauen(gesehenListe, alle, ix, mitNaechster, max) {
+    const l = [];
+    const drin = {};
+    for (const k in gesehenListe) {
+        const g = gesehenListe[k];
+        if (fortsetzen(g.pos, g.dauer) > 0) {
+            const e = ix[k] !== undefined ? alle[ix[k]] : g.seite ? { p: k, n: g.titel, o: "", d: g.dauer, v: "", seite: g.seite } : null;
+            if (e) {
+                l.push({ e: e, zeit: g.zeit });
+                drin[k] = true;
+            }
+        } else if (mitNaechster && gesehen(g) && ix[k] !== undefined) {
+            const n = naechstes(alle, k);
+            if (n && !gesehenListe[n.p])
+                l.push({ e: Object.assign({}, n, { naechste: true }), zeit: g.zeit });
+        }
+    }
+    l.sort((a, b) => b.zeit - a.zeit);
+    const aus = [];
+    for (const x of l) {
+        if (x.e.naechste && (drin[x.e.p] || aus.some(y => y.p === x.e.p)))
+            continue;
+        aus.push(x.e);
+        if (aus.length >= (max || 20))
+            break;
+    }
+    return aus;
+}
+
+// Ordner mit Anzahl, Vorschaubild und wie viele schon gesehen sind: [{ordner, n, anzahl, gesehen, v, d}]
+function ordnerMitStand(alle, gesehenListe, wurzelName) {
+    const m = {};
+    for (const e of alle) {
+        const k = e.o;
+        if (!m[k])
+            m[k] = { ordner: k, n: k === "" ? wurzelName : k, anzahl: 0, gesehen: 0, v: "", d: 0 };
+        m[k].anzahl += 1;
+        if (gesehen(gesehenListe[e.p]))
+            m[k].gesehen += 1;
+        if (m[k].v === "" && e.v)
+            m[k].v = e.v;
+    }
+    return Object.keys(m).sort(vergleiche).map(k => m[k]);
 }
