@@ -723,9 +723,83 @@ Host server
         self.assertEqual(self.gut("ssh-ziele"), [])
 
 
+class Ueberblick(Fall):
+    """Welle 10: Gruppen, ssh-Schnellzugriff, Pause (Wartung), Ereignisse und einstellbare Mitteilungen."""
+
+    def ereignisse(self, k):
+        return [e[1] for e in json.loads(self.lies(".local/state/orchard/infrastruktur-ereignisse.json") or "{}").get(k, [])]
+
+    def test_gruppe_und_ssh_schnellzugriff(self):
+        felder = {a["id"]: [f["id"] for f in a["felder"]] for a in self.gut("arten")[:-1]}
+        self.assertIn("gruppe", felder["ping"])
+        self.assertIn("sshname", felder["ping"])
+        self.assertNotIn("sshname", felder["ssh"])
+        self.schlecht("speichere", ein={"art": "ping", "name": "a", "host": "a", "sshname": "a;id"})
+        k = self.neu("ping", "NAS", host="192.0.2.20", gruppe="Keller", sshname="nas")
+        g = self.gut("liste")[0]
+        self.assertEqual((g["gruppe"], g["aktionen"]), ("Keller", ["terminal"]))
+        self.gut("aktion", k, "terminal")
+        for _ in range(50):
+            if self.lies("kitty"):
+                break
+            time.sleep(0.1)
+        self.assertEqual(self.lies("kitty"), "--title NAS ssh -- nas\n")
+        self.schlecht("aktion", k, "neustart", "--ja")  # Neustart nur bei Rechnern über ssh
+
+    def test_pause(self):
+        k = self.neu("ping", "Drucker", host="tot.example.com")
+        self.gut("pause", k, "1")
+        self.assertEqual(self.gut("pruefe"), [])
+        self.assertEqual(self.lies("pings"), "")
+        self.assertTrue(self.gut("liste")[0]["pause"])
+        # Bearbeiten hebt die Pause nicht auf; ausdrücklich prüfen geht, gemeldet wird nichts.
+        self.gut("speichere", ein={"id": k, "art": "ping", "name": "Drucker", "host": "tot.example.com"})
+        self.assertTrue(self.gut("liste")[0]["pause"])
+        for _ in range(3):
+            self.pruefe(k)
+        self.assertEqual(self.mitteilungen(), [])
+        self.gut("pause", k, "0")
+        self.assertNotIn("pause", self.gut("liste")[0])
+        self.gut("pruefe")
+        self.assertEqual(len(self.mitteilungen()), 1)
+        self.assertEqual(self.ereignisse(k), ["pause", "weg", "weiter"])
+        self.schlecht("pause", k, "ja")
+        self.schlecht("pause", "gibts-nicht", "1")
+
+    def test_ereignisse(self):
+        k = self.neu("ping", "Server", host="tot.example.com")
+        self.pruefe(k)
+        self.assertEqual(self.ereignisse(k), [])  # ein verlorenes Paket ist noch kein Ausfall
+        self.pruefe(k)
+        self.gut("speichere", ein={"id": k, "art": "ping", "name": "Server", "host": "da.example.com"})
+        self.pruefe(k)
+        self.assertEqual(self.ereignisse(k), ["weg", "zurueck"])
+        e = json.loads(self.lies(".local/state/orchard/infrastruktur-ereignisse.json"))[k]
+        self.assertTrue(e[0][2].startswith("Nicht erreichbar") and abs(e[0][0] - time.time()) < 60, e)
+        # Gedeckelt, und mit dem Gerät verschwinden auch seine Ereignisse.
+        self.lege(".local/state/orchard/infrastruktur-ereignisse.json", json.dumps({k: [[1, "weg", "a", "a"]] * 80, "alt": [[1, "weg", "a", "a"]]}))
+        self.gut("pause", k, "1")
+        v = json.loads(self.lies(".local/state/orchard/infrastruktur-ereignisse.json"))
+        self.assertEqual((list(v), len(v[k]), v[k][-1][1]), ([k], 50, "pause"))
+        self.gut("loesche", k)
+        self.assertEqual(json.loads(self.lies(".local/state/orchard/infrastruktur-ereignisse.json")), {})
+
+    def test_mitteilungen_einstellbar(self):
+        self.einstellungen(fehlschlaege=1, entwarnung=False)
+        k = self.neu("ping", "Router", host="tot.example.com")
+        self.assertEqual([w["regel"] for w in self.pruefe(k)["warnungen"]], ["weg"])
+        self.assertEqual(len(self.mitteilungen()), 1)
+        self.gut("speichere", ein={"id": k, "art": "ping", "name": "Router", "host": "da.example.com"})
+        self.assertTrue(self.pruefe(k)["bereit"])
+        self.assertEqual(len(self.mitteilungen()), 1)  # keine Entwarnung
+        self.einstellungen(fehlschlaege="quatsch")
+        self.gut("speichere", ein={"id": k, "art": "ping", "name": "Router", "host": "tot.example.com"})
+        self.assertEqual(self.pruefe(k)["warnungen"], [])  # ungültig: wie vorgegeben erst beim zweiten Mal
+
+
 if __name__ == "__main__":
     # Die Tests warten oft nur auf Zeitlimits, darum laufen die Gruppen nebeneinander.
-    gruppen = (Geraete, Arten, Waechter, Netz, Ordner, Fern)
+    gruppen = (Geraete, Arten, Waechter, Netz, Ordner, Fern, Ueberblick)
     if len(sys.argv) > 1:
         unittest.main()
     ergebnisse = []
