@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
 """orchard-aufnahme – Bildschirmfotos und Bildschirmvideos.
 
-  orchard-aufnahme foto bereich|fenster|ganz [--verzoegerung N] [--zeiger] [--still]
-  orchard-aufnahme video bereich|fenster|ganz [--ton aus|system|mikro]   (läuft schon eine: beendet sie)
+  orchard-aufnahme foto bereich|fenster|ganz|letzter [--verzoegerung N] [--zeiger] [--still]
+  orchard-aufnahme video bereich|fenster|ganz|letzter [--ton aus|system|mikro] [--verzoegerung N]   (läuft schon eine: beendet sie)
   orchard-aufnahme stopp            beendet die laufende Videoaufnahme
+  orchard-aufnahme verwerfen        beendet die laufende Videoaufnahme und löscht sie
   orchard-aufnahme status           {"laeuft": …, "datei": …, "seit": …} als JSON
   orchard-aufnahme verlauf          letzte Aufnahmen als JSON-Zeilen (neueste zuerst)
   orchard-aufnahme kuerzen -        {pfad, von, bis} → gekürzte Kopie (ffmpeg, ohne neu zu rechnen)
+  orchard-aufnahme gif -            {pfad, von, bis[, breite, bilder]} → bewegtes Bild neben dem Video
+  orchard-aufnahme geraete          Mikrofone als JSON {mikros: [{name, text}], standard}
+  orchard-aufnahme behalten PFAD    Foto aus der Zwischenablage-Ablage in den Fotoordner legen
 
 Motoren: grim und slurp (Fotos), wf-recorder (Videos), ffmpeg (Vorschaubilder, Kürzen).
 Fotos landen in <Bilder>/Screenshots, Videos in <Videos>/Bildschirmaufnahmen (Einstellungen → Aufnahme).
 --still: kein Vorschaubild, kein Klang (für Aufrufe aus der App, die selbst weitermacht).
+letzter: derselbe Bereich wie beim letzten Mal (ohne Aufziehen); --verzoegerung zeigt einen Countdown, ein Klick bricht ab.
 """
 import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -29,7 +35,14 @@ LAUF = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
 ZUSTAND = os.path.join(LAUF, "orchard-aufnahme.json")
 FOTO_ENDUNGEN = (".png", ".jpg", ".jpeg")
 VIDEO_ENDUNGEN = (".mp4", ".mkv", ".webm")
-VORGABEN = {"ordner": "", "videoOrdner": "", "kopieren": True, "vorschauBild": True, "ton": "aus", "zeiger": False, "bilder": 30, "klang": True}
+ZUSTAND_ORDNER = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HEIM, ".local", "state"), "orchard")
+LETZTER = os.path.join(ZUSTAND_ORDNER, "aufnahme-bereich.json")
+ABBRUCH = os.path.join(LAUF, "orchard-aufnahme-abbruch")
+NUR_ABLAGE = os.path.join(LAUF, "orchard-aufnahme-ablage")  # „Nur Zwischenablage“: Fotos auf Zeit, nicht im Ordner
+ORTE = ("bereich", "fenster", "ganz", "letzter")
+GEO = re.compile(r"^-?\d{1,6},-?\d{1,6} \d{1,6}x\d{1,6}$")
+VORGABEN = {"ordner": "", "videoOrdner": "", "kopieren": True, "vorschauBild": True, "ton": "aus", "zeiger": False, "bilder": 30, "klang": True,
+            "ziel": "beides", "nachher": "vorschau", "vorschauDauer": 6, "mikro": ""}
 
 
 def t(de, en):
@@ -41,7 +54,8 @@ def sag(**o):
     sys.stdout.flush()
 
 
-def einstellung(name):
+def roh(name):
+    """Wert aus den Einstellungen des Nutzers oder None (dann gilt die Vorgabe)."""
     try:
         with open(os.path.join(KONF, "orchard", "einstellungen.json"), encoding="utf-8") as f:
             w = json.load(f).get("aufnahme", {}).get(name)
@@ -49,7 +63,28 @@ def einstellung(name):
             return w
     except (OSError, ValueError, AttributeError):
         pass
-    return VORGABEN[name]
+    return None
+
+
+def einstellung(name):
+    w = roh(name)
+    return VORGABEN[name] if w is None else w
+
+
+def ziel_art():
+    """beides (Ordner + Zwischenablage), ordner oder zwischenablage; ältere Einstellung „kopieren“ zählt mit."""
+    z = roh("ziel")
+    if z in ("beides", "ordner", "zwischenablage"):
+        return z
+    return "beides" if einstellung("kopieren") else "ordner"
+
+
+def nachher_art():
+    """vorschau (schwebendes Bild), bearbeiten (gleich öffnen) oder mitteilung; ältere Einstellung „vorschauBild“ zählt mit."""
+    n = roh("nachher")
+    if n in ("vorschau", "bearbeiten", "mitteilung"):
+        return n
+    return "vorschau" if einstellung("vorschauBild") else "mitteilung"
 
 
 def ordner_modul():
@@ -96,7 +131,7 @@ def fehlt(programm, paket=None):
 
 
 def meldung(text, koerper="", bild="", fehler=False):
-    print(text, file=sys.stderr if fehler else sys.stdout)
+    print(text, file=sys.stderr)  # die Ausgabe bleibt der Pfad allein
     if hat("notify-send"):
         befehl = ["notify-send", "-a", "Orchard"] + (["-i", bild] if bild else []) + [text] + ([koerper] if koerper else [])
         subprocess.run(befehl, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
@@ -158,8 +193,33 @@ def bildschirm():
     return ""
 
 
+def letzter_bereich():
+    try:
+        with open(LETZTER, encoding="utf-8") as f:
+            g = str(json.load(f).get("g", ""))
+        return g if GEO.match(g) else ""
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def merke_bereich(g):
+    try:
+        os.makedirs(ZUSTAND_ORDNER, exist_ok=True)
+        teil = LETZTER + ".neu"
+        with open(teil, "w", encoding="utf-8") as f:
+            json.dump({"g": g}, f)
+        os.replace(teil, LETZTER)
+    except OSError:
+        pass
+
+
 def waehle(wo):
     """Gibt ("-g", geometrie) oder ("-o", bildschirm) zurück; None bei Abbruch (Esc)."""
+    if wo == "letzter":
+        g = letzter_bereich()
+        if g:
+            return ("-g", g)
+        wo = "bereich"  # noch keiner gemerkt: einmal aufziehen
     if wo == "ganz":
         b = bildschirm()
         return ("-o", b) if b else ("", "")
@@ -178,7 +238,37 @@ def waehle(wo):
     except subprocess.TimeoutExpired:
         return None
     g = r.stdout.decode().strip()
-    return ("-g", g) if r.returncode == 0 and g else None
+    if r.returncode != 0 or not g:
+        return None
+    if wo == "bereich" and GEO.match(g):
+        merke_bereich(g)
+    return ("-g", g)
+
+
+def countdown(n):
+    """Verzögerung mit sichtbarem Countdown (schwebende Zahl); False, wenn der Nutzer abgebrochen hat."""
+    n = max(0, min(60, int(n)))
+    if n <= 0:
+        return True
+    try:
+        os.unlink(ABBRUCH)
+    except OSError:
+        pass
+    beginn = time.time()
+    p = starte_leiste(f"zaehler:{n}", warten=True)
+    if p:
+        try:
+            p.wait(timeout=n + 5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        if os.path.exists(ABBRUCH):
+            os.unlink(ABBRUCH)
+            return False
+        time.sleep(0.2)  # die Zahl ist weg, bevor aufgenommen wird
+    rest = n - (time.time() - beginn)
+    if rest > 0:  # ohne Anzeige (oder wenn sie früh endete): trotzdem die volle Zeit warten
+        time.sleep(rest)
+    return True
 
 
 # --- Fotos -----------------------------------------------------------------------------------------
@@ -188,9 +278,10 @@ def foto(wo, verzoegerung=0, zeiger=None, still=False):
     wahl = waehle(wo)
     if wahl is None:
         return 1  # abgebrochen
-    if verzoegerung > 0:
-        time.sleep(min(60, verzoegerung))
-    ziel = neuer_name(ablage("foto"), ".png")
+    if not countdown(verzoegerung):
+        return 1
+    art = ziel_art()
+    ziel = neuer_name(nur_ablage() if art == "zwischenablage" else ablage("foto"), ".png")
     befehl = ["grim"] + (["-c"] if (einstellung("zeiger") if zeiger is None else zeiger) else [])
     if wahl[0]:
         befehl += list(wahl)
@@ -200,7 +291,7 @@ def foto(wo, verzoegerung=0, zeiger=None, still=False):
         meldung(t("Bildschirmfoto fehlgeschlagen", "Screenshot failed"), r.stderr.decode("utf-8", "replace").strip(), fehler=True)
         return 1
     os.replace(teil, ziel)
-    if einstellung("kopieren") and hat("wl-copy"):
+    if art != "ordner" and hat("wl-copy"):
         with open(ziel, "rb") as f:
             subprocess.run(["wl-copy", "--type", "image/png"], stdin=f, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
     print(ziel)
@@ -210,23 +301,53 @@ def foto(wo, verzoegerung=0, zeiger=None, still=False):
     return 0
 
 
+def nur_ablage():
+    """Ordner für Fotos, die nur in die Zwischenablage sollen: im Laufzeitordner, die letzten zehn bleiben."""
+    os.makedirs(NUR_ABLAGE, mode=0o700, exist_ok=True)
+    alt = sorted(glob.glob(os.path.join(glob.escape(NUR_ABLAGE), "*.png")), key=lambda p: os.path.getmtime(p))
+    for p in alt[:-9]:
+        try:
+            os.unlink(p)
+        except OSError:
+            pass
+    return NUR_ABLAGE
+
+
+def behalten(pfad):
+    """Foto aus der Zwischenablage-Ablage doch in den Fotoordner legen."""
+    p = os.path.realpath(os.path.expanduser(pfad or ""))
+    if os.path.dirname(p) != os.path.realpath(NUR_ABLAGE) or not os.path.isfile(p):
+        print(t("Nur Fotos aus der Zwischenablage lassen sich behalten.", "Only screenshots from the clipboard can be kept."), file=sys.stderr)
+        return 1
+    ziel = neuer_name(ablage("foto"), ".png")
+    shutil.move(p, ziel)
+    print(ziel)
+    return 0
+
+
 def qs_datei():
     return os.path.join(KONF, "quickshell", "orchard", "aufnahme.qml")
 
 
-def starte_leiste(argument):
-    """Kleines schwebendes Fenster der App (Steuerleiste oder Vorschaubild), eigener kurzer Prozess."""
+def starte_leiste(argument, warten=False):
+    """Kleines schwebendes Fenster der App (Steuerleiste, Countdown oder Vorschaubild), eigener kurzer Prozess.
+    Gibt die Prozessnummer zurück (warten=True: den Prozess selbst), 0/None ohne Quickshell."""
     if not hat("qs") or not os.path.exists(qs_datei()):
-        return 0
-    umgebung = dict(os.environ, ORCHARD_ARGUMENT=argument, ORCHARD_APP="", QS_DISABLE_CRASH_HANDLER="1", QS_DISABLE_FILE_WATCHER="1")
+        return None if warten else 0
+    umgebung = dict(os.environ, ORCHARD_ARGUMENT=argument, ORCHARD_APP="", QS_DISABLE_CRASH_HANDLER="1", QS_DISABLE_FILE_WATCHER="1",
+                    ORCHARD_VORSCHAU_DAUER=str(max(2, min(30, int(einstellung("vorschauDauer"))))))
     log = open(os.devnull, "wb")
     p = subprocess.Popen(["qs", "-p", qs_datei()], stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=umgebung, start_new_session=True)
-    return p.pid
+    return p if warten else p.pid
 
 
 def nachher(pfad):
-    """Nach einer Aufnahme: kleines Vorschaubild unten rechts (oder eine Mitteilung)."""
-    if einstellung("vorschauBild") and starte_leiste("nachher:" + pfad):
+    """Nach einer Aufnahme: kleines Vorschaubild unten rechts, gleich bearbeiten oder eine Mitteilung."""
+    n = nachher_art()
+    if n == "vorschau" and starte_leiste("nachher:" + pfad):
+        return
+    if n == "bearbeiten" and hat("orchard-app"):
+        subprocess.Popen(["orchard-app", "aufnahme", pfad], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return
     art = t("Bildschirmfoto", "Screenshot") if pfad.lower().endswith(FOTO_ENDUNGEN) else t("Bildschirmaufnahme", "Screen recording")
     meldung(t(f"{art} gespeichert", f"{art} saved"), os.path.basename(pfad), pfad if pfad.lower().endswith(FOTO_ENDUNGEN) else "")
@@ -275,17 +396,42 @@ def ton_geraet(ton):
                 return "--audio=" + senke + ".monitor"
         return "--audio"
     if ton == "mikro":
-        return "--audio"
+        m = str(einstellung("mikro")).strip()
+        return "--audio=" + m if re.match(r"^[A-Za-z0-9_][A-Za-z0-9._:@-]*$", m) else "--audio"
     return ""
 
 
-def video(wo, ton=None):
+def geraete():
+    """Mikrofone (ohne die Mithör-Quellen der Lautsprecher) für die Auswahl in der App."""
+    mikros, standard = [], ""
+    if hat("pactl"):
+        r = subprocess.run(["pactl", "-f", "json", "list", "sources"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        try:
+            for q in json.loads(r.stdout) if r.returncode == 0 else []:
+                n = str(q.get("name", ""))
+                if n and not n.endswith(".monitor") and q.get("monitor_of_sink") in (None, "", "n/a"):
+                    mikros.append({"name": n, "text": str(q.get("description") or n)})
+        except (ValueError, AttributeError, TypeError):
+            r = subprocess.run(["pactl", "list", "short", "sources"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            for z in r.stdout.decode("utf-8", "replace").splitlines():
+                f = z.split("\t")
+                if len(f) > 1 and not f[1].endswith(".monitor"):
+                    mikros.append({"name": f[1], "text": f[1]})
+        r = subprocess.run(["pactl", "get-default-source"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        standard = r.stdout.decode().strip()
+    sag(mikros=mikros, standard=standard)
+    return 0
+
+
+def video(wo, ton=None, verzoegerung=0):
     if lies_zustand().get("laeuft"):
         return stopp()
     if not hat("wf-recorder"):
         fehlt("wf-recorder")
     wahl = waehle(wo)
     if wahl is None:
+        return 1
+    if not countdown(verzoegerung):
         return 1
     ton = ton or einstellung("ton")
     ziel = neuer_name(ablage("video"), ".mp4")
@@ -311,7 +457,7 @@ def video(wo, ton=None):
     return 0
 
 
-def stopp():
+def stopp(verwerfen=False):
     z = lies_zustand()
     if not z.get("laeuft"):
         schreibe_zustand({"laeuft": False})
@@ -331,8 +477,16 @@ def stopp():
             os.kill(int(z["leiste"]), signal.SIGTERM)
         except OSError:
             pass
-    schreibe_zustand({"laeuft": False, "zuletzt": z.get("datei", "")})
     datei = z.get("datei", "")
+    if verwerfen:
+        schreibe_zustand({"laeuft": False})
+        try:
+            os.unlink(datei)
+        except OSError:
+            pass
+        print(t("Aufnahme verworfen.", "Recording discarded."))
+        return 0
+    schreibe_zustand({"laeuft": False, "zuletzt": datei})
     if datei and os.path.exists(datei):
         klang("foto")
         poster(datei)
@@ -366,14 +520,34 @@ def poster(p):
     return ""
 
 
-def dauer(p):
-    if not hat("ffprobe"):
-        return 0
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", p], stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+def info(p):
+    """Dauer, Breite, Höhe eines Videos (ffprobe); im Zwischenspeicher, damit der Verlauf nicht jedes Mal neu misst."""
+    st = os.stat(p)
+    cache = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HEIM, ".cache"), "orchard", "aufnahme")
+    datei = os.path.join(cache, hashlib.md5(f"{p}:{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest() + ".json")
     try:
-        return round(float(r.stdout.decode().strip()), 2)
-    except ValueError:
-        return 0
+        with open(datei, encoding="utf-8") as f:
+            i = json.load(f)
+        return float(i["dauer"]), int(i["b"]), int(i["h"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if not hat("ffprobe"):
+        return 0, 0, 0
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "format=duration:stream=width,height", "-of", "json", p],
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+    try:
+        j = json.loads(r.stdout.decode() or "{}")
+        s = (j.get("streams") or [{}])[0]
+        d, b, h = round(float(j.get("format", {}).get("duration", 0)), 2), int(s.get("width", 0)), int(s.get("height", 0))
+    except (ValueError, TypeError, AttributeError, IndexError):
+        return 0, 0, 0
+    try:
+        os.makedirs(cache, mode=0o700, exist_ok=True)
+        with open(datei, "w", encoding="utf-8") as f:
+            json.dump({"dauer": d, "b": b, "h": h}, f)
+    except OSError:
+        pass
+    return d, b, h
 
 
 def verlauf():
@@ -385,16 +559,17 @@ def verlauf():
             if n.startswith(".") or not n.lower().endswith(endungen):
                 continue
             try:
-                eintraege.append((os.stat(p).st_mtime, art, p))
+                st = os.stat(p)
+                eintraege.append((st.st_mtime, art, p, st.st_size))
             except OSError:
                 pass
     eintraege.sort(reverse=True)
     teil = []
-    for d, art, p in eintraege[:240]:
-        e = {"p": p, "art": art, "d": int(d)}
+    for d, art, p, g in eintraege[:240]:
+        e = {"p": p, "art": art, "d": int(d), "g": g}
         if art == "video":
             e["v"] = poster(p)
-            e["dauer"] = dauer(p)
+            e["dauer"], e["b"], e["h"] = info(p)
         teil.append(e)
         if len(teil) == 40:
             sag(teil=teil)
@@ -450,9 +625,55 @@ def kuerzen():
     return 0
 
 
+def gif():
+    """Bewegtes Bild (GIF) aus einem Teil des Videos, mit eigener Farbtafel für saubere Farben."""
+    try:
+        a = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        a = None
+    if not isinstance(a, dict):
+        sag(fehler="Der Auftrag ist nicht lesbar.", error="The request cannot be read.")
+        return 1
+    p = os.path.abspath(os.path.expanduser(str(a.get("pfad") or "")))
+    von, bis = zeit(a.get("von")), zeit(a.get("bis"))
+    try:
+        breite = max(160, min(1280, int(a.get("breite") or 640)))
+        bilder = max(5, min(30, int(a.get("bilder") or 12)))
+    except (TypeError, ValueError):
+        breite, bilder = 640, 12
+    if not os.path.isfile(p):
+        sag(fehler="Das Video gibt es nicht mehr.", error="The video no longer exists.")
+        return 1
+    if von < 0 or bis <= von:
+        sag(fehler="Anfang und Ende passen nicht.", error="Start and end do not fit.")
+        return 1
+    if bis - von > 60:
+        sag(fehler="Ein GIF darf höchstens 60 Sekunden lang sein.", error="A GIF can be at most 60 seconds long.")
+        return 1
+    if not hat("ffmpeg"):
+        sag(fehler="ffmpeg fehlt (Paket ffmpeg).", error="ffmpeg is missing (package ffmpeg).")
+        return 1
+    stamm = os.path.splitext(p)[0]
+    ziel = next(z for z in (f"{stamm}{'' if i == 1 else f' ({i})'}.gif" for i in range(1, 1000)) if not os.path.lexists(z))
+    teil = os.path.join(os.path.dirname(ziel), ".teil-" + os.path.basename(ziel))
+    filter_ = f"fps={bilder},scale={breite}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"
+    r = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-ss", f"{von:.3f}", "-to", f"{bis:.3f}", "-i", p, "-vf", filter_,
+                        "-loop", "0", "-f", "gif", teil], stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
+    if r.returncode != 0 or not os.path.exists(teil):
+        try:
+            os.unlink(teil)
+        except OSError:
+            pass
+        sag(fehler="Das GIF ließ sich nicht erstellen.", error="The GIF could not be created.")
+        return 1
+    os.replace(teil, ziel)
+    sag(pfad=ziel)
+    return 0
+
+
 def hilfe():
     zeilen = __doc__.strip().splitlines()
-    print((t("Aufruf:", "Usage:")) + "\n" + "\n".join(zeilen[2:8]))
+    print((t("Aufruf:", "Usage:")) + "\n" + "\n".join(zeilen[2:12]))
 
 
 def main(args):
@@ -461,7 +682,7 @@ def main(args):
         return 0 if args else 64
     befehl, rest = args[0], args[1:]
     wo = rest[0] if rest and not rest[0].startswith("-") else "bereich"
-    if befehl in ("foto", "video") and wo not in ("bereich", "fenster", "ganz"):
+    if befehl in ("foto", "video") and wo not in ORTE:
         hilfe()
         return 64
 
@@ -472,20 +693,28 @@ def main(args):
                 return rest[i + 1]
         return vorgabe
 
+    try:
+        n = int(wert("--verzoegerung", "0"))
+    except ValueError:
+        n = 0
     if befehl == "foto":
-        try:
-            n = int(wert("--verzoegerung", "0"))
-        except ValueError:
-            n = 0
         return foto(wo, n, True if "--zeiger" in rest else None, "--still" in rest)
     if befehl == "video":
         ton = wert("--ton", None)
         if ton not in (None, "aus", "system", "mikro"):
             hilfe()
             return 64
-        return video(wo, ton)
+        return video(wo, ton, n)
     if befehl == "stopp":
         return stopp()
+    if befehl == "verwerfen":
+        return stopp(verwerfen=True)
+    if befehl == "geraete":
+        return geraete()
+    if befehl == "gif":
+        return gif()
+    if befehl == "behalten":
+        return behalten(rest[0] if rest else "")
     if befehl == "status":
         return status()
     if befehl == "verlauf":
