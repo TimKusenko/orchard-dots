@@ -29,6 +29,7 @@
   "mitteilungen": { "an": true, "dauer": 6000, "verlauf": 50, "ruhe": false, "lage": "obenrechts", "breite": 360, "gruppieren": true, "vorschau": true },
   "uebersicht": { "an": true, "reiter": ["dashboard", "medien", "wetter", "auslastung"], "start": "zuletzt", "groesse": 100, "kacheln": ["wetter", "person", "uhr", "kalender", "auslastung", "musik"], "karten": ["notizen", "timer"], "woche": "mo", "strahlen": true, "takt": 2 },
   "leistung": { "freigeben": 30, "xwayland": true },
+  "monitor": { "takt": 2, "zielSystem": 1.8, "zielLeerlauf": 1.2 },
   "widgets": { "an": true, "liste": [{ "id": "uhr", "x": 1, "y": 0 }, { "id": "wetter", "x": 1, "y": 0.207 }, { "id": "kalender", "x": 1, "y": 0.521 }, { "id": "musik", "x": 0.763, "y": 0 }, { "id": "system", "x": 0.763, "y": 0.521 }], "uhrStil": "karte", "einrasten": true },
   "schreibtisch": { "symbole": true, "groesse": "mittel", "orte": {} },
   "wetter": { "an": true, "ort": "", "punkt": {}, "einheit": "c", "luft": true },

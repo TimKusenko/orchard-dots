@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.dienste
 import "Fuehler.js" as Fuehler
+import "Speicher.js" as Speicher
 
 // Was System.qml nicht hat: jeder Kern, Speicher genauer, alle Platten, Programme als Gruppen.
 // Gemessen wird im Takt von System und nur, solange das Fenster zu sehen ist.
@@ -12,6 +13,9 @@ Scope {
     property bool sichtbar: true
     property bool programmeZeigen: false
     property bool leistungZeigen: false // Fühler und Akku nur für die Seite „Leistung“
+    property bool speicherZeigen: false // Aufteilung des Arbeitsspeichers nur für die Seite „Speicher“
+    property var speicher: null // Speicher.aufteilen(…) oder null
+    property int _speicherSchlag: 0
     readonly property int laenge: 60
 
     property var kerne: [] // je Kern 0…1
@@ -34,11 +38,20 @@ Scope {
     property var gruppen: [] // [{ schluessel, name, cpu, ram, prozesse: [{ pid, start, name, cpu, ram }], eigen }]
     property var _ticks: null
 
-    Component.onCompleted: {
-        System.takt = 2000;
-        System.gebraucht++;
+    // System misst nur, solange das Fenster zu sehen ist und eine Seite Zahlen braucht – sonst ruht alles.
+    property bool _zaehlt: false
+    function _zaehle() {
+        if (sichtbar === _zaehlt)
+            return;
+        _zaehlt = sichtbar;
+        System.gebraucht += sichtbar ? 1 : -1;
     }
-    Component.onDestruction: System.gebraucht--
+    Component.onCompleted: {
+        System.takt = Qt.binding(() => Math.max(1, Math.min(10, Number(Einstellungen.wert("monitor.takt", 2)) || 2)) * 1000);
+        _zaehle();
+    }
+    Component.onDestruction: if (_zaehlt)
+        System.gebraucht--
 
     Connections {
         target: System
@@ -56,12 +69,22 @@ Scope {
             // Fühler und Akku jeden zweiten Takt (ändern sich langsam): ein grep über /sys
             if (wurzel.leistungZeigen && wurzel._schlag++ % 2 === 0)
                 sysLauf.running = true;
+            // Speicher-Aufteilung jeden dritten Takt: PSS zu lesen kostet den Kernel etwas, und sie ändert sich langsam.
+            if (wurzel.speicherZeigen && wurzel._speicherSchlag++ % 3 === 0)
+                speicherLauf.running = true;
             if (System.temperatur > 0)
                 wurzel.tempVerlauf = wurzel.tempVerlauf.concat([System.temperatur]).slice(-wurzel.laenge);
         }
     }
-    onSichtbarChanged: if (sichtbar)
-        df.running = true
+    onSichtbarChanged: {
+        _zaehle();
+        if (sichtbar)
+            df.running = true;
+    }
+    onSpeicherZeigenChanged: if (speicherZeigen && sichtbar) {
+        _speicherSchlag = 1;
+        speicherLauf.running = true;
+    }
     onLeistungZeigenChanged: if (leistungZeigen && sichtbar)
         sysLauf.running = true
     Timer {
@@ -167,9 +190,31 @@ Scope {
         }
     }
 
+    // Wer belegt den Speicher (Speicher.js): PSS der eigenen Prozesse, Eltern, Befehle. $PPID ist dieses Fenster.
+    Process {
+        id: speicherLauf
+        command: ["sh", "-c", "echo $PPID; echo ===; cat /proc/meminfo; echo ===; grep -s '^Pss:' /proc/[0-9]*/smaps_rollup; echo ===; cat /proc/[0-9]*/stat 2>/dev/null; echo ===; awk 'BEGIN { RS = \"\\0\" } FNR == 1 { printf \"\\n%s \", FILENAME } { printf \"%s \", $0 }' /proc/[0-9]*/cmdline 2>/dev/null; echo"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const d = Speicher.aufteilen(text);
+                if (d)
+                    wurzel.speicher = d;
+            }
+        }
+    }
+    // Ein Orchard-Fenster wird gebeten zu schließen (fragt selbst nach, wenn etwas ungesichert ist); andere Programme
+    // bekommen TERM wie beim Beenden in „Programme“.
+    function schliesse(teil) {
+        if (teil.art === "app" && teil.datei !== "")
+            Quickshell.execDetached(["qs", "-p", teil.datei, "ipc", "call", "fenster", "menue", "app.beenden"]);
+        else
+            beende(teil, false);
+        Qt.callLater(() => speicherLauf.running = true);
+    }
+
     // Programme: jeder Prozess gehört zu seinem obersten Vorfahren, der noch kein Rahmen ist
     // (Terminal, Shell, Oberfläche). So stehen alle Teile eines Browsers in einer Zeile.
-    readonly property var rahmen: ["systemd", "Hyprland", "sway", "qs", "quickshell", "kitty", "foot", "alacritty", "wezterm-gui", "bash", "zsh", "fish", "sh", "dash", "login", "greetd", "sudo", "su", "tmux: server", "dbus-broker", "dbus-daemon", "uwsm", "orchard-start", "orchard-app", "setsid"]
+    readonly property var rahmen: Speicher.RAHMEN
     Process {
         id: laeufer
         command: ["sh", "-c", "find /proc -maxdepth 1 -name '[0-9]*' -user \"$(id -u)\" -printf '%f '; echo; head -n1 /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; echo ===; grep -s '^RssAnon' /proc/[0-9]*/status; echo ===; for p in $(pgrep -u \"$(id -u)\" -x qs); do printf '%s ' \"$p\"; tr '\\0' ' ' <\"/proc/$p/cmdline\"; echo; done 2>/dev/null; echo ===; grep -saom1 '^[^[:cntrl:]]*' /proc/[0-9]*/cmdline"]
@@ -187,11 +232,18 @@ Scope {
                 voll[m[1]] = m[2].split("/").pop().split(" ")[0];
         }
         // Orchard-Programme laufen alle als „qs -p …/musik.qml“: Name aus der Datei, wie ihr Menüeintrag.
-        const programm = {};
+        // Die Oberfläche selbst („qs -c orchard“ oder „qs -p …/orchard“) heißt „orchard-oberflaeche“ und lässt sich nicht beenden.
+        const programm = {}, oberflaeche = {};
         for (const r of (qs || "").split("\n")) {
             const m = /^(\d+) .*-p \S*\/([a-z]+)\.qml/.exec(r);
-            if (m && m[2] !== "shell")
+            const schale = m ? m[2] === "shell" : /^\d+ .*(-c orchard|-p \S*orchard\/?)( |$)/.test(r);
+            const pid = (/^(\d+) /.exec(r) || [])[1];
+            if (m && !schale)
                 programm[m[1]] = "orchard-" + m[2];
+            else if (schale && pid) {
+                programm[pid] = "orchard-oberflaeche";
+                oberflaeche[pid] = true;
+            }
         }
         const z = oben.split("\n");
         if (z.length < 3)
@@ -214,7 +266,7 @@ Scope {
                 continue; // Kernel
             const s = pid + ":" + f[19], t = Number(f[11]) + Number(f[12]);
             jetzt[s] = t;
-            p[pid] = { pid: Number(pid), start: f[19], name: programm[pid] ?? langName(z[i].slice(a + 1, b), voll[pid]), app: programm[pid] !== undefined, eltern: f[1], cpu: v ? Math.max(0, t - (v.t[s] ?? t)) / Math.max(1, alle - v.alle) : 0, ram: ram[pid] ?? 0, mein: eigene.has(pid) };
+            p[pid] = { pid: Number(pid), start: f[19], name: programm[pid] ?? langName(z[i].slice(a + 1, b), voll[pid]), app: programm[pid] !== undefined && !oberflaeche[pid], schale: oberflaeche[pid] === true, eltern: f[1], cpu: v ? Math.max(0, t - (v.t[s] ?? t)) / Math.max(1, alle - v.alle) : 0, ram: ram[pid] ?? 0, mein: eigene.has(pid) };
         }
         _ticks = { alle: alle, t: jetzt };
         if (!v)
@@ -232,15 +284,15 @@ Scope {
                 w = e;
             }
             const schluessel = w.name;
-            g[schluessel] = g[schluessel] ?? { schluessel: schluessel, name: w.name, app: w.app, cpu: 0, ram: 0, prozesse: [] };
+            g[schluessel] = g[schluessel] ?? { schluessel: schluessel, name: w.name, app: w.app, schale: w.schale, orchard: w.app || w.schale, cpu: 0, ram: 0, prozesse: [] };
             g[schluessel].cpu += x.cpu;
             g[schluessel].ram += x.ram;
-            g[schluessel].prozesse.push({ pid: x.pid, start: x.start, name: x.name, cpu: x.cpu, ram: x.ram, eigen: x.app || System.unantastbar.indexOf(x.name) < 0 });
+            g[schluessel].prozesse.push({ pid: x.pid, start: x.start, name: x.name, cpu: x.cpu, ram: x.ram, eigen: !x.schale && (x.app || System.unantastbar.indexOf(x.name) < 0) });
         }
         const l = Object.values(g);
         for (const x of l) {
             x.prozesse.sort((a, b) => b.cpu - a.cpu || b.ram - a.ram);
-            x.eigen = x.app || System.unantastbar.indexOf(x.name) < 0 && ["sway", "systemd", "login", "greetd", "sudo", "su"].indexOf(x.name) < 0;
+            x.eigen = !x.schale && (x.app || System.unantastbar.indexOf(x.name) < 0 && ["sway", "systemd", "login", "greetd", "sudo", "su"].indexOf(x.name) < 0);
         }
         gruppen = l;
     }
