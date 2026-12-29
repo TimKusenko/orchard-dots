@@ -21,7 +21,7 @@ ATTRAPPEN = {
     "wl-copy": 'echo "wl-copy $*" >>"$LOG"; cat >/dev/null',
     "notify-send": 'echo "notify-send $*" >>"$LOG"',
     # Countdown (zaehler:N) endet gleich; mit ZAEHLER_ABBRUCH wie ein Klick auf „Abbrechen“.
-    "qs": 'echo "qs $* $ORCHARD_ARGUMENT dauer=$ORCHARD_VORSCHAU_DAUER" >>"$LOG"; case "$ORCHARD_ARGUMENT" in zaehler:*)'
+    "qs": 'echo "qs $* $ORCHARD_ARGUMENT bild=$ORCHARD_VORSCHAU_BILD dauer=$ORCHARD_VORSCHAU_DAUER" >>"$LOG"; case "$ORCHARD_ARGUMENT" in zaehler:*)'
           ' [ -n "$ZAEHLER_ABBRUCH" ] && : >"$XDG_RUNTIME_DIR/orchard-aufnahme-abbruch"; exit 0;; esac;'
           ' case "$*" in *aufnahme.qml*) exec sleep 30;; esac',
     "pactl": 'case "$*" in "-f json list sources") echo \'[{"name":"alsa_output.x.monitor","description":"Mithören","monitor_of_sink":"alsa_output.x"},'
@@ -130,6 +130,7 @@ class Aufnahme(unittest.TestCase):
         self.assertEqual(aus2, aus)
         with open(aus) as f:
             self.assertEqual(f.read(), "video")
+        self.assertTrue(any("nachher:" + aus + " bild=" in z and ".jpg dauer=" in z for z in self.logzeilen()), self.logzeilen())  # mit Vorschaubild des Videos
         self.assertFalse(json.loads(self.ruf("status")[1])["laeuft"])
         code, aus3, _ = self.ruf("stopp")
         self.assertEqual((code, aus3), (0, "Keine Aufnahme läuft."))

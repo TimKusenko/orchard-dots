@@ -334,22 +334,22 @@ def qs_datei():
     return os.path.join(KONF, "quickshell", "orchard", "aufnahme.qml")
 
 
-def starte_leiste(argument, warten=False):
+def starte_leiste(argument, warten=False, bild=""):
     """Kleines schwebendes Fenster der App (Steuerleiste, Countdown oder Vorschaubild), eigener kurzer Prozess.
     Gibt die Prozessnummer zurück (warten=True: den Prozess selbst), 0/None ohne Quickshell."""
     if not hat("qs") or not os.path.exists(qs_datei()):
         return None if warten else 0
     umgebung = dict(os.environ, ORCHARD_ARGUMENT=argument, ORCHARD_APP="", QS_DISABLE_CRASH_HANDLER="1", QS_DISABLE_FILE_WATCHER="1",
-                    ORCHARD_VORSCHAU_DAUER=str(max(2, min(30, int(einstellung("vorschauDauer"))))))
+                    ORCHARD_VORSCHAU_DAUER=str(max(2, min(30, int(einstellung("vorschauDauer"))))), ORCHARD_VORSCHAU_BILD=bild)
     log = open(os.devnull, "wb")
     p = subprocess.Popen(["qs", "-p", qs_datei()], stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=umgebung, start_new_session=True)
     return p if warten else p.pid
 
 
-def nachher(pfad):
+def nachher(pfad, bild=""):
     """Nach einer Aufnahme: kleines Vorschaubild unten rechts, gleich bearbeiten oder eine Mitteilung."""
     n = nachher_art()
-    if n == "vorschau" and starte_leiste("nachher:" + pfad):
+    if n == "vorschau" and starte_leiste("nachher:" + pfad, bild=bild):
         return
     if n == "bearbeiten" and hat("orchard-app"):
         subprocess.Popen(["orchard-app", "aufnahme", pfad], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -510,8 +510,7 @@ def stopp(verwerfen=False):
     schreibe_zustand({"laeuft": False, "zuletzt": datei})
     if datei and os.path.exists(datei):
         klang("foto")
-        poster(datei)
-        nachher(datei)
+        nachher(datei, poster(datei))
         print(datei)
         return 0
     meldung(t("Aufnahme fehlgeschlagen", "Recording failed"), fehler=True)

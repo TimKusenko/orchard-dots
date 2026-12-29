@@ -202,7 +202,7 @@ FocusScope {
                     } });
             }
             if (o.mikros.length === 0)
-                punkte.push({ symbol: "mic_off", text: Sprache.t("Kein Mikrofon gefunden", "No microphone found"), aus: true, tun: () => {} });
+                punkte.push(null, { symbol: "mic_off", text: Sprache.t("Kein weiteres Mikrofon gefunden", "No other microphone found"), tun: () => {} });
             menue.zeige(ort.x, ort.y, punkte, 280);
         }
         onFertig: (code, m) => {
@@ -410,7 +410,7 @@ FocusScope {
                         }
                         R.Wahl {
                             width: parent.width
-                            werte: [["aus", "Ohne", "None", "volume_off"], ["system", "Computer", "Computer", "volume_up"], ["mikro", "Mikrofon", "Microphone", "mic"]]
+                            werte: [["aus", "Ohne", "None", ""], ["system", "Computer", "Computer", ""], ["mikro", "Mikrofon", "Microphone", ""]]
                             wert: wurzel.ton
                             onGewaehlt: id => Einstellungen.setze("aufnahme.ton", id)
                         }

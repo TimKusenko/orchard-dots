@@ -417,13 +417,14 @@ ShellRoot {
                         id: bild
                         anchors.fill: parent
                         anchors.margins: 2
-                        source: nachher.video ? "" : "file://" + nachher.pfad
+                        // Videos: das Vorschaubild, das orchard-aufnahme gerade erstellt hat
+                        source: nachher.video ? (Quickshell.env("ORCHARD_VORSCHAU_BILD") ? "file://" + Quickshell.env("ORCHARD_VORSCHAU_BILD") : "") : "file://" + nachher.pfad
                         sourceSize.width: 464
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                     }
                     Column {
-                        visible: nachher.video
+                        visible: nachher.video && bild.status !== Image.Ready
                         anchors.centerIn: parent
                         spacing: 6
                         Symbol {
@@ -439,6 +440,21 @@ ShellRoot {
                             color: "#ffffff"
                             groesse: Optik.klein
                             text: nachher.pfad.replace(/^.*\//, "")
+                        }
+                    }
+                    Rectangle {
+                        visible: nachher.video && bild.status === Image.Ready
+                        anchors.centerIn: parent
+                        width: 44
+                        height: 44
+                        radius: 22
+                        color: Qt.rgba(0, 0, 0, 0.55)
+                        Symbol {
+                            anchors.centerIn: parent
+                            name: "play_arrow"
+                            voll: true
+                            groesse: 26
+                            color: "#ffffff"
                         }
                     }
                     Rectangle {
