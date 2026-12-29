@@ -93,7 +93,9 @@ if command -v node >/dev/null 2>&1; then
   { sed '/^\.pragma/d' orchard/module/einstellungen/finden.js; cat <<'JS'; } >"$T/finden.js"
 const f = [];
 const pr = (name, ist, soll) => f.push([name, JSON.stringify(ist), JSON.stringify(soll)]);
-pr("Stellen einfach", stellen("Schriftgröße", "groesse"), []);
+pr("Stellen oe für ö", stellen("Schriftgröße", "groesse"), [[7, 12]]);
+pr("Suche oe für ö", suche([{ id: "s", de: "S", en: "S", punkte: [{ w: "x", art: "regler", de: "Schriftgröße", en: "Font size" }] }], "groesse").length, 1);
+pr("Suche Bluetooth bleibt", suche([{ id: "s", de: "S", en: "S", punkte: [{ w: "x", art: "schalter", de: "Bluetooth", en: "Bluetooth" }] }], "bluet").length, 1);
 pr("Stellen mit Umlaut", stellen("Schriftgröße", "grosse"), [[7, 12]]);
 pr("Stellen ß→ss", stellen("Größe der Leiste", "grosse leiste"), [[0, 5], [10, 16]]);
 pr("Stellen überlappend zusammen", stellen("Terminal", "term rmin"), [[0, 6]]);

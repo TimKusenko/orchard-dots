@@ -31,6 +31,18 @@ function falte(t) {
     return String(t ?? "").toLowerCase().replace(/ß/g, "ss").replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u").replace(/[„“"”]/g, "").trim();
 }
 
+// Ein Suchwort in seinen Schreibweisen: „groesse“ steht auch für „größe“ (gefaltet „grosse“).
+function _formen(w) {
+    const u = w.replace(/ae/g, "a").replace(/oe/g, "o").replace(/ue/g, "u");
+    return u !== w ? [w, u] : [w];
+}
+function _finde(text, w) {
+    for (const f of _formen(w))
+        if (text.indexOf(f) >= 0)
+            return f;
+    return null;
+}
+
 // Sucht in allen Seiten: Titel, Hilfetext, Auswahlwerte und Zwischenüberschrift, deutsch und englisch.
 // Jedes Wort der Frage muss irgendwo vorkommen. Ergebnis: Seiten mit ihren Treffern, beste zuerst:
 // [{ seite, de, en, symbol, punkte: [punkt + { seite }] }]
@@ -51,9 +63,10 @@ function suche(seiten, frage) {
             const rest = [p.hde, p.hen, kopf?.de, kopf?.en, s.de, s.en].concat((p.werte ?? []).map(w => w[1] + " " + w[2])).map(falte).join(" ");
             let rang = 0;
             for (const w of woerter) {
-                if (titel.indexOf(w) >= 0)
-                    rang += (" " + titel).indexOf(" " + w) >= 0 ? 3 : 2;
-                else if (rest.indexOf(w) >= 0)
+                const t = _finde(titel, w);
+                if (t !== null)
+                    rang += (" " + titel).indexOf(" " + t) >= 0 ? 3 : 2;
+                else if (_finde(rest, w) !== null)
                     rang += 1;
                 else {
                     rang = 0;
@@ -95,11 +108,13 @@ function stellen(text, frage) {
         }
     }
     const roh = [];
-    for (const w of woerter) {
-        let ab = flach.indexOf(w);
-        while (ab >= 0) {
-            roh.push([her[ab], her[ab + w.length - 1] + 1]);
-            ab = flach.indexOf(w, ab + w.length);
+    for (const wort of woerter) {
+        for (const w of _formen(wort)) {
+            let ab = flach.indexOf(w);
+            while (ab >= 0) {
+                roh.push([her[ab], her[ab + w.length - 1] + 1]);
+                ab = flach.indexOf(w, ab + w.length);
+            }
         }
     }
     roh.sort((a, b) => a[0] - b[0] || a[1] - b[1]);

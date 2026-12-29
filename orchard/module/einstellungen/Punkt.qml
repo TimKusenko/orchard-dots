@@ -4,6 +4,7 @@ import Quickshell
 import qs.dienste
 import qs.bausteine
 import qs.module.karten
+import "finden.js" as Finden
 
 // Eine Zeile in den Einstellungen. p.wenn: ["optik.stufe", "glas", …] zeigt sie nur bei diesen Werten.
 Item {
@@ -14,6 +15,14 @@ Item {
     readonly property string titel: Sprache.t(p.de ?? "", p.en ?? "")
 
     property bool gesucht: false // aus der Suche angesprungen
+    property bool markiert: false // mit den Pfeiltasten in den Treffern gewählt
+    property string frage: "" // Suchwörter: Treffer im Titel und Erklärtext hervorheben
+    property bool pfad: false // Zwischenüberschrift der Seite über dem Titel zeigen (Treffer, Geändert-Liste)
+    readonly property bool hervorheben: frage !== "" && Einstellungen.wert("einstellungen.hervorheben", true)
+    readonly property var vorgabe: p.w !== undefined && eigen && Einstellungen.wert("einstellungen.geaenderteZeigen", true) ? Finden.vorgabeText(p, Einstellungen._hole(Einstellungen.vorgaben, p.w.split("."))) : null
+    function _zeig(t) {
+        return hervorheben ? Finden.markiere(t, frage, Optik.akzent) : t;
+    }
     readonly property bool eigen: p.w !== undefined && JSON.stringify(wert) !== JSON.stringify(Einstellungen._hole(Einstellungen.vorgaben, p.w.split(".")))
 
     // wenn: eine Bedingung ["name", wert, …] oder mehrere [["name", …], ["name", …]], die alle gelten müssen.
@@ -29,7 +38,7 @@ Item {
         color: Qt.alpha(Optik.akzent, 0.14)
         border.width: 2
         border.color: Optik.akzent
-        opacity: wurzel.gesucht ? 1 : 0
+        opacity: wurzel.gesucht ? 1 : wurzel.markiert ? 0.55 : 0
         Behavior on opacity {
             NumberAnimation {
                 duration: Bewegung.an ? 600 : 0
@@ -55,13 +64,29 @@ Item {
         }
         spacing: 8
 
+        // Woher der Treffer stammt: die Zwischenüberschrift der Seite.
+        Schrift {
+            visible: wurzel.pfad && (wurzel.p._kopf ?? null) !== null
+            Layout.fillWidth: true
+            Layout.bottomMargin: -6
+            stufe: "abschnitt"
+            text: wurzel.p._kopf ? Sprache.t(wurzel.p._kopf[0], wurzel.p._kopf[1]) : ""
+        }
         RowLayout {
             Layout.fillWidth: true
             visible: ["tasten", "info", "bau"].indexOf(wurzel.p.art) < 0
             spacing: 12
             Schrift {
                 Layout.fillWidth: true
-                text: wurzel.titel
+                textFormat: wurzel.hervorheben ? Text.StyledText : Text.PlainText
+                text: wurzel._zeig(wurzel.titel)
+            }
+            // Geändert: die Vorgabe in Worten, daneben der Weg zurück.
+            Schrift {
+                visible: wurzel.vorgabe !== null
+                Layout.maximumWidth: 160
+                stufe: "klein"
+                text: wurzel.vorgabe ? Sprache.t("Vorgabe: ", "Default: ") + Sprache.t(wurzel.vorgabe[0], wurzel.vorgabe[1]) : ""
             }
             Knopf {
                 visible: wurzel.eigen
@@ -69,7 +94,7 @@ Item {
                 flach: true
                 symbol: "undo"
                 symbolGroesse: 15
-                opacity: 0.6
+                opacity: beruehrt || activeFocus ? 1 : 0.6
                 Accessible.name: Sprache.t("Auf die Vorgabe zurück", "Back to the default")
                 onGedrueckt: Einstellungen.zuruecksetzen(wurzel.p.w)
             }
@@ -81,9 +106,10 @@ Item {
             visible: text !== ""
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            leise: true
-            groesse: Optik.klein
-            text: Sprache.t(wurzel.p.hde ?? "", wurzel.p.hen ?? "")
+            stufe: "klein"
+            elide: Text.ElideNone
+            textFormat: wurzel.hervorheben ? Text.StyledText : Text.PlainText
+            text: wurzel._zeig(Sprache.t(wurzel.p.hde ?? "", wurzel.p.hen ?? ""))
         }
         // Farbwähler unter der Zeile; erst beim Aufklappen geladen.
         Loader {
