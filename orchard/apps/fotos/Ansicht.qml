@@ -31,6 +31,7 @@ FocusScope {
     property real hell: 0 // −1 … 1 im Regler, gespeichert als ±0,4
     property real kontrast: 0
     property real saettigung: 0
+    readonly property alias film: film_
     property bool vergleich: false // Vorher zeigen: das Original ohne Änderungen
     readonly property int winkel: vergleich ? 0 : drehen
     readonly property bool farbig: !vergleich && (hell !== 0 || kontrast !== 0 || saettigung !== 0)
@@ -74,8 +75,8 @@ FocusScope {
         if (infoAn && e)
             infoRuf.rufe(["orchard-fotos", "info", "-"], JSON.stringify({ pfad: e.p }));
         zuruecksetzen();
-        if (film.currentIndex !== stelle)
-            film.currentIndex = stelle;
+        if (film_.currentIndex !== stelle)
+            film_.currentIndex = stelle;
         if (e && !e.qt)
             fotos.umwandeln(e.p, p => {
                 if (wurzel.e && wurzel.e.p !== p)
@@ -165,7 +166,7 @@ FocusScope {
         id: schlaf
         interval: 2000
         running: wurzel.visible
-        onTriggered: wurzel.ruhig = !leistenMaus.hovered && !kopfMaus.hovered && !filmMaus.hovered && !film.moving && !wurzel.fotos.menueOffen
+        onTriggered: wurzel.ruhig = !leistenMaus.hovered && !kopfMaus.hovered && !filmMaus.hovered && !film_.moving && !wurzel.fotos.menueOffen
     }
     onVisibleChanged: if (visible)
         wach()
@@ -414,11 +415,48 @@ FocusScope {
         onGedrueckt: wurzel.zu()
     }
 
+    // Vergrößert: wie stark, ein Klick passt das Bild wieder ein
+    Rectangle {
+        visible: wurzel.zoom > 1.01 && !wurzel.diashow
+        opacity: Math.max(0.6, wurzel.bedienung)
+        anchors.horizontalCenter: buehne.horizontalCenter
+        y: 20
+        width: zoomText.implicitWidth + 40
+        height: 30
+        radius: 15
+        color: Optik.dunkel ? Qt.tint(Rahmen.inhalt, Qt.rgba(1, 1, 1, 0.08)) : Rahmen.inhalt
+        border.width: 1
+        border.color: Optik.linie
+        Accessible.role: Accessible.Button
+        Accessible.name: Sprache.t("Einpassen", "Fit")
+        Schrift {
+            id: zoomText
+            x: 12
+            anchors.verticalCenter: parent.verticalCenter
+            text: wurzel.zoom.toLocaleString(Sprache.gebiet, "f", 1) + " ×"
+            font.weight: Font.DemiBold
+            font.features: { "tnum": 1 }
+        }
+        Symbol {
+            anchors.right: parent.right
+            anchors.rightMargin: 9
+            anchors.verticalCenter: parent.verticalCenter
+            name: "fit_screen"
+            groesse: 15
+            color: Optik.leise
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: wurzel.zoomeUm(1 / wurzel.zoom, 0, 0)
+        }
+    }
+
     // Filmstreifen: kleine Vorschaubilder, das offene in der Mitte; ziehen blättert, Klick springt.
     // Nur sichtbare Bildchen leben (ListView), fehlende Vorschaubilder werden bestellt wie im Raster.
     ListView {
-        id: film
-        visible: wurzel.filmAn && !wurzel.diashow && !wurzel.bearbeitet
+        id: film_
+        visible: wurzel.filmAn && !wurzel.diashow && !wurzel.bearbeitet && wurzel.zoom <= 1.01
         opacity: wurzel.bedienung
         Behavior on opacity {
             NumberAnimation {
@@ -439,7 +477,8 @@ FocusScope {
         preferredHighlightEnd: width / 2 + 20
         highlightMoveDuration: Bewegung.an ? Bewegung.effekt * 1.5 : 0
         boundsBehavior: Flickable.StopAtBounds
-        reuseItems: true
+        // Speicher: kaum Vorrat neben dem Sichtbaren, kein Vorrat an Bildchen nach dem Schließen (cache: false unten)
+        cacheBuffer: 80
         onCountChanged: if (count > 0) {
             currentIndex = wurzel.stelle;
             positionViewAtIndex(wurzel.stelle, ListView.Center);
@@ -484,9 +523,10 @@ FocusScope {
                 Image {
                     anchors.fill: parent
                     source: bildchen.v !== "" ? "file://" + bildchen.v : bildchen.e && bildchen.e.qt ? wurzel.fotos.url(bildchen.e.p) : ""
-                    sourceSize: Qt.size(96, 96)
+                    sourceSize: Qt.size(80, 80)
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
+                    cache: false
                     opacity: bildchen.an || filmMaus.hovered ? 1 : 0.72
                 }
                 Rectangle {
@@ -756,6 +796,7 @@ FocusScope {
                                 sourceSize: Qt.size(96, 96)
                                 fillMode: Image.PreserveAspectCrop
                                 asynchronous: true
+                                cache: false
                                 layer.enabled: seite.visible && stilKnopf.index > 0
                                 layer.effect: MultiEffect {
                                     brightness: stilKnopf.modelData.h * 0.4

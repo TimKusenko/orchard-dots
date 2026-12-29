@@ -151,6 +151,7 @@ Item {
     onSeiteChanged: {
         waehleNichts();
         raster.fokus = -1;
+        raster.forceActiveFocus(); // Pfeiltasten gehen nach einem Klick in der Seitenleiste ins Raster
         if (seite === "duplikate" && !_duplikateFrisch)
             sucheDuplikate();
     }
@@ -691,7 +692,7 @@ Item {
         visible: wurzel.meldung !== ""
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: ansicht.visible ? 84 : 22
+        anchors.bottomMargin: !ansicht.visible ? 22 : ansicht.film.visible ? 140 : 84
         width: meldungText.implicitWidth + 36
         height: 40
         radius: 20
