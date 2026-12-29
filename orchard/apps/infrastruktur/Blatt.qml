@@ -61,15 +61,13 @@ FocusScope {
                     Schrift {
                         id: name
                         Layout.fillWidth: true
-                        groesse: Optik.gross + 5
-                        font.weight: Font.Bold
+                        stufe: "titel"
                     }
                     Schrift {
                         id: neben
                         Layout.fillWidth: true
                         visible: text !== ""
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                     }
                 }
                 Knopf {

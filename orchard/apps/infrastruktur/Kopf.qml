@@ -17,8 +17,7 @@ RowLayout {
             id: name
             visible: false
             Layout.fillWidth: true
-            groesse: Optik.gross + 9
-            font.weight: Font.Bold
+            stufe: "titel"
         }
         Schrift {
             id: neben

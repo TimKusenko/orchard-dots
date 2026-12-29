@@ -29,11 +29,19 @@ Item {
 
     function neu(art, vorlage) {
         spaeter = true;
-        form.oeffne(null, art, vorlage);
+        wurzel.formular(null, art, vorlage);
     }
     function zeige(id) {
         if (Infra.nachId[id] !== undefined)
-            einzelheiten.oeffne(id);
+            wurzel.einzeln(id);
+    }
+    function einzeln(id) {
+        einzelheiten.active = true;
+        einzelheiten.item.oeffne(id);
+    }
+    function formular(g, art, vorlage) {
+        form.active = true;
+        form.item.oeffne(g, art, vorlage);
     }
     function passt(g) {
         const l = Infra.lage(g);
@@ -100,8 +108,8 @@ Item {
                 Symbol {
                     anchors.centerIn: parent
                     name: Infra.prueft ? "sync" : wurzel.zaehler.weg > 0 ? "error" : wurzel.zaehler.warnung > 0 ? "warning" : "check_circle"
-                    groesse: 24
-                    voll: true
+                    // 22 und ohne Füllung: dieselbe Symbol-Schriftlage wie die Karten, kein weiterer Schriftsatz im Speicher.
+                    groesse: 22
                     color: wurzel.zaehler.weg > 0 ? Optik.warnung : wurzel.zaehler.warnung > 0 ? Optik.vorsicht : Optik.gut
                 }
             }
@@ -129,7 +137,7 @@ Item {
                 symbol: "add"
                 text: Sprache.t("Gerät", "Device")
                 aktiv: true
-                onGedrueckt: form.oeffne(null)
+                onGedrueckt: wurzel.formular(null)
             }
         }
         Segmente {
@@ -188,7 +196,7 @@ Item {
                                 width: flaeche.zelleBreite
                                 height: flaeche.zelleHoehe
                                 g: Infra.nachId[modelData] ?? ({})
-                                onGewaehlt: einzelheiten.oeffne(modelData)
+                                onGewaehlt: wurzel.einzeln(modelData)
                             }
                         }
                     }
@@ -232,7 +240,7 @@ Item {
                     text: Sprache.t(modelData.kde ?? "", modelData.ken ?? "")
                     marke: modelData.id === "ping" ? Sprache.t("Zum Anfang", "To start") : ""
                     markenFarbe: Optik.gut
-                    onGedrueckt: form.oeffne(null, modelData.id)
+                    onGedrueckt: wurzel.formular(null, modelData.id)
                 }
             }
         }
@@ -247,11 +255,21 @@ Item {
         knopfSymbol: "add"
         onGedrueckt: wurzel.spaeter = false
     }
-    Einzelheiten {
+    // Einzelheiten und Formular entstehen erst beim ersten Öffnen: Beim Start kosten sie keinen Speicher.
+    Loader {
         id: einzelheiten
-        onAendern: g => form.oeffne(g)
+        anchors.fill: parent
+        z: 40
+        active: false
+        sourceComponent: Einzelheiten {
+            onAendern: g => wurzel.formular(g)
+        }
     }
-    GeraetForm {
+    Loader {
         id: form
+        anchors.fill: parent
+        z: 41
+        active: false
+        sourceComponent: GeraetForm {}
     }
 }

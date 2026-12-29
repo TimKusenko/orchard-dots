@@ -153,8 +153,7 @@ Item {
             bottomPadding: 12
             wrapMode: Text.Wrap
             elide: Text.ElideNone
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: Sprache.t("Aus deiner ssh-Konfiguration (~/.ssh/config). „Verbinden“ öffnet ein Terminal; geprüft wird nur, ob der Rechner antwortet, angemeldet wird dabei nicht.", "From your ssh configuration (~/.ssh/config). “Connect” opens a terminal; the check only sees whether the computer answers, it does not log in.")
         }
         delegate: Item {
@@ -205,13 +204,12 @@ Item {
                     Schrift {
                         width: parent.width
                         text: (zelle.ziel.benutzer ? zelle.ziel.benutzer + "@" : "") + zelle.ziel.adresse + (zelle.ziel.port !== 22 ? ":" + zelle.ziel.port : "")
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         elide: Text.ElideMiddle
                     }
                     Schrift {
                         width: parent.width
-                        groesse: Optik.klein
+                        stufe: "klein"
                         color: zelle.ziel.da === false ? Optik.warnung : Optik.leise
                         text: zelle.ziel.sprung ? Sprache.t("Über einen Sprungrechner", "Through a jump host") : zelle.ziel.da === true ? Sprache.t("Antwortet", "Answers") + " · " + (zelle.ziel.ms < 1 ? "< 1" : Math.round(zelle.ziel.ms)) + " ms" : zelle.ziel.da === false ? Sprache.t("Antwortet gerade nicht", "Not answering right now") : sshAbfrage.laeuft ? Sprache.t("Wird geprüft …", "Checking …") : Sprache.t("Nicht geprüft", "Not checked")
                     }
@@ -305,12 +303,11 @@ Item {
                         Schrift {
                             Layout.fillWidth: true
                             text: Sprache.t("Der Fernzugriff ist an", "Remote access is on")
-                            groesse: Optik.gross + 4
-                            font.weight: Font.Bold
+                            stufe: "ueberschrift"
                         }
                         Schrift {
                             Layout.fillWidth: true
-                            leise: true
+                            stufe: "klein"
                             text: (wurzel.stand.verbunden > 0 ? wurzel.stand.verbunden + Sprache.t(wurzel.stand.verbunden === 1 ? " Gerät verbunden" : " Geräte verbunden", wurzel.stand.verbunden === 1 ? " device connected" : " devices connected") : Sprache.t("Noch niemand verbunden", "Nobody connected yet")) + Sprache.t(" · geht von selbst aus in ", " · turns itself off in ") + Math.max(1, Math.ceil(((wurzel.stand.bis ?? 0) - wurzel.jetzt) / 60)) + " min"
                         }
                     }
@@ -352,15 +349,15 @@ Item {
                 Schrift {
                     Layout.fillWidth: true
                     text: Sprache.t("Fragt die App nach dem Zertifikat, vergleiche den Fingerabdruck (SHA-256):", "If the app asks about the certificate, compare the fingerprint (SHA-256):")
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     wrapMode: Text.Wrap
                 }
                 Schrift {
                     Layout.fillWidth: true
                     text: (wurzel.stand.fingerabdruck ?? "").toUpperCase().replace(/(..)(?=.)/g, "$1:")
                     font.family: Optik.schriftFest
-                    groesse: Optik.klein
+                    stufe: "klein"
+                    leise: false
                     wrapMode: Text.WrapAnywhere
                     elide: Text.ElideNone
                 }

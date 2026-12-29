@@ -170,8 +170,7 @@ Item {
                     Layout.fillWidth: true
                     text: Sprache.t("Außerdem immer, wenn ein Gerät zweimal hintereinander nicht antwortet oder ein Dienst ausfällt. Jede Warnung kommt nur einmal, und einmal die Entwarnung.", "Also whenever a device does not answer twice in a row or a service fails. Every warning comes once, and so does the all-clear.")
                     wrapMode: Text.Wrap
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
             }
         }
@@ -221,8 +220,7 @@ Item {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     text: Sprache.t("Schlüssel wandern nicht mit, weil sie an dieses Gerät gebunden sind. Leg sie dort neu ab: orchard-geheim setze infra-<gerät>. Der Server meldet sich nicht auf dem Laptop; seinen Stand zeigt ~/.local/state/orchard/infrastruktur.json.", "Keys do not move along because they are bound to this device. Store them there again: orchard-geheim setze infra-<device>. The server does not notify the laptop; its state is in ~/.local/state/orchard/infrastruktur.json.")
                 }
             }

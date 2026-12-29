@@ -74,8 +74,7 @@ Blatt {
         visible: !wurzel.alt
         Schrift {
             text: Sprache.t("Art", "Type")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
         Auswahl {
             Layout.fillWidth: true
@@ -87,8 +86,7 @@ Blatt {
             Layout.fillWidth: true
             text: Sprache.t(Infra.art(wurzel.art).kde ?? "", Infra.art(wurzel.art).ken ?? "")
             wrapMode: Text.Wrap
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
     }
     Repeater {
@@ -101,8 +99,7 @@ Blatt {
             Schrift {
                 visible: zeile.modelData.art === "wahl"
                 text: Sprache.t(zeile.modelData.de, zeile.modelData.en)
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
             Auswahl {
                 visible: zeile.modelData.art === "wahl"
