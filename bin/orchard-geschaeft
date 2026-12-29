@@ -69,7 +69,8 @@ def heute():
 
 
 def jetzt():
-    return datetime.combine(heute(), datetime.now().time()).isoformat(timespec="seconds")
+    j = os.environ.get("ORCHARD_JETZT")  # nur für Tests (Stoppuhr)
+    return j if j else datetime.combine(heute(), datetime.now().time()).isoformat(timespec="seconds")
 
 
 # ── Eingaben ────────────────────────────────────────────────────────────────
@@ -289,6 +290,25 @@ CREATE TRIGGER nummer_neu BEFORE INSERT ON nummernkreis WHEN EXISTS (SELECT 1 FR
 CREATE TRIGGER nummer_fest BEFORE UPDATE ON nummernkreis WHEN NEW.letzte < OLD.letzte OR NEW.kreis <> OLD.kreis OR NEW.jahr <> OLD.jahr
   BEGIN SELECT RAISE(ABORT, 'Nummern laufen nur vorwärts'); END;
 CREATE TRIGGER nummer_bleibt BEFORE DELETE ON nummernkreis BEGIN SELECT RAISE(ABORT, 'Nummern laufen nur vorwärts'); END;
+""", """
+CREATE TABLE aufgaben (
+  id INTEGER PRIMARY KEY, kunde_id INTEGER REFERENCES kunden(id), text TEXT NOT NULL CHECK (text <> ''),
+  faellig TEXT, erledigt TEXT, erstellt TEXT NOT NULL);
+CREATE INDEX aufgaben_kunde ON aufgaben (kunde_id);
+-- minuten NULL: die Stoppuhr läuft. beleg_id: abgerechnet (fällt der Entwurf weg, ist die Zeit wieder offen).
+CREATE TABLE zeiten (
+  id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL REFERENCES kunden(id), text TEXT NOT NULL DEFAULT '', beginn TEXT NOT NULL,
+  minuten INTEGER CHECK (minuten IS NULL OR (typeof(minuten) = 'integer' AND minuten BETWEEN 1 AND 14400)),
+  beleg_id INTEGER REFERENCES belege(id) ON DELETE SET NULL, erstellt TEXT NOT NULL);
+CREATE INDEX zeiten_kunde ON zeiten (kunde_id);
+CREATE UNIQUE INDEX zeiten_eine_laeuft ON zeiten ((minuten IS NULL)) WHERE minuten IS NULL;
+-- Erinnerung (1), 1. Mahnung (2), 2. Mahnung (3). Wie Belege unveränderlich, mit PDF und Prüfsumme.
+CREATE TABLE mahnungen (
+  id INTEGER PRIMARY KEY, beleg_id INTEGER NOT NULL REFERENCES belege(id), stufe INTEGER NOT NULL CHECK (stufe BETWEEN 1 AND 3),
+  datum TEXT NOT NULL, frist TEXT NOT NULL, offen_cent INTEGER NOT NULL CHECK (typeof(offen_cent) = 'integer' AND offen_cent > 0),
+  pdf_datei TEXT NOT NULL, pdf_sha256 TEXT NOT NULL CHECK (length(pdf_sha256) = 64), erstellt TEXT NOT NULL, UNIQUE (beleg_id, stufe));
+CREATE TRIGGER mahnung_fest BEFORE UPDATE ON mahnungen BEGIN SELECT RAISE(ABORT, 'Mahnung: unveränderlich'); END;
+CREATE TRIGGER mahnung_bleibt BEFORE DELETE ON mahnungen BEGIN SELECT RAISE(ABORT, 'Mahnung: unveränderlich'); END;
 """]
 
 
@@ -553,16 +573,28 @@ KUNDE = ("name", "ansprechpartner", "strasse", "plz", "ort", "land", "email", "t
 def b_kunden(d):
     with Datenbank() as con:
         kunden = alle(con, "SELECT * FROM kunden WHERE archiviert = 0 OR ? ORDER BY name COLLATE NOCASE", d.get("alle") is True)
-        offen = collections.Counter()
+        offen, umsatz = collections.Counter(), collections.Counter()
         for b in belege(con, "b.art = 'rechnung' AND b.status = 'ausgestellt'"):
             offen[b["kunde_id"]] += b["offen_cent"]
-        aus({"kunden": [{**k, "offen_cent": offen[k["id"]]} for k in kunden]})
+        for z in alle(con, "SELECT b.kunde_id, SUM(z.cent) AS c FROM zahlungen z JOIN belege b ON b.id = z.beleg_id WHERE substr(z.datum, 1, 4) = ? GROUP BY b.kunde_id", str(heute().year)):
+            umsatz[z["kunde_id"]] = z["c"]
+        minuten = {z["kunde_id"]: z["m"] for z in alle(con, "SELECT kunde_id, SUM(minuten) AS m FROM zeiten WHERE beleg_id IS NULL AND minuten IS NOT NULL GROUP BY kunde_id")}
+        auf = {z["kunde_id"]: z["n"] for z in alle(con, "SELECT kunde_id, COUNT(*) AS n FROM aufgaben WHERE erledigt IS NULL GROUP BY kunde_id")}
+        aus({"kunden": [{**k, "offen_cent": offen[k["id"]], "umsatz_jahr_cent": umsatz[k["id"]], "offen_minuten": minuten.get(k["id"], 0), "aufgaben_offen": auf.get(k["id"], 0)} for k in kunden],
+             "jahr": heute().year})
 
 
 def b_kunde(d):
     with Datenbank() as con:
         nr = kennzahl(d)
-        aus({"kunde": hole(con, "kunden", nr), "belege": belege(con, "b.kunde_id = ?", nr),
+        bl = belege(con, "b.kunde_id = ?", nr)
+        gezahlt = alle(con, "SELECT z.datum, z.cent FROM zahlungen z JOIN belege b ON b.id = z.beleg_id WHERE b.kunde_id = ?", nr)
+        offen_z = alle(con, "SELECT COUNT(*) AS n, COALESCE(SUM(minuten), 0) AS m FROM zeiten WHERE kunde_id = ? AND beleg_id IS NULL AND minuten IS NOT NULL", nr)[0]
+        aus({"kunde": hole(con, "kunden", nr), "belege": bl,
+             "zahlen": {"umsatz_cent": sum(z["cent"] for z in gezahlt), "umsatz_jahr_cent": sum(z["cent"] for z in gezahlt if z["datum"][:4] == str(heute().year)),
+                        "offen_cent": sum(b["offen_cent"] for b in bl), "ueberfaellig": sum(b["zustand"] == "ueberfaellig" for b in bl),
+                        "offen_minuten": offen_z["m"], "offen_zeiten": offen_z["n"], "jahr": heute().year},
+             "aufgaben": aufgaben(con, "a.kunde_id = ? AND (a.erledigt IS NULL OR a.erledigt >= ?)", nr, (heute() - timedelta(days=7)).isoformat()),
              "systeme": alle(con, "SELECT id, name, art, webadresse FROM systeme WHERE kunde_id = ? AND archiviert = 0 ORDER BY name", nr),
              "vertraege": vertraege(con, "v.kunde_id = ?", nr)})
 
@@ -603,7 +635,8 @@ def belege(con, wo="1", *werte):
     h = heute().isoformat()
     liste = alle(con, f"""SELECT b.id, b.art, b.status, b.nummer, b.datum, b.kunde_id, k.name AS kunde, b.titel, b.faellig_am, b.gueltig_bis, b.storno_von,
         b.angebot_id, b.vertrag_id, b.netto_cent, b.steuer_cent, b.brutto_cent, b.erstellt, s.nummer AS storno_nummer, s.id AS storno_id, e.entscheid,
-        (SELECT COALESCE(SUM(cent), 0) FROM zahlungen z WHERE z.beleg_id = b.id) AS bezahlt_cent
+        (SELECT COALESCE(SUM(cent), 0) FROM zahlungen z WHERE z.beleg_id = b.id) AS bezahlt_cent,
+        (SELECT COALESCE(MAX(stufe), 0) FROM mahnungen m WHERE m.beleg_id = b.id) AS mahnstufe
         FROM belege b JOIN kunden k ON k.id = b.kunde_id LEFT JOIN belege s ON s.storno_von = b.id AND s.status = 'ausgestellt' LEFT JOIN entscheide e ON e.beleg_id = b.id
         WHERE {wo} ORDER BY b.status = 'ausgestellt', b.datum DESC, b.id DESC""", *werte)
     for b in liste:
@@ -621,6 +654,8 @@ def belege(con, wo="1", *werte):
             b["offen_cent"] = b["brutto_cent"] - b["bezahlt_cent"]
             b["zustand"] = ("bezahlt" if b["offen_cent"] <= 0 else "ueberfaellig" if b["faellig_am"] and b["faellig_am"] < h
                             else "teilbezahlt" if b["bezahlt_cent"] else "offen")
+            if b["zustand"] == "ueberfaellig":
+                b["tage_ueber"] = (heute() - date.fromisoformat(b["faellig_am"])).days
     return liste
 
 
@@ -678,7 +713,8 @@ def b_beleg(d):
         fertig = voll["status"] == "ausgestellt"
         aus({"beleg": {**voll, **kopf, "empfaenger": (daten or {}).get("kunde") or hole(con, "kunden", voll["kunde_id"])}, "positionen": [pos_feld(p) for p in pos],
              "summen": summen(pos, ku), "kleinunternehmer": ku, "zahlungen": alle(con, "SELECT * FROM zahlungen WHERE beleg_id = ? ORDER BY datum, id", nr),
-             "folge_id": folge["id"] if folge else None, "fehlt": [] if fertig else fehlt(con, voll, pos)})
+             "folge_id": folge["id"] if folge else None, "fehlt": [] if fertig else fehlt(con, voll, pos),
+             "mahnungen": mahnungen(con, nr), "mahnen": mahnstand(con, kopf), "zeiten": alle(con, "SELECT COUNT(*) AS n, COALESCE(SUM(minuten), 0) AS minuten FROM zeiten WHERE beleg_id = ?", nr)[0]})
 
 
 def b_beleg_speichern(d):
@@ -1869,8 +1905,14 @@ def b_kurz(d):
     raeume_laeufe()
     with Datenbank() as con:
         r, s, w = kurzwerte(con)
+        h = heute().isoformat()
+        auf = con.execute("SELECT COUNT(*) FROM aufgaben WHERE erledigt IS NULL AND faellig IS NOT NULL AND faellig <= ?", (h,)).fetchone()[0]
+        mahnbar = sum(1 for x in r if (m := mahnstand(con, x)) and m["jetzt"])
+        laeuft = laufende(con)
+    # Lagebild/Briefing (orchard-alltag, Assistent) lesen offen_cent, ueberfaellig, wartungen_faellig, warnungen: nur ergänzen.
     aus({"offen_cent": sum(x["offen_cent"] for x in r), "ueberfaellig": sum(x["zustand"] == "ueberfaellig" for x in r),
-         "wartungen_faellig": sum(x["faellig"] for x in s), "warnungen": [t(x["de"], x["en"]) for x in w]})
+         "wartungen_faellig": sum(x["faellig"] for x in s), "warnungen": [t(x["de"], x["en"]) for x in w],
+         "aufgaben_faellig": auf, "mahnbar": mahnbar, "zeit_laeuft": {"kunde": laeuft["kunde"], "minuten": laeuft["bisher_minuten"]} if laeuft else None})
 
 
 def b_ueberblick(d):
@@ -1883,12 +1925,24 @@ def b_ueberblick(d):
         monate = monatswerte(con, jahr)
         bald = (heute() + timedelta(days=14)).isoformat()
         f = firma(con)
+        # Vergleich mit dem Vorjahr bis zum selben Monat; ohne Zahlen im Vorjahr gibt es keinen.
+        bis = 12 if jahr < heute().year else heute().month
+        vor = monatswerte(con, jahr - 1)[:bis] if jahr - 1 in jahre else []
+        vorjahr = {k: sum(m[k] for m in vor) for k in ("einnahmen_cent", "gewinn_cent")} if any(m["einnahmen_cent"] or m["ausgaben_cent"] for m in vor) else None
+        jetzt_bis = {k: sum(m[k] for m in monate[:bis]) for k in ("einnahmen_cent", "gewinn_cent")}
+        for x in offen:
+            x["mahnen"] = mahnstand(con, x)
+        h = heute().isoformat()
         aus({"jahr": jahr, "jahre": sorted(jahre), "monate": monate, "summe": {k: sum(m[k] for m in monate) for k in monate[0]}, "kleinunternehmer": f["kleinunternehmer"],
              "offen_cent": sum(x["offen_cent"] for x in offen), "offen": sorted(offen, key=lambda x: x["faellig_am"] or ""),
              "ueberfaellig_cent": sum(x["offen_cent"] for x in r if x["zustand"] == "ueberfaellig"), "ueberfaellig": sum(x["zustand"] == "ueberfaellig" for x in r),
              "entwuerfe": con.execute("SELECT COUNT(*) FROM belege WHERE status = 'entwurf'").fetchone()[0],
              "wartungen": [{k: x[k] for k in ("id", "name", "kunde", "faellig_am", "faellig")} for x in sorted((x for x in s if x["faellig_am"] and x["faellig_am"] <= bald), key=lambda x: x["faellig_am"])],
-             "warnungen": w, "firma_fehlt": not (f["name"] and f["strasse"] and f["plz"] and f["ort"] and (f["steuernummer"] or f["ust_id"]))})
+             "warnungen": w, "firma_fehlt": not (f["name"] and f["strasse"] and f["plz"] and f["ort"] and (f["steuernummer"] or f["ust_id"])),
+             "vorjahr": vorjahr, "bis_monat": bis, "vergleich": jetzt_bis, "mahnbar": sum(1 for x in offen if x["mahnen"] and x["mahnen"]["jetzt"]),
+             "aufgaben": aufgaben(con, "a.erledigt IS NULL AND a.faellig IS NOT NULL AND a.faellig <= ?", (heute() + timedelta(days=2)).isoformat())[:8],
+             "aufgaben_offen": con.execute("SELECT COUNT(*) FROM aufgaben WHERE erledigt IS NULL").fetchone()[0], "heute": h,
+             "laeuft": laufende(con), "zeit_offen_minuten": con.execute("SELECT COALESCE(SUM(minuten), 0) FROM zeiten WHERE beleg_id IS NULL AND minuten IS NOT NULL").fetchone()[0]})
 
 
 def b_suche(d):
@@ -1912,10 +1966,299 @@ def b_suche(d):
             for a in alle(con, "SELECT * FROM ausgaben WHERE geloescht IS NULL ORDER BY datum DESC"):
                 if passt(a["text"], a["lieferant"], a["kategorie"], geld_feld(a["brutto_cent"]), tag_de(a["datum"])):
                     treffer.append({"art": "ausgabe", "id": a["id"], "titel": a["text"], "text": " · ".join(x for x in (tag_de(a["datum"]), a["lieferant"]) if x), "cent": a["brutto_cent"]})
+            for a in aufgaben(con):
+                if passt(a["text"], a["kunde"]):
+                    treffer.append({"art": "aufgabe", "id": a["id"], "titel": a["text"], "text": " · ".join(x for x in (a["kunde"], tag_de(a["faellig"]), t("erledigt", "done") if a["erledigt"] else "") if x)})
             for s in systeme(con):
                 if passt(s["name"], s["kunde"], s["webadresse"], s["ssh"], s["art"], s["notizen"]):
                     treffer.append({"art": "system", "id": s["id"], "titel": s["name"], "text": s["webadresse"] or s["ssh"]})
     aus({"treffer": treffer[:200]})
+
+
+# ── Mahnungen ───────────────────────────────────────────────────────────────
+
+MAHNSTUFEN = {1: ("Zahlungserinnerung", "Payment reminder"), 2: ("1. Mahnung", "1st reminder"), 3: ("2. Mahnung", "2nd reminder")}
+
+
+def mahnungen(con, nr):
+    return alle(con, "SELECT id, stufe, datum, frist, offen_cent, pdf_datei FROM mahnungen WHERE beleg_id = ? ORDER BY stufe", nr)
+
+
+def mahnstand(con, b):
+    """Was als Nächstes geht: {stufe, ab} oder None. Erst wenn die Frist der letzten Stufe vorbei ist, kommt die nächste."""
+    if b["art"] != "rechnung" or b.get("zustand") != "ueberfaellig":
+        return None
+    m = mahnungen(con, b["id"])
+    if len(m) >= 3:
+        return None
+    ab = m[-1]["frist"] if m else b["faellig_am"]
+    return {"stufe": len(m) + 1, "ab": ab, "jetzt": ab < heute().isoformat()}
+
+
+def mahntext(stufe, vorher, frist):
+    if stufe == 1:
+        return ("Sehr geehrte Damen und Herren,\n\nsicher ist es Ihrer Aufmerksamkeit entgangen: Für die unten genannte Rechnung konnten wir bis heute "
+                f"keinen Zahlungseingang feststellen. Bitte überweisen Sie den offenen Betrag bis zum {tag_de(frist)}.")
+    if stufe == 2:
+        return ("Sehr geehrte Damen und Herren,\n\nleider konnten wir trotz unserer Zahlungserinnerung "
+                f"vom {tag_de(vorher)} noch keinen Zahlungseingang feststellen. Bitte überweisen Sie den offenen Betrag bis spätestens {tag_de(frist)}.")
+    return ("Sehr geehrte Damen und Herren,\n\ntrotz unserer Mahnung "
+            f"vom {tag_de(vorher)} ist der unten genannte Betrag noch offen. Bitte überweisen Sie ihn bis spätestens {tag_de(frist)}. "
+            "Geht bis dahin keine Zahlung ein, behalten wir uns weitere Schritte vor.")
+
+
+def mahn_druckdaten(b, daten, stufe, vorher, frist, offen):
+    f = daten["firma"]
+    rest = b["brutto_cent"] - offen
+    summe = [["Rechnungsbetrag", geld_de(b["brutto_cent"])]] + ([["Bereits bezahlt", geld_de(-rest)]] if rest else [])
+    return {"art": "mahnung", "kopie": False, "entwurf": False, "titel": MAHNSTUFEN[stufe][0], "nummer": "", "betreff": f"zur Rechnung {b['nummer']}",
+            "absender": absender(f), "an": anschrift(daten["kunde"]),
+            "info": [["Datum", tag_de(heute().isoformat())], ["Rechnung", b["nummer"]], ["Rechnungsdatum", tag_de(b["datum"])], ["Fällig seit", tag_de(b["faellig_am"])]],
+            "einleitung": mahntext(stufe, vorher, frist), "schluss": "Sollten Sie inzwischen bezahlt haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.\n\nMit freundlichen Grüßen\n" + (f["inhaber"] or f["name"]),
+            "steuerspalte": False, "positionen": [{"text": f"Rechnung {b['nummer']} vom {tag_de(b['datum'])}" + (f" – {b['titel']}" if b["titel"] else ""), "menge": "", "preis": "", "satz": "", "netto": geld_de(b["brutto_cent"])}],
+            "summe": summe, "gesamt": ["Offener Betrag", geld_de(offen)], "hinweise": [f"Bitte überweisen Sie {geld_de(offen)} bis zum {tag_de(frist)} unter Angabe der Rechnungsnummer {b['nummer']}."],
+            "fuss": fusszeile(f, True)}
+
+
+def b_mahnung(d):
+    """Die nächste Stufe für eine überfällige Rechnung: PDF archiviert, mit Prüfsumme, unveränderlich."""
+    nr = kennzahl(d)
+    tage = ganz(d.get("frist_tage") or 10, 1, 60, "Frist", "Deadline")
+    with Datenbank(True) as con:
+        hole(con, "belege", nr)
+        b = belege(con, "b.id = ?", nr)[0]
+        stand = mahnstand(con, b)
+        if stand is None:
+            raise Fehler("Mahnen geht nur bei überfälligen Rechnungen, höchstens dreimal.", "Only overdue invoices can be dunned, at most three times.")
+        if not stand["jetzt"]:
+            raise Fehler(f"Die Frist läuft noch bis zum {tag_de(stand['ab'])}.", f"The deadline runs until {tag_de(stand['ab'])}.")
+        vorher = mahnungen(con, nr)
+        frist = (heute() + timedelta(days=tage)).isoformat()
+        pdf = setze_pdf(mahn_druckdaten(b, json.loads(hole(con, "belege", nr)["daten"]), stand["stufe"], vorher[-1]["datum"] if vorher else None, frist, b["offen_cent"]))
+        name = re.sub(r"[^A-Za-z0-9ÄÖÜäöüß_.-]+", "-", b["nummer"]).strip(".") + f"-Mahnung-{stand['stufe']}.pdf"
+        pfad = ORDNER / "rechnungen" / name
+        if pfad.exists():
+            pfad.rename(pfad.with_name(f"{pfad.stem}.alt-{int(time.time() * 1000)}.pdf"))
+        ungestoert()
+        schreibe_datei(pfad, pdf, 0o400)
+        try:
+            con.execute("INSERT INTO mahnungen (beleg_id, stufe, datum, frist, offen_cent, pdf_datei, pdf_sha256, erstellt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (nr, stand["stufe"], heute().isoformat(), frist, b["offen_cent"], name, hashlib.sha256(pdf).hexdigest(), jetzt()))
+            con.execute("COMMIT")
+        except BaseException:
+            if con.in_transaction:
+                pfad.unlink(missing_ok=True)
+            raise
+    aus({"ok": True, "stufe": stand["stufe"], "frist": frist, "pfad": str(pfad)})
+
+
+def mahnung_pfad(nr):
+    with Datenbank() as con:
+        m = hole(con, "mahnungen", nr)
+        b = hole(con, "belege", m["beleg_id"])
+        an = hole(con, "kunden", b["kunde_id"])["email"]
+    pfad = ORDNER / "rechnungen" / m["pdf_datei"]
+    if not pfad.is_file() or pruefsumme(pfad) != m["pdf_sha256"]:
+        raise Fehler(f"Die archivierte Datei {m['pdf_datei']} fehlt oder wurde verändert.", f"The archived file {m['pdf_datei']} is missing or was modified.")
+    return m, b, an, pfad
+
+
+def b_mahnung_pdf(d):
+    _, _, _, pfad = mahnung_pfad(kennzahl(d))
+    if d.get("oeffnen") is True:
+        oeffne(pfad)
+    aus({"ok": True, "pfad": str(pfad)})
+
+
+def b_mahnung_mail(d):
+    """Öffnet das Mailprogramm mit Text und Anhang. Gesendet wird nur vom Nutzer."""
+    m, b, an, pfad = mahnung_pfad(kennzahl(d))
+    daten = json.loads(b["daten"])
+    titel = MAHNSTUFEN[m["stufe"]][0]
+    inhalt = (f"Guten Tag,\n\nfür die Rechnung {b['nummer']} vom {tag_de(b['datum'])} ist noch {geld_de(m['offen_cent'])} offen. "
+              f"Anbei erhalten Sie unsere {titel}. Bitte überweisen Sie den Betrag bis zum {tag_de(m['frist'])}.\n\n"
+              f"Sollten Sie inzwischen bezahlt haben, betrachten Sie diese Nachricht bitte als gegenstandslos.\n\nMit freundlichen Grüßen\n{daten['firma']['inhaber'] or daten['firma']['name']}\n")
+    starte(["xdg-email", "--utf8", "--subject", f"{titel} zur Rechnung {b['nummer']}", "--body", inhalt, "--attach", str(pfad)] + ([mail_pruefen(an)] if an else []),
+           "Zum Vorbereiten fehlt xdg-email. Installieren: sudo pacman -S xdg-utils", "xdg-email is missing. Install it: sudo pacman -S xdg-utils")
+    aus({"ok": True, "pfad": str(pfad)})
+
+
+# ── Aufgaben ────────────────────────────────────────────────────────────────
+
+def aufgaben(con, wo="1", *werte):
+    return alle(con, f"""SELECT a.id, a.kunde_id, k.name AS kunde, a.text, a.faellig, a.erledigt, a.erstellt FROM aufgaben a LEFT JOIN kunden k ON k.id = a.kunde_id
+        WHERE {wo} ORDER BY a.erledigt IS NOT NULL, a.erledigt DESC, a.faellig IS NULL, a.faellig, a.id""", *werte)
+
+
+def b_aufgaben(d):
+    wo, werte = ["(a.erledigt IS NULL OR ?)"], [d.get("erledigte") is True]
+    if d.get("kunde_id"):
+        wo.append("a.kunde_id = ?")
+        werte.append(kennzahl(d, "kunde_id"))
+    with Datenbank() as con:
+        aus({"aufgaben": aufgaben(con, " AND ".join(wo), *werte)})
+
+
+def b_aufgabe_speichern(d):
+    a = d.get("aufgabe") or {}
+    werte = {"text": text(a.get("text"), 500), "faellig": datum(a.get("faellig"), "Fällig am", "Due on", False),
+             "kunde_id": kennzahl(a, "kunde_id") if a.get("kunde_id") else None}
+    if not werte["text"]:
+        raise Fehler("Bitte kurz schreiben, was zu tun ist.", "Please write briefly what needs doing.")
+    with Datenbank(True) as con:
+        if werte["kunde_id"]:
+            hole(con, "kunden", werte["kunde_id"])
+        nr = speichere(con, "aufgaben", a.get("id"), werte)
+    aus({"ok": True, "id": nr})
+
+
+def b_aufgabe_erledigt(d):
+    nr = kennzahl(d)
+    with Datenbank(True) as con:
+        hole(con, "aufgaben", nr)
+        con.execute("UPDATE aufgaben SET erledigt = ? WHERE id = ?", (jetzt() if d.get("erledigt", True) is True else None, nr))
+    aus({"ok": True})
+
+
+def b_aufgabe_loeschen(d):
+    nr = kennzahl(d)
+    with Datenbank(True) as con:
+        hole(con, "aufgaben", nr)
+        con.execute("DELETE FROM aufgaben WHERE id = ?", (nr,))
+    aus({"ok": True})
+
+
+# ── Zeiten ──────────────────────────────────────────────────────────────────
+
+def minuten_seit(beginn):
+    return max(1, round((datetime.fromisoformat(jetzt()) - datetime.fromisoformat(beginn)).total_seconds() / 60))
+
+
+def dauer(wert):
+    """„1:30", „1,5", „90 min", „45m" → Minuten."""
+    s = str(wert or "").strip().lower().replace(" ", "")
+    m = re.fullmatch(r"(\d{1,3}):([0-5]\d)", s)
+    if m:
+        n = int(m[1]) * 60 + int(m[2])
+    elif re.fullmatch(r"\d{1,5}(min|m)", s):
+        n = int(re.sub(r"\D", "", s))
+    else:
+        try:
+            n = int(runde(zahl(s.removesuffix("std").removesuffix("h"), "Dauer", "Duration") * 60))
+        except Fehler:
+            raise Fehler("Dauer: bitte als 1:30 oder 1,5 (Stunden) oder 90 min eingeben.", "Duration: please enter as 1:30 or 1.5 (hours) or 90 min.") from None
+    if not 1 <= n <= 14400:
+        raise Fehler("Dauer: mindestens 1 Minute, höchstens 240 Stunden.", "Duration: at least 1 minute, at most 240 hours.")
+    return n
+
+
+def zeiten(con, wo="1", *werte):
+    return alle(con, f"""SELECT z.id, z.kunde_id, k.name AS kunde, z.text, z.beginn, z.minuten, z.beleg_id, b.nummer, b.status AS beleg_status
+        FROM zeiten z JOIN kunden k ON k.id = z.kunde_id LEFT JOIN belege b ON b.id = z.beleg_id WHERE {wo} ORDER BY z.beginn DESC, z.id DESC""", *werte)
+
+
+def laufende(con):
+    z = zeiten(con, "z.minuten IS NULL")
+    if not z:
+        return None
+    return {**z[0], "bisher_minuten": minuten_seit(z[0]["beginn"]) if z[0]["beginn"] <= jetzt() else 0}
+
+
+def b_zeiten(d):
+    wo, werte = ["z.minuten IS NOT NULL", "(z.beleg_id IS NULL OR ?)"], [d.get("abgerechnete") is True]
+    if d.get("kunde_id"):
+        wo.append("z.kunde_id = ?")
+        werte.append(kennzahl(d, "kunde_id"))
+    with Datenbank() as con:
+        liste = zeiten(con, " AND ".join(wo), *werte)
+        offen = collections.OrderedDict()
+        for z in liste:
+            if z["beleg_id"] is None:
+                o = offen.setdefault(z["kunde_id"], {"kunde_id": z["kunde_id"], "kunde": z["kunde"], "minuten": 0, "anzahl": 0})
+                o["minuten"] += z["minuten"]
+                o["anzahl"] += 1
+        aus({"zeiten": liste[:500], "laeuft": laufende(con), "offen": list(offen.values())})
+
+
+def b_zeit_start(d):
+    """Startet die Stoppuhr. Läuft schon eine, wird sie vorher angehalten und gespeichert."""
+    kunde = kennzahl(d, "kunde_id")
+    with Datenbank(True) as con:
+        hole(con, "kunden", kunde)
+        alt = laufende(con)
+        if alt:
+            con.execute("UPDATE zeiten SET minuten = ? WHERE id = ?", (max(1, alt["bisher_minuten"]), alt["id"]))
+        nr = con.execute("INSERT INTO zeiten (kunde_id, text, beginn, erstellt) VALUES (?, ?, ?, ?)", (kunde, text(d.get("text"), 500), jetzt(), jetzt())).lastrowid
+    aus({"ok": True, "id": nr, "angehalten": alt["id"] if alt else None})
+
+
+def b_zeit_stopp(d):
+    with Datenbank(True) as con:
+        z = laufende(con)
+        if not z:
+            raise Fehler("Es läuft gerade keine Zeit.", "No timer is running.")
+        n = max(1, z["bisher_minuten"])
+        con.execute("UPDATE zeiten SET minuten = ?, text = ? WHERE id = ?", (n, text(d.get("text"), 500) if "text" in d else z["text"], z["id"]))
+    aus({"ok": True, "id": z["id"], "minuten": n})
+
+
+def nur_offen(z):
+    if z["beleg_id"] is not None:
+        raise Fehler("Diese Zeit ist schon abgerechnet. Lösche erst den Rechnungsentwurf, dann ist sie wieder frei.",
+                     "This time has already been billed. Delete the draft invoice first, then it is free again.")
+
+
+def b_zeit_speichern(d):
+    """Nachtragen oder ändern. Datum und Dauer genügen."""
+    z = d.get("zeit") or {}
+    kunde = kennzahl(z, "kunde_id")
+    tag = datum(z.get("datum") or heute().isoformat())
+    werte = {"kunde_id": kunde, "text": text(z.get("text"), 500), "minuten": dauer(z.get("dauer"))}
+    with Datenbank(True) as con:
+        hole(con, "kunden", kunde)
+        if z.get("id"):
+            alt = hole(con, "zeiten", kennzahl(z))
+            nur_offen(alt)
+            if alt["minuten"] is None:
+                raise Fehler("Die Zeit läuft noch. Bitte erst anhalten.", "The timer is still running. Please stop it first.")
+            werte["beginn"] = tag + alt["beginn"][10:] if alt["beginn"][:10] != tag else alt["beginn"]
+        else:
+            werte["beginn"] = tag + "T09:00:00"
+        nr = speichere(con, "zeiten", z.get("id"), werte)
+    aus({"ok": True, "id": nr})
+
+
+def b_zeit_loeschen(d):
+    nr = kennzahl(d)
+    with Datenbank(True) as con:
+        nur_offen(hole(con, "zeiten", nr))
+        con.execute("DELETE FROM zeiten WHERE id = ?", (nr,))
+    aus({"ok": True})
+
+
+def b_zeiten_abrechnen(d):
+    """Alle offenen Zeiten eines Kunden als Rechnungsentwurf: je Eintrag eine Position, aufgerundet auf den Takt."""
+    kunde = kennzahl(d, "kunde_id")
+    satz = cent(d.get("stundensatz"), "Stundensatz", "Hourly rate")
+    if satz <= 0:
+        raise Fehler("Bitte einen Stundensatz über 0 € eintragen.", "Please enter an hourly rate above €0.")
+    takt = ganz(d.get("takt") or 1, 1, 60, "Takt", "Rounding")
+    with Datenbank(True) as con:
+        hole(con, "kunden", kunde)
+        liste = sorted(alle(con, "SELECT * FROM zeiten WHERE kunde_id = ? AND minuten IS NOT NULL AND beleg_id IS NULL", kunde), key=lambda z: (z["beginn"], z["id"]))
+        if not liste:
+            raise Fehler("Für diesen Kunden gibt es keine offenen Zeiten.", "There is no unbilled time for this customer.")
+        if len(liste) > 200:
+            liste = liste[:200]
+        pos = []
+        for z in liste:
+            m = -(-z["minuten"] // takt) * takt
+            pos.append({"text": f"{tag_de(z['beginn'][:10])}: {z['text'] or 'Arbeitszeit'}", "einheit": "Std.", "menge_milli": runde(Decimal(m) * 1000 / 60) or 1, "preis_cent": satz, "satz": 19})
+        tage = [z["beginn"][:10] for z in liste]
+        nr = speichere(con, "belege", None, {"art": "rechnung", "kunde_id": kunde, "titel": "Arbeitszeit", "leistung_von": min(tage), "leistung_bis": max(tage) if max(tage) != min(tage) else None})
+        setze_positionen(con, nr, pos)
+        con.executemany("UPDATE zeiten SET beleg_id = ? WHERE id = ?", [(nr, z["id"]) for z in liste])
+    aus({"ok": True, "id": nr, "anzahl": len(liste)})
 
 
 # ── Export und Sicherungen ──────────────────────────────────────────────────
@@ -1993,6 +2336,10 @@ def tabellen(con):
                      [[tag_de(a["datum"]), a["lieferant"], a["text"], a["kategorie"], g(a["brutto_cent"]), g(a["vorsteuer_cent"]), a["datei"], a["sha256"], a["geloescht"]] for a in alle(con, "SELECT * FROM ausgaben ORDER BY datum, id")]),
         "kunden": ([x.capitalize() for x in KUNDE] + ["Notizen"], [[k[x] for x in KUNDE] + [k["notizen"]] for k in alle(con, "SELECT * FROM kunden ORDER BY name")]),
         "systeme": (["Name", "Kunde", "Webadresse", "ssh", "Art", "Intervall in Tagen", "Letzte Wartung"], [[s["name"], s["kunde"], s["webadresse"], s["ssh"], s["art"], s["intervall_tage"], tag_de(s["letzte_wartung"])] for s in systeme(con, "1")]),
+        "mahnungen": (["Rechnung", "Stufe", "Datum", "Frist", "Offen", "PDF", "SHA-256"],
+                      [[m["nummer"], MAHNSTUFEN[m["stufe"]][0], tag_de(m["datum"]), tag_de(m["frist"]), g(m["offen_cent"]), m["pdf_datei"], m["pdf_sha256"]] for m in alle(con, "SELECT m.*, b.nummer FROM mahnungen m JOIN belege b ON b.id = m.beleg_id ORDER BY m.id")]),
+        "aufgaben": (["Aufgabe", "Kunde", "Fällig am", "Erledigt am"], [[a["text"], a["kunde"], tag_de(a["faellig"]), a["erledigt"]] for a in aufgaben(con)]),
+        "zeiten": (["Datum", "Kunde", "Tätigkeit", "Minuten", "Rechnung"], [[tag_de(z["beginn"][:10]), z["kunde"], z["text"], z["minuten"], z["nummer"] or (t("Entwurf", "Draft") if z["beleg_id"] else "")] for z in reversed(zeiten(con))]),
         "wartungen": (["System", "Art", "Beginn", "Ende", "Ergebnis"], [[x["name"], x["art"], x["beginn"], x["ende"], x["status"]] for x in alle(con, "SELECT l.*, s.name FROM laeufe l JOIN systeme s ON s.id = l.system_id ORDER BY l.id")]),
     }
 

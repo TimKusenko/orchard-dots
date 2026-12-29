@@ -178,7 +178,7 @@ class Rechnen(unittest.TestCase):
 
 class Belege(Basis):
     def test_ohne_daten(self):
-        self.assertEqual(self.ruf("kurz"), {"offen_cent": 0, "ueberfaellig": 0, "wartungen_faellig": 0, "warnungen": []})
+        self.assertEqual(self.ruf("kurz"), {"offen_cent": 0, "ueberfaellig": 0, "wartungen_faellig": 0, "warnungen": [], "aufgaben_faellig": 0, "mahnbar": 0, "zeit_laeuft": None})
         self.ruf("ueberblick")
         self.assertFalse(self.basis.exists(), "Lesen legt nichts an")
 
@@ -692,6 +692,166 @@ class Wartung(Basis):
         self.assertEqual((z["web"]["ok"], z["ssh"]["ok"]), (False, False))
         for url in ("file:///etc/passwd", "ftp://example.com", "https://"):
             self.fehler("system-speichern", {"system": {"name": "x", "webadresse": url}})
+
+
+class Arbeit(Basis):
+    """Mahnungen, Aufgaben je Kunde und Zeiterfassung (Welle 10)."""
+
+    def test_mahnstufen(self):
+        self.firma()
+        nr, nummer = self.rechnung()
+        # Noch nicht fällig: kein Mahnen.
+        self.assertIsNone(self.ruf("beleg", {"id": nr})["mahnen"])
+        self.fehler("mahnung", {"id": nr})
+        env = {"ORCHARD_HEUTE": "2026-07-10"}
+        b = self.ruf("beleg", {"id": nr}, **env)
+        self.assertEqual((b["beleg"]["zustand"], b["beleg"]["tage_ueber"], b["mahnen"]["stufe"], b["mahnen"]["jetzt"]), ("ueberfaellig", 11, 1, True))
+        self.assertEqual(self.ruf("kurz", **env)["mahnbar"], 1)
+        self.ruf("zahlung", {"id": nr, "betrag": "100,00", "datum": "01.07.2026"}, **env)
+        m = self.ruf("mahnung", {"id": nr, "frist_tage": 7}, **env)
+        self.assertEqual((m["stufe"], m["frist"]), (1, "2026-07-17"))
+        pdf = json.loads(Path(m["pfad"]).read_text(encoding="utf-8").split("\n", 1)[1])
+        self.assertEqual((pdf["titel"], pdf["gesamt"][1], pdf["betreff"]), ("Zahlungserinnerung", "852,00 €", f"zur Rechnung {nummer}"))
+        self.assertIn("bis zum 17.07.2026", pdf["einleitung"])
+        self.assertEqual(pdf["summe"], [["Rechnungsbetrag", "952,00 €"], ["Bereits bezahlt", "−100,00 €"]])
+        # Die Frist läuft noch: die nächste Stufe gibt es erst danach.
+        self.assertIn("17.07.2026", self.fehler("mahnung", {"id": nr}, **env)["fehler"])
+        self.assertEqual(self.ruf("kurz", **env)["mahnbar"], 0)
+        later = {"ORCHARD_HEUTE": "2026-07-20"}
+        self.assertEqual(self.ruf("mahnung", {"id": nr}, **later)["stufe"], 2)
+        pdf2 = json.loads(Path(self.ruf("mahnung-pdf", {"id": 2})["pfad"]).read_text(encoding="utf-8").split("\n", 1)[1])
+        self.assertEqual(pdf2["titel"], "1. Mahnung")
+        self.assertIn("Zahlungserinnerung vom 10.07.2026", pdf2["einleitung"])
+        self.ruf("mahnung", {"id": nr}, ORCHARD_HEUTE="2026-08-15")
+        self.fehler("mahnung", {"id": nr}, ORCHARD_HEUTE="2026-09-30")  # höchstens drei Stufen
+        b = self.ruf("beleg", {"id": nr}, ORCHARD_HEUTE="2026-09-30")
+        self.assertEqual(([x["stufe"] for x in b["mahnungen"]], b["beleg"]["mahnstufe"], b["mahnen"]), ([1, 2, 3], 3, None))
+        # Unveränderlich, wie Belege – und geprüft beim Öffnen.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.sql("DELETE FROM mahnungen")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.sql("UPDATE mahnungen SET offen_cent = 1")
+        self.ruf("mahnung-mail", {"id": 1})
+        for _ in range(60):
+            if "kunde@example.com" in ((self.home / "mail.log").read_text(encoding="utf-8") if (self.home / "mail.log").exists() else ""):
+                break
+            time.sleep(0.05)
+        mail = (self.home / "mail.log").read_text(encoding="utf-8")
+        self.assertIn("[Zahlungserinnerung zur Rechnung RE-2026-001]", mail)
+        self.assertIn("[kunde@example.com]", mail)
+        p = self.basis / "geschaeft/rechnungen" / f"{nummer}-Mahnung-1.pdf"
+        p.chmod(0o600)
+        p.write_text("verändert")
+        self.fehler("mahnung-pdf", {"id": 1})
+        # Bezahlt: kein Mahnen mehr.
+        self.ruf("zahlung", {"id": nr, "betrag": "852,00"}, ORCHARD_HEUTE="2026-09-30")
+        self.assertIsNone(self.ruf("beleg", {"id": nr}, ORCHARD_HEUTE="2026-09-30")["mahnen"])
+
+    def test_mahnung_ohne_typst_nichts_gespeichert(self):
+        self.firma()
+        nr, _ = self.rechnung()
+        (self.home / "typst-kaputt").write_text("1")
+        self.fehler("mahnung", {"id": nr}, ORCHARD_HEUTE="2026-07-10")
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM mahnungen"), [(0,)])
+        self.assertEqual([p.name for p in (self.basis / "geschaeft/rechnungen").iterdir() if "Mahnung" in p.name], [])
+
+    def test_aufgaben(self):
+        k = self.kunde()
+        self.fehler("aufgabe-speichern", {"aufgabe": {"text": "  "}})
+        self.fehler("aufgabe-speichern", {"aufgabe": {"text": "x", "kunde_id": 99}})
+        a = self.ruf("aufgabe-speichern", {"aufgabe": {"text": "Texte für Startseite holen", "kunde_id": k, "faellig": "14.06.2026"}})["id"]
+        self.ruf("aufgabe-speichern", {"aufgabe": {"text": "Steuer vorbereiten", "faellig": "30.06.2026"}})
+        self.ruf("aufgabe-speichern", {"aufgabe": {"text": "Ohne Datum", "kunde_id": k}})
+        alle_ = self.ruf("aufgaben")["aufgaben"]
+        self.assertEqual([x["text"] for x in alle_], ["Texte für Startseite holen", "Steuer vorbereiten", "Ohne Datum"])
+        self.assertEqual(alle_[0]["kunde"], "Beispiel AG")
+        self.assertEqual(len(self.ruf("aufgaben", {"kunde_id": k})["aufgaben"]), 2)
+        self.assertEqual(self.ruf("kurz")["aufgaben_faellig"], 1)
+        u = self.ruf("ueberblick")
+        self.assertEqual(([x["text"] for x in u["aufgaben"]], u["aufgaben_offen"]), (["Texte für Startseite holen"], 3))
+        self.ruf("aufgabe-erledigt", {"id": a})
+        self.assertEqual(len(self.ruf("aufgaben")["aufgaben"]), 2)
+        self.assertEqual(self.ruf("aufgaben", {"erledigte": True})["aufgaben"][-1]["id"], a)
+        self.assertEqual(self.ruf("kurz")["aufgaben_faellig"], 0)
+        self.assertIn(a, [x["id"] for x in self.ruf("kunde", {"id": k})["aufgaben"]])  # gerade erledigt: noch zu sehen
+        self.assertEqual(self.ruf("kunden")["kunden"][0]["aufgaben_offen"], 1)
+        self.ruf("aufgabe-erledigt", {"id": a, "erledigt": False})
+        self.assertEqual(len(self.ruf("aufgaben")["aufgaben"]), 3)
+        self.assertEqual([x["art"] for x in self.ruf("suche", {"text": "startseite"})["treffer"]], ["aufgabe"])
+        self.ruf("aufgabe-loeschen", {"id": a})
+        self.fehler("aufgabe-loeschen", {"id": a})
+        # Der Kunde hat noch Aufgaben: entfernen archiviert ihn nur.
+        self.assertTrue(self.ruf("kunde-loeschen", {"id": k})["archiviert"])
+
+    def test_dauer(self):
+        self.assertEqual([g.dauer(x) for x in ("1:30", "1,5", "90 min", "45m", "2", "0:05", "1.25")], [90, 90, 90, 45, 120, 5, 75])
+        for x in ("", "0", "abc", "1:75", "999:00", "-1"):
+            with self.assertRaises(g.Fehler, msg=x):
+                g.dauer(x)
+
+    def test_stoppuhr_und_abrechnen(self):
+        self.firma()
+        k, k2 = self.kunde(), self.kunde(name="Zweite GmbH")
+        self.fehler("zeit-stopp")
+        self.ruf("zeit-start", {"kunde_id": k, "text": "Entwurf Startseite"}, ORCHARD_JETZT="2026-06-15T09:00:00")
+        z = self.ruf("zeiten", ORCHARD_JETZT="2026-06-15T09:40:00")
+        self.assertEqual((z["laeuft"]["kunde"], z["laeuft"]["bisher_minuten"], z["zeiten"]), ("Beispiel AG", 40, []))
+        self.assertEqual(self.ruf("kurz", ORCHARD_JETZT="2026-06-15T09:40:00")["zeit_laeuft"], {"kunde": "Beispiel AG", "minuten": 40})
+        # Neuer Start hält die laufende an: es läuft immer höchstens eine.
+        r = self.ruf("zeit-start", {"kunde_id": k2}, ORCHARD_JETZT="2026-06-15T10:00:00")
+        self.assertEqual(r["angehalten"], 1)
+        self.assertEqual(self.ruf("zeit-stopp", {}, ORCHARD_JETZT="2026-06-15T10:00:20")["minuten"], 1)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.sql("INSERT INTO zeiten (kunde_id, beginn, erstellt) VALUES (1, 'a', 'b'), (1, 'c', 'd')")
+        self.ruf("zeit-speichern", {"zeit": {"kunde_id": k, "text": "Fotos", "datum": "12.06.2026", "dauer": "1:10"}})
+        self.fehler("zeit-speichern", {"zeit": {"kunde_id": k, "dauer": "lange"}})
+        z = self.ruf("zeiten", {"kunde_id": k})
+        self.assertEqual([(x["text"], x["minuten"]) for x in z["zeiten"]], [("Entwurf Startseite", 60), ("Fotos", 70)])
+        self.assertEqual(z["offen"], [{"kunde_id": k, "kunde": "Beispiel AG", "minuten": 130, "anzahl": 2}])
+        self.assertEqual(self.ruf("kunde", {"id": k})["zahlen"]["offen_minuten"], 130)
+        self.fehler("zeiten-abrechnen", {"kunde_id": k, "stundensatz": "0"})
+        self.fehler("zeiten-abrechnen", {"kunde_id": 99, "stundensatz": "80"})
+        nr = self.ruf("zeiten-abrechnen", {"kunde_id": k, "stundensatz": "80,00", "takt": 15})["id"]
+        b = self.ruf("beleg", {"id": nr})
+        # 70 min → 75 min = 1,25 Std.; 60 min bleiben 1 Std.
+        self.assertEqual([(p["text"], p["menge"], p["preis"]) for p in b["positionen"]], [("12.06.2026: Fotos", "1,25", "80,00"), ("15.06.2026: Entwurf Startseite", "1", "80,00")])
+        self.assertEqual((b["beleg"]["leistung_von"], b["beleg"]["leistung_bis"], b["zeiten"]["n"]), ("2026-06-12", "2026-06-15", 2))
+        self.assertEqual(self.ruf("zeiten", {"kunde_id": k})["offen"], [])
+        self.fehler("zeiten-abrechnen", {"kunde_id": k, "stundensatz": "80"})
+        eine = self.ruf("zeiten", {"kunde_id": k, "abgerechnete": True})["zeiten"][0]
+        self.fehler("zeit-loeschen", {"id": eine["id"]})
+        self.fehler("zeit-speichern", {"zeit": {"id": eine["id"], "kunde_id": k, "dauer": "2"}})
+        # Entwurf gelöscht: die Zeiten sind wieder offen.
+        self.ruf("beleg-loeschen", {"id": nr})
+        self.assertEqual(self.ruf("zeiten", {"kunde_id": k})["offen"][0]["minuten"], 130)
+        nr = self.ruf("zeiten-abrechnen", {"kunde_id": k, "stundensatz": "80"})["id"]
+        self.ruf("beleg-ausstellen", {"id": nr})
+        self.assertEqual(self.ruf("zeiten", {"kunde_id": k, "abgerechnete": True})["zeiten"][0]["nummer"], "RE-2026-001")
+        self.ruf("zeit-loeschen", {"id": self.ruf("zeiten", {"kunde_id": k2})["zeiten"][0]["id"]})
+
+    def test_ueberblick_vorjahr_und_kurz_bleibt(self):
+        self.firma()
+        k = self.kunde()
+        e = self.entwurf(k)
+        self.ruf("beleg-ausstellen", {"id": e}, ORCHARD_HEUTE="2025-03-01")
+        self.ruf("zahlung", {"id": e, "betrag": "952,00", "datum": "05.03.2025"}, ORCHARD_HEUTE="2025-03-10")
+        u = self.ruf("ueberblick")
+        self.assertEqual((u["vorjahr"], u["bis_monat"], u["vergleich"]["einnahmen_cent"]), ({"einnahmen_cent": 80000, "gewinn_cent": 80000}, 6, 0))
+        self.assertIsNone(self.ruf("ueberblick", {"jahr": 2025})["vorjahr"])
+        # Die Felder, die Lagebild und Briefing lesen, bleiben gleich.
+        kurz = self.ruf("kurz")
+        self.assertLessEqual({"offen_cent", "ueberfaellig", "wartungen_faellig", "warnungen"}, set(kurz))
+        kd = self.ruf("kunden")["kunden"][0]
+        self.assertEqual((kd["umsatz_jahr_cent"], self.ruf("kunde", {"id": k})["zahlen"]["umsatz_cent"]), (0, 95200))
+
+    def test_alte_datenbank_wird_umgebaut(self):
+        self.firma()
+        con = sqlite3.connect(self.db)
+        con.executescript("DROP TABLE aufgaben; DROP TABLE zeiten; DROP TABLE mahnungen; PRAGMA user_version = 1;")
+        con.close()
+        self.ruf("aufgabe-speichern", {"aufgabe": {"text": "Nach dem Umbau"}})
+        self.assertEqual(self.sql("PRAGMA user_version"), [(2,)])
+        self.assertTrue(any(p.name.startswith("vor-umbau-") for p in (self.basis / "geschaeft/sicherungen").iterdir()))
 
 
 class Regeln(unittest.TestCase):
