@@ -25,6 +25,7 @@ FocusScope {
     readonly property bool prog: modus === "programmierer"
     readonly property bool breit: width >= 760
     readonly property real rand: Math.max(16, (width - 1120) / 2) // auf großen Schirmen nicht zerfließen
+    property real knoepfeFrei: 0 // links oben die Fensterknöpfe: die Umschaltleiste beginnt dahinter
     property bool verlaufOffen: false
     property bool hilfeOffen: false
     property bool zweite: false // „2nd“: Umkehrfunktionen und Potenzen auf denselben Tasten
@@ -354,13 +355,13 @@ FocusScope {
     // --- Aufbau ---
     Item {
         id: kopf
-        x: wurzel.rand
+        x: Math.max(wurzel.rand, wurzel.knoepfeFrei)
         y: 12
-        width: parent.width - 2 * wurzel.rand
+        width: parent.width - x - wurzel.rand
         height: 40
         Wahl {
             anchors.verticalCenter: parent.verticalCenter
-            knapp: kopf.width < 640
+            knapp: kopf.width < 600
             werte: [["standard", "Standard", "Basic", "calculate"], ["wissenschaft", "Wissenschaft", "Scientific", "function"], ["programmierer", "Programmierer", "Programmer", "code"], ["einheiten", "Einheiten", "Units", "straighten"]]
             wert: wurzel.modus
             onGewaehlt: id => wurzel.setzeModus(id)
@@ -479,6 +480,7 @@ FocusScope {
                 font.family: Optik.schrift
                 font.pixelSize: anzeige.gross
                 font.weight: feld.font.weight
+                font.features: ({ tnum: 1 }) // Ziffern gleich breit wie im Feld
                 text: feld.text === "" ? "0" : feld.text
             }
             TextInput {
@@ -493,7 +495,7 @@ FocusScope {
                 selectionColor: Optik.akzent
                 selectedTextColor: Optik.aufAkzent
                 font.family: Optik.schrift
-                font.pixelSize: Math.max(18, Math.min(anzeige.gross, Math.floor(anzeige.gross * (width - 6) / Math.max(1, mass.advanceWidth))))
+                font.pixelSize: Math.max(18, Math.min(anzeige.gross, Math.floor(anzeige.gross * (width - 14) * 0.96 / Math.max(1, mass.advanceWidth))))
                 font.weight: wurzel.fertig ? Font.Medium : Font.Light
                 font.features: ({ tnum: 1 })
                 selectByMouse: true

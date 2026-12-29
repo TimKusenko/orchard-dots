@@ -30,17 +30,21 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: Qt.alpha(Rahmen.inhalt, 0.72)
+        color: Qt.alpha(Rahmen.inhalt, 0.88)
     }
     MouseArea {
         anchors.fill: parent
         onClicked: wurzel.zu()
     }
-    Karte {
+    // Deckend, damit nichts von dahinter durch die Schrift scheint
+    Rectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 560)
         height: Math.min(parent.height - 32, spalte.implicitHeight + 40)
         radius: Optik.kartenRundung + 4
+        color: Optik.dunkel ? Qt.lighter(Rahmen.inhalt, 1.25) : Rahmen.inhalt
+        border.width: 1
+        border.color: Optik.kartenLinie
         MouseArea {
             anchors.fill: parent
         }

@@ -111,18 +111,18 @@ Karte {
                     onClicked: m => m.button === Qt.RightButton ? wurzel.bearbeiten(zeile.modelData.a) : wurzel.gewaehlt(zeile.modelData.a, zeile.modelData.e)
                 }
                 Schrift {
-                    x: 12
+                    x: 12 + (aktionen.item ? aktionen.width + 6 : 0) // rechte Kante bleibt stehen
                     y: 8
-                    width: parent.width - 24 - (aktionen.item ? aktionen.width + 6 : 0)
+                    width: parent.width - 12 - x
                     horizontalAlignment: Text.AlignRight
                     text: Rechnen.schoen(zeile.modelData.a) + " ="
                     stufe: "klein"
                     elide: Text.ElideLeft
                 }
                 Schrift {
-                    x: 12
+                    x: 12 + (aktionen.item ? aktionen.width + 6 : 0) // rechte Kante bleibt stehen
                     y: 28
-                    width: parent.width - 24 - (aktionen.item ? aktionen.width + 6 : 0)
+                    width: parent.width - 12 - x
                     horizontalAlignment: Text.AlignRight
                     text: wurzel.ergebnis(zeile.modelData)
                     stufe: "ueberschrift"

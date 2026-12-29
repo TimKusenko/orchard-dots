@@ -36,6 +36,7 @@ ShellRoot {
         Rechner {
             id: rechner
             anchors.fill: parent
+            knoepfeFrei: fenster.knoepfeBreite
         }
     }
 }
