@@ -97,12 +97,11 @@ Flickable {
     ScrollBar.vertical: ScrollBar {}
 
     component Ueberschrift: Schrift {
-        groesse: Optik.gross + 5
+        stufe: "ueberschrift"
         font.weight: Font.Bold
     }
     component Abschnitt: Schrift {
-        leise: true
-        groesse: Optik.klein
+        stufe: "abschnitt"
         font.letterSpacing: 1.2
         font.weight: Font.DemiBold
     }
