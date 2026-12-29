@@ -107,8 +107,7 @@ Item {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             text: wurzel.modus === "neu" ? Sprache.t("Neuer Tresor", "New vault") : wurzel.modus === "start" ? Sprache.t("Passwörter", "Passwords") : wurzel.name(wurzel.pfad).replace(/\.kdbx$/, "")
-            groesse: Optik.gross + 6
-            font.weight: Font.Bold
+            stufe: "titel"
             elide: Text.ElideMiddle
         }
         Schrift {
@@ -168,8 +167,7 @@ Item {
             visible: wurzel.modus === "oeffnen" && wurzel.schluessel !== ""
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: Sprache.t("Mit Schlüsseldatei: ", "With key file: ") + wurzel.name(wurzel.schluessel)
             elide: Text.ElideMiddle
         }
@@ -207,8 +205,7 @@ Item {
             Schrift {
                 width: parent.width
                 wrapMode: Text.Wrap
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: Sprache.t("Wichtig: Vergisst du das Hauptpasswort, kann niemand den Tresor wieder öffnen – auch Orchard nicht.", "Important: if you forget the master password, nobody can open the vault again – not even Orchard.")
             }
             Knopf {

@@ -108,8 +108,7 @@ Item {
         Schrift {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: wurzel.treffer.length === 0 ? Sprache.t("Nichts gefunden", "Nothing found") : Sprache.t("Enter: Name und Passwort · ⇧ Enter: nur Passwort · Strg Enter: Einmalcode", "Enter: name and password · ⇧ Enter: password only · Ctrl Enter: one-time code")
         }
     }

@@ -56,7 +56,7 @@ Item {
         id: wort
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        groesse: Optik.klein
+        stufe: "klein"
         font.weight: Font.Medium
         color: wurzel.farbe
         text: (wurzel.stufe === "schwach" ? Sprache.t("Schwach", "Weak") : wurzel.stufe === "mittel" ? Sprache.t("Mittel", "Fair") : Sprache.t("Stark", "Strong")) + " · " + wurzel.bits + " Bit"

@@ -14,6 +14,12 @@ Flickable {
     property var code: null // { code, rest, periode }
     signal bearbeiten
     signal loeschen
+    signal grossZeigen
+    signal waehle(string id)
+    // Eintrag aus der Liste (ohne Passwort): Doppelt-Gruppe, Alter
+    readonly property var listenEintrag: Tresor.eintraege.find(x => x.id === eintragId) ?? null
+    readonly property var auchBei: listenEintrag && listenEintrag.doppeltGruppe > 0 ? Tresor.eintraege.filter(x => x.doppeltGruppe === listenEintrag.doppeltGruppe && x.id !== eintragId) : []
+    readonly property bool alt: listenEintrag ? Tresor.istAlt(listenEintrag) : false
 
     contentHeight: spalte.height + 48
     clip: true
@@ -108,8 +114,7 @@ Flickable {
                 Schrift {
                     width: parent.width
                     text: wurzel.e?.titel ?? ""
-                    groesse: Optik.gross + 9
-                    font.weight: Font.Bold
+                    stufe: "grosstitel"
                     elide: Text.ElideRight
                 }
                 Schrift {
@@ -141,14 +146,14 @@ Flickable {
             }
         }
 
-        // Hinweis bei schwachem oder doppelt benutztem Passwort
+        // Hinweis bei schwachem, mehrfach benutztem oder altem Passwort – mit den anderen Einträgen zum Anspringen
         Rectangle {
-            readonly property var listenEintrag: Tresor.eintraege.find(x => x.id === wurzel.eintragId)
-            readonly property bool doppelt: listenEintrag?.doppelt ?? false
+            id: hinweis
+            readonly property bool doppelt: wurzel.auchBei.length > 0
             readonly property bool schwach: (wurzel.e?.stufe ?? "") === "schwach"
-            visible: doppelt || schwach
+            visible: doppelt || schwach || wurzel.alt
             width: parent.width
-            height: hinweisText.implicitHeight + 22
+            height: hinweisSpalte.implicitHeight + 22
             radius: Optik.kartenRundung
             color: Qt.alpha(Optik.warnung, 0.12)
             border.width: 1
@@ -156,23 +161,60 @@ Flickable {
             Symbol {
                 id: warnSymbol
                 x: 14
-                anchors.verticalCenter: parent.verticalCenter
+                y: 12
                 name: "shield_question"
                 voll: true
                 groesse: 20
                 color: Optik.warnung
             }
-            Schrift {
-                id: hinweisText
+            Column {
+                id: hinweisSpalte
                 anchors {
                     left: warnSymbol.right
                     right: parent.right
                     leftMargin: 10
                     rightMargin: 14
-                    verticalCenter: parent.verticalCenter
+                    top: parent.top
+                    topMargin: 11
                 }
-                wrapMode: Text.Wrap
-                text: parent.doppelt && parent.schwach ? Sprache.t("Dieses Passwort ist schwach und wird auch bei anderen Einträgen benutzt. Am besten ein neues erzeugen.", "This password is weak and also used for other entries. Best generate a new one.") : parent.doppelt ? Sprache.t("Dieses Passwort wird auch bei anderen Einträgen benutzt. Wird eines bekannt, sind alle offen.", "This password is also used for other entries. If one leaks, all are open.") : Sprache.t("Dieses Passwort ist leicht zu erraten. Am besten ein neues erzeugen.", "This password is easy to guess. Best generate a new one.")
+                spacing: 8
+                Schrift {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    text: {
+                        const t = [];
+                        if (hinweis.schwach)
+                            t.push(Sprache.t("Dieses Passwort ist leicht zu erraten.", "This password is easy to guess."));
+                        if (hinweis.doppelt)
+                            t.push(Sprache.t("Es wird auch bei anderen Einträgen benutzt – wird eines bekannt, sind alle offen.", "It is also used for other entries – if one leaks, all are open."));
+                        if (wurzel.alt)
+                            t.push(Sprache.t("Seit " + Tresor.alterText(wurzel.listenEintrag.pwZeit) + " nicht geändert.", "Unchanged for " + Tresor.alterText(wurzel.listenEintrag.pwZeit) + "."));
+                        return t.join(" ") + " " + Sprache.t("Am besten ein neues erzeugen.", "Best generate a new one.");
+                    }
+                }
+                Flow {
+                    visible: hinweis.doppelt
+                    width: parent.width
+                    spacing: 6
+                    Repeater {
+                        model: wurzel.auchBei.slice(0, 6)
+                        Knopf {
+                            required property var modelData
+                            height: 28
+                            symbol: "arrow_forward"
+                            text: modelData.titel
+                            onGedrueckt: wurzel.waehle(modelData.id)
+                        }
+                    }
+                }
+                Knopf {
+                    height: 30
+                    farbe: Optik.akzent
+                    symbol: "auto_awesome"
+                    text: Sprache.t("Neues Passwort setzen", "Set a new password")
+                    onGedrueckt: wurzel.bearbeiten()
+                }
             }
         }
 
@@ -262,6 +304,30 @@ Flickable {
                 }
             }
         }
+        // Stärke und Alter des Passworts in einer ruhigen Zeile
+        Row {
+            visible: (wurzel.e?.laenge ?? 0) > 0
+            spacing: 8
+            x: 4
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 8
+                height: 8
+                radius: 4
+                color: wurzel.e?.stufe === "schwach" ? Optik.warnung : wurzel.e?.stufe === "mittel" ? "#e0a030" : Optik.gut
+            }
+            Schrift {
+                anchors.verticalCenter: parent.verticalCenter
+                stufe: "klein"
+                text: {
+                    const st = wurzel.e?.stufe === "schwach" ? Sprache.t("Schwach", "Weak") : wurzel.e?.stufe === "mittel" ? Sprache.t("Mittel", "Fair") : Sprache.t("Stark", "Strong");
+                    const teile = [st + " · " + (wurzel.e?.bits ?? 0) + " Bit", Sprache.t((wurzel.e?.laenge ?? 0) + " Zeichen", (wurzel.e?.laenge ?? 0) + " characters")];
+                    if ((wurzel.e?.pwZeit ?? 0) > 0)
+                        teile.push(Sprache.t("gesetzt vor " + Tresor.alterText(wurzel.e.pwZeit), "set " + Tresor.alterText(wurzel.e.pwZeit) + " ago").replace("vor heute", "heute").replace("today ago", "today"));
+                    return teile.join(" · ");
+                }
+            }
+        }
         Karte {
             visible: (wurzel.e?.notiz ?? "") !== ""
             width: parent.width
@@ -270,8 +336,7 @@ Flickable {
                 x: 16
                 y: 10
                 text: Sprache.t("Notiz", "Note")
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
             TextEdit {
                 id: notiz
@@ -296,6 +361,12 @@ Flickable {
                 onGedrueckt: wurzel.bearbeiten()
             }
             Knopf {
+                visible: (wurzel.e?.laenge ?? 0) > 0
+                symbol: "text_increase"
+                text: Sprache.t("Groß zeigen", "Show large")
+                onGedrueckt: wurzel.grossZeigen()
+            }
+            Knopf {
                 symbol: "delete"
                 text: Sprache.t("Löschen", "Delete")
                 onGedrueckt: wurzel.loeschen()
@@ -304,8 +375,7 @@ Flickable {
         Schrift {
             width: parent.width
             wrapMode: Text.Wrap
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             text: Sprache.t("Klick auf ein Feld kopiert es. Kopierte Passwörter und Codes verschwinden nach " + Tresor.sekunden + " s aus der Zwischenablage.", "Click a field to copy it. Copied passwords and codes are cleared from the clipboard after " + Tresor.sekunden + " s.")
         }
     }
