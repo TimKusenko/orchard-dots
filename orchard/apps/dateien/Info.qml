@@ -147,7 +147,7 @@ Item {
                 stufe: "ueberschrift"
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                 maximumLineCount: 3
-                text: wurzel.g.length > 1 ? Sprache.t("%1 Einträge", "%1 items").arg(wurzel.g.length) : wurzel.e ? Pfad.zeige(wurzel.e.name) : wurzel.ordner.papierkorb ? Sprache.t("Papierkorb", "Trash") : Pfad.zeige(Pfad.name(wurzel.ordner.archiv ? wurzel.ordner.archivDatei : wurzel.ordner.pfad))
+                text: wurzel.g.length > 1 ? Sprache.t("%1 Einträge", "%1 items").arg(wurzel.g.length) : wurzel.e ? Pfad.zeige(wurzel.e.name) : wurzel.ordner.papierkorb ? Sprache.t("Papierkorb", "Trash") : wurzel.ordner.pfad === wurzel.heim ? Sprache.t("Persönlicher Ordner", "Home") : Pfad.zeige(Pfad.name(wurzel.ordner.archiv ? wurzel.ordner.archivDatei : wurzel.ordner.pfad))
             }
             Schrift {
                 width: parent.width

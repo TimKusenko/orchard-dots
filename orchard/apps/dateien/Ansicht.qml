@@ -381,8 +381,8 @@ FocusScope {
                 height: kachelName.contentHeight + 6
                 radius: Math.min(10, height / 2)
                 color: kachel.gewaehlt ? Optik.akzent : "transparent"
-                border.width: kachel.dran ? 2 : 0
-                border.color: kachel.gewaehlt ? Optik.text : Optik.akzent
+                border.width: kachel.dran && !kachel.gewaehlt ? 2 : 0 // gewählt reicht die Pille selbst
+                border.color: Optik.akzent
             }
             Schrift {
                 id: kachelName

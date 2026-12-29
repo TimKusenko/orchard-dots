@@ -18,7 +18,8 @@ FocusScope {
     // Rückgängig (Strg+Z): die letzten Verschiebungen, Umbenennungen und Papierkorb-Aufträge, neueste hinten.
     property var rueck: []
     readonly property var offenerOrdner: ordner // für Bausteine im Loader („ordner: ordner“ fände dort sich selbst)
-    readonly property bool infoAn: Einstellungen.wert("dateien.infobereich", false) && rechts.width > 640
+    // In den Spalten zeigt die letzte Spalte schon die Vorschau – dort bleibt der Infobereich zu.
+    readonly property bool infoAn: Einstellungen.wert("dateien.infobereich", false) && rechts.width > 640 && !ansicht.inSpalten
     focus: true
 
     Component.onCompleted: {

@@ -268,7 +268,7 @@ Item {
             width: wahlReihe.width + 6
             height: 34
             radius: 10
-            color: Optik.erhoben
+            color: Optik.dunkel ? Optik.erhoben : Qt.rgba(0, 0, 0, 0.055) // im Hellen sonst weiß auf weiß
             Row {
                 id: wahlReihe
                 x: 3
@@ -314,7 +314,7 @@ Item {
             width: 40
             height: 34
             radius: 10
-            color: Optik.erhoben
+            color: Optik.dunkel ? Optik.erhoben : Qt.rgba(0, 0, 0, 0.055) // im Hellen sonst weiß auf weiß
             Accessible.role: Accessible.CheckBox
             Accessible.name: Sprache.t("Infobereich (Strg+I)", "Info pane (Ctrl+I)")
             Accessible.checked: an
