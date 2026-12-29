@@ -139,6 +139,25 @@ class Aufnahme(unittest.TestCase):
             json.dump({"laeuft": True, "pid": 999999, "datei": "/x.mp4"}, f)
         self.assertFalse(json.loads(self.ruf("status")[1])["laeuft"])
 
+    def test_rekorder_unterwegs_tot(self):
+        # Leiste läuft noch, der Rekorder ist weg (z. B. Mikrofon fehlte): Stopp schließt die Leiste und räumt den Rest weg.
+        leiste = subprocess.Popen(["sleep", "30"])
+        kaputt = os.path.join(self.tmp.name, "kaputt.mp4")
+        with open(kaputt, "w") as f:
+            f.write("x" * 48)
+        with open(os.path.join(self.lauf, "orchard-aufnahme.json"), "w") as f:
+            json.dump({"laeuft": True, "pid": 999999, "datei": kaputt, "leiste": leiste.pid}, f)
+        try:
+            code, _, fehler = self.ruf("stopp")
+            self.assertEqual(code, 1)
+            self.assertIn("unterwegs abgebrochen", fehler)
+            self.assertFalse(os.path.exists(kaputt))
+            with open(os.path.join(self.lauf, "orchard-aufnahme.json")) as f:
+                self.assertEqual(json.load(f), {"laeuft": False})
+        finally:
+            leiste.kill()
+            leiste.wait()
+
     def test_verlauf_und_kuerzen(self):
         fotos = os.path.join(self.heim, "Bilder", "Screenshots")
         videos = os.path.join(self.heim, "Videos", "Bildschirmaufnahmen")

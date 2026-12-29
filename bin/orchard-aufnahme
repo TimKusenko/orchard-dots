@@ -261,9 +261,14 @@ def countdown(n):
             p.wait(timeout=n + 5)
         except subprocess.TimeoutExpired:
             p.kill()
-        if os.path.exists(ABBRUCH):
-            os.unlink(ABBRUCH)
-            return False
+        # Früh zu Ende: vielleicht ein Abbruch, dessen Marke gerade erst geschrieben wird (ausgelastete Rechner).
+        frueh = time.time() - beginn < n - 0.4
+        for _ in range(10 if frueh else 1):
+            if os.path.exists(ABBRUCH):
+                os.unlink(ABBRUCH)
+                return False
+            if frueh:
+                time.sleep(0.1)
         time.sleep(0.2)  # die Zahl ist weg, bevor aufgenommen wird
     rest = n - (time.time() - beginn)
     if rest > 0:  # ohne Anzeige (oder wenn sie früh endete): trotzdem die volle Zeit warten
@@ -354,15 +359,25 @@ def nachher(pfad):
 
 
 # --- Videos ----------------------------------------------------------------------------------------
-def lies_zustand():
+def lies_zustand(roh=False):
     try:
         with open(ZUSTAND, encoding="utf-8") as f:
             z = json.load(f)
     except (OSError, ValueError):
         return {"laeuft": False}
-    if z.get("laeuft") and not lebt(z.get("pid"), "wf-recorder"):
+    if not isinstance(z, dict):
+        return {"laeuft": False}
+    if not roh and z.get("laeuft") and not lebt(z.get("pid"), "wf-recorder"):
         z = {"laeuft": False}
     return z
+
+
+def leiste_weg(z):
+    if z.get("leiste") and lebt(z["leiste"], "qs"):
+        try:
+            os.kill(int(z["leiste"]), signal.SIGTERM)
+        except (OSError, ValueError):
+            pass
 
 
 def schreibe_zustand(z):
@@ -460,6 +475,16 @@ def video(wo, ton=None, verzoegerung=0):
 def stopp(verwerfen=False):
     z = lies_zustand()
     if not z.get("laeuft"):
+        roh = lies_zustand(roh=True)
+        if roh.get("laeuft"):
+            # Der Rekorder ist von selbst geendet (z. B. Mikrofon weg): Leiste trotzdem schließen, Rest aufräumen.
+            leiste_weg(roh)
+            schreibe_zustand({"laeuft": False})
+            datei = str(roh.get("datei") or "")
+            if datei and os.path.isfile(datei) and (verwerfen or os.path.getsize(datei) < 1024):
+                os.unlink(datei)
+            meldung(t("Die Aufnahme ist unterwegs abgebrochen.", "The recording stopped on its own."), t("Mehr in ", "More in ") + os.path.join(LAUF, "orchard-aufnahme.log"), fehler=True)
+            return 1
         schreibe_zustand({"laeuft": False})
         print(t("Keine Aufnahme läuft.", "No recording is running."))
         return 0
@@ -472,11 +497,7 @@ def stopp(verwerfen=False):
         if not lebt(pid):
             break
         time.sleep(0.1)
-    if z.get("leiste") and lebt(z["leiste"], "qs"):
-        try:
-            os.kill(int(z["leiste"]), signal.SIGTERM)
-        except OSError:
-            pass
+    leiste_weg(z)
     datei = z.get("datei", "")
     if verwerfen:
         schreibe_zustand({"laeuft": False})
