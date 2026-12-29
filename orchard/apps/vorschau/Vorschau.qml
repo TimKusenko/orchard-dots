@@ -174,16 +174,32 @@ FocusScope {
         path: Einstellungen.zustandOrdner + "/vorschau-zuletzt.json"
         printErrors: false
         atomicWrites: true
-        onLoaded: {
-            try {
-                const l = JSON.parse(text());
-                wurzel.zuletzt = Array.isArray(l) ? l.filter(x => typeof x === "string") : [];
-            } catch (e) {}
+        // Erst gelesen, dann geschrieben: sonst überschreibt das erste Öffnen beim Start die ganze Liste.
+        property bool geladen: false
+        property bool offen: false
+        function fertig() {
+            geladen = true;
+            if (offen)
+                Qt.callLater(() => zuletztDatei.setText(JSON.stringify(wurzel.zuletzt))); // nicht mitten im Lesen schreiben
+            offen = false;
         }
+        onLoaded: {
+            if (!geladen)
+                try {
+                    const l = JSON.parse(text());
+                    if (Array.isArray(l))
+                        wurzel.zuletzt = wurzel.zuletzt.concat(l.filter(x => typeof x === "string" && !wurzel.zuletzt.includes(x))).slice(0, 12);
+                } catch (e) {}
+            fertig();
+        }
+        onLoadFailed: fertig()
     }
     function merkeZuletzt(p) {
         zuletzt = [p].concat(zuletzt.filter(x => x !== p)).slice(0, 12);
-        zuletztDatei.setText(JSON.stringify(zuletzt));
+        if (zuletztDatei.geladen)
+            zuletztDatei.setText(JSON.stringify(zuletzt));
+        else
+            zuletztDatei.offen = true;
     }
 
     // Leseposition je Datei (Seite und Zoom), nur auf diesem Gerät; die letzten 60 Dateien.
@@ -194,15 +210,23 @@ FocusScope {
         path: Einstellungen.zustandOrdner + "/vorschau-position.json"
         printErrors: false
         atomicWrites: true
+        property bool geladen: false
         onLoaded: {
+            if (geladen)
+                return;
+            geladen = true;
             try {
                 const o = JSON.parse(text());
                 wurzel.positionen = o && typeof o === "object" && !Array.isArray(o) ? o : {};
             } catch (e) {}
+            // Die Datei war schneller offen als die Liste: jetzt noch an die gemerkte Stelle
+            if (wurzel.art === "pdf" && wurzel.seiten.length > 0 && wurzel.aktuelleSeite === 0)
+                wurzel.stellePositionHer();
         }
+        onLoadFailed: geladen = true
     }
     function merkePosition() {
-        if (!positionMerken || art !== "pdf" || seiten.length === 0)
+        if (!positionMerken || !positionDatei.geladen || art !== "pdf" || seiten.length === 0)
             return;
         const n = {};
         n[pfad] = { s: aktuelleSeite, z: Math.round(zoom * 100) / 100, t: Date.now() };
