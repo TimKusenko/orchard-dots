@@ -12,6 +12,7 @@ Item {
     property alias aktionen: kopf.aktionen
     property alias model: liste.model
     property alias delegate: liste.delegate
+    property alias kopfzeile: liste.header // z. B. eine Zusammenfassung über der Liste
     property string leer: ""
     property string leerSymbol: "inbox" // Bild im leeren Zustand
     property bool geladen: true

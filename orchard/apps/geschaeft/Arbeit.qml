@@ -173,6 +173,8 @@ Item {
                         Layout.fillWidth: true
                         visible: wurzel.abrechnen === oz.modelData.kunde_id
                         spacing: 12
+                        onVisibleChanged: if (visible)
+                            satz.fokus()
                         Feld {
                             id: satz
                             Layout.maximumWidth: 200
