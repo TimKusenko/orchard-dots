@@ -311,6 +311,9 @@ def hole(url, kopf=None, abdruck="", frist=6, grenze=1 << 20, vertraulich=False)
         pfad = (t.path or "/") + ("?" + t.query if t.query else "")
         v = http.client.HTTPConnection(t.hostname, t.port or (443 if sicher else 80), timeout=frist)
         v.sock = roh
+        # Den Verbindungsaufbau schließt finally. Schlösse http.client ihn nach der Antwort selbst, ließe sich (ab Python 3.14.10)
+        # die Frist je Lesevorgang nicht mehr setzen und jede Prüfung endete mit „Keine Verbindung“.
+        v.close = lambda: None
         v.request("GET", pfad, headers={"User-Agent": "orchard-infra", "Accept": "*/*", "Connection": "close", **(kopf or {})})
         a = v.getresponse()
         koerper = b""
