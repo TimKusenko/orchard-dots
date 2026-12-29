@@ -1081,7 +1081,13 @@ class Dienst:
             adr = str(a.get("adresse", "")).strip()
             if not re.fullmatch(r"https?://[^\s]{3,500}", adr):
                 raise Fehler("Bitte eine Senderadresse mit http:// oder https:// eingeben.", "Please enter a station address starting with http:// or https://.", "adresse")
-            self.radio.append({"name": str(a.get("name") or "")[:80] or urlsplit(adr).hostname, "adresse": adr})
+            eintrag = {"name": str(a.get("name") or "")[:80] or urlsplit(adr).hostname, "adresse": adr}
+            # Mit Kennung „radio:<n>“: diesen Sender ändern (Name, Adresse) statt einen neuen anzulegen.
+            m = re.fullmatch(r"radio:(\d{1,5})", str(a.get("id") or ""))
+            if m and int(m.group(1)) < len(self.radio):
+                self.radio[int(m.group(1))] = eintrag
+            else:
+                self.radio.append(eintrag)
             quellen_schreiben(self.quellen, self.radio)
             self.bibliothek_geaendert()
             return {"ok": True}
