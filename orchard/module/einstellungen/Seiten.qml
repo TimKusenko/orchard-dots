@@ -453,6 +453,10 @@ Singleton {
             { w: "kamera.selbstausloeser", art: "wahl", de: "Selbstauslöser", en: "Self-timer", werte: [[0, "Aus", "Off"], [3, "3 s", "3 s"], [10, "10 s", "10 s"]] },
             { w: "kamera.ton", art: "schalter", de: "Videos mit Ton", en: "Record videos with sound" },
             { w: "kamera.raster", art: "schalter", de: "Raster (Drittel)", en: "Grid (thirds)" },
+            { w: "kamera.modus", art: "wahl", de: "Modus beim Öffnen", en: "Mode when opening", hde: "Die Kamera merkt sich den zuletzt benutzten Modus.", hen: "The camera remembers the mode you used last.", werte: [["foto", "Foto", "Photo"], ["serie", "Serie", "Burst"], ["video", "Video", "Video"]] },
+            { w: "kamera.serie", art: "wahl", de: "Bilder je Serie", en: "Photos per burst", hde: "So viele Fotos nimmt ein Druck im Modus Serie schnell hintereinander auf.", hen: "This many photos are taken in quick succession per press in burst mode.", werte: [[3, "3", "3"], [5, "5", "5"], [10, "10", "10"]] },
+            { w: "kamera.helligkeit", art: "regler", de: "Helligkeit", en: "Brightness", hde: "Hellt Vorschau, Fotos und Serien auf oder dunkelt sie ab – hilft bei dunklen Webcams. Videos bleiben unverändert.", hen: "Brightens or darkens preview, photos and bursts – helps with dark webcams. Videos stay unchanged.", von: -50, bis: 50, schritt: 5, einheit: "%" },
+            { w: "kamera.streifen", art: "schalter", de: "Galerie-Streifen", en: "Gallery strip", hde: "Ein Klick auf die letzte Aufnahme zeigt die neuesten Aufnahmen unter dem Bild; aus öffnet sie direkt.", hen: "Clicking the last capture shows the recent captures below the picture; off opens it directly." },
             { w: "kamera.klang", mehr: true, art: "schalter", de: "Auslöseklang", en: "Shutter sound" }] },
         { id: "kalender", symbol: "calendar_month", de: "Kalender", en: "Calendar", gruppe: "kalender", punkte: [
             { w: "kalender.ansicht", art: "wahl", de: "Ansicht beim Öffnen", en: "View when opening", werte: [["tag", "Tag", "Day"], ["woche", "Woche", "Week"], ["monat", "Monat", "Month"], ["jahr", "Jahr", "Year"], ["liste", "Liste", "List"]] },

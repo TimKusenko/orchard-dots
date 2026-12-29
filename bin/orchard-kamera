@@ -2,12 +2,17 @@
 # orchard-kamera ordner foto|video   Zielordner der Kamera (Bilder/Kamera, Videos/Kamera), wird angelegt
 # orchard-kamera testbild            Pfad zu einem Testvideo (für Rechner ohne Kamera, z. B. die Test-VM)
 # orchard-kamera letzte              die neueste Aufnahme der Kamera (Pfad) oder nichts
+# orchard-kamera liste [anzahl]      die neuesten Aufnahmen (Vorgabe 12, höchstens 200), je Zeile ein Pfad
+# orchard-kamera papierkorb pfad     eine Aufnahme der Kamera in den Papierkorb (nur aus den Kamera-Ordnern)
 set -uo pipefail
 hier="$(dirname "$(readlink -f "$0")")"
 ordner() { # ordner PICTURES|VIDEOS
   local o
   o="$("$hier/orchard-ordner" "$1" --anlegen 2>/dev/null)" || o="$HOME/$([ "$1" = PICTURES ] && echo Bilder || echo Videos)"
   mkdir -p "$o/Kamera" && printf '%s\n' "$o/Kamera"
+}
+liste() { # liste anzahl
+  { ls -t -- "$(ordner PICTURES)"/*.jpg "$(ordner VIDEOS)"/*.mp4 2>/dev/null || true; } | head -n "$1"
 }
 case "${1:-}" in
   ordner)
@@ -28,10 +33,35 @@ case "${1:-}" in
     printf '%s\n' "$ziel"
     ;;
   letzte)
-    { ls -t "$(ordner PICTURES)"/*.jpg "$(ordner VIDEOS)"/*.mp4 2>/dev/null || true; } | head -n 1
+    liste 1
+    ;;
+  liste)
+    n="${2:-12}"
+    [[ "$n" =~ ^[0-9]{1,3}$ ]] && [ "$n" -ge 1 ] || { echo "orchard-kamera liste [anzahl]" >&2; exit 64; }
+    [ "$n" -gt 200 ] && n=200
+    liste "$n"
+    ;;
+  papierkorb)
+    p="${2:-}"
+    [ -f "$p" ] || { echo "Die Aufnahme gibt es nicht mehr." >&2; exit 1; }
+    voll="$(readlink -f -- "$p")"
+    d="$(dirname "$voll")"
+    # Nur eigene Aufnahmen: Foto (.jpg) in Bilder/Kamera oder Video (.mp4) in Videos/Kamera – nichts anderes.
+    f="$(readlink -f -- "$(ordner PICTURES)")"
+    v="$(readlink -f -- "$(ordner VIDEOS)")"
+    case "$voll" in
+      *.jpg) [ "$d" = "$f" ] ;;
+      *.mp4) [ "$d" = "$v" ] ;;
+      *) false ;;
+    esac || { echo "Nur Aufnahmen der Kamera lassen sich hier löschen." >&2; exit 65; }
+    helfer="$(command -v orchard-dateien || echo "$hier/orchard-dateien")"
+    printf '{"pfade": [%s]}' "$(printf '%s' "$voll" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" |
+      "$helfer" papierkorb - >/dev/null 2>&1
+    [ -e "$voll" ] && { echo "Ließ sich nicht in den Papierkorb legen." >&2; exit 1; }
+    exit 0
     ;;
   *)
-    sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
     exit 64
     ;;
 esac
