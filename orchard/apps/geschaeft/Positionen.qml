@@ -119,8 +119,7 @@ ColumnLayout {
                         spacing: 5
                         Schrift {
                             text: Sprache.t("Steuer", "Tax")
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                         Knopf {
                             implicitHeight: 36
@@ -138,8 +137,7 @@ ColumnLayout {
                         Schrift {
                             Layout.alignment: Qt.AlignRight
                             text: Sprache.t("Summe", "Total")
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                         Schrift {
                             Layout.alignment: Qt.AlignRight
@@ -156,7 +154,8 @@ ColumnLayout {
                     visible: karte.fehler !== null && karte.preis !== ""
                     text: karte.fehler ? (Sprache.deutsch ? karte.fehler.de : karte.fehler.en) : ""
                     color: Optik.warnung
-                    groesse: Optik.klein
+                    stufe: "klein"
+                    leise: false
                     wrapMode: Text.Wrap
                 }
             }

@@ -73,10 +73,9 @@ Item {
         width: parent.width - 48
         anchors.bottom: parent.bottom
         anchors.bottomMargin: text !== "" ? 14 : 0
-        height: text !== "" ? implicitHeight : 0
+        height: text !== "" ? Optik.klein + 6 : 0 // fest: implicitHeight hinge über die Breite an sich selbst
         text: wurzel.unten
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         horizontalAlignment: Text.AlignRight
     }
     Gemeinsam.Leer {

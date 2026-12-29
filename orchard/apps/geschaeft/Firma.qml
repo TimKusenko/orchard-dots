@@ -161,8 +161,7 @@ Item {
                             Schrift {
                                 Layout.fillWidth: true
                                 text: Sprache.t("Rechnungen ohne Umsatzsteuer, mit dem nötigen Hinweis. Gilt für alles, was du ab jetzt ausstellst.", "Invoices without VAT, with the required note. Applies to everything you issue from now on.")
-                                leise: true
-                                groesse: Optik.klein
+                                stufe: "klein"
                                 wrapMode: Text.Wrap
                             }
                         }
@@ -205,8 +204,7 @@ Item {
                     Schrift {
                         Layout.fillWidth: true
                         text: Sprache.t("{JJJJ} ist das Jahr, {NNN} die laufende Nummer mit mindestens drei Stellen. Jedes Jahr beginnt sie neu. Stornorechnungen zählen in derselben Reihe.", "{JJJJ} is the year, {NNN} the running number with at least three digits. It restarts every year. Cancellations share the invoice sequence.")
-                        leise: true
-                        groesse: Optik.klein
+                        stufe: "klein"
                         wrapMode: Text.Wrap
                     }
                     RowLayout {
@@ -254,8 +252,7 @@ Item {
             Schrift {
                 Layout.fillWidth: true
                 text: Sprache.t("Vor der ersten Änderung am Tag legt Orchard eine Sicherung an, die letzten 30 bleiben. Sie liegen auf diesem Gerät. Exportiere darum regelmäßig alles und bewahre die Datei woanders auf.", "Before the first change of the day Orchard creates a backup; the last 30 are kept. They are stored on this device, so export everything regularly and keep the file elsewhere.")
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 wrapMode: Text.Wrap
             }
             Flow {

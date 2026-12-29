@@ -40,8 +40,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, wurzel.width - (wurzel.zurueck ? 46 : 0))
             text: wurzel.titel
-            groesse: Optik.gross + 9
-            font.weight: Font.Bold
+            stufe: "titel"
         }
     }
     Flow {

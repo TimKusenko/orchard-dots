@@ -112,8 +112,7 @@ Blatt {
                 uptime: Sprache.t("Zeigt den Zustand der Dienste einer öffentlichen Statusseite von Uptime Kuma. Kein Schlüssel nötig.", "Shows the state of the services on a public Uptime Kuma status page. No key needed."),
                 finanz: Sprache.t("Holt eine Kennzahl aus deinem Rechnungs- oder Finanzprogramm, etwa offene Rechnungen oder den Kontostand. Nur lesend.", "Fetches one figure from your invoicing or finance app, such as unpaid invoices or the balance. Read-only.")
             })[wurzel.art] ?? ""
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         wrapMode: Text.Wrap
     }
 
@@ -151,8 +150,7 @@ Blatt {
         spacing: 8
         Schrift {
             text: Sprache.t("Programm", "App")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
         Flow {
             Layout.fillWidth: true
@@ -173,8 +171,7 @@ Blatt {
         Schrift {
             visible: wurzel.quelle !== "json"
             text: Sprache.t("Kennzahl", "Figure")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
         Flow {
             Layout.fillWidth: true
@@ -213,8 +210,7 @@ Blatt {
             Layout.fillWidth: true
             visible: wurzel.quelle === "json"
             text: Sprache.t("Punkte gehen ins JSON hinein, Zahlen wählen ein Element einer Liste. „liste[].betrag“ addiert alle Beträge, „liste[]“ zählt die Einträge. Bei „Authorization“ wird „Bearer“ vorangestellt.", "Dots go into the JSON, numbers pick a list element. “list[].amount” adds up all amounts, “list[]” counts the entries. With “Authorization”, “Bearer” is put in front.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
         }
         Feld {
@@ -233,8 +229,7 @@ Blatt {
         spacing: 5
         Schrift {
             text: wurzel.art === "grafana" ? Sprache.t("Token des Dienstkontos", "Service account token") : wurzel.quelle === "json" ? Sprache.t("Schlüssel (falls nötig)", "Key (if needed)") : Sprache.t("API-Token", "API token")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
         }
         RowLayout {
             Layout.fillWidth: true
@@ -282,8 +277,7 @@ Blatt {
         Schrift {
             Layout.fillWidth: true
             text: Sprache.t("Liegt nur auf diesem Gerät in einer Datei, die nur du lesen kannst. Nimm einen Schlüssel, der nur lesen darf.", "Stored only on this device in a file only you can read. Use a key that may only read.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
         }
     }
@@ -351,8 +345,7 @@ Blatt {
             Layout.fillWidth: true
             visible: wurzel.dock
             text: Sprache.t("Mit eigenem Symbol. Öffnet als Fenster ohne Browser-Leisten, mit eigener Anmeldung getrennt vom normalen Browser.", "With its own icon. Opens as a window without browser bars, with its own sign-in separate from your normal browser.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
         }
     }

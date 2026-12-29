@@ -41,6 +41,8 @@ Item {
         switch (liste.wahl) {
         case "offen":
             return ["offen", "teilbezahlt", "ueberfaellig"].indexOf(b.zustand) >= 0 || b.erstatten_cent > 0;
+        case "ueberfaellig":
+            return b.zustand === "ueberfaellig";
         case "entwurf":
             return b.zustand === "entwurf";
         case "fertig":
@@ -66,7 +68,7 @@ Item {
         geladen: wurzel.geladen
         leerSymbol: "receipt_long"
         leer: wurzel.belege.length > 0 ? Sprache.t("Nichts in dieser Auswahl.", "Nothing in this selection.") : wurzel.angebot ? Sprache.t("Noch keine Angebote.", "No quotes yet.") : Sprache.t("Noch keine Rechnungen.", "No invoices yet.")
-        filter: [["alle", "Alle", "All"], ["offen", "Offen", "Open"], ["entwurf", "Entwürfe", "Drafts"], ["fertig", "Erledigt", "Done"]]
+        filter: wurzel.angebot ? [["alle", "Alle", "All"], ["offen", "Offen", "Open"], ["entwurf", "Entwürfe", "Drafts"], ["fertig", "Erledigt", "Done"]] : [["alle", "Alle", "All"], ["offen", "Offen", "Open"], ["ueberfaellig", "Überfällig", "Overdue"], ["entwurf", "Entwürfe", "Drafts"], ["fertig", "Erledigt", "Done"]]
         leerKnopf: wurzel.belege.length > 0 ? "" : wurzel.angebot ? Sprache.t("Erstes Angebot schreiben", "Write the first quote") : Sprache.t("Erste Rechnung schreiben", "Write the first invoice")
         onLeerGewaehlt: wurzel.neu(0)
         aktionen: Knopf {
@@ -76,12 +78,18 @@ Item {
             onGedrueckt: wurzel.neu(0)
         }
         model: wurzel.belege.filter(wurzel.passt)
-        unten: wurzel.angebot ? "" : Sprache.t("Offen: ", "Open: ") + Geschaeft.geld(wurzel.belege.reduce((s, b) => s + b.offen_cent, 0))
+        // Summe der gezeigten Auswahl: was man gerade sieht, zählt.
+        unten: {
+            const z = wurzel.belege.filter(wurzel.passt);
+            const n = z.length === 1 ? Sprache.t("1 Beleg", "1 document") : Sprache.t("%1 Belege", "%1 documents").arg(z.length);
+            return wurzel.angebot ? n : n + " · " + Sprache.t("offen ", "open ") + Geschaeft.geld(z.reduce((s, b) => s + b.offen_cent, 0));
+        }
         delegate: Zeile {
             required property var modelData
             width: ListView.view.width
             titel: modelData.kunde
-            text: [modelData.nummer, Geschaeft.tag(modelData.datum), modelData.titel].filter(t => t).join(" · ")
+            initialen: Geschaeft.initialen(modelData.kunde)
+            text: [modelData.nummer, Geschaeft.tag(modelData.datum), modelData.titel, modelData.tage_ueber ? Geschaeft.ueberfaelligSeit(modelData.tage_ueber) : "", modelData.mahnstufe > 0 ? Geschaeft.mahnName(modelData.mahnstufe) : ""].filter(t => t).join(" · ")
             zustand: modelData.zustand
             wert: Geschaeft.geld(modelData.brutto_cent)
             neben: modelData.zustand === "teilbezahlt" || (modelData.zustand === "ueberfaellig" && modelData.bezahlt_cent > 0) ? Sprache.t("offen ", "open ") + Geschaeft.geld(modelData.offen_cent) : ""

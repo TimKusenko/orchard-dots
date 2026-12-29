@@ -94,8 +94,7 @@ Karte {
                 Schrift {
                     Layout.fillWidth: true
                     text: Dashboards.artName(wurzel.d) + " · " + Dashboards.rechner(wurzel.d.adresse)
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
             }
             Knopf {
@@ -147,8 +146,7 @@ Karte {
             Layout.fillWidth: true
             visible: wurzel.d.art === "web"
             text: wurzel.d.dock ? Sprache.t("Öffnet als eigenes Fenster und steht im Dock und in der Programmliste.", "Opens as its own window and appears in the dock and app list.") : Sprache.t("Öffnet als eigenes Fenster ohne Browser-Leisten.", "Opens as its own window without browser bars.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
         }
 
@@ -165,8 +163,7 @@ Karte {
             }
             Schrift {
                 text: Dashboards.kennzahlName(wurzel.d) + (wurzel.daten?.anzahl !== undefined ? " · " + (wurzel.daten.anzahl === 1 ? Sprache.t("1 Rechnung", "1 invoice") : Sprache.t("%1 Rechnungen", "%1 invoices").arg(wurzel.daten.anzahl)) : "")
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
             }
         }
 
@@ -201,8 +198,7 @@ Karte {
                         Schrift {
                             width: parent.width
                             text: modelData.titel
-                            leise: true
-                            groesse: Optik.klein
+                            stufe: "klein"
                         }
                         Schrift {
                             width: parent.width
@@ -264,15 +260,13 @@ Karte {
                 Schrift {
                     visible: modelData.ping !== null && modelData.zustand === "hoch"
                     text: (modelData.ping ?? 0) + " ms"
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
                 Schrift {
                     Layout.preferredWidth: 64
                     horizontalAlignment: Text.AlignRight
                     text: modelData.anteil === null ? Dashboards.zustandName(modelData.zustand) : modelData.anteil.toLocaleString(Sprache.gebiet, "f", modelData.anteil >= 99.995 ? 0 : 2) + " %"
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     font.features: ({ tnum: 1 })
                 }
             }

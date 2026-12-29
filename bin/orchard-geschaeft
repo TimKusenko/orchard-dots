@@ -1991,8 +1991,9 @@ def mahnstand(con, b):
     m = mahnungen(con, b["id"])
     if len(m) >= 3:
         return None
-    ab = m[-1]["frist"] if m else b["faellig_am"]
-    return {"stufe": len(m) + 1, "ab": ab, "jetzt": ab < heute().isoformat()}
+    frist = m[-1]["frist"] if m else b["faellig_am"]
+    ab = (date.fromisoformat(frist) + timedelta(days=1)).isoformat()  # der erste Tag nach Ablauf der Frist
+    return {"stufe": len(m) + 1, "frist": frist, "ab": ab, "jetzt": ab <= heute().isoformat()}
 
 
 def mahntext(stufe, vorher, frist):
@@ -2031,7 +2032,7 @@ def b_mahnung(d):
         if stand is None:
             raise Fehler("Mahnen geht nur bei überfälligen Rechnungen, höchstens dreimal.", "Only overdue invoices can be dunned, at most three times.")
         if not stand["jetzt"]:
-            raise Fehler(f"Die Frist läuft noch bis zum {tag_de(stand['ab'])}.", f"The deadline runs until {tag_de(stand['ab'])}.")
+            raise Fehler(f"Die Frist läuft noch bis zum {tag_de(stand['frist'])}.", f"The deadline runs until {tag_de(stand['frist'])}.")
         vorher = mahnungen(con, nr)
         frist = (heute() + timedelta(days=tage)).isoformat()
         pdf = setze_pdf(mahn_druckdaten(b, json.loads(hole(con, "belege", nr)["daten"]), stand["stufe"], vorher[-1]["datum"] if vorher else None, frist, b["offen_cent"]))
@@ -2049,6 +2050,8 @@ def b_mahnung(d):
             if con.in_transaction:
                 pfad.unlink(missing_ok=True)
             raise
+    if d.get("oeffnen") is True:
+        oeffne(pfad)
     aus({"ok": True, "stufe": stand["stufe"], "frist": frist, "pfad": str(pfad)})
 
 

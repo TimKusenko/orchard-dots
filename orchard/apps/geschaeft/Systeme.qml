@@ -269,8 +269,7 @@ Item {
             Layout.fillWidth: true
             visible: wurzel.d !== null && !wurzel.s.kann_warten
             text: Sprache.t("Für die Wartung per Knopf braucht es einen ssh-Alias, einen Befehl für die Sicherung und einen für das Update.", "One-click maintenance needs an ssh alias, a backup command and an update command.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
         }
         Abschnitt {
@@ -385,8 +384,7 @@ Item {
                 Schrift {
                     Layout.fillWidth: true
                     text: Sprache.t("Sie laufen über ssh auf dem System, genau so wie du sie schreibst. Ohne Sicherung gibt es kein Update. Schreibe hier keine Passwörter hinein. Beende einen Befehl mit einem Fehler (exit 1), wenn etwas nicht stimmt. Ohne Rückfragen: Es kann niemand antworten.", "They run on the system over ssh exactly as you write them. There is no update without a backup. Do not put passwords here. End a command with an error (exit 1) if something is wrong. No prompts: nobody can answer.")
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                     wrapMode: Text.Wrap
                 }
                 Feld {

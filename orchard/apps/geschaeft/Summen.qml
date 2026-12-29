@@ -29,8 +29,7 @@ Abschnitt {
         Layout.fillWidth: true
         visible: wurzel.kleinunternehmer
         text: Sprache.t("Ohne Umsatzsteuer nach § 19 UStG, der Hinweis steht automatisch auf dem Beleg.", "Without VAT under § 19 UStG; the note is added to the document automatically.")
-        leise: true
-        groesse: Optik.klein
+        stufe: "klein"
         wrapMode: Text.Wrap
     }
 }

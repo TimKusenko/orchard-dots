@@ -8,7 +8,7 @@ import qs.dienste
 import qs.bausteine
 import qs.apps.geschaeft
 
-// Kunden, Angebote, Rechnungen, Ausgaben und Wartung. Argument: <seite> oder <seite>:<nummer>.
+// Kunden, Zeit und Aufgaben, Angebote, Rechnungen mit Mahnungen, Ausgaben und Wartung. Argument: <seite> oder <seite>:<nummer>.
 ShellRoot {
     AppFenster {
         id: fenster
@@ -19,6 +19,7 @@ ShellRoot {
         seiten: Geschaeft.an && !einrichtung.zeigt ? [
             { id: "ueberblick", symbol: "space_dashboard", de: "Überblick", en: "Overview" },
             { id: "kunden", symbol: "group", de: "Kunden", en: "Customers" },
+            { id: "arbeit", symbol: "timer", de: "Zeit & Aufgaben", en: "Time & tasks" },
             { id: "angebote", symbol: "request_quote", de: "Angebote", en: "Quotes" },
             { id: "rechnungen", symbol: "receipt_long", de: "Rechnungen", en: "Invoices" },
             { id: "wiederkehrend", symbol: "event_repeat", de: "Wiederkehrend", en: "Recurring" },
@@ -80,7 +81,7 @@ ShellRoot {
             }
             Repeater {
                 id: lader
-                model: Geschaeft.an ? [["ueberblick", ueberblick], ["kunden", kunden], ["angebote", angebote], ["rechnungen", rechnungen], ["wiederkehrend", vertraege], ["ausgaben", ausgaben], ["systeme", systeme], ["dashboards", dashboards], ["firma", firma]] : []
+                model: Geschaeft.an ? [["ueberblick", ueberblick], ["kunden", kunden], ["arbeit", arbeit], ["angebote", angebote], ["rechnungen", rechnungen], ["wiederkehrend", vertraege], ["ausgaben", ausgaben], ["systeme", systeme], ["dashboards", dashboards], ["firma", firma]] : []
                 Loader {
                     required property var modelData
                     readonly property bool dran: fenster.seite === modelData[0]
@@ -102,6 +103,10 @@ ShellRoot {
         Component {
             id: kunden
             Kunden {}
+        }
+        Component {
+            id: arbeit
+            Arbeit {}
         }
         Component {
             id: angebote
