@@ -8,7 +8,7 @@ import qs.bausteine
 import qs.apps.gemeinsam
 import qs.apps.uhr
 
-// Uhr: Weltzeit, Wecker, Stoppuhr, Timer. Argument: „wecker“, „timer“, „stoppuhr“ oder „weltzeit“.
+// Uhr: Weltzeit, Wecker, Stoppuhr, Timer, Fokus. Argument: „weltzeit“, „wecker“, „stoppuhr“, „timer“ oder „fokus“.
 ShellRoot {
     AppFenster {
         id: fenster
@@ -19,16 +19,19 @@ ShellRoot {
         einstellungsSeite: "uhr"
         // Einmal beim Start festlegen: eine Bindung an uhr.seite liefe mit dem Speichern im Kreis.
         property string reiter: ""
-        Component.onCompleted: reiter = ["weltzeit", "wecker", "stoppuhr", "timer"].indexOf(argument) >= 0 ? argument : Einstellungen.wert("uhr.seite", "weltzeit")
+        readonly property var reiterListe: ["weltzeit", "wecker", "stoppuhr", "timer", "fokus"]
+        // Fenster zu sehen (nicht minimiert/geschlossen)? Sonst ruhen alle Sekundentakte der Seiten.
+        readonly property bool sichtbar: fenster.backingWindowVisible
+        Component.onCompleted: reiter = reiterListe.indexOf(argument) >= 0 ? argument : Einstellungen.wert("uhr.seite", "weltzeit")
         onReiterChanged: if (reiter !== "")
             Einstellungen.setze("uhr.seite", reiter)
         seitenTitel: ""
         links: [
             Segmente {
                 anchors.verticalCenter: parent.verticalCenter
-                knapp: fenster.width < 680
+                knapp: fenster.width < 760
                 wert: fenster.reiter
-                werte: [["weltzeit", "Weltzeit", "World Clock", "public"], ["wecker", "Wecker", "Alarms", "alarm"], ["stoppuhr", "Stoppuhr", "Stopwatch", "timer"], ["timer", "Timer", "Timers", "hourglass_top"]]
+                werte: [["weltzeit", "Weltzeit", "World Clock", "public"], ["wecker", "Wecker", "Alarms", "alarm"], ["stoppuhr", "Stoppuhr", "Stopwatch", "timer"], ["timer", "Timer", "Timers", "hourglass_top"], ["fokus", "Fokus", "Focus", "self_improvement"]]
                 onGewaehlt: id => fenster.reiter = id
             }
         ]
@@ -48,7 +51,8 @@ ShellRoot {
                     { id: "s.weltzeit", de: "Weltzeit", en: "World Clock", taste: "Strg+1", haken: fenster.reiter === "weltzeit" },
                     { id: "s.wecker", de: "Wecker", en: "Alarms", taste: "Strg+2", haken: fenster.reiter === "wecker" },
                     { id: "s.stoppuhr", de: "Stoppuhr", en: "Stopwatch", taste: "Strg+3", haken: fenster.reiter === "stoppuhr" },
-                    { id: "s.timer", de: "Timer", en: "Timers", taste: "Strg+4", haken: fenster.reiter === "timer" }] }
+                    { id: "s.timer", de: "Timer", en: "Timers", taste: "Strg+4", haken: fenster.reiter === "timer" },
+                    { id: "s.fokus", de: "Fokus", en: "Focus", taste: "Strg+5", haken: fenster.reiter === "fokus" }] }
         ]
         onMenuePunkt: id => {
             if (id.startsWith("s."))
@@ -62,7 +66,7 @@ ShellRoot {
             }
         }
         onGerufen: arg => {
-            if (["weltzeit", "wecker", "stoppuhr", "timer"].indexOf(arg) >= 0)
+            if (fenster.reiterListe.indexOf(arg) >= 0)
                 fenster.reiter = arg;
         }
         Item {
@@ -71,6 +75,7 @@ ShellRoot {
                 id: weltzeit
                 anchors.fill: parent
                 visible: fenster.reiter === "weltzeit"
+                sichtbar: fenster.sichtbar
             }
             WeckerSeite {
                 id: wecker
@@ -80,10 +85,17 @@ ShellRoot {
             Stoppuhr {
                 anchors.fill: parent
                 visible: fenster.reiter === "stoppuhr"
+                sichtbar: fenster.sichtbar
             }
             TimerSeite {
                 anchors.fill: parent
                 visible: fenster.reiter === "timer"
+                sichtbar: fenster.sichtbar
+            }
+            Fokus {
+                anchors.fill: parent
+                visible: fenster.reiter === "fokus"
+                sichtbar: fenster.sichtbar
             }
         }
         Shortcut {
@@ -94,7 +106,7 @@ ShellRoot {
             }
         }
         Repeater {
-            model: ["weltzeit", "wecker", "stoppuhr", "timer"]
+            model: fenster.reiterListe
             Item {
                 required property string modelData
                 required property int index
