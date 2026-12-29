@@ -7,7 +7,7 @@ import qs.apps.gemeinsam
 import "../dateien" as D
 
 // Fotos: alle Bilder aus dem Bilderordner nach Tagen, Monaten oder Jahren, Favoriten, eigene Alben,
-// Duplikate finden, groß ansehen, als Kopie bearbeiten. Gelesen wird einmal (bibliothek); die Seiten
+// Ordner, Bildschirmfotos, Duplikate finden, suchen, umbenennen, groß ansehen, als Kopie bearbeiten. Gelesen wird einmal (bibliothek); die Seiten
 // sind nur Filter darüber und wechseln deshalb sofort.
 // Argument: eine Bilddatei (dann ihr Ordner, das Bild offen) oder ein Ordner.
 Item {
@@ -15,7 +15,10 @@ Item {
 
     property string argument: ""
     readonly property string heim: Quickshell.env("HOME")
-    property string seite: "mediathek" // mediathek | favoriten | bildschirmfotos | duplikate | album:<Name>
+    property string seite: "mediathek" // mediathek | favoriten | bildschirmfotos | duplikate | album:<Name> | ordner:<Name>
+    property string suche: "" // Suchbegriffe: Name, Ordner, Datum („august 2025“, „montag“), „favorit“
+    signal sucheLeeren
+    signal sucheGewuenscht
     property int knopfBreite: 0 // Platz oben links für die Fensterknöpfe, wenn das Bild das ganze Fenster hat
     property alias rasterGroesse: raster.groesse
     readonly property bool betrachtet: ansicht.visible
@@ -36,6 +39,38 @@ Item {
         return o.startsWith("~/") ? heim + o.slice(1) : o;
     }
     readonly property bool vonAussen: argument !== ""
+    readonly property string sortierung: String(Einstellungen.wert("fotos.sortierung", "neu"))
+    // Wo Bildschirmfotos landen: Einstellungen → Aufnahme, sonst Bilder/Screenshots.
+    readonly property string fotoOrdner: {
+        let o = String(Einstellungen.wert("aufnahme.ordner", "")).trim();
+        if (o === "")
+            o = ordner + "/Screenshots";
+        else if (o.startsWith("~/"))
+            o = heim + o.slice(1);
+        return o.replace(/\/+$/, "") + "/";
+    }
+    function istBildschirmfoto(p) {
+        if (p.startsWith(fotoOrdner))
+            return true;
+        const r = p.startsWith(ordner + "/") ? p.slice(ordner.length) : p.slice(p.lastIndexOf("/"));
+        return /\/(screenshots|bildschirmfotos)\//i.test(r) || /\/(bildschirmfoto|screenshot)[^\/]*$/i.test(r);
+    }
+    // Direkte Unterordner des Bilderordners mit ihrer Bilderzahl: [{ name, anzahl }]
+    readonly property var ordnerListe: {
+        if (vonAussen || ordner === "")
+            return [];
+        const n = {}, o = ordner + "/";
+        for (const e of bibliothek) {
+            if (!e.p.startsWith(o))
+                continue;
+            const r = e.p.slice(o.length), i = r.indexOf("/");
+            if (i > 0) {
+                const k = r.slice(0, i);
+                n[k] = (n[k] ?? 0) + 1;
+            }
+        }
+        return Object.keys(n).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })).map(k => ({ name: k, anzahl: n[k] }));
+    }
     Standardordner {
         id: bilder
         art: "PICTURES"
@@ -60,17 +95,21 @@ Item {
     property bool waehlModus: false // „Auswählen“ gedrückt: ein Klick wählt statt zu öffnen
     readonly property bool waehlt: waehlModus || gewaehltZahl > 0
 
-    function filtere(s) {
-        if (vonAussen || s === "mediathek")
+    // Die Bilder einer Seite; nach Datum geordnete Seiten in der eingestellten Reihenfolge (zaehlen: ohne Umdrehen).
+    function filtere(s, zaehlen) {
+        if (vonAussen)
             return bibliothek;
-        if (s === "favoriten")
-            return bibliothek.filter(e => sammlung.favoriten[e.p] === true);
-        if (s === "bildschirmfotos") {
-            const o = ordner + "/Screenshots/";
-            return bibliothek.filter(e => e.p.startsWith(o));
-        }
         if (s === "duplikate")
             return duplikate;
+        let l = null;
+        if (s === "favoriten")
+            l = bibliothek.filter(e => sammlung.favoriten[e.p] === true);
+        else if (s === "bildschirmfotos")
+            l = bibliothek.filter(e => istBildschirmfoto(e.p));
+        else if (s.startsWith("ordner:")) {
+            const o = ordner + "/" + s.slice(7) + "/";
+            l = bibliothek.filter(e => e.p.startsWith(o));
+        }
         if (s.startsWith("album:")) {
             const a = sammlung.album(s.slice(6));
             if (!a)
@@ -81,14 +120,37 @@ Item {
             // Im Album in der Reihenfolge des Hinzufügens, neueste zuletzt – wie man es zusammengestellt hat.
             return a.bilder.filter(p => da[p] !== undefined).map(p => da[p]);
         }
-        return bibliothek;
+        if (l === null)
+            l = bibliothek;
+        return sortierung === "alt" && !zaehlen ? l.slice().reverse() : l;
     }
-    readonly property var alle: filtere(seite)
+    readonly property var alle: treffer(filtere(seite), suche)
     function anzahl(s) {
-        return filtere(s).length;
+        return filtere(s, true).length;
+    }
+    // Suche: jedes Wort muss im Namen, im Ordner oder im Datum vorkommen.
+    property var _suchText: ({}) // Pfad → Text, einmal je Bild gebaut
+    onBibliothekChanged: _suchText = {}
+    function suchText(e) {
+        let t = _suchText[e.p];
+        if (t === undefined) {
+            const d = new Date(e.d * 1000);
+            t = (e.p.startsWith(ordner + "/") ? e.p.slice(ordner.length + 1) : e.p.slice(e.p.lastIndexOf("/") + 1)) + " " + d.toLocaleDateString(Sprache.gebiet, "dddd d. MMMM yyyy") + " " + Qt.formatDate(d, "yyyy-MM-dd");
+            t = t.toLowerCase();
+            _suchText[e.p] = t;
+        }
+        return t;
+    }
+    function treffer(l, q) {
+        q = q.trim().toLowerCase();
+        if (q === "" || seite === "duplikate")
+            return l;
+        const woerter = q.split(/\s+/), fav = ["favorit", "favoriten", "favourite", "favourites", "herz"];
+        return l.filter(e => woerter.every(w => suchText(e).indexOf(w) >= 0 || fav.indexOf(w) >= 0 && sammlung.favoriten[e.p] === true));
     }
     onSeiteChanged: {
         waehleNichts();
+        raster.fokus = -1;
         if (seite === "duplikate" && !_duplikateFrisch)
             sucheDuplikate();
     }
@@ -271,6 +333,32 @@ Item {
         melde(pfade.length === 1 ? Sprache.t("In den Papierkorb gelegt", "Moved to trash") : Sprache.t("%1 Bilder in den Papierkorb gelegt", "%1 pictures moved to trash").arg(pfade.length));
         Klang.spiele("papierkorb");
     }
+    // --- Umbenennen ---
+    function umbenennen(p) {
+        const name = p.slice(p.lastIndexOf("/") + 1), stamm = name.replace(/\.[^.]*$/, "");
+        eingabe.frage(Sprache.t("Bild umbenennen", "Rename picture"), stamm, Sprache.t("Umbenennen", "Rename"), (n, gleich) => {
+            if (!gleich)
+                umbenenner.rufe(["orchard-fotos", "umbenennen", "-"], JSON.stringify({ pfad: p, name: n }));
+        });
+    }
+    function umbenannt(alt, neu) {
+        bibliothek = bibliothek.map(e => e.p === alt ? Object.assign({}, e, { p: neu, v: "" }) : e);
+        sammlung.umziehen(alt, neu);
+        if (duplikatGruppen.length > 0)
+            setzeDuplikate(null, duplikatGruppen.map(g => ({ art: g.art, bilder: g.bilder.map(x => x === alt ? neu : x) })));
+        melde(Sprache.t("Umbenannt in „%1“", "Renamed to “%1”").arg(neu.slice(neu.lastIndexOf("/") + 1)));
+    }
+    Ruf {
+        id: umbenenner
+        onZeile: o => {
+            if (o.pfad && o.alt)
+                wurzel.umbenannt(o.alt, o.pfad);
+        }
+        onFertig: (code, m) => {
+            if (code !== 0)
+                wurzel.melde(m);
+        }
+    }
     function hintergrund(p) {
         Einstellungen.setze("bild.datei", p.startsWith(heim + "/") ? "~" + p.slice(heim.length) : p);
         melde(Sprache.t("Ist jetzt der Hintergrund", "Is now the wallpaper"));
@@ -323,11 +411,20 @@ Item {
                     ansicht.forceActiveFocus();
                 } },
             { symbol: "wallpaper", text: Sprache.t("Als Hintergrund", "Set as wallpaper"), aus: !einer, tun: () => hintergrund(e.p) },
+            { symbol: "edit", text: Sprache.t("Umbenennen …", "Rename …"), taste: "F2", aus: !einer, tun: () => umbenennen(e.p) },
             { symbol: "content_copy", text: einer ? Sprache.t("Kopieren", "Copy") : Sprache.t("%1 Bilder kopieren", "Copy %1 pictures").arg(p.length), tun: () => kopiere(p) },
             { symbol: "folder_open", text: Sprache.t("In Dateien zeigen", "Show in Files"), aus: !einer, tun: () => Quickshell.execDetached(["orchard-app", "dateien", e.p]) },
             null,
             { symbol: "delete", text: einer ? Sprache.t("In den Papierkorb", "Move to trash") : Sprache.t("%1 Bilder in den Papierkorb", "Move %1 pictures to trash").arg(p.length), gefahr: true, tun: () => wegwerfen(p) }
         ], 270);
+    }
+    function insRaster() {
+        if (alle.length === 0)
+            return;
+        raster.forceActiveFocus();
+        raster.fokus = 0;
+        raster.tastatur = true;
+        raster.zeige(0);
     }
     function ordnerWaehlen() {
         ordnerFrage.auf();
@@ -487,6 +584,7 @@ Item {
         }
         fotos: wurzel
         gliederung: wurzel.gliederung
+        zeitleiste: Einstellungen.wert("fotos.zeitleiste", true) === true
         gruppenKnopf: wurzel.seite === "duplikate" ? Sprache.t("Übrige entfernen", "Remove others") : ""
         focus: true
         onMenue: (i, x, y) => {
@@ -499,8 +597,24 @@ Item {
         }
         onGruppenAktion: (von, bis) => wurzel.raeumeGruppe(von, bis)
         Keys.onPressed: k => {
-            const strg = k.modifiers & Qt.ControlModifier;
-            if (strg && (k.key === Qt.Key_Plus || k.key === Qt.Key_Equal) && groesse < 300)
+            const strg = k.modifiers & Qt.ControlModifier, umschalt = (k.modifiers & Qt.ShiftModifier) !== 0;
+            const richtung = ({ [Qt.Key_Left]: "links", [Qt.Key_Right]: "rechts", [Qt.Key_Up]: "hoch", [Qt.Key_Down]: "runter", [Qt.Key_PageUp]: "seiteHoch", [Qt.Key_PageDown]: "seiteRunter", [Qt.Key_Home]: "anfang", [Qt.Key_End]: "ende" })[k.key];
+            const f = fokus >= 0 && fokus < wurzel.alle.length ? fokus : -1;
+            if (richtung && !strg)
+                bewege(richtung, umschalt);
+            else if (strg && k.key === Qt.Key_F)
+                wurzel.sucheGewuenscht();
+            else if ((k.key === Qt.Key_Return || k.key === Qt.Key_Enter) && wurzel.alle.length > 0)
+                oeffne(f >= 0 ? f : 0);
+            else if (k.key === Qt.Key_Space && f >= 0 && wurzel.waehlt)
+                wurzel.waehle(f);
+            else if (k.key === Qt.Key_Space && f >= 0)
+                oeffne(f);
+            else if (k.key === Qt.Key_F2 && wurzel.gewaehltZahl <= 1 && (f >= 0 || wurzel.gewaehltZahl === 1))
+                wurzel.umbenennen(wurzel.gewaehltZahl === 1 ? wurzel.gewaehlte()[0] : wurzel.alle[f].p);
+            else if (k.key === Qt.Key_Escape && !wurzel.waehlt && wurzel.suche !== "")
+                wurzel.sucheLeeren();
+            else if (strg && (k.key === Qt.Key_Plus || k.key === Qt.Key_Equal) && groesse < 300)
                 groesse += 40;
             else if (strg && k.key === Qt.Key_Minus && groesse > 100)
                 groesse -= 40;
@@ -512,8 +626,10 @@ Item {
                 wurzel.wegwerfen(wurzel.gewaehlte());
             else if (k.key === Qt.Key_F && !strg && wurzel.gewaehltZahl > 0)
                 wurzel.favorit(wurzel.gewaehlte());
-            else if (k.key === Qt.Key_Return && wurzel.alle.length > 0)
-                oeffne(0);
+            else if (k.key === Qt.Key_F && !strg && f >= 0)
+                wurzel.favorit([wurzel.alle[f].p]);
+            else if (k.key === Qt.Key_Delete && f >= 0)
+                wurzel.wegwerfen([wurzel.alle[f].p]);
             else
                 return;
             k.accepted = true;
@@ -524,13 +640,14 @@ Item {
     Leer {
         anchors.centerIn: parent
         readonly property bool album: wurzel.seite.startsWith("album:")
+        readonly property bool sucht: wurzel.suche.trim() !== "" && wurzel.seite !== "duplikate"
         visible: wurzel.geladen && wurzel.alle.length === 0 && !(wurzel.seite === "duplikate" && wurzel.suchtDuplikate)
-        symbol: wurzel.vonAussen ? "photo_library" : ({ bildschirmfotos: "screenshot_monitor", favoriten: "favorite", duplikate: "verified" })[wurzel.seite] ?? (album ? "photo_album" : "photo_library")
-        titel: wurzel.vonAussen ? Sprache.t("Keine Bilder in diesem Ordner", "No pictures in this folder") : wurzel.seite === "bildschirmfotos" ? Sprache.t("Noch keine Bildschirmfotos", "No screenshots yet") : wurzel.seite === "favoriten" ? Sprache.t("Noch keine Favoriten", "No favourites yet") : wurzel.seite === "duplikate" ? Sprache.t("Keine Duplikate", "No duplicates") : album ? Sprache.t("Dieses Album ist leer", "This album is empty") : Sprache.t("Noch keine Bilder", "No pictures yet")
-        text: wurzel.seite === "favoriten" ? Sprache.t("Ein Herz im Betrachter oder F markiert ein Bild als Favorit.", "A heart in the viewer or F marks a picture as a favourite.") : wurzel.seite === "duplikate" ? Sprache.t("Kein Bild liegt doppelt oder fast gleich in %1.", "No picture appears twice or nearly the same in %1.").arg(wurzel.ordner.replace(wurzel.heim, "~")) : album ? Sprache.t("In der Mediathek Bilder auswählen (Strg+Klick) und „Zu Album hinzufügen“ wählen.", "Select pictures in the library (Ctrl+click) and choose “Add to album”.") : Sprache.t("Fotos zeigt alle Bilder in %1 und seinen Unterordnern.", "Photos shows every picture in %1 and its subfolders.").arg(wurzel.ordner.replace(wurzel.heim, "~"))
-        knopf: !wurzel.vonAussen && wurzel.seite === "mediathek" ? Sprache.t("Anderen Ordner wählen …", "Choose another folder …") : wurzel.seite === "duplikate" ? Sprache.t("Noch einmal suchen", "Search again") : ""
-        knopfSymbol: wurzel.seite === "duplikate" ? "refresh" : "folder_open"
-        onGedrueckt: wurzel.seite === "duplikate" ? wurzel.sucheDuplikate() : wurzel.ordnerWaehlen()
+        symbol: sucht ? "search_off" : wurzel.vonAussen ? "photo_library" : ({ bildschirmfotos: "screenshot_monitor", favoriten: "favorite", duplikate: "verified" })[wurzel.seite] ?? (album ? "photo_album" : wurzel.seite.startsWith("ordner:") ? "folder" : "photo_library")
+        titel: sucht ? Sprache.t("Keine Treffer", "No results") : wurzel.vonAussen ? Sprache.t("Keine Bilder in diesem Ordner", "No pictures in this folder") : wurzel.seite === "bildschirmfotos" ? Sprache.t("Noch keine Bildschirmfotos", "No screenshots yet") : wurzel.seite === "favoriten" ? Sprache.t("Noch keine Favoriten", "No favourites yet") : wurzel.seite === "duplikate" ? Sprache.t("Keine Duplikate", "No duplicates") : album ? Sprache.t("Dieses Album ist leer", "This album is empty") : Sprache.t("Noch keine Bilder", "No pictures yet")
+        text: sucht ? Sprache.t("Nichts passt zu „%1“. Gesucht wird in Namen, Ordnern und Daten, z. B. „august 2025“ oder „favorit“.", "Nothing matches “%1”. Names, folders and dates are searched, e.g. “august 2025” or “favourite”.").arg(wurzel.suche.trim()) : wurzel.seite === "bildschirmfotos" ? Sprache.t("Bildschirmfotos aus %1 und Bilder, deren Name mit „Bildschirmfoto“ oder „Screenshot“ beginnt, erscheinen hier.", "Screenshots from %1 and pictures whose name starts with “Screenshot” appear here.").arg(wurzel.fotoOrdner.replace(wurzel.heim, "~").replace(/\/$/, "")) : wurzel.seite === "favoriten" ? Sprache.t("Ein Herz im Betrachter oder F markiert ein Bild als Favorit.", "A heart in the viewer or F marks a picture as a favourite.") : wurzel.seite === "duplikate" ? Sprache.t("Kein Bild liegt doppelt oder fast gleich in %1.", "No picture appears twice or nearly the same in %1.").arg(wurzel.ordner.replace(wurzel.heim, "~")) : album ? Sprache.t("In der Mediathek Bilder auswählen (Strg+Klick) und „Zu Album hinzufügen“ wählen.", "Select pictures in the library (Ctrl+click) and choose “Add to album”.") : Sprache.t("Fotos zeigt alle Bilder in %1 und seinen Unterordnern.", "Photos shows every picture in %1 and its subfolders.").arg(wurzel.ordner.replace(wurzel.heim, "~"))
+        knopf: sucht ? Sprache.t("Suche leeren", "Clear search") : !wurzel.vonAussen && wurzel.seite === "mediathek" ? Sprache.t("Anderen Ordner wählen …", "Choose another folder …") : wurzel.seite === "duplikate" ? Sprache.t("Noch einmal suchen", "Search again") : ""
+        knopfSymbol: sucht ? "close" : wurzel.seite === "duplikate" ? "refresh" : "folder_open"
+        onGedrueckt: sucht ? wurzel.sucheLeeren() : wurzel.seite === "duplikate" ? wurzel.sucheDuplikate() : wurzel.ordnerWaehlen()
     }
     // Duplikate werden gesucht
     Column {
@@ -546,13 +663,12 @@ Item {
         Schrift {
             anchors.horizontalCenter: parent.horizontalCenter
             text: Sprache.t("Sucht gleiche und ähnliche Bilder …", "Looking for identical and similar pictures …")
-            groesse: Optik.gross
-            font.weight: Font.DemiBold
+            stufe: "ueberschrift"
         }
         Schrift {
             anchors.horizontalCenter: parent.horizontalCenter
             text: wurzel.duplikatStand
-            leise: true
+            stufe: "klein"
         }
     }
 
@@ -562,6 +678,8 @@ Item {
         fotos: wurzel
         knopfBreite: wurzel.knopfBreite
         onZu: {
+            raster.fokus = stelle;
+            raster.zeige(stelle);
             stelle = -1;
             diashow = false;
             bearbeitet = false;
