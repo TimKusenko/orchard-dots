@@ -58,6 +58,44 @@ sleep 1
 assert_eq "letzte: die neueste" "$H/Videos/Kamera/Video 2.mp4" "$(ok letzte)"
 ok quatsch >/dev/null 2>&1
 assert_eq "unbekannter Befehl: Exit 64" "64" "$?"
+
+# liste: neueste zuerst, Anzahl begrenzt, Unsinn abgewiesen
+sleep 1
+: >"$H/Bilder/Kamera/Foto 3.jpg"
+: >"$H/Bilder/Kamera/fremd.png"
+assert_eq "liste: neueste zuerst" "$H/Bilder/Kamera/Foto 3.jpg|$H/Videos/Kamera/Video 2.mp4|$H/Bilder/Kamera/Foto 1.jpg" "$(ok liste | paste -sd '|' -)"
+assert_eq "liste 2: nur zwei" "2" "$(ok liste 2 | wc -l | tr -d ' ')"
+ok liste abc >/dev/null 2>&1
+assert_eq "liste abc: Exit 64" "64" "$?"
+ok liste 0 >/dev/null 2>&1
+assert_eq "liste 0: Exit 64" "64" "$?"
+
+# papierkorb: nur Aufnahmen aus den Kamera-Ordnern, über orchard-dateien (hier eine Attrappe)
+mkdir -p "$T/bin" "$T/tonne"
+cat >"$T/bin/orchard-dateien" <<'PY'
+#!/usr/bin/env python3
+import json, os, shutil, sys
+a = json.load(sys.stdin)
+for p in a["pfade"]:
+    shutil.move(p, os.path.join(os.environ["TONNE"], os.path.basename(p)))
+PY
+chmod +x "$T/bin/orchard-dateien"
+pk() { env PATH="$T/bin:$PATH" TONNE="$T/tonne" HOME="$H" XDG_CACHE_HOME="$H/.cache" XDG_CONFIG_HOME="$H/.config" bash bin/orchard-kamera papierkorb "$@"; }
+pk "$H/Bilder/Kamera/Foto 3.jpg" >/dev/null 2>&1
+assert_eq "papierkorb: Foto weg" "0|nein|ja" "$?|$(ja test -e "$H/Bilder/Kamera/Foto 3.jpg")|$(ja test -e "$T/tonne/Foto 3.jpg")"
+pk "$H/Bilder/Kamera/fremd.png" >/dev/null 2>&1
+assert_eq "papierkorb: fremde Endung abgewiesen" "65|ja" "$?|$(ja test -e "$H/Bilder/Kamera/fremd.png")"
+: >"$H/Bilder/Kamera/falsch.mp4"
+pk "$H/Bilder/Kamera/falsch.mp4" >/dev/null 2>&1
+assert_eq "papierkorb: Video im Bilderordner abgewiesen" "65" "$?"
+: >"$H/anders.jpg"
+pk "$H/anders.jpg" >/dev/null 2>&1
+assert_eq "papierkorb: außerhalb abgewiesen" "65|ja" "$?|$(ja test -e "$H/anders.jpg")"
+ln -s "$H/anders.jpg" "$H/Bilder/Kamera/link.jpg"
+pk "$H/Bilder/Kamera/link.jpg" >/dev/null 2>&1
+assert_eq "papierkorb: Verknüpfung nach außen abgewiesen" "65|ja" "$?|$(ja test -e "$H/anders.jpg")"
+pk "$H/Bilder/Kamera/gibtsnicht.jpg" >/dev/null 2>&1
+assert_eq "papierkorb: fehlende Datei Exit 1" "1" "$?"
 if command -v ffmpeg >/dev/null 2>&1; then
   p="$(ok testbild)"
   assert_eq "testbild: Datei im Zwischenspeicher" "$H/.cache/orchard/kamera-testbild.mp4" "$p"
