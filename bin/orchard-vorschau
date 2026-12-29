@@ -9,11 +9,13 @@ gdk-pixbuf (aus orchard-fotos) für Bilder. Ein Original wird nur ersetzt, wenn 
   info       {pfad}                        Seiten, Maße (pt, wie gezeigt), Drehung, Formularfelder ja/nein
   arbeiter   (Zeilen: {pfad, seite, breite}) Seitenbilder in den Zwischenspeicher, neueste Bitte zuerst
   woerter    {pfad, seite}                 Wörter einer Seite mit Lage (0…1, wie gezeigt) für Auswahl und Markieren
-  suche      {pfad, text}                  Fundstellen: [{seite, r: [[x, y, b, h], …]}]
+  suche      {pfad, text}                  Fundstellen: [{seite, r: [[x, y, b, h], …], vor, fund, nach}] (mit Textausschnitt)
+  inhalt     {pfad}                        Inhaltsverzeichnis (Lesezeichen der Datei): [{titel, seite, tiefe}]
   felder     {pfad}                        Formularfelder mit Lage und Wert
   sichern    {pfad, seiten: [{q, s, drehen}], anmerkungen: […], felder: {name: wert}, ziel?, ueberschreiben?}
   bild       {pfad, drehen, spiegeln, schnitt, breite, hoehe, format, qualitaet, ueberschreiben?}
   text       {pfad, seite}                 der Text einer Seite (zum Kopieren)
+  export     {pfad, seiten, anmerkungen, felder, format: pdf|png|jpeg, dpi?}  Seiten als neue PDF oder als Bilder daneben
   verpixeln  {pfad}                        verpixelte Kopie eines Bildes (Unkenntlich machen)
 
 Lagen in Aufträgen sind Anteile (0…1) der Seite, wie sie gezeigt wird (links oben 0,0, mit der Drehung der Datei).
@@ -98,8 +100,18 @@ def info(a):
                 raise Fehler("Das ist keine PDF-Datei.", "This is not a PDF file.")
     liste, text = seitenmasse(p)
     titel = (re.search(r"^Title:\s+(.*)$", text, re.M) or [None, ""])[1].strip()
+    angaben = {}
+    for schluessel, name in (("titel", "Title"), ("thema", "Subject"), ("autor", "Author"), ("ersteller", "Creator"),
+                             ("programm", "Producer"), ("erstellt", "CreationDate"), ("geaendert", "ModDate"), ("version", "PDF version")):
+        m = re.search(r"^" + name + r":\s+(.*)$", text, re.M)
+        if m and m.group(1).strip():
+            angaben[schluessel] = m.group(1).strip()[:200]
+    try:
+        angaben["groesse"] = os.path.getsize(p)
+    except OSError:
+        pass
     sag(seiten=liste, titel=titel, formular=bool(re.search(r"^Form:\s+(AcroForm|XFA)", text, re.M)),
-        geschuetzt=bool(re.search(r"^Encrypted:\s+yes", text, re.M)))
+        geschuetzt=bool(re.search(r"^Encrypted:\s+yes", text, re.M)), angaben=angaben)
 
 
 def seitenmasse(p):
@@ -269,9 +281,48 @@ def suche(a):
         while start >= 0 and len(treffer) < 1000:
             ende = start + len(frage) - 1
             von, bis = gehoert[start], gehoert[min(ende, len(gehoert) - 1)]
-            treffer.append({"seite": n, "r": zeilen_rechtecke(ws[von : bis + 1])})
+            treffer.append({"seite": n, "r": zeilen_rechtecke(ws[von : bis + 1]), "vor": ausschnitt(ws[max(0, von - 6) : von], True),
+                            "fund": " ".join(w[0] for w in ws[von : bis + 1]), "nach": ausschnitt(ws[bis + 1 : bis + 8], False)})
             start = text.find(frage, start + 1)
     sag(treffer=treffer)
+
+
+def ausschnitt(ws, vorne):
+    """Ein paar Wörter um eine Fundstelle, gekürzt mit „…“, damit die Trefferliste zeigt, wo es steht."""
+    t = " ".join(w[0] for w in ws)
+    if len(t) > 48:
+        t = ("…" + t[-47:]) if vorne else (t[:47] + "…")
+    return t
+
+
+def inhalt(a):
+    """Lesezeichen der Datei als flache Liste mit Tiefe. Ohne pypdf oder bei kaputten Einträgen: was lesbar ist."""
+    p = datei(a)
+    try:
+        r = lies_pdf(p)
+        gliederung = r.outline
+    except Exception:
+        sag(inhalt=[])
+        return
+    liste = []
+
+    def geh(eintraege, tiefe):
+        for e in eintraege:
+            if len(liste) >= 2000:
+                return
+            if isinstance(e, list):
+                geh(e, tiefe + 1)
+                continue
+            try:
+                seite = r.get_destination_page_number(e) + 1
+            except Exception:
+                seite = 0
+            titel = " ".join(str(getattr(e, "title", "") or "").split())[:160]
+            if titel:
+                liste.append({"titel": titel, "seite": seite, "tiefe": min(tiefe, 4)})
+
+    geh(gliederung or [], 0)
+    sag(inhalt=liste)
 
 
 def seitentext(a):
@@ -556,7 +607,8 @@ def ablegen(daten, ziel, ersetzen):
         raise
 
 
-def sichern(a):
+def baue(a):
+    """Die neue PDF im Speicher: Seitenfolge, Drehung, Anmerkungen und Formularwerte. → (Bytes, Hauptdatei, Seitenzahl)"""
     P = pypdf()
     haupt = datei(a)
     seiten = a.get("seiten")
@@ -619,7 +671,11 @@ def sichern(a):
             out.pages[n].rotate(s["drehen"])
     puffer = io.BytesIO()
     out.write(puffer)
+    return puffer.getvalue(), haupt, len(out.pages)
 
+
+def sichern(a):
+    daten, haupt, anzahl = baue(a)
     if a.get("ueberschreiben"):
         ziel = haupt
     elif a.get("ziel"):
@@ -630,8 +686,44 @@ def sichern(a):
             raise Fehler("Eine Datei mit diesem Namen gibt es schon.", "A file with this name already exists.")
     else:
         ziel = freier_name(haupt, "bearbeitet" if DE else "edited", ".pdf")
-    ablegen(puffer.getvalue(), ziel, ziel == haupt)
-    sag(pfad=ziel, seiten=len(out.pages))
+    ablegen(daten, ziel, ziel == haupt)
+    sag(pfad=ziel, seiten=anzahl)
+
+
+def export(a):
+    """Gewählte Seiten (mit allen Änderungen) als neue PDF oder als Bilder neben das Original. Nie wird etwas ersetzt."""
+    art = str(a.get("format") or "pdf")
+    if art not in ("pdf", "png", "jpeg"):
+        raise Fehler("Dieses Format gibt es nicht.", "This format does not exist.")
+    daten, haupt, anzahl = baue(a)
+    if art == "pdf":
+        ziel = freier_name(haupt, "Auszug" if DE else "extract", ".pdf")
+        ablegen(daten, ziel, False)
+        sag(pfad=ziel, dateien=[ziel], seiten=anzahl)
+        return
+    dpi = max(36, min(600, int(zahl(a.get("dpi"), 150))))
+    endung = ".png" if art == "png" else ".jpg"
+    stamm = os.path.splitext(os.path.basename(haupt))[0]
+    dateien = []
+    with tempfile.TemporaryDirectory(prefix="orchard-export-") as tmp:
+        quelle = os.path.join(tmp, "quelle.pdf")
+        with open(quelle, "wb") as f:
+            f.write(daten)
+        for n in range(1, anzahl + 1):
+            teil = os.path.join(tmp, f"s{n}")
+            befehl = [werkzeug("pdftoppm"), "-f", str(n), "-l", str(n), "-singlefile", "-r", str(dpi), "-aa", "yes", "-aaVector", "yes"]
+            befehl += ["-png"] if art == "png" else ["-jpeg", "-jpegopt", "quality=90"]
+            r = lauf(befehl + [quelle, teil], zeit=120)
+            if r.returncode != 0 or not os.path.exists(teil + endung):
+                raise Fehler("Eine Seite ließ sich nicht als Bild sichern.", "A page could not be saved as an image.")
+            name = f"{stamm} – {'Seite' if DE else 'page'} {n}" if anzahl > 1 else stamm
+            ziel = os.path.join(os.path.dirname(haupt), name + endung)
+            if os.path.lexists(ziel):
+                ziel = freier_name(os.path.join(os.path.dirname(haupt), name + endung), "Kopie" if DE else "copy", endung)
+            with open(teil + endung, "rb") as f:
+                ablegen(f.read(), ziel, False)
+            dateien.append(ziel)
+    sag(pfad=dateien[0] if dateien else "", dateien=dateien, seiten=anzahl)
 
 
 # --- Bilder ----------------------------------------------------------------------------------------
@@ -764,7 +856,8 @@ def verpixeln(a):
     sag(pfad=ziel)
 
 
-BEFEHLE = {"info": info, "arbeiter": arbeiter, "woerter": woerter, "suche": suche, "felder": felder, "sichern": sichern, "bild": bild, "text": seitentext, "verpixeln": verpixeln}
+BEFEHLE = {"info": info, "arbeiter": arbeiter, "woerter": woerter, "suche": suche, "felder": felder, "sichern": sichern, "bild": bild, "text": seitentext, "verpixeln": verpixeln,
+          "inhalt": inhalt, "export": export}
 
 
 def main():

@@ -2,8 +2,9 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Seitenleiste mit Miniaturen aller Seiten: Klick springt hin, Ziehen ordnet um, Rechtsklick dreht, löscht
-// oder fügt Seiten aus einer anderen PDF ein. PDFs aus Dateien lassen sich hineinziehen (werden angehängt).
+// Miniaturen aller Seiten: Klick springt hin, Strg-Klick/Umschalt-Klick wählt mehrere, Ziehen ordnet um,
+// Rechtsklick dreht, löscht, exportiert (auch die ganze Auswahl) oder fügt Seiten aus einer anderen PDF ein.
+// Seiten mit Suchtreffern tragen eine kleine Marke mit der Anzahl. PDFs aus Dateien lassen sich hineinziehen.
 Item {
     id: wurzel
 
@@ -29,10 +30,13 @@ Item {
             required property int index
             readonly property string schluessel: modelData.q + "|" + modelData.s
             readonly property bool quer: modelData.drehen % 180 !== 0
-            readonly property real innenB: quer ? 132 * modelData.b / modelData.h : 132
+            readonly property real weite: Math.max(100, Math.min(220, liste.width - 40))
+            readonly property real innenB: quer ? weite * modelData.b / modelData.h : weite
             readonly property real innenH: innenB * modelData.h / modelData.b
             readonly property string bild: (wurzel.vorschau.stand, wurzel.vorschau.bilder[schluessel + "|300"] ?? "")
             readonly property bool an: wurzel.vorschau.aktuelleSeite === index
+            readonly property bool markiert: wurzel.vorschau.auswahl.length > 1 && wurzel.vorschau.auswahl.includes(index)
+            readonly property int funde: modelData.q === wurzel.vorschau.pfad ? (wurzel.vorschau.trefferJeSeite[modelData.s + 1] ?? 0) : 0
             width: liste.width
             height: (quer ? innenB : innenH) + 30
             Component.onCompleted: if (bild === "")
@@ -55,8 +59,8 @@ Item {
                 width: (zeile.quer ? zeile.innenH : zeile.innenB) + 8
                 height: (zeile.quer ? zeile.innenB : zeile.innenH) + 8
                 radius: 7
-                color: zeile.an ? Qt.alpha(Optik.akzent, 0.28) : "transparent"
-                border.width: zeile.an ? 2 : 0
+                color: zeile.markiert ? Qt.alpha(Optik.akzent, 0.4) : zeile.an ? Qt.alpha(Optik.akzent, 0.22) : "transparent"
+                border.width: zeile.an || zeile.markiert ? 2 : 0
                 border.color: Optik.akzent
                 Rectangle {
                     anchors.centerIn: parent
@@ -71,17 +75,48 @@ Item {
                         sourceSize.width: 300
                     }
                 }
+                // Marke: so viele Treffer der Suche auf dieser Seite
+                Rectangle {
+                    visible: zeile.funde > 0
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: -4
+                    width: Math.max(20, fundZahl.implicitWidth + 10)
+                    height: 20
+                    radius: 10
+                    color: "#f2a516"
+                    Schrift {
+                        id: fundZahl
+                        anchors.centerIn: parent
+                        stufe: "klein"
+                        leise: false
+                        color: "#1a1a1a"
+                        font.weight: Font.DemiBold
+                        text: zeile.funde > 99 ? "99+" : String(zeile.funde)
+                    }
+                }
+            }
+            // Gewählte Seiten: Zahl in einer Akzent-Pille
+            Rectangle {
+                visible: zeile.markiert
+                anchors.centerIn: nummer
+                width: nummer.width + 16
+                height: nummer.implicitHeight + 4
+                radius: height / 2
+                color: Optik.akzent
             }
             Schrift {
+                id: nummer
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top: rahmen.bottom
                 anchors.topMargin: 3
+                color: zeile.markiert ? Optik.aufAkzent : leise ? Optik.leise : Optik.text
                 text: zeile.modelData.q !== wurzel.vorschau.pfad ? (zeile.index + 1) + " · " + zeile.modelData.q.replace(/^.*\//, "") : String(zeile.index + 1)
                 width: Math.min(implicitWidth, liste.width - 20)
                 elide: Text.ElideMiddle
-                groesse: Optik.klein
-                leise: !zeile.an
-                font.weight: zeile.an ? Font.DemiBold : Font.Normal
+                stufe: "klein"
+                leise: !zeile.an && !zeile.markiert
+                font.weight: zeile.an || zeile.markiert ? Font.DemiBold : Font.Normal
             }
             MouseArea {
                 anchors.fill: parent
@@ -117,7 +152,7 @@ Item {
                         const p = mapToItem(wurzel.vorschau, m.x, m.y);
                         wurzel.menue(zeile.index, p.x, p.y);
                     } else
-                        wurzel.vorschau.zeigeSeite(zeile.index);
+                        wurzel.vorschau.waehleSeite(zeile.index, m.modifiers);
                 }
             }
         }

@@ -28,11 +28,19 @@ ShellRoot {
         suchfeld.feld.Keys.onReturnPressed: e => vorschau.weiterTreffer(e.modifiers & Qt.ShiftModifier ? -1 : 1)
         suchfeld.feld.Keys.onEnterPressed: vorschau.weiterTreffer(1)
         aktionen: [
+            Seitenfeld {
+                id: seitenfeld
+                visible: fenster.pdf && vorschau.seiten.length > 1 && Einstellungen.wert("vorschau.seitenfeld", true) === true
+                anchors.verticalCenter: parent.verticalCenter
+                seite: vorschau.aktuelleSeite
+                anzahl: vorschau.seiten.length
+                onSpringe: i => vorschau.zeigeSeite(i)
+                onFertig: vorschau.zurueckFokus()
+            },
             Schrift {
                 visible: fenster.pdf && vorschau.suchText.trim().length >= 2
                 anchors.verticalCenter: parent.verticalCenter
-                leise: true
-                groesse: Optik.klein
+                stufe: "klein"
                 text: vorschau.treffer.length === 0 ? Sprache.t("Nichts gefunden", "Not found") : Sprache.t("%1 von %2", "%1 of %2").arg(vorschau.trefferStelle + 1).arg(vorschau.treffer.length)
             },
             Knopf {
@@ -142,12 +150,18 @@ ShellRoot {
                     { strich: true },
                     { id: "sichern", de: "Sichern", en: "Save", taste: "Strg+S", aus: !vorschau.geaendert },
                     { id: "kopie", de: "Als Kopie sichern", en: "Save as Copy", taste: "Strg+Umschalt+S", aus: !vorschau.geaendert },
-                    { id: "export", de: "Exportieren …", en: "Export …", aus: !fenster.bild },
+                    { id: "export", de: "Exportieren …", en: "Export …", taste: "Strg+E", aus: vorschau.art === "" },
+                    { id: "info", de: "Informationen", en: "Get Info", taste: "Strg+I", aus: !fenster.pdf },
                     { id: "einfuegen", de: "Seiten aus PDF einfügen …", en: "Insert Pages from PDF …", aus: !fenster.pdf },
                     { strich: true },
                     { id: "zeigen", de: "In Dateien zeigen", en: "Show in Files", aus: vorschau.pfad === "" }] },
             { id: "darstellung", punkte: [
-                    { id: "leiste", de: "Miniaturen", en: "Thumbnails", haken: vorschau.seitenleiste, aus: !fenster.pdf },
+                    { id: "leiste", de: "Seitenleiste", en: "Sidebar", haken: vorschau.seitenleiste, aus: !fenster.pdf },
+                    { id: "r.seiten", de: "Miniaturen", en: "Thumbnails", haken: vorschau.seitenleiste && vorschau.reiter === "seiten", aus: !fenster.pdf },
+                    { id: "r.inhalt", de: "Inhaltsverzeichnis", en: "Table of Contents", haken: vorschau.seitenleiste && vorschau.reiter === "inhalt", aus: !fenster.pdf || vorschau.inhalt.length === 0 },
+                    { id: "r.notizen", de: "Notizen", en: "Notes", haken: vorschau.seitenleiste && vorschau.reiter === "notizen", aus: !fenster.pdf || vorschau.anmerkungsListe.length === 0 },
+                    { strich: true },
+                    { id: "gehe", de: "Gehe zu Seite …", en: "Go to Page …", taste: "Strg+G", aus: !fenster.pdf || vorschau.seiten.length < 2 },
                     { strich: true },
                     { id: "groesser", de: "Vergrößern", en: "Zoom In", taste: "Strg++" },
                     { id: "kleiner", de: "Verkleinern", en: "Zoom Out", taste: "Strg+-" },
@@ -164,7 +178,8 @@ ShellRoot {
                     { id: "w.unterschrift", de: "Unterschrift …", en: "Signature …" },
                     { strich: true },
                     { id: "drehen", de: "Nach rechts drehen", en: "Rotate Right" },
-                    { id: "loeschen", de: "Seite löschen", en: "Delete Page", aus: !fenster.pdf || vorschau.seiten.length <= 1 }] }
+                    { id: "alle", de: "Alle Seiten auswählen", en: "Select All Pages", aus: !fenster.pdf || vorschau.seiten.length < 2 },
+                    { id: "loeschen", de: vorschau.auswahl.length > 1 ? "Gewählte Seiten löschen" : "Seite löschen", en: vorschau.auswahl.length > 1 ? "Delete Selected Pages" : "Delete Page", aus: !fenster.pdf || vorschau.seiten.length <= 1 || vorschau.auswahl.length >= vorschau.seiten.length }] }
         ]
         onMenuePunkt: id => {
             if (id === "oeffnen")
@@ -174,13 +189,22 @@ ShellRoot {
             else if (id === "kopie")
                 vorschau.sichern("kopie");
             else if (id === "export")
-                vorschau.bildTeil.exportieren();
+                vorschau.exportBlattAuf();
+            else if (id === "info")
+                infoAuf();
             else if (id === "einfuegen")
                 vorschau.einfuegenWahl(vorschau.seiten.length);
             else if (id === "zeigen")
                 Quickshell.execDetached(["orchard-app", "dateien", vorschau.pfad]);
             else if (id === "leiste")
                 Einstellungen.setze("vorschau.seitenleiste", !vorschau.seitenleiste);
+            else if (id.startsWith("r.")) {
+                Einstellungen.setze("vorschau.seitenleiste", true);
+                vorschau.reiter = id.slice(2);
+            } else if (id === "gehe")
+                seitenfeldAuf();
+            else if (id === "alle" || id === "bearbeiten.selectAll" && fenster.pdf)
+                vorschau.auswahl = vorschau.seiten.map((s, i) => i);
             else if (id === "groesser")
                 fenster.bild ? vorschau.bildTeil.bb.zoomeUm(1.25) : vorschau.zoomeUm(1.2);
             else if (id === "kleiner")
@@ -195,13 +219,22 @@ ShellRoot {
             } else if (id === "drehen")
                 fenster.bild ? vorschau.bildTeil.bb.drehe(90) : vorschau.dreheSeite(vorschau.aktuelleSeite, 90);
             else if (id === "loeschen")
-                vorschau.loescheSeite(vorschau.aktuelleSeite);
+                vorschau.loescheSeiten(vorschau.seitenFuer(vorschau.auswahl.length > 1 ? vorschau.auswahl[0] : vorschau.aktuelleSeite));
             else if (id === "bearbeiten.undo")
                 fenster.bild ? vorschau.bildTeil.bb.zurueck() : vorschau.zurueck();
             else if (id === "bearbeiten.copy")
                 fenster.bild ? vorschau.bildTeil.bb.kopieren() : vorschau.kopiereAuswahl();
             else if (id === "bearbeiten.delete")
                 fenster.bild ? vorschau.bildTeil.bb.entferne(vorschau.bildTeil.bb.gewaehlt) : vorschau.loescheGewaehltes();
+        }
+        function seitenfeldAuf() {
+            if (!seitenfeld.visible)
+                return;
+            seitenfeld.feld.forceActiveFocus();
+            seitenfeld.feld.selectAll();
+        }
+        function infoAuf() {
+            vorschau.zeigeInfo();
         }
         onGerufen: arg => {
             if (arg !== "")
@@ -212,6 +245,7 @@ ShellRoot {
             anchors.fill: parent
             focus: true
             onSichernAbgebrochen: fenster.sichernAbgebrochen()
+            onZuSeitenfeld: fenster.seitenfeldAuf()
             Component.onCompleted: if (fenster.argument !== "")
                 oeffne(fenster.argument)
         }

@@ -155,7 +155,8 @@ Rectangle {
             id: t
             anchors.centerIn: parent
             color: "#ffffff"
-            groesse: Optik.klein
+            stufe: "klein"
+            leise: false
         }
     }
 }
