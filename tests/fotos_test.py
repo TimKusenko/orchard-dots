@@ -165,6 +165,36 @@ class Fotos(unittest.TestCase):
         o = F.angaben(p)
         self.assertEqual((o["breite"], o["hoehe"], o["format"]), (640, 480, "PNG"))
 
+    def ruf(self, befehl, **a):
+        r = subprocess.run([sys.executable, HELFER, befehl, "-"], input=json.dumps(a), capture_output=True, text=True, env=self.env)
+        self.assertNotIn("Traceback", r.stderr)
+        return r.returncode, json.loads(r.stdout.splitlines()[-1])
+
+    def test_fo10_umbenennen(self):
+        a = os.path.join(self.o, "a.jpg")
+        code, o = self.ruf("umbenennen", pfad=a, name="  Strand am Abend  ")
+        self.assertEqual(code, 0)
+        self.assertEqual(o["pfad"], os.path.join(self.o, "Strand am Abend.jpg"))
+        self.assertTrue(os.path.isfile(o["pfad"]) and not os.path.exists(a))
+        # Endung mitgetippt: bleibt einmal dran
+        code, o = self.ruf("umbenennen", pfad=o["pfad"], name="Strand.JPG")
+        self.assertEqual(os.path.basename(o["pfad"]), "Strand.jpg")
+
+    def test_fo10_umbenennen_nie_ueber_anderes_bild(self):
+        a, c = os.path.join(self.o, "a.jpg"), os.path.join(self.o, "c.png")
+        open(os.path.join(self.o, "c.jpg"), "wb").close()
+        code, o = self.ruf("umbenennen", pfad=a, name="c")
+        self.assertEqual(code, 1)
+        self.assertIn("schon", o["fehler"])
+        self.assertTrue(os.path.isfile(a))
+        for schlecht in ["", "../x", "a/b", ".versteckt", "..", "x" * 300]:
+            code, o = self.ruf("umbenennen", pfad=c, name=schlecht)
+            self.assertEqual(code, 1, schlecht)
+            self.assertIn("fehler", o)
+        self.assertTrue(os.path.isfile(c))
+        code, o = self.ruf("umbenennen", pfad=os.path.join(self.o, "weg.jpg"), name="x")
+        self.assertEqual(code, 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

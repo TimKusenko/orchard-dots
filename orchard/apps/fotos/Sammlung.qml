@@ -63,7 +63,18 @@ Item {
         alben = alben.filter(a => a.name !== name);
         _speichern();
     }
-    // Ein Bild ist weg (Papierkorb) oder hat einen neuen Namen: überall mitziehen.
+    // Ein Bild hat einen neuen Namen: Favorit und Alben ziehen mit.
+    function umziehen(alt, neu) {
+        if (favoriten[alt] === true) {
+            const f = Object.assign({}, favoriten);
+            delete f[alt];
+            f[neu] = true;
+            favoriten = f;
+        }
+        alben = alben.map(a => ({ name: a.name, bilder: a.bilder.map(p => p === alt ? neu : p) }));
+        _speichern();
+    }
+    // Ein Bild ist weg (Papierkorb): überall vergessen.
     function vergiss(pfade) {
         const f = Object.assign({}, favoriten);
         for (const p of pfade)

@@ -18,6 +18,8 @@ ShellRoot {
         property string seite: "mediathek"
         einstellungsSeite: "programme"
         eigeneLeiste: true
+        suche: !fotos.betrachtet && fotos.seite !== "duplikate"
+        suchHinweis: Sprache.t("Fotos durchsuchen", "Search photos")
         leiste: [
             Schrift {
                 x: 20
@@ -25,8 +27,7 @@ ShellRoot {
                 width: parent.width - 40
                 height: 28
                 text: fenster.titel
-                groesse: Optik.gross + 7
-                font.weight: Font.Bold
+                stufe: "titel"
             },
             Leiste {
                 anchors {
@@ -49,7 +50,7 @@ ShellRoot {
         ]
         readonly property var seitenNamen: ({ mediathek: ["Mediathek", "Library"], favoriten: ["Favoriten", "Favourites"], bildschirmfotos: ["Bildschirmfotos", "Screenshots"], duplikate: ["Duplikate", "Duplicates"] })
         // Ein von außen geöffneter Ordner steht über den Seiten; ein Klick auf eine Seite führt zurück.
-        seitenTitel: fotos.waehlt ? (fotos.gewaehltZahl === 0 ? Sprache.t("Bilder auswählen", "Select pictures") : fotos.gewaehltZahl === 1 ? Sprache.t("1 Bild ausgewählt", "1 picture selected") : Sprache.t("%1 Bilder ausgewählt", "%1 pictures selected").arg(fotos.gewaehltZahl)) : offen !== "" ? offen.replace(/\/[^\/]*\.[A-Za-z0-9]{2,5}$/, "").replace(/^.*\//, "") : seite.startsWith("album:") ? seite.slice(6) : Sprache.t(...(seitenNamen[seite] ?? seitenNamen.mediathek))
+        seitenTitel: fotos.waehlt ? (fotos.gewaehltZahl === 0 ? Sprache.t("Bilder auswählen", "Select pictures") : fotos.gewaehltZahl === 1 ? Sprache.t("1 Bild ausgewählt", "1 picture selected") : Sprache.t("%1 Bilder ausgewählt", "%1 pictures selected").arg(fotos.gewaehltZahl)) : offen !== "" ? offen.replace(/\/[^\/]*\.[A-Za-z0-9]{2,5}$/, "").replace(/^.*\//, "") : seite.startsWith("album:") ? seite.slice(6) : seite.startsWith("ordner:") ? seite.slice(7) : Sprache.t(...(seitenNamen[seite] ?? seitenNamen.mediathek))
         // Beim Ansehen eines Bildes gehört ihm das ganze Fenster.
         leisteAus: fotos.betrachtet
         werkzeugleiste: !fotos.betrachtet
@@ -61,6 +62,9 @@ ShellRoot {
                     { id: "jahre", de: "Jahre", en: "Years", haken: fotos.gliederung === "jahre" },
                     { id: "monate", de: "Monate", en: "Months", haken: fotos.gliederung === "monate" },
                     { id: "tage", de: "Tage", en: "Days", haken: fotos.gliederung === "tage" },
+                    { strich: true },
+                    { id: "neu", de: "Neueste zuerst", en: "Newest First", haken: fotos.sortierung !== "alt" },
+                    { id: "alt", de: "Älteste zuerst", en: "Oldest First", haken: fotos.sortierung === "alt" },
                     { strich: true },
                     { id: "groesser", de: "Größere Vorschau", en: "Larger Previews", taste: "Strg++" },
                     { id: "kleiner", de: "Kleinere Vorschau", en: "Smaller Previews", taste: "Strg+-" },
@@ -74,6 +78,8 @@ ShellRoot {
                 fotos.ordnerWaehlen();
             else if (id === "jahre" || id === "monate" || id === "tage")
                 Einstellungen.setze("fotos.gliederung", id);
+            else if (id === "neu" || id === "alt")
+                Einstellungen.setze("fotos.sortierung", id);
             else if (id === "groesser" && fotos.rasterGroesse < 300)
                 fotos.rasterGroesse += 40;
             else if (id === "kleiner" && fotos.rasterGroesse > 100)
@@ -170,6 +176,13 @@ ShellRoot {
                 onGedrueckt: fotos.waehlModus = true
             }
         ]
+        // Enter in der Suche geht ins Raster, zum ersten Treffer
+        Connections {
+            target: fenster.suchfeld
+            function onAngenommen() {
+                fotos.insRaster();
+            }
+        }
         onGerufen: arg => {
             if (arg !== "")
                 offen = arg;
@@ -179,6 +192,10 @@ ShellRoot {
             anchors.fill: parent
             argument: fenster.offen
             seite: fenster.seite
+            suche: fenster.suchText
+            onSucheLeeren: fenster.suchText = ""
+            onSucheGewuenscht: if (fenster.suche)
+                fenster.suchfeld.feld.forceActiveFocus()
             knopfBreite: fenster.knoepfeBreite
             onSeiteWechseln: s => {
                 fenster.offen = "";

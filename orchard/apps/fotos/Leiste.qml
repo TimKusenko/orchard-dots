@@ -2,8 +2,8 @@ import QtQuick
 import qs.dienste
 import qs.bausteine
 
-// Linke Leiste der Fotos: Mediathek, Favoriten, Bildschirmfotos, Duplikate und darunter die eigenen Alben.
-// Seiten: "mediathek", "favoriten", "bildschirmfotos", "duplikate", "album:<Name>".
+// Linke Leiste der Fotos: Mediathek, Favoriten, Bildschirmfotos, Duplikate, darunter die eigenen Alben und die Ordner.
+// Seiten: "mediathek", "favoriten", "bildschirmfotos", "duplikate", "album:<Name>", "ordner:<Name>".
 Flickable {
     id: wurzel
 
@@ -29,9 +29,7 @@ Flickable {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 6
             text: kopf.text
-            leise: true
-            groesse: Optik.klein
-            font.weight: Font.DemiBold
+            stufe: "abschnitt"
         }
         Knopf {
             visible: kopf.plus
@@ -95,10 +93,27 @@ Flickable {
             x: 10
             width: spalte.width - 20
             text: Sprache.t("Noch keine Alben. Bilder auswählen und „Zu Album“ wählen.", "No albums yet. Select pictures and choose “Add to album”.")
-            leise: true
-            groesse: Optik.klein
+            stufe: "klein"
             wrapMode: Text.Wrap
             elide: Text.ElideNone
+        }
+        // Ordner: die Unterordner des Bilderordners (Einstellungen → Programme → Fotos)
+        readonly property bool ordnerAn: Einstellungen.wert("fotos.ordnerLeiste", true) === true && wurzel.fotos.ordnerListe.length > 0
+        Kopf {
+            visible: spalte.ordnerAn
+            text: Sprache.t("Ordner", "Folders")
+        }
+        Repeater {
+            model: spalte.ordnerAn ? wurzel.fotos.ordnerListe : []
+            LeistenZeile {
+                required property var modelData
+                width: spalte.width
+                symbol: "folder"
+                text: modelData.name
+                zusatz: String(modelData.anzahl)
+                an: wurzel.seite === "ordner:" + modelData.name
+                onGewaehlt: wurzel.gewaehlt("ordner:" + modelData.name)
+            }
         }
     }
 }
