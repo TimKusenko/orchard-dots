@@ -26,9 +26,9 @@ const roh = [
         st(602, "mpv", 601), st(700, "qs", 400), st(800, "python3", 1), st(801, "mbsync", 800), st(900, "firefox", 400), st(901, "Isolated Web Co", 900),
         st(950, "xdg-desktop-por", 1), st(960, "kitty", 400), st(961, "zsh", 960), st(1000, "sshd", 1)].join("\n"),
     ["", "/proc/1/cmdline /sbin/init ", "/proc/450/cmdline bash /usr/bin/orchard-start ", "/proc/500/cmdline qs -c orchard ", "/proc/510/cmdline cava -p /tmp/x ",
-        "/proc/600/cmdline bash /home/u/.local/bin/orchard-app musik ", "/proc/601/cmdline qs -p /home/u/.config/quickshell/orchard/musik.qml ",
-        "/proc/602/cmdline mpv --no-video x ", "/proc/700/cmdline qs -p /home/u/.config/quickshell/orchard/monitor.qml ",
-        "/proc/800/cmdline python3 /home/u/.local/bin/orchard-mail abrufen ", "/proc/801/cmdline mbsync -a ", "/proc/900/cmdline /usr/lib/firefox/firefox ",
+        "/proc/600/cmdline bash /home/user/.local/bin/orchard-app musik ", "/proc/601/cmdline qs -p /home/user/.config/quickshell/orchard/musik.qml ",
+        "/proc/602/cmdline mpv --no-video x ", "/proc/700/cmdline qs -p /home/user/.config/quickshell/orchard/monitor.qml ",
+        "/proc/800/cmdline python3 /home/user/.local/bin/orchard-mail abrufen ", "/proc/801/cmdline mbsync -a ", "/proc/900/cmdline /usr/lib/firefox/firefox ",
         "/proc/901/cmdline /usr/lib/firefox/firefox -contentproc ", "/proc/950/cmdline /usr/lib/xdg-desktop-portal ", "/proc/960/cmdline kitty ", "/proc/961/cmdline -zsh "].join("\n")
 ].join("\n===\n");
 const d = aufteilen(roh);
@@ -43,7 +43,7 @@ gleich(d.mitSystem, k(3000000 - 1025000), "Orchard mit System");
 gleich(d.leerlauf, d.system + k(305000 + 38000), "Leerlauf");
 gleich(d.selbst, k(140000), "dieses Fenster");
 const t = s => d.teile.find(x => x.schluessel === s);
-gleich(t("app:musik").datei, "/home/u/.config/quickshell/orchard/musik.qml", "Datei der App");
+gleich(t("app:musik").datei, "/home/user/.config/quickshell/orchard/musik.qml", "Datei der App");
 gleich(t("app:musik").prozesse.length, 3, "Hülle, Fenster, mpv");
 gleich([t("app:monitor").selbst, t("app:monitor").schliessbar], [true, false], "Monitor schlägt sich nicht selbst vor");
 gleich(t("andere:firefox").ram, k(1000000), "Browser in einer Zeile");
