@@ -88,6 +88,43 @@ for k in modi tastatur_optionen wiederholung_rate maus_tempo maus_profil linksha
   assert_eq "Hypr.qml schreibt $k" "1" "$(grep -c "\[\"$k\"" orchard/dienste/Hypr.qml)"
 done
 
+# --- Suche: Treffer-Hervorhebung, Gruppenpfad, Geändert-Liste, Vorgabe in Worten (finden.js, mit node) ---
+if command -v node >/dev/null 2>&1; then
+  { sed '/^\.pragma/d' orchard/module/einstellungen/finden.js; cat <<'JS'; } >"$T/finden.js"
+const f = [];
+const pr = (name, ist, soll) => f.push([name, JSON.stringify(ist), JSON.stringify(soll)]);
+pr("Stellen einfach", stellen("Schriftgröße", "groesse"), []);
+pr("Stellen mit Umlaut", stellen("Schriftgröße", "grosse"), [[7, 12]]);
+pr("Stellen ß→ss", stellen("Größe der Leiste", "grosse leiste"), [[0, 5], [10, 16]]);
+pr("Stellen überlappend zusammen", stellen("Terminal", "term rmin"), [[0, 6]]);
+pr("Stellen mehrfach", stellen("an an", "an"), [[0, 2], [3, 5]]);
+pr("Stellen leer", stellen("Text", "  "), []);
+pr("markiere maskiert", markiere("<b>Größe</b>", "grösse", "#fff"), "&lt;b&gt;<b><font color=\"#fff\">Größe</font></b>&lt;/b&gt;");
+pr("markiere ohne Treffer", markiere("A & B", "x", "#fff"), "A &amp; B");
+const seiten = [
+  { id: "a", de: "A", en: "A", symbol: "x", punkte: [{ w: "a.eins", art: "schalter", de: "Eins", en: "One" }, { art: "gruppe", de: "Kopf", en: "Head" }, { w: "a.zwei", art: "regler", de: "Zwei", en: "Two" }, { art: "bau", datei: "X", de: "Bau", en: "Build" }] },
+  { id: "b", de: "B", en: "B", symbol: "y", punkte: [{ w: "b.drei", art: "text", de: "Drei", en: "Three" }] }];
+const g = geaendert(seiten, w => w !== "a.eins");
+pr("geaendert Seiten", g.map(x => x.seite), ["a", "b"]);
+pr("geaendert Punkte", g[0].punkte.map(p => p.w), ["a.zwei"]);
+pr("geaendert Gruppenpfad", g[0].punkte[0]._kopf, ["Kopf", "Head"]);
+pr("geaendert nichts", geaendert(seiten, () => false), []);
+pr("Suche liefert Gruppenpfad", suche(seiten, "zwei")[0].punkte[0]._kopf, ["Kopf", "Head"]);
+pr("Suche ohne Gruppe", suche(seiten, "eins")[0].punkte[0]._kopf, null);
+pr("Vorgabe Schalter", vorgabeText({ art: "schalter" }, false), ["Aus", "Off"]);
+pr("Vorgabe Wahl", vorgabeText({ art: "wahl", werte: [["x", "Ix", "Ex"]] }, "x"), ["Ix", "Ex"]);
+pr("Vorgabe Wahl unbekannt", vorgabeText({ art: "wahl", werte: [] }, "x"), null);
+pr("Vorgabe Regler", vorgabeText({ art: "regler", einheit: "px" }, 1.5), ["1,5 px", "1.5 px"]);
+pr("Vorgabe Text leer", vorgabeText({ art: "text" }, ""), ["leer", "empty"]);
+pr("Vorgabe Karten", vorgabeText({ art: "karten" }, []), null);
+const b = f.find(x => x[1] !== x[2]);
+console.log(b ? b[0] + ": " + b[1] + " statt " + b[2] : "gut");
+JS
+  assert_eq "finden.js: Hervorhebung, Geändert, Vorgabe" "gut" "$(node "$T/finden.js" 2>&1)"
+else
+  echo "Hinweis: node fehlt – finden.js-Rechnungen übersprungen"
+fi
+
 # --- bin/orchard-system ---
 assert_eq "orchard-system ist ausführbar" "ja" "$([ -x bin/orchard-system ] && echo ja)"
 aus="$(python3 tests/einstellungen_test.py 2>&1)"

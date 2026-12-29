@@ -61,7 +61,7 @@ function suche(seiten, frage) {
                 }
             }
             if (rang > 0)
-                treffer.push({ rang: rang, nr: treffer.length, punkt: Object.assign({ seite: s.id }, p) });
+                treffer.push({ rang: rang, nr: treffer.length, punkt: Object.assign({ seite: s.id, _kopf: kopf ? [kopf.de, kopf.en] : null }, p) });
         }
         if (treffer.length > 0) {
             // Bei Gleichstand bleibt die Reihenfolge der Seite (sort ist in Qt nicht stabil).
@@ -71,4 +71,100 @@ function suche(seiten, frage) {
     }
     // Stabil nach dem besten Treffer: bei Gleichstand bleibt die Reihenfolge der Seitenleiste.
     return gruppen.map((g, i) => [g, i]).sort((a, b) => b[0].rang - a[0].rang || a[1] - b[1]).map(x => x[0]);
+}
+
+// Ein Zeichen so falten wie falte(), aber ohne trim: ein Zeichen kann zu zwei werden (ß → ss) oder ganz wegfallen („).
+function _falteZeichen(c) {
+    return /[„“"”]/.test(c) ? "" : c.toLowerCase().replace(/ß/g, "ss").replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u");
+}
+
+// Wo die Wörter der Frage im Originaltext stehen: [[von, bis], …] (bis exklusiv), sortiert und zusammengefasst.
+// Gefaltet verglichen, also findet „grosse“ auch „Größe“ und markiert dort genau „Größe“.
+function stellen(text, frage) {
+    text = String(text ?? "");
+    const woerter = falte(frage).split(/\s+/).filter(w => w !== "");
+    if (woerter.length === 0 || text === "")
+        return [];
+    let flach = "";
+    const her = []; // her[i]: Stelle im Original für das i-te gefaltete Zeichen
+    for (let i = 0; i < text.length; i++) {
+        const f = _falteZeichen(text[i]);
+        for (let k = 0; k < f.length; k++) {
+            flach += f[k];
+            her.push(i);
+        }
+    }
+    const roh = [];
+    for (const w of woerter) {
+        let ab = flach.indexOf(w);
+        while (ab >= 0) {
+            roh.push([her[ab], her[ab + w.length - 1] + 1]);
+            ab = flach.indexOf(w, ab + w.length);
+        }
+    }
+    roh.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const l = [];
+    for (const r of roh) {
+        if (l.length > 0 && r[0] <= l[l.length - 1][1])
+            l[l.length - 1][1] = Math.max(l[l.length - 1][1], r[1]);
+        else
+            l.push(r.slice());
+    }
+    return l;
+}
+
+function _html(t) {
+    return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// Text für Text.StyledText: Treffer fett in der Farbe, alles andere sicher maskiert.
+function markiere(text, frage, farbe) {
+    text = String(text ?? "");
+    const st = stellen(text, frage);
+    if (st.length === 0)
+        return _html(text);
+    let aus = "", bei = 0;
+    for (const [von, bis] of st) {
+        aus += _html(text.slice(bei, von)) + "<b><font color=\"" + farbe + "\">" + _html(text.slice(von, bis)) + "</font></b>";
+        bei = bis;
+    }
+    return aus + _html(text.slice(bei));
+}
+
+// Alle Einstellungen, die vom Standard abweichen, nach Seite gebündelt wie suche():
+// eigen(name) sagt, ob ein Wert geändert ist. Reihenfolge wie in der Seitenleiste.
+function geaendert(seiten, eigen) {
+    const gruppen = [];
+    for (const s of seiten) {
+        const punkte = [];
+        let kopf = null;
+        for (const p of s.punkte) {
+            if (p.art === "gruppe")
+                kopf = p;
+            else if (p.w && eigen(p.w))
+                punkte.push(Object.assign({ seite: s.id, _kopf: kopf ? [kopf.de, kopf.en] : null }, p));
+        }
+        if (punkte.length > 0)
+            gruppen.push({ seite: s.id, de: s.de, en: s.en, symbol: s.symbol, punkte: punkte });
+    }
+    return gruppen;
+}
+
+// Die Vorgabe einer Zeile in Worten, [de, en] oder null (wenn sie sich nicht kurz sagen lässt).
+function vorgabeText(p, v) {
+    if (v === undefined || v === null)
+        return null;
+    if (p.art === "schalter")
+        return v === true ? ["An", "On"] : ["Aus", "Off"];
+    if (p.art === "wahl") {
+        const w = (p.werte ?? []).find(x => x[0] === v);
+        return w ? [w[1], w[2]] : null;
+    }
+    if (p.art === "regler" && typeof v === "number") {
+        const e = p.einheit ? " " + p.einheit : "";
+        return [String(v).replace(".", ",") + e, String(v) + e];
+    }
+    if (p.art === "farbe" || p.art === "text" || p.art === "schrift")
+        return v === "" ? ["leer", "empty"] : [String(v), String(v)];
+    return null;
 }
