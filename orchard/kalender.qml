@@ -47,9 +47,9 @@ ShellRoot {
             },
             Segmente {
                 anchors.verticalCenter: parent.verticalCenter
-                knapp: fenster.width < 1000
+                knapp: fenster.width < 1240
                 wert: kalApp.ansicht
-                werte: [["tag", "Tag", "Day", "view_day"], ["woche", "Woche", "Week", "view_week"], ["monat", "Monat", "Month", "calendar_view_month"], ["jahr", "Jahr", "Year", "calendar_today"]]
+                werte: [["tag", "Tag", "Day", "view_day"], ["woche", "Woche", "Week", "view_week"], ["monat", "Monat", "Month", "calendar_view_month"], ["jahr", "Jahr", "Year", "calendar_today"], ["liste", "Liste", "List", "view_agenda"]]
                 onGewaehlt: id => kalApp.ansicht = id
             },
             Knopf {
@@ -63,7 +63,7 @@ ShellRoot {
             Knopf {
                 symbol: "add"
                 Accessible.name: Sprache.t("Neuer Termin", "New event")
-                onGedrueckt: kalApp.ansicht === "aufgaben" ? kalApp.oeffneAufgabe({ uid: "", liste: kalApp.standardListe, titel: "", notiz: "", faellig: "", prioritaet: 0, markiert: false }) : kalApp.neuJetzt()
+                onGedrueckt: kalApp.ansicht === "aufgaben" ? kalApp.oeffneAufgabe({ uid: "", liste: kalApp.standardListe, titel: "", notiz: "", faellig: "", prioritaet: 0, markiert: false }) : kalApp.neuSchnell()
             }
         ]
         menues: [
@@ -82,7 +82,8 @@ ShellRoot {
                     { id: "a.woche", de: "Woche", en: "Week", taste: "Strg+2", haken: kalApp.ansicht === "woche" },
                     { id: "a.monat", de: "Monat", en: "Month", taste: "Strg+3", haken: kalApp.ansicht === "monat" },
                     { id: "a.jahr", de: "Jahr", en: "Year", taste: "Strg+4", haken: kalApp.ansicht === "jahr" },
-                    { id: "a.aufgaben", de: "Erinnerungen", en: "Reminders", taste: "Strg+5", haken: kalApp.ansicht === "aufgaben" },
+                    { id: "a.liste", de: "Liste", en: "List", taste: "Strg+5", haken: kalApp.ansicht === "liste" },
+                    { id: "a.aufgaben", de: "Erinnerungen", en: "Reminders", taste: "Strg+6", haken: kalApp.ansicht === "aufgaben" },
                     { strich: true },
                     { id: "heute", de: "Gehe zu heute", en: "Go to Today", taste: "T" },
                     { id: "zurueck", de: "Zurück", en: "Previous", taste: "←" },
@@ -92,7 +93,7 @@ ShellRoot {
             if (id.startsWith("a."))
                 id === "a.aufgaben" ? kalApp.zeigeAufgaben(kalApp.liste) : kalApp.ansicht = id.slice(2);
             else if (id === "neu")
-                kalApp.neuJetzt();
+                kalApp.neuSchnell();
             else if (id === "neuKalender")
                 kalApp.neuerKalender(false);
             else if (id === "neueListe")
@@ -124,10 +125,10 @@ ShellRoot {
         }
         Shortcut {
             sequences: ["Ctrl+N"]
-            onActivated: kalApp.neuJetzt()
+            onActivated: kalApp.neuSchnell()
         }
         Repeater {
-            model: ["tag", "woche", "monat", "jahr", "aufgaben"]
+            model: ["tag", "woche", "monat", "jahr", "liste", "aufgaben"]
             Item {
                 required property string modelData
                 required property int index

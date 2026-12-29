@@ -42,8 +42,8 @@ Item {
             height: wurzel.feldH
             Schrift {
                 text: monat.erster.toLocaleDateString(Sprache.gebiet, "MMMM")
+                stufe: "ueberschrift"
                 groesse: Optik.gross + 2
-                font.weight: Font.Bold
                 color: monat.index === wurzel.jetzt.getMonth() && monat.erster.getFullYear() === wurzel.jetzt.getFullYear() ? Optik.akzent : Optik.text
                 MouseArea {
                     anchors.fill: parent
@@ -62,7 +62,7 @@ Item {
                         height: 16
                         horizontalAlignment: Text.AlignHCenter
                         text: Sprache.gebiet.dayName((index + wurzel.kal.wochenBeginn) % 7, Locale.NarrowFormat)
-                        leise: true
+                        stufe: "klein"
                         groesse: Optik.klein - 2
                     }
                 }

@@ -10,6 +10,7 @@ FocusScope {
     property real breite: 460
     default property alias inhalt: spalte.data
     property alias knoepfe: reihe.data
+    property alias ueber: ueberlage.data // über der Karte, nicht abgeschnitten (z. B. Datumswahl)
     property bool offen: false
     signal geschlossen
 
@@ -69,7 +70,7 @@ FocusScope {
             y: 18
             width: parent.width - 44
             text: wurzel.titel
-            groesse: Optik.gross + 4
+            stufe: "ueberschrift"
             font.weight: Font.Bold
             height: text !== "" ? 26 : 0
         }
@@ -97,5 +98,10 @@ FocusScope {
             spacing: 8
             height: 34
         }
+    }
+    Item {
+        id: ueberlage
+        anchors.fill: parent
+        z: 10
     }
 }

@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.dienste
 import qs.bausteine
 import qs.apps.gemeinsam
@@ -9,10 +10,11 @@ import "zeit.js" as Z
 FocusScope {
     id: wurzel
 
-    property string ansicht: "" // tag | woche | monat | jahr | aufgaben
+    property string ansicht: "" // tag | woche | monat | jahr | liste | aufgaben
     property date datum: new Date()
     readonly property int wochenBeginn: Einstellungen.wert("uebersicht.woche", "mo") === "so" ? 0 : 1
-    readonly property var raum: Z.bereich(ansicht === "aufgaben" ? "woche" : ansicht, datum, wochenBeginn)
+    readonly property int listeTage: Einstellungen.wert("kalender.listeTage", 30)
+    readonly property var raum: Z.bereich(ansicht === "aufgaben" ? "woche" : ansicht, datum, wochenBeginn, listeTage)
     readonly property date von: raum[0]
     readonly property date bis: raum[1]
     property var kalender: []
@@ -43,23 +45,30 @@ FocusScope {
         if (ansicht === "aufgaben")
             return Sprache.t("Erinnerungen", "Reminders");
         if (ansicht === "tag")
-            return datum.toLocaleDateString(Sprache.gebiet, "d. MMMM yyyy");
+            return datum.toLocaleDateString(Sprache.gebiet, "ddd, d. MMMM yyyy");
         if (ansicht === "woche") {
             const e = Z.plusTage(von, 6);
             return von.getMonth() === e.getMonth() ? von.toLocaleDateString(Sprache.gebiet, "MMMM yyyy") : von.toLocaleDateString(Sprache.gebiet, "MMM") + " – " + e.toLocaleDateString(Sprache.gebiet, "MMM yyyy");
         }
         if (ansicht === "monat")
             return datum.toLocaleDateString(Sprache.gebiet, "MMMM yyyy");
+        if (ansicht === "liste") {
+            const e = Z.plusTage(bis, -1);
+            return von.toLocaleDateString(Sprache.gebiet, von.getFullYear() === e.getFullYear() ? "d. MMM" : "d. MMM yyyy") + " – " + e.toLocaleDateString(Sprache.gebiet, "d. MMM yyyy");
+        }
         return String(datum.getFullYear());
     }
-    readonly property string unterTitel: ansicht === "woche" ? Sprache.t("KW ", "Week ") + Z.kw(Z.plusTage(von, 3)) : ansicht === "tag" ? datum.toLocaleDateString(Sprache.gebiet, "dddd") : ""
+    readonly property string unterTitel: ansicht === "woche" ? Sprache.t("KW ", "Week ") + Z.kw(Z.plusTage(von, 3)) : ""
 
     onAnsichtChanged: {
         if (ansicht !== "aufgaben" && ansicht !== Einstellungen.wert("kalender.ansicht", ""))
             Einstellungen.setze("kalender.ansicht", ansicht);
         ladeTermine();
     }
-    onVonChanged: ladeTermine()
+    onVonChanged: {
+        info.zu();
+        ladeTermine();
+    }
     onSucheChanged: sucher.restart()
     Component.onCompleted: {
         ansicht = Einstellungen.wert("kalender.ansicht", "woche");
@@ -70,11 +79,21 @@ FocusScope {
     function lade() {
         leser.rufe(["orchard-kalender", "kalender", "-"], "{}");
         kontoLeser.rufe(["orchard-kalender", "konten", "-"], "{}");
-        ladeTermine();
+        ladeTermine(true);
         ladeAufgaben();
     }
-    function ladeTermine() {
-        terminLeser.rufe(["orchard-kalender", "termine", "-"], JSON.stringify({ von: Z.tagText(von), bis: Z.tagText(bis) }));
+    // Termine mit Puffer laden: liegt der neue Bereich im schon geladenen, ist nichts zu tun – Blättern und
+    // Ansichtswechsel zeigen sofort die richtigen Termine statt kurz die alten. erzwingen: nach Änderungen.
+    property date _geladenVon: new Date(0)
+    property date _geladenBis: new Date(0)
+    property var _angefragt: null
+    function ladeTermine(erzwingen) {
+        if (!erzwingen && von >= _geladenVon && bis <= _geladenBis)
+            return;
+        const p = Z.puffer(ansicht, von, bis);
+        const a = erzwingen && _geladenBis > _geladenVon && von >= _geladenVon && bis <= _geladenBis ? [_geladenVon, _geladenBis] : p;
+        _angefragt = a;
+        terminLeser.rufe(["orchard-kalender", "termine", "-"], JSON.stringify({ von: Z.tagText(a[0]), bis: Z.tagText(a[1]) }));
     }
     function ladeAufgaben() {
         aufgabenLeser.rufe(["orchard-kalender", "aufgaben", "-"], "{}");
@@ -102,8 +121,13 @@ FocusScope {
     Ruf {
         id: terminLeser
         onZeile: o => {
-            if (o.termine)
+            if (o.termine) {
                 wurzel.termine = o.termine;
+                if (wurzel._angefragt) {
+                    wurzel._geladenVon = wurzel._angefragt[0];
+                    wurzel._geladenBis = wurzel._angefragt[1];
+                }
+            }
         }
         onFertig: (code, m) => {
             if (code !== 0 && m !== "")
@@ -150,12 +174,18 @@ FocusScope {
                 wurzel.treffer = { termine: [], aufgaben: [] };
         }
     }
-    // Andere Programme (Übersicht, Abgleich) ändern die Daten: dann neu laden.
-    property real _plan: 0
+    // Andere Programme (Übersicht, Abgleich, Assistent) ändern die Daten: orchard-kalender schreibt dann den
+    // Erinnerungsplan neu. Auf diese Datei hören statt jede Minute alles neu zu fragen (kein Dauer-Timer).
+    FileView {
+        path: Einstellungen.zustandOrdner + "/erinnerungen.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: if (!schreiber.laeuft)
+            nachLaden.restart()
+    }
     Timer {
-        interval: 60000
-        repeat: true
-        running: true
+        id: nachLaden
+        interval: 400
         onTriggered: wurzel.lade()
     }
 
@@ -164,7 +194,7 @@ FocusScope {
         datum = new Date();
     }
     function blaettere(n) {
-        datum = Z.schritt(ansicht === "aufgaben" ? "woche" : ansicht, datum, n);
+        datum = Z.schritt(ansicht === "aufgaben" ? "woche" : ansicht, datum, n, listeTage);
     }
     function zeigeTag(d) {
         datum = d;
@@ -185,6 +215,21 @@ FocusScope {
         }
         editor.zeige({ titel: "", beginn: beginn, ende: ende, ganztag: ganztag, kalender: standardKalender, regel: null, erinnerung: [] }, true);
     }
+    // Neuer Termin: mit Schnelleingabe (ein Satz) oder gleich das ganze Blatt (Einstellungen → Kalender)
+    function neuSchnell() {
+        if (standardKalender === "") {
+            melde(Sprache.t("Erst einen Kalender anlegen.", "Create a calendar first."));
+            return;
+        }
+        if (Einstellungen.wert("kalender.schnell", true) === true) {
+            info.zu();
+            schnell.zeige(ansicht === "tag" ? datum : new Date());
+        } else
+            neuJetzt();
+    }
+    function editorNeu(a) {
+        editor.zeige(Object.assign({ regel: null, erinnerung: [], notiz: "", url: "" }, a), true);
+    }
     function neuJetzt() {
         const d = ansicht === "tag" ? datum : new Date();
         const j = new Date();
@@ -192,9 +237,21 @@ FocusScope {
         const s = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m);
         neu(Z.zeitText(s), Z.zeitText(new Date(+s + Einstellungen.wert("kalender.dauer", 60) * 60000)), false);
     }
-    function oeffne(t) {
+    // Klick auf einen Termin: Kurzinfo daneben (oder gleich bearbeiten, Einstellungen → Kalender).
+    function oeffne(t, quelle) {
+        gewaehlt = t.uid + t.instanz;
+        if (Einstellungen.wert("kalender.klick", "info") === "info")
+            info.zeige(t, quelle ?? null);
+        else
+            bearbeite(t);
+    }
+    function bearbeite(t) {
+        info.zu();
         gewaehlt = t.uid + t.instanz;
         editor.zeige(t, false);
+    }
+    function dupliziere(t) {
+        editor.zeige(Object.assign({}, t, { uid: "", instanz: "", wiederholt: false, kalender: t.nurLesen ? standardKalender : t.kalender }), true);
     }
     // Speichern; bei Wiederholungen erst fragen, ob nur dieses oder auch die folgenden.
     function speichere(auftrag, fragen) {
@@ -222,7 +279,7 @@ FocusScope {
         gewaehlt = t.uid + t.instanz;
         const auftrag = { kalender: t.kalender, uid: t.uid, instanz: t.instanz, titel: t.titel, ort: t.ort, notiz: t.notiz, url: t.url, ganztag: t.ganztag, beginn: neuB, ende: neuE };
         if (t.wiederholt && t.instanz !== "")
-            umfang.frage(false, u => ruf("speichere", Object.assign({}, auftrag, { umfang: u })), () => ladeTermine());
+            umfang.frage(false, u => ruf("speichere", Object.assign({}, auftrag, { umfang: u })), () => ladeTermine(true));
         else
             ruf("speichere", Object.assign({ umfang: "alle" }, auftrag));
     }
@@ -351,6 +408,8 @@ FocusScope {
             heute();
         else if (e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace)
             loescheGewaehlten();
+        else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && termine.some(x => x.uid + x.instanz === gewaehlt))
+            bearbeite(termine.find(x => x.uid + x.instanz === gewaehlt));
         else
             return;
         e.accepted = true;
@@ -363,9 +422,25 @@ FocusScope {
         anchors.leftMargin: wurzel.ansicht === "aufgaben" ? 0 : 12
         anchors.rightMargin: wurzel.ansicht === "aufgaben" ? 0 : 12
         anchors.bottomMargin: wurzel.ansicht === "aufgaben" ? 0 : 10
+        anchors.topMargin: kontoKarte.visible ? kontoKarte.height + 8 : 0
         visible: wurzel.suche.trim().length < 2
+        // Tag: rechts der Tag auf einen Blick, wenn Platz ist (Einstellungen → Kalender)
+        readonly property bool mitTagSeite: wurzel.ansicht === "tag" && width >= 860 && Einstellungen.wert("kalender.tagesSpalte", true) === true
+        Loader {
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 6
+            width: Math.min(340, Math.max(280, parent.width * 0.3))
+            active: buehne.mitTagSeite
+            sourceComponent: TagSeite {
+                kal: wurzel
+                tag: wurzel.datum
+            }
+        }
         Loader {
             anchors.fill: parent
+            anchors.rightMargin: buehne.mitTagSeite ? Math.min(340, Math.max(280, parent.width * 0.3)) + 14 : 0
             active: wurzel.ansicht === "tag" || wurzel.ansicht === "woche"
             sourceComponent: Zeitraster {
                 kal: wurzel
@@ -392,6 +467,13 @@ FocusScope {
         }
         Loader {
             anchors.fill: parent
+            active: wurzel.ansicht === "liste"
+            sourceComponent: Liste {
+                kal: wurzel
+            }
+        }
+        Loader {
+            anchors.fill: parent
             active: wurzel.ansicht === "aufgaben"
             sourceComponent: Aufgaben {
                 kal: wurzel
@@ -399,71 +481,75 @@ FocusScope {
             }
         }
     }
-    // ── Noch kein Konto: große Karte „Konto verbinden“ (auch über Ablage → Konto hinzufügen und die Seitenleiste) ──
+    // ── Noch kein Konto: Leiste „Konto verbinden“ über der Ansicht (auch über Ablage → Konto hinzufügen und die
+    // Seitenleiste). Sie schiebt die Ansicht nach unten statt Termine zu verdecken.
     Rectangle {
         id: kontoKarte
         objectName: "kontoKarte"
         visible: buehne.visible && wurzel.ansicht !== "aufgaben" && wurzel.konten.length === 0 && Einstellungen.wert("kalender.kontoHinweis", true) === true
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 28
-        width: Math.min(parent.width - 48, 560)
-        height: kartenInhalt.implicitHeight + 32
-        radius: Optik.rundung
-        color: Optik.grund // deckend: liegt über dem Zeitraster
+        x: 12
+        y: 2
+        width: parent.width - 24
+        height: 52
+        radius: 14
+        color: Qt.alpha(Optik.akzent, Optik.dunkel ? 0.1 : 0.08)
         border.width: 1
-        border.color: Qt.alpha(Optik.akzent, 0.35)
+        border.color: Qt.alpha(Optik.akzent, 0.28)
+        Rectangle {
+            id: kontoZeichen
+            x: 10
+            width: 34
+            height: 34
+            radius: 17
+            anchors.verticalCenter: parent.verticalCenter
+            color: Qt.alpha(Optik.akzent, 0.16)
+            Symbol {
+                anchors.centerIn: parent
+                name: "cloud_sync"
+                groesse: 20
+                color: Optik.akzent
+            }
+        }
         Row {
-            id: kartenInhalt
-            anchors.fill: parent
-            anchors.margins: 16
-            spacing: 14
-            Rectangle {
-                width: 52
-                height: 52
-                radius: 26
+            anchors.left: kontoZeichen.right
+            anchors.leftMargin: 12
+            anchors.right: kontoKnopf.left
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
+            Schrift {
+                id: kontoTitel
                 anchors.verticalCenter: parent.verticalCenter
-                color: Qt.alpha(Optik.akzent, 0.14)
-                Symbol {
-                    anchors.centerIn: parent
-                    name: "cloud_sync"
-                    groesse: 28
-                    color: Optik.akzent
-                }
+                text: Sprache.t("Kalender verbinden", "Connect your calendars")
+                font.weight: Font.DemiBold
             }
-            Column {
-                width: parent.width - 52 - 14 - kontoKnopf.width - 14 - 34
+            Schrift {
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 2
-                Schrift {
-                    width: parent.width
-                    text: Sprache.t("Kalender verbinden", "Connect your calendars")
-                    font.weight: Font.Bold
-                }
-                Schrift {
-                    width: parent.width
-                    leise: true
-                    groesse: Optik.klein
-                    wrapMode: Text.Wrap
-                    text: Sprache.t("iCloud, Google, Nextcloud oder ein Abo (.ics) – Termine erscheinen hier und bleiben abgeglichen.", "iCloud, Google, Nextcloud or a subscription (.ics) – events show up here and stay in sync.")
-                }
+                width: parent.width - kontoTitel.width - 8
+                stufe: "klein"
+                text: Sprache.t("iCloud, Google, Nextcloud oder ein Abo (.ics) – Termine erscheinen hier und bleiben abgeglichen.", "iCloud, Google, Nextcloud or a subscription (.ics) – events show up here and stay in sync.")
             }
-            Knopf {
-                id: kontoKnopf
-                objectName: "kontoVerbinden"
-                anchors.verticalCenter: parent.verticalCenter
-                aktiv: true
-                symbol: "add"
-                text: Sprache.t("Konto verbinden", "Connect account")
-                onGedrueckt: wurzel.kontoBlatt()
-            }
-            Knopf {
-                anchors.verticalCenter: parent.verticalCenter
-                flach: true
-                symbol: "close"
-                Accessible.name: Sprache.t("Hinweis ausblenden", "Hide hint")
-                onGedrueckt: Einstellungen.setze("kalender.kontoHinweis", false)
-            }
+        }
+        Knopf {
+            id: kontoKnopf
+            objectName: "kontoVerbinden"
+            anchors.right: kontoZu.left
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            aktiv: true
+            symbol: "add"
+            text: Sprache.t("Konto verbinden", "Connect account")
+            onGedrueckt: wurzel.kontoBlatt()
+        }
+        Knopf {
+            id: kontoZu
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            flach: true
+            symbol: "close"
+            Accessible.name: Sprache.t("Hinweis ausblenden", "Hide hint")
+            onGedrueckt: Einstellungen.setze("kalender.kontoHinweis", false)
         }
     }
     // ── Suchergebnisse ──
@@ -507,8 +593,7 @@ FocusScope {
                 Schrift {
                     width: parent.width
                     text: [tz.modelData.ort, tz.modelData.notiz.split("\n")[0]].filter(x => x !== "").join(" · ")
-                    leise: true
-                    groesse: Optik.klein
+                    stufe: "klein"
                 }
             }
             Schrift {
@@ -527,7 +612,7 @@ FocusScope {
                     wurzel.suchenBeenden();
                     wurzel.zeigeTag(Z.lies(tz.modelData.beginn));
                 }
-                onDoubleClicked: wurzel.oeffne(tz.modelData)
+                onDoubleClicked: wurzel.bearbeite(tz.modelData)
             }
         }
         footer: Column {
@@ -575,6 +660,43 @@ FocusScope {
     }
 
     // ── Blätter ──
+    // Kurzinfo und Schnelleingabe erst beim ersten Gebrauch laden (Speicher)
+    Loader {
+        id: schnellLader
+        anchors.fill: parent
+        z: 160
+        active: false
+        sourceComponent: SchnellEingabe {
+            kal: wurzel
+        }
+    }
+    Loader {
+        id: infoLader
+        anchors.fill: parent
+        z: 150
+        active: false
+        sourceComponent: TerminInfo {
+            kal: wurzel
+            onOffenChanged: if (!offen)
+                wurzel.forceActiveFocus()
+        }
+    }
+    readonly property QtObject info: QtObject {
+        function zeige(t, q) {
+            infoLader.active = true;
+            infoLader.item.zeige(t, q);
+        }
+        function zu() {
+            if (infoLader.item)
+                infoLader.item.zu();
+        }
+    }
+    readonly property QtObject schnell: QtObject {
+        function zeige(d) {
+            schnellLader.active = true;
+            schnellLader.item.zeige(d);
+        }
+    }
     Editor {
         id: editor
         kal: wurzel

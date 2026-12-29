@@ -34,6 +34,7 @@ Blatt {
         const s = Z.lies(termin.beginn), e = Z.lies(termin.ende);
         const ee = ganztag ? Z.plusTage(e, -1) : e;
         vonTag.text = s.toLocaleDateString(Sprache.gebiet, "dd.MM.yyyy");
+        vonTag.alt = Z.tag(s);
         bisTag.text = ee.toLocaleDateString(Sprache.gebiet, "dd.MM.yyyy");
         vonZeit.text = Z.zz(s.getHours()) + ":" + Z.zz(s.getMinutes());
         bisZeit.text = Z.zz(e.getHours()) + ":" + Z.zz(e.getMinutes());
@@ -65,6 +66,22 @@ Blatt {
         m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
         return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
     }
+    // Kleiner Monat unter dem Datumsfeld; die Wahl wirkt wie Tippen und Enter.
+    function waehleDatum(feld, quelle) {
+        datumsLader.active = true;
+        datumsLader.item.zeige(liesTag(feld.text), quelle, d => {
+            feld.text = d.toLocaleDateString(Sprache.gebiet, "dd.MM.yyyy");
+            feld.fertig();
+        });
+    }
+    ueber: [
+        Loader {
+            id: datumsLader
+            anchors.fill: parent
+            active: false
+            sourceComponent: Datumswahl {}
+        }
+    ]
     function liesZeit(s) {
         const m = /^(\d{1,2})(?::|\.)?(\d{2})?$/.exec(s.trim());
         if (!m || +m[1] > 23 || +(m[2] || 0) > 59)
@@ -150,12 +167,20 @@ Blatt {
             width: 120
             hinweis: "TT.MM.JJJJ"
             enabled: !wurzel.nurLesen
+            property var alt: null
             onFertig: {
-                // Ende rückt mit, damit die Dauer bleibt
+                // Ende rückt um gleich viele Tage mit, damit die Dauer bleibt
                 const a = wurzel.liesTag(text), b = wurzel.liesTag(bisTag.text);
-                if (a && b && b < a)
+                if (a && b && alt && +a !== +alt)
+                    bisTag.text = Z.plusTage(b, Math.round((a - alt) / 86400000)).toLocaleDateString(Sprache.gebiet, "dd.MM.yyyy");
+                else if (a && b && b < a)
                     bisTag.text = text;
+                if (a)
+                    alt = a;
             }
+        }
+        DatumKnopf {
+            feld: vonTag
         }
         Feld {
             id: vonZeit
@@ -183,6 +208,9 @@ Blatt {
             width: 120
             hinweis: "TT.MM.JJJJ"
             enabled: !wurzel.nurLesen
+        }
+        DatumKnopf {
+            feld: bisTag
         }
         Feld {
             id: bisZeit
@@ -231,6 +259,10 @@ Blatt {
             visible: wurzel.wiederBis === "datum"
             width: 120
             hinweis: "TT.MM.JJJJ"
+        }
+        DatumKnopf {
+            feld: bisDatum
+            visible: wurzel.wiederBis === "datum"
         }
         Feld {
             id: anzahl
@@ -330,6 +362,17 @@ Blatt {
         }
     }
 
+    component DatumKnopf: Knopf {
+        property var feld: null
+        width: 30
+        height: 34
+        flach: true
+        symbol: "calendar_month"
+        symbolGroesse: 18
+        enabled: !wurzel.nurLesen
+        Accessible.name: Sprache.t("Datum wählen", "Choose date")
+        onGedrueckt: wurzel.waehleDatum(feld, this)
+    }
     component Zeile: Row {
         property alias text: name.text
         width: parent?.width ?? 0

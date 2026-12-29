@@ -15,6 +15,7 @@ Item {
     property int tageLinks: 0
     property int tageRechts: 0
     property int raster: 15
+    property bool vorbei: false // schon vorbei: blasser (Einstellungen → Kalender)
     property real dy: 0
     property real dh: 0
     property int dTage: 0
@@ -27,20 +28,20 @@ Item {
         x: wurzel.dTage * wurzel.spalteB
         y: wurzel.dy
     }
-    opacity: t.status === "CANCELLED" ? 0.5 : 1
+    opacity: t.status === "CANCELLED" ? 0.5 : vorbei && !gewaehlt && !zieht ? 0.55 : 1
 
     Rectangle {
         width: parent.width
         height: parent.height + wurzel.dh
-        radius: 6
-        color: wurzel.gewaehlt || wurzel.zieht ? wurzel.farbe : Qt.alpha(wurzel.farbe, Optik.dunkel ? 0.3 : 0.2)
-        border.width: wurzel.zieht ? 1 : 0
-        border.color: Qt.lighter(wurzel.farbe, 1.3)
+        radius: 7
+        color: wurzel.gewaehlt || wurzel.zieht ? wurzel.farbe : Qt.alpha(wurzel.farbe, Optik.dunkel ? 0.26 : 0.17)
+        border.width: 1
+        border.color: wurzel.zieht ? Qt.lighter(wurzel.farbe, 1.3) : Qt.alpha(wurzel.farbe, Optik.dunkel ? 0.35 : 0.3)
         Rectangle {
             width: 3
-            height: parent.height - 6
-            x: 3
-            y: 3
+            height: parent.height - 8
+            x: 4
+            y: 4
             radius: 1.5
             color: wurzel.farbe
             visible: !wurzel.gewaehlt && !wurzel.zieht
@@ -54,9 +55,10 @@ Item {
             Schrift {
                 width: parent.width
                 text: wurzel.t.titel
-                groesse: Optik.klein
+                stufe: "klein"
+                leise: false
                 font.weight: Font.DemiBold
-                color: wurzel.gewaehlt || wurzel.zieht ? "#ffffff" : Optik.dunkel ? Qt.lighter(wurzel.farbe, 1.6) : Qt.darker(wurzel.farbe, 1.6)
+                color: wurzel.gewaehlt || wurzel.zieht ? "#ffffff" : Optik.dunkel ? Qt.lighter(wurzel.farbe, 1.75) : Qt.darker(wurzel.farbe, 1.8)
                 wrapMode: parent.height > 34 ? Text.Wrap : Text.NoWrap
                 maximumLineCount: 2
             }
@@ -70,7 +72,9 @@ Item {
                     const e = new Date(+Z.lies(wurzel.t.ende) + (wurzel.minuten(wurzel.dy) + wurzel.minuten(wurzel.dh)) * 60000);
                     return Z.zz(s.getHours()) + ":" + Z.zz(s.getMinutes()) + " – " + Z.zz(e.getHours()) + ":" + Z.zz(e.getMinutes());
                 }
+                stufe: "klein"
                 groesse: Optik.klein - 1
+                font.features: ({ tnum: 1 })
                 color: wurzel.gewaehlt || wurzel.zieht ? Qt.rgba(1, 1, 1, 0.85) : Optik.leise
             }
         }
@@ -119,8 +123,9 @@ Item {
                 if (m !== 0 || d !== 0)
                     wurzel.kal.verschiebe(wurzel.t, m + d * 1440, 0);
             } else
-                wurzel.kal.oeffne(wurzel.t);
+                wurzel.kal.oeffne(wurzel.t, wurzel);
         }
+        onDoubleClicked: wurzel.kal.bearbeite(wurzel.t)
     }
     MouseArea {
         id: kante

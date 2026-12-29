@@ -19,16 +19,19 @@ Item {
     }
     Rectangle {
         anchors.fill: parent
-        radius: 5
-        color: wurzel.gewaehlt || maus.zieht ? wurzel.t.farbe : Qt.alpha(wurzel.t.farbe, Optik.dunkel ? 0.35 : 0.25)
+        radius: 6
+        color: wurzel.gewaehlt || maus.zieht ? wurzel.t.farbe : Qt.alpha(wurzel.t.farbe, Optik.dunkel ? 0.3 : 0.2)
+        border.width: 1
+        border.color: Qt.alpha(wurzel.t.farbe, Optik.dunkel ? 0.4 : 0.32)
         Schrift {
             x: 8
             width: parent.width - 12
             anchors.verticalCenter: parent.verticalCenter
             text: (wurzel.t.ganztag ? "" : Z.spanne(wurzel.t).slice(0, 5) + "  ") + wurzel.t.titel
-            groesse: Optik.klein
+            stufe: "klein"
+            leise: false
             font.weight: Font.DemiBold
-            color: wurzel.gewaehlt || maus.zieht ? "#ffffff" : Optik.dunkel ? Qt.lighter(wurzel.t.farbe, 1.6) : Qt.darker(wurzel.t.farbe, 1.7)
+            color: wurzel.gewaehlt || maus.zieht ? "#ffffff" : Optik.dunkel ? Qt.lighter(wurzel.t.farbe, 1.75) : Qt.darker(wurzel.t.farbe, 1.8)
         }
     }
     MouseArea {
@@ -59,7 +62,8 @@ Item {
                 if (d !== 0)
                     wurzel.kal.verschiebe(wurzel.t, d * 1440, 0);
             } else
-                wurzel.kal.oeffne(wurzel.t);
+                wurzel.kal.oeffne(wurzel.t, wurzel);
         }
+        onDoubleClicked: wurzel.kal.bearbeite(wurzel.t)
     }
 }
