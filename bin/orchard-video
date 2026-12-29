@@ -11,6 +11,9 @@ Originale werden nie verändert, alles Errechnete liegt im Zwischenspeicher (~/.
   info       {pfad}              Tonspuren, Untertitel in der Datei und Untertitel-Dateien daneben
   untertitel {pfad, spur?|datei?} Untertitel als [[von_ms, bis_ms, text], …] (Text mit <i>/<b>/<u>)
   stream     {url, hoehe?}       Adresse zum Abspielen: direkte Mediendatei oder über yt-dlp aufgelöst
+  leiste     {pfad, dauer?}      Vorschaubilder für die Zeitleiste: 10×10 Kacheln in einem Bild (zwischengespeichert)
+  hardware   -                   Kann die Grafik Videos dekodieren (VA-API)? Treiber und Formate
+  hwtyp      -                   Gerätearten für Qt Multimedia (QT_FFMPEG_DECODING_HW_DEVICE_TYPES), aus der Einstellung
 """
 import hashlib
 import html
@@ -146,7 +149,8 @@ def probe(p):
     if not shutil.which("ffprobe"):
         return None
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "--", p],
+        r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
+                            "-show_chapters", "--", p],
                            capture_output=True, timeout=20, check=False)
         return json.loads(r.stdout or b"{}") if r.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -282,8 +286,48 @@ def info(auftrag):
                        "erzwungen": bool((s.get("disposition") or {}).get("forced"))})
             ui += 1
     ms, b, h = angaben(d) if d else (0, 0, 0)
-    titel = ((d or {}).get("format") or {}).get("tags", {}).get("title", "")
-    sag(ton=ton, untertitel=ut, extern=externe(p) if p.startswith("/") else [], dauer=ms, b=b, h=h, titel=titel)
+    fmt = (d or {}).get("format") or {}
+    titel = (fmt.get("tags") or {}).get("title", "")
+    sag(ton=ton, untertitel=ut, extern=externe(p) if p.startswith("/") else [], dauer=ms, b=b, h=h, titel=titel,
+        kapitel=kapitel(d), technik=technik(d))
+
+
+def kapitel(d):
+    """Kapitel als [[beginn_ms, titel], …], sortiert; ohne Titel heißen sie „Kapitel 3“."""
+    aus = []
+    for i, c in enumerate((d or {}).get("chapters") or []):
+        try:
+            von = int(float(c.get("start_time") or 0) * 1000)
+        except ValueError:
+            continue
+        t = str((c.get("tags") or {}).get("title") or "").strip()
+        aus.append([max(0, von), t or (f"Kapitel {i + 1}" if DE else f"Chapter {i + 1}")])
+    aus.sort(key=lambda k: k[0])
+    return aus[:500]
+
+
+def bildrate(s):
+    try:
+        z, n = str(s.get("avg_frame_rate") or s.get("r_frame_rate") or "0/1").split("/")
+        return round(int(z) / int(n), 3) if int(n) else 0
+    except ValueError:
+        return 0
+
+
+def technik(d):
+    """Was die Info-Tafel zeigt: Bild- und Tonformat, Bildrate, Größe, Datenrate."""
+    t = {"vcodec": "", "acodec": "", "fps": 0, "pixel": "", "groesse": 0, "rate": 0}
+    fmt = (d or {}).get("format") or {}
+    try:
+        t["groesse"], t["rate"] = int(fmt.get("size") or 0), int(fmt.get("bit_rate") or 0)
+    except ValueError:
+        pass
+    for s in (d or {}).get("streams") or []:
+        if s.get("codec_type") == "video" and not t["vcodec"] and not (s.get("disposition") or {}).get("attached_pic"):
+            t["vcodec"], t["fps"], t["pixel"] = s.get("codec_name", ""), bildrate(s), s.get("pix_fmt", "")
+        elif s.get("codec_type") == "audio" and not t["acodec"]:
+            t["acodec"] = s.get("codec_name", "")
+    return t
 
 
 ZEIT = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})")
@@ -400,6 +444,124 @@ def stream(auftrag):
     sag(url=zeilen[1].split("\n")[0], titel=zeilen[0], seite=url, dauer=dauer)
 
 
+KACHEL_B, KACHEL_H, SPALTEN = 128, 72, 10
+
+
+def leiste(auftrag):
+    """Vorschaubilder für die Zeitleiste: 100 Bilder in gleichen Abständen als ein JPEG (10×10, je 128×72).
+    Kurze Videos in einem Durchgang nur über Schlüsselbilder, lange über gezielte Sprünge – schont den Rechner."""
+    p = str(auftrag.get("pfad") or "")
+    try:
+        st = os.stat(p)
+    except OSError:
+        raise Fehler("Das Video ist nicht mehr da.", "The video is gone.")
+    if not shutil.which("ffmpeg"):
+        raise Fehler("Für Vorschaubilder fehlt ffmpeg.", "ffmpeg is needed for previews.")
+    k = schluessel(os.path.realpath(p), st)
+    ziel = os.path.join(zwischenspeicher(), k + "-leiste.jpg")
+    antwort = {"spalten": SPALTEN, "zeilen": SPALTEN, "b": KACHEL_B, "h": KACHEL_H}
+    if os.path.isfile(ziel):
+        sag(leiste=ziel, **antwort)
+        return
+    ms = int(auftrag.get("dauer") or 0)
+    if ms <= 0:
+        d = probe(p)
+        ms = angaben(d)[0] if d else 0
+    if ms < 2000:
+        raise Fehler("Das Video ist zu kurz für Vorschaubilder.", "The video is too short for previews.")
+    n = SPALTEN * SPALTEN
+    abstand = ms / 1000 / n
+    passend = (f"scale={KACHEL_B}:{KACHEL_H}:force_original_aspect_ratio=decrease,"
+               f"pad={KACHEL_B}:{KACHEL_H}:(ow-iw)/2:(oh-ih)/2:black")
+    tmp = ziel + ".tmp.jpg"
+    try:
+        if ms <= 10 * 60 * 1000:
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-skip_frame", "nokey", "-i", p, "-an", "-sn",
+                            "-vf", f"fps=1/{abstand:.4f},{passend},tile={SPALTEN}x{SPALTEN}", "-frames:v", "1",
+                            "-q:v", "5", tmp], capture_output=True, timeout=120, check=False)
+        else:
+            roh = bytearray()
+            groesse = KACHEL_B * KACHEL_H * 3
+            for i in range(n):
+                r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-skip_frame", "nokey", "-ss",
+                                    f"{i * abstand:.2f}", "-i", p, "-an", "-sn", "-frames:v", "1", "-vf", passend,
+                                    "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                   capture_output=True, timeout=20, check=False)
+                roh += r.stdout[:groesse] if len(r.stdout) >= groesse else bytes(groesse)
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
+                            f"{KACHEL_B}x{KACHEL_H}", "-r", "1", "-i", "-", "-vf", f"tile={SPALTEN}x{SPALTEN}",
+                            "-frames:v", "1", "-q:v", "5", tmp], input=bytes(roh), capture_output=True,
+                           timeout=60, check=False)
+        if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+            os.replace(tmp, ziel)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    if not os.path.isfile(ziel):
+        raise Fehler("Vorschaubilder ließen sich nicht erstellen.", "Previews couldn't be created.")
+    sag(leiste=ziel, **antwort)
+
+
+def einstellung(pfad, vorgabe):
+    """Ein Wert aus ~/.config/orchard/einstellungen.json, z. B. „video.hardware“."""
+    konf = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"), "orchard")
+    try:
+        with open(os.path.join(konf, "einstellungen.json"), encoding="utf-8") as f:
+            o = json.load(f)
+        for teil in pfad.split("."):
+            o = o[teil]
+        return o
+    except (OSError, ValueError, KeyError, TypeError):
+        return vorgabe
+
+
+def hwtyp(_auftrag):
+    """Für orchard-app: aus → nur der Prozessor; sonst VA-API zuerst (Intel und AMD), dann die übrigen."""
+    print("none" if einstellung("video.hardware", "automatisch") == "aus" else "vaapi,vdpau,cuda")
+
+
+VA_NAMEN = {"H264": "H.264", "HEVC": "H.265", "VP9": "VP9", "AV1": "AV1", "VP8": "VP8", "MPEG2": "MPEG-2", "VC1": "VC-1"}
+
+
+def va_formate(text):
+    """Aus der vainfo-Ausgabe: welche Formate die Grafik dekodiert (Zeilen mit VAEntrypointVLD)."""
+    aus = []
+    for prof in re.findall(r"VAProfile(\w+)\s*:\s*VAEntrypointVLD", text):
+        for k, n in VA_NAMEN.items():
+            if prof.upper().startswith(k) and n not in aus:
+                aus.append(n)
+    return aus
+
+
+def hardware(_auftrag):
+    """Was die Grafik selbst dekodieren kann (vainfo). Ohne Gerät oder Treiber: an=false und ein Hinweis."""
+    an = einstellung("video.hardware", "automatisch") != "aus"
+    geraet = any(n.startswith("renderD") for n in (os.listdir("/dev/dri") if os.path.isdir("/dev/dri") else []))
+    treiber, formate = "", []
+    if geraet and shutil.which("vainfo"):
+        try:
+            r = subprocess.run(["vainfo"], capture_output=True, text=True, timeout=10, check=False)
+            text = r.stdout + r.stderr
+            m = re.search(r"Driver version:\s*(.+)", text)
+            treiber = m.group(1).strip() if m else ""
+            formate = va_formate(text)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if not an:
+        hinweis = ("Ausgeschaltet – der Prozessor dekodiert." if DE else "Turned off – the processor decodes.")
+    elif not geraet:
+        hinweis = "Keine Grafik mit Videodekoder gefunden." if DE else "No graphics with a video decoder found."
+    elif not treiber:
+        hinweis = ("Treiber fehlt: intel-media-driver (neuere Intel) oder libva-intel-driver (ältere)." if DE
+                   else "Driver missing: intel-media-driver (newer Intel) or libva-intel-driver (older).")
+    else:
+        hinweis = ""
+    sag(an=an, geraet=geraet, treiber=treiber, formate=formate, nutzbar=an and bool(treiber) and bool(formate),
+        hinweis=hinweis)
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         sys.stdout.write(__doc__)
@@ -422,6 +584,12 @@ def main():
             untertitel(auftrag)
         elif befehl == "stream":
             stream(auftrag)
+        elif befehl == "leiste":
+            leiste(auftrag)
+        elif befehl == "hardware":
+            hardware(auftrag)
+        elif befehl == "hwtyp":
+            hwtyp(auftrag)
         else:
             sag(fehler="Unbekannter Befehl.", error="Unknown command.")
             return 2

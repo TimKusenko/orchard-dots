@@ -38,6 +38,9 @@ gdk-pixbuf2
 qt6-imageformats
 qt6-multimedia             # Video und Kamera: Abspielen und Webcam in den Orchard-Apps (Qt Multimedia)
 qt6-multimedia-ffmpeg      # Video und Kamera: FFmpeg als Motor von Qt Multimedia (Formate, Hardware-Dekodierung)
+intel-media-driver         # Video: Hardware-Dekodierung (VA-API) auf Intel ab Broadwell – entlastet den Prozessor
+libva-intel-driver         # Video: Hardware-Dekodierung (VA-API) auf älteren Intel-Grafiken
+libva-utils                # Video: vainfo – zeigt in der Info-Tafel, welche Formate die Grafik dekodiert
 cava
 pacman-contrib
 archlinux-appstream-data   # Namen, Beschreibungen und Symbole im Laden
